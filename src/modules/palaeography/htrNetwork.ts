@@ -1,9 +1,9 @@
 import type { InkPage } from './matching';
-import { FILTERS, HEIGHT, INPUTS, MAX_FRAMES, WINDOW, weightCount, type HtrModel } from './htrModel';
+import { encodeLatin, LATIN_HEIGHT } from './medievalLatin';
+import { FILTERS, HEIGHT, LATIN_UNITS, INPUTS, MAX_FRAMES, WINDOW, weightCount, type HtrModel } from './htrModel';
 
-// Each time step sees the same seven-column receptive field. No letter cuts,
-// label positions or word dictionary are required, even for joined writing.
-export function features({ width, height, mask }: InkPage, rtl: boolean) {
+// Both encoders consume whole lines, without letter cuts or label positions.
+export function features({ width, height, mask }: InkPage, rtl: boolean, latin = false) {
   let left = width, right = -1, top = height, bottom = -1, count = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     if (!mask[y * width + x]) continue;
@@ -14,33 +14,37 @@ export function features({ width, height, mask }: InkPage, rtl: boolean) {
   if (count < 8 || h < 4 || w < 2 || count > .95 * w * h) return;
   const steps = Math.max(3, Math.round(8 * w / h));
   if (steps > MAX_FRAMES) return;
-  const pixels = new Float32Array((steps + WINDOW - 1) * HEIGHT);
+  const cols = latin ? 2 * steps : steps, rows = latin ? LATIN_HEIGHT : HEIGHT;
+  const pad = latin ? 0 : WINDOW >> 1;
+  const pixels = new Float32Array((cols + 2 * pad) * rows);
   // Integrate fractional coverage so a thin pen stroke survives resampling.
-  for (let t = 0; t < steps; t++) {
-    const col = rtl ? steps - 1 - t : t;
-    const x0 = col * w / steps, x1 = (col + 1) * w / steps;
-    for (let j = 0; j < HEIGHT; j++) {
-      const y0 = j * h / HEIGHT, y1 = (j + 1) * h / HEIGHT;
+  for (let t = 0; t < cols; t++) {
+    const col = rtl ? cols - 1 - t : t;
+    const x0 = col * w / cols, x1 = (col + 1) * w / cols;
+    for (let j = 0; j < rows; j++) {
+      const y0 = j * h / rows, y1 = (j + 1) * h / rows;
       let ink = 0;
       for (let y = Math.floor(y0); y < y1; y++) for (let x = Math.floor(x0); x < x1; x++) {
         if (mask[(top + y) * width + left + x]) ink += (Math.min(x1, x + 1) - Math.max(x0, x)) *
           (Math.min(y1, y + 1) - Math.max(y0, y));
       }
-      pixels[(t + (WINDOW >> 1)) * HEIGHT + j] = ink / ((x1 - x0) * (y1 - y0));
+      pixels[(t + pad) * rows + j] = ink / ((x1 - x0) * (y1 - y0));
     }
   }
-  return { steps, pixels };
+  return { steps, latin, pixels: latin ? encodeLatin(pixels, steps) : pixels };
 }
 
 type Frames = NonNullable<ReturnType<typeof features>>;
 export interface Example extends Frames { labels: number[] }
 
 const HEAD = INPUTS * FILTERS;
-function forward({ steps, pixels }: Frames, weights: ArrayLike<number>, classes: number) {
-  const hidden = new Float32Array(steps * FILTERS), scores = new Float64Array(steps * classes);
+function forward({ steps, pixels, latin }: Frames, weights: ArrayLike<number>, classes: number) {
+  const units = latin ? LATIN_UNITS : FILTERS, head = latin ? 0 : HEAD;
+  const hidden = latin ? pixels : new Float32Array(steps * units);
+  const scores = new Float64Array(steps * classes);
   for (let t = 0; t < steps; t++) {
-    const offset = t * FILTERS;
-    for (let i = 0; i < FILTERS; i++) {
+    const offset = t * units;
+    if (!latin) for (let i = 0; i < FILTERS; i++) {
       const base = i * INPUTS;
       let sum = weights[base + INPUTS - 1];
       for (let j = 0; j < INPUTS - 1; j++) sum += weights[base + j] * pixels[t * HEIGHT + j];
@@ -48,9 +52,9 @@ function forward({ steps, pixels }: Frames, weights: ArrayLike<number>, classes:
     }
     let peak = -Infinity;
     for (let k = 0; k < classes; k++) {
-      const base = HEAD + k * (FILTERS + 1);
-      let value = weights[base + FILTERS];
-      for (let i = 0; i < FILTERS; i++) value += weights[base + i] * hidden[offset + i];
+      const base = head + k * (units + 1);
+      let value = weights[base + units];
+      for (let i = 0; i < units; i++) value += weights[base + i] * hidden[offset + i];
       scores[t * classes + k] = value;
       peak = Math.max(peak, value);
     }
@@ -59,7 +63,7 @@ function forward({ steps, pixels }: Frames, weights: ArrayLike<number>, classes:
     const norm = peak + Math.log(sum);
     for (let k = 0; k < classes; k++) scores[t * classes + k] -= norm;
   }
-  return { hidden, scores };
+  return { hidden, scores, head, units };
 }
 
 function add(a: number, b: number, c: number) {
@@ -101,19 +105,20 @@ export function ctc(scores: Float64Array, classes: number, labels: number[]) {
 }
 
 function backward(line: Example, weights: Float64Array, classes: number, grad: Float64Array) {
-  const { hidden, scores } = forward(line, weights, classes);
+  const { hidden, scores, head, units } = forward(line, weights, classes);
   const { gradient } = ctc(scores, classes, line.labels);
   const delta = new Float64Array(FILTERS);
   for (let t = 0; t < line.steps; t++) {
     delta.fill(0);
     for (let k = 0; k < classes; k++) {
-      const base = HEAD + k * (FILTERS + 1), d = gradient[t * classes + k] / line.steps;
-      for (let i = 0; i < FILTERS; i++) {
-        grad[base + i] += d * hidden[t * FILTERS + i];
-        delta[i] += d * weights[base + i];
+      const base = head + k * (units + 1), d = gradient[t * classes + k] / line.steps;
+      for (let i = 0; i < units; i++) {
+        grad[base + i] += d * hidden[t * units + i];
+        if (!line.latin) delta[i] += d * weights[base + i];
       }
-      grad[base + FILTERS] += d;
+      grad[base + units] += d;
     }
+    if (line.latin) continue;
     for (let i = 0; i < FILTERS; i++) {
       const d = delta[i] * (1 - hidden[t * FILTERS + i] ** 2), base = i * INPUTS;
       for (let j = 0; j < INPUTS - 1; j++) grad[base + j] += d * line.pixels[t * HEIGHT + j];
@@ -127,12 +132,16 @@ function backward(line: Example, weights: Float64Array, classes: number, grad: F
 export function fit(lines: Example[], alphabet: string[], hand: string, rtl: boolean, previous?: HtrModel): HtrModel {
   let seed = 913;
   const random = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296;
-  const weights = new Float64Array(weightCount(alphabet.length));
-  for (let i = 0; i < weights.length; i++) weights[i] = (random() - .5) * (i < HEAD ? .42 : .24);
+  const latin = previous?.version === 2;
+  const weights = new Float64Array(weightCount(alphabet.length, previous?.version));
+  for (let i = 0; i < weights.length; i++) weights[i] = (random() - .5) * (latin ? .02 : i < HEAD ? .42 : .24);
   if (previous) weights.set(previous.weights);
   const grad = new Float64Array(weights.length), m = grad.slice(), v = grad.slice();
   const frames = lines.reduce((n, l) => n + l.steps, 0);
-  const epochs = Math.min(previous ? 65 : 100, Math.floor(100_000 / frames));
+  // Many passes on a single page can quickly erase a pretrained head’s
+  // generalization. Limit adaptation by update count as well as total work.
+  const passes = latin ? Math.ceil(24 / Math.ceil(lines.length / 4)) : previous ? 65 : 100;
+  const epochs = Math.min(passes, Math.floor(100_000 / frames));
   const order = lines.slice();
   let step = 0;
   for (let epoch = 0; epoch < epochs; epoch++) {
@@ -144,19 +153,22 @@ export function fit(lines: Example[], alphabet: string[], hand: string, rtl: boo
       grad.fill(0);
       for (const line of order.slice(start, start + 4)) backward(line, weights, alphabet.length + 1, grad);
       step++;
-      const rate = (previous ? .004 : .009) * Math.sqrt(1 - .999 ** step) / (1 - .9 ** step);
+      const rate = (latin ? .0015 : previous ? .004 : .009) * Math.sqrt(1 - .999 ** step) / (1 - .9 ** step);
       for (let i = 0; i < weights.length; i++) {
         m[i] = .9 * m[i] + .1 * grad[i];
         v[i] = .999 * v[i] + .001 * grad[i] ** 2;
-        weights[i] = Math.max(-32, Math.min(32, weights[i] - rate * m[i] / (Math.sqrt(v[i]) + 1e-8)));
+        const scale = latin && i >= previous.weights.length ? 4 : 1;
+        weights[i] = Math.max(-32, Math.min(32, weights[i] - scale * rate * m[i] / (Math.sqrt(v[i]) + 1e-8)));
       }
     }
   }
+  if (latin) return { ...previous, rounds: previous.rounds + 1, alphabet, weights: Array.from(weights) };
   return { format: 'omi-line-htr', version: 1, hand, rtl, rounds: (previous?.rounds ?? 0) + 1,
     alphabet, weights: Array.from(weights) };
 }
 
 export function predict(frames: Frames, model: HtrModel) {
+  if (frames.latin !== (model.version === 2)) throw new RangeError('Wrong HTR encoder');
   const classes = model.alphabet.length + 1;
   const { scores } = forward(frames, model.weights, classes);
   const tokens: string[] = [];

@@ -13,3 +13,6 @@ server/src/contracts/omi-jats-images-1.schema.json text eol=lf
 server/src/contracts/omi-svg-static-v1.json text eol=lf
 tests/fixtures/omi-svg-static-v1.json text eol=lf
 tests/fixtures/omi-jats-images-1.json text eol=lf
+
+# The local Latin HTR checkpoint records the digest of the frozen encoder.
+src/modules/palaeography/medievalLatin.json text eol=lf

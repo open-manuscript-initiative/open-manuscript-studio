@@ -33,12 +33,10 @@ function sweep(input: Uint8Array, output: Uint8Array, length: number, lines: num
 
 /** Grayscale closing estimates the paper around dark strokes. The difference
  * from this local background preserves weak ink even across a lighting gradient. */
-export function detectManuscriptInk({ grid, settings }: InkDetection): Uint8Array {
+export function manuscriptInkDifference(grid: RasterTraceGrid, radius: number): Uint8Array {
   validateRasterVectorizationRequest({ ...grid, options: DEFAULT_RASTER_VECTORIZATION_OPTIONS });
   const { width, height, rgba } = grid;
-  const { radius, contrast, minArea } = settings;
-  if (![radius, contrast, minArea].every(Number.isSafeInteger) || radius < 1 || radius > 64 ||
-    contrast < 1 || contrast > 255 || minArea < 1 || minArea > 64) throw new RangeError('Invalid ink detection settings.');
+  if (!Number.isSafeInteger(radius) || radius < 1 || radius > 64) throw new RangeError('Invalid ink radius.');
   const luminance = new Uint8Array(width * height);
   for (let i = 0, k = 0; i < luminance.length; i++, k += 4) {
     const luma = rgba[k] * .2126 + rgba[k + 1] * .7152 + rgba[k + 2] * .0722;
@@ -49,7 +47,17 @@ export function detectManuscriptInk({ grid, settings }: InkDetection): Uint8Arra
   sweep(mask, paper, height, width, true, radius, true);
   sweep(paper, mask, width, height, false, radius, false);
   sweep(mask, paper, height, width, true, radius, false);
-  for (let i = 0; i < mask.length; i++) mask[i] = Number(paper[i] - luminance[i] >= contrast);
+  for (let i = 0; i < mask.length; i++) mask[i] = paper[i] - luminance[i];
+  return mask;
+}
+
+export function detectManuscriptInk({ grid, settings }: InkDetection): Uint8Array {
+  const { radius, contrast, minArea } = settings;
+  if (![contrast, minArea].every(Number.isSafeInteger) || contrast < 1 || contrast > 255 || minArea < 1 || minArea > 64)
+    throw new RangeError('Invalid ink detection settings.');
+  const { width } = grid;
+  const mask = manuscriptInkDifference(grid, radius);
+  for (let i = 0; i < mask.length; i++) mask[i] = Number(mask[i] >= contrast);
   if (minArea > 1) removeSpecks(mask, width, minArea);
   return mask;
 }
