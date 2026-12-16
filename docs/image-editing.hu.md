@@ -117,6 +117,32 @@ képrészletet együtt ellenőrizd. Az előnézeti mérés nem helyettesíti a
 teljes felbontás ellenőrzését. A hisztogram csak helyi diagnosztika,
 nem módosítja a képet, az eredeti fájlt vagy az OMI szerkesztési profilt.
 
+### Szintek, fehéregyensúly és tónusgörbe (IMG-05b)
+
+A **Speciális tónuskorrekció** rész a raszterkép nemlineáris korrekcióit
+kezeli. A feketepont (0–254) és fehérpont (1–255) határozza meg, mely
+bemeneti értékek lesznek feketék, illetve fehérek. A két érték nem
+keresztezheti egymást. A gamma 0,1 és 5 között a középtónusokat változtatja;
+1 fölött világosít. A vörös, zöld és kék erősítés 0,5–2 között külön
+állítható (1 a semleges érték), így a papír vagy a tinta színeltolódása
+mérsékelhető. Ez megjelenítési RGB-korrekció, nem ICC-színprofil-konverzió.
+
+A tónusgörbe 64, 128 és 192 bemeneti értéknél módosítható. A szélső
+pontok rögzítettek, a görbe nem csökkenhet; a köztes szakaszok lineárisak.
+A fehéregyensúly, szintek, gamma és görbe után következik az alap
+kontraszt-, fényerő- és telítettségkorrekció. Az eredeti képfájl és
+az átlátszóság megmarad. A tónusvesztést a hisztogramon és a nagyított
+részleteken ellenőrizd. Az egyes lépések visszavonhatók, a speciális
+tónus külön visszaállítható.
+
+Az új beállítások elfogadáskor a v3 képszerkesztési profilba kerülnek.
+A korábbi v1/v2 dokumentumok továbbra is megnyithatók. Régebbi, v3-at
+nem támogató olvasó számára az ilyen szerkeszthető dokumentum – az
+előzményekben megőrzött v3 korrekció esetén is – nem kompatibilis.
+A közzétett képen csak a jóváhagyott PNG jelenik meg. Az SVG
+vektoros ábrákon a korábbi lineáris színállítások érhetők el; a
+raszter vektorizálása előtt a speciális tónust vissza kell állítani.
+
 ### Nyomtatási méret és felbontás
 
 A **Kimeneti méret** részen a képpontok száma mellett a nyomtatáskor

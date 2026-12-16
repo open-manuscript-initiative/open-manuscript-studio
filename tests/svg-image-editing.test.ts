@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
-import { DEFAULT_IMAGE_EDITS, ImageEditingError, applyImageEditTones, normalizeImageEdits,
+import { DEFAULT_IMAGE_EDITS, DEFAULT_RASTER_TONE, ImageEditingError, applyImageEditTones, normalizeImageEdits,
   type ImageEditRecipe } from '../src/model/imageEditing.ts';
 import { inspectSvgImage, renderEditedSvg, resolveSvgPresentation, resolveSvgPresentations,
   svgImageEditDimensions, SVG_IMAGE_MAX_SOURCE_BYTES } from '../src/services/svgImageEditing.ts';
@@ -329,4 +329,9 @@ test('edited derivatives stay admissible across successive edits without losing 
     assert.equal(element(source, 'path').getAttribute('d'), 'M10 20H90V60H10Z');
     assert.equal(document(source).getElementsByTagName('image').length, 0);
   }
+});
+
+test('nonlinear raster tone cannot silently become an SVG color matrix', () => {
+  assert.throws(() => renderEditedSvg(bytes(svg()), recipe({ tone: { ...DEFAULT_RASTER_TONE, gamma: 2 } })),
+    (error: unknown) => error instanceof ImageEditingError && error.code === 'invalid-recipe');
 });

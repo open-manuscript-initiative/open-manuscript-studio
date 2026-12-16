@@ -348,3 +348,12 @@
 .raster-histogram-values { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .73rem; font-variant-numeric: tabular-nums; }
 .raster-histogram-values :is(th,td) { border-bottom: 1px solid var(--image-editor-border); padding: .2rem; text-align: end; overflow-wrap: anywhere; }
 .raster-histogram-values th[scope=row] { width: 40%; text-align: start; font-weight: normal; }
+
+.raster-tone-controls { display: grid; gap: .45rem; min-width: 0; }
+.raster-tone-controls > button { justify-self: start; }
+.raster-tone-controls fieldset { border: 1px solid var(--image-editor-border); padding: .45rem; }
+.raster-tone-curve { display: block; width: 100%; max-height: 12rem; background: var(--image-editor-paper); border: 1px solid var(--image-editor-border); }
+.raster-tone-grid { fill: none; stroke: var(--image-editor-muted); stroke-width: .8; opacity: .6; }
+.raster-tone-line { fill: none; stroke: var(--image-editor-accent); stroke-width: 2.5; }
+.raster-tone-point { fill: var(--image-editor-accent); stroke: var(--image-editor-paper); stroke-width: 1; }
+.raster-tone-axis { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; color: var(--image-editor-muted); }

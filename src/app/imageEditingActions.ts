@@ -229,6 +229,9 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
   const page = scanSurface(session.source, perspective);
   const board = requestedArtwork === undefined ? undefined : inspectEditableSvg(requestedArtwork, page);
   const vectorArtwork = board?.svg;
+  if (recipe.tone && (vectorArtwork !== undefined || session.sourceMediaType === 'image/svg+xml')) {
+    throw new ImageEditingError('invalid-recipe', 'Advanced raster tone controls do not apply to SVG.');
+  }
   const resized = (board?.width ?? page.width) !== (session.artboard?.width ?? page.width)
     || (board?.height ?? page.height) !== (session.artboard?.height ?? page.height);
   const geometryChanged = resized || pageChanged || !sameImageEditGeometry(recipe, session.recipe);
@@ -280,7 +283,7 @@ export async function applyImageEditingSession(session: ImageEditingSession, inp
     signal?.throwIfAborted();
     assertCurrent(session);
     const source = { ...session.source, dataUrl: dataUrl(sourceBytes, session.sourceMediaType) };
-    const editing = normalizeImageEditingState({ ...(perspective ? { version: 2, perspective } : { version: 1 }),
+    const editing = normalizeImageEditingState({ version: recipe.tone ? 3 : perspective ? 2 : 1, ...(perspective ? { perspective } : {}),
       source, recipe, renderedAssetId: asset.id,
       ...(objectEdits ? { vector: { version: 1, svg: vectorArtwork } } : {}) }, () => board!);
     let width = session.visual.width, height = session.visual.height;

@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(readFileSync(resolve(root, 'src/schemas/omi-schema-source.json'), 'utf8'));
 if (manifest.repository !== 'open-manuscript-initiative/omi' || !/^[a-f0-9]{40}$/.test(manifest.revision)
-  || !Array.isArray(manifest.schemas) || new Set(manifest.schemas.map(schema => schema.path)).size !== 11
-  || manifest.schemas.length !== 11
+  || !Array.isArray(manifest.schemas) || new Set(manifest.schemas.map(schema => schema.path)).size !== 12
+  || manifest.schemas.length !== 12
   || !manifest.schemas.some(schema => schema.path === 'src/schemas/studio-image-authoring-2.schema.json'
-    && schema.sourcePath === 'static/schemas/studio-image-authoring-2.schema.json')) throw new Error('Invalid immutable OMI schema source manifest.');
+    && schema.sourcePath === 'static/schemas/studio-image-authoring-2.schema.json')
+  || !manifest.schemas.some(schema => schema.path === 'src/schemas/studio-image-authoring-3.schema.json'
+    && schema.sourcePath === 'static/schemas/studio-image-authoring-3.schema.json')) throw new Error('Invalid immutable OMI schema source manifest.');
 const sourceArgument = process.argv.find(arg => arg.startsWith('--source='));
 const sourceRoot = sourceArgument ? resolve(sourceArgument.slice('--source='.length)) : null;
 if (sourceRoot && execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== manifest.revision) {
