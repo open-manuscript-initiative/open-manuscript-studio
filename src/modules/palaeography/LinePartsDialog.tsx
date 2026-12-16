@@ -2,15 +2,18 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } 
 import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, ChevronRight, Combine, Scissors, Undo2, X } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
+import { AdaptivePreview, type PreviewInput } from './AdaptivePreview';
+import { readPart, wordPairs, type Fragment } from './adaptiveReadings';
 import type { Copy } from './copy';
 import { draftCopy } from './draftCopy';
 import { singleLine } from './lineDraft';
 import { lineCopy } from './lineCopy';
-import { partAnalysis, partSpans, partSuggestions, type Mode } from './lineParts';
+import { partAnalysis, partSpans, type Mode } from './lineParts';
 import type { InkPage } from './matching';
 import { MAX_LINE_LENGTH, MAX_PARTS, MAX_READINGS, specimenKinds,
   type LineParts, type PageInfo, type Project, type Reading, type SpecimenKind, type TranscriptLine } from './model';
 import { partsCopy } from './partsCopy';
+import { sourceLabel } from './pdfPage';
 import type { Scan } from './recognition';
 import { Detail } from './ScanBoard';
 import { StraightenedDetail } from './StraightenedDetail';
@@ -23,6 +26,7 @@ interface Props {
 }
 interface Entry {
   literal: string; variant: string; kind: SpecimenKind; proposal?: Reading['proposal']; verified?: Reading;
+  treatment?: Fragment['treatment'];
 }
 interface Layout { cuts: number[]; mode: Mode; gap: number; entries: Record<string, Entry> }
 
@@ -39,6 +43,7 @@ export function LinePartsDialog({ c, project, page, line, scan, ink, close, appl
   const [past, setPast] = useState<Layout[]>([]);
   const [active, setActive] = useState(0), [placing, setPlacing] = useState(false);
   const [draft, setDraft] = useState(false), [rtl, setRtl] = useState(false), [zoom, setZoom] = useState(1);
+  const [adaptive, setAdaptive] = useState(false);
   const [drag, setDrag] = useState<{ pointer: number; index: number; x: number }>();
   const spans = useMemo(() => partSpans(width, cuts), [width, cuts]);
   const samples = useMemo(() => spans.map(analysis.at), [analysis, spans]);
@@ -50,9 +55,17 @@ export function LinePartsDialog({ c, project, page, line, scan, ink, close, appl
   }, [samples, spans, mode, entries, project, hand, page.sha256]);
   const additions = useMemo(() => spans.flatMap(s => entries[s.id]?.verified ?? []), [spans, entries]);
   const known = existing[active];
-  const suggestions = useMemo(() => sample && !known && !entry.verified
-    ? partSuggestions([...project.readings, ...additions], page.sha256, hand, entry.kind, sample) : [],
-    [sample, known, entry.verified, project, additions, page.sha256, hand, entry.kind]);
+  const pairs = useMemo(() => wordPairs(project.pages, page.sha256, line.id, hand),
+    [project.pages, page.sha256, line.id, hand]);
+  const preview = useMemo<PreviewInput>(() => ({
+    fragments: spans.map(({ id }, i) => ({
+      sample: samples[i], kind: entries[id]?.kind ?? mode, treatment: entries[id]?.treatment,
+      verified: existing[i] ?? entries[id]?.verified,
+    })),
+    readings: [...project.readings, ...additions], page: page.sha256, hand, pairs, rtl, mode,
+  }), [spans, samples, entries, mode, existing, project.readings, additions, page.sha256, hand, pairs, rtl]);
+  const suggestions = useMemo(() => readPart(preview.fragments, active, preview.readings, preview.page,
+    preview.hand, preview.pairs, preview.rtl).choices, [preview, active]);
   const tokens = line.verified && mode === 'word' ? line.text.trim().split(/\s+/) : [];
   const token = tokens.length === spans.length && tokens.every(text => text.length <= 2000)
     ? tokens[rtl ? tokens.length - 1 - active : active] : undefined;
@@ -72,7 +85,7 @@ export function LinePartsDialog({ c, project, page, line, scan, ink, close, appl
     if ((!past.length && !additions.length && !pending) || window.confirm(t.discard)) close();
   }
   function change(patch: Partial<Entry>) {
-    setLayout({ ...layout, entries: { ...entries, [current.id]: { ...entry, ...patch } } });
+    setLayout({ ...layout, entries: { ...entries, [current.id]: { ...entry, treatment: undefined, ...patch } } });
   }
   function select(index: number) {
     setActive(index);
@@ -223,6 +236,15 @@ export function LinePartsDialog({ c, project, page, line, scan, ink, close, appl
                 proposal: { key: key.id, text: key.literal, similarity, kind: key.kind, variant: key.variant },
               })}>{key.literal} {key.variant} · {similarity}/100</button>)}
             </div>}
+            {!!suggestions.length && <details className="paleo-evidence">
+              <summary>{t.evidence}</summary><small>{t.ranking}</small>
+              {suggestions.map(({ key, examples, corrections, pairs }) => {
+                const leaf = project.pages.find(p => p.sha256 === key.page);
+                return <div key={key.id}><bdi>{key.literal} {key.variant}</bdi> · {leaf && sourceLabel(leaf)}
+                  <small>{t.examples} · {examples} / {t.corrections} · {corrections} / {t.pairs} · {pairs}</small>
+                </div>;
+              })}
+            </details>}
             <div className="paleo-row">
               <button type="button" disabled={!sample || !entry.literal.trim()} onClick={verify}><Check size={15}/>{t.verify}</button>
               <button type="button" onClick={() => change({ literal: '', variant: '', proposal: undefined })}>{t.skip}</button>
@@ -231,14 +253,22 @@ export function LinePartsDialog({ c, project, page, line, scan, ink, close, appl
       </section>
     </div>
     <footer>
-      {canDraft && <label><input type="checkbox" checked={draft} onChange={e => setDraft(e.target.checked)}/>{t.draft}</label>}
+      <label><input type="checkbox" checked={adaptive}
+        onChange={e => { setAdaptive(e.target.checked); setDraft(false); }}/>{t.adaptive}</label>
+      {adaptive && !pending && <AdaptivePreview input={preview} c={c} active={active} select={select}
+        disabled={!!warning || !!drag || placing} empty={!line.text} treat={treatment => change({ treatment })}
+        insert={value => {
+          if (!line.text && value.length <= MAX_LINE_LENGTH && !warning) apply({ mode, cuts, rotation }, additions, value);
+        }}/>}
+      {canDraft && !adaptive && <label><input type="checkbox" checked={draft} onChange={e => setDraft(e.target.checked)}/>{t.draft}</label>}
       {canDraft && draft && <p dir="auto">{text}</p>}
       {warning && <small role="alert">{warning}</small>}
       <div className="paleo-row">
         <strong role="status">{t.staged} · {additions.length}</strong><small>{t.save}</small>
         <button type="button" className="paleo-push" onClick={exit}>{c.cancel}</button>
-        <button type="button" className="paleo-primary" disabled={!!warning || !!drag || placing}
-          onClick={() => apply({ mode, cuts, rotation }, additions, canDraft && draft ? text : undefined)}>{t.apply}</button>
+        <button type="button" className={adaptive && !line.text ? '' : 'paleo-primary'} disabled={!!warning || !!drag || placing}
+          onClick={() => apply({ mode, cuts, rotation }, additions, canDraft && draft ? text : undefined)}>
+          {adaptive && !line.text ? t.applyOnly : t.apply}</button>
       </div>
     </footer>
   </dialog>, document.body);

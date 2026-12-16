@@ -1180,6 +1180,114 @@ test('word and letter group dividers on a rotated scan teach only reviewed speci
   await expect(dialog.getByLabel('Diplomatic reading')).toHaveValue('');
 });
 
+test('adaptive line preview uses verified neighbours and corrections but never learns from its own draft', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const bytes = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 480; canvas.height = 300;
+    const c = canvas.getContext('2d')!;
+    c.fillStyle = '#fff6db'; c.fillRect(0, 0, canvas.width, canvas.height);
+    c.fillStyle = '#493221';
+    for (const y of [25, 125, 225]) {
+      c.fillRect(30, y, 10, 48); c.fillRect(36, y, 100, 8);
+      for (const x of [190, 350]) {
+        c.fillRect(x, y, 6, 48); c.fillRect(x, y + 33, 36, 5); c.fillRect(x + 30, y + 18, 6, 20);
+      }
+    }
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles({
+    name: 'repeated-words.png', mimeType: 'image/png', buffer: Buffer.from(bytes, 'base64'),
+  });
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Words and letter groups' });
+  const text = view.getByLabel('Line transcription text');
+  const preview = dialog.locator('.paleo-adaptive');
+  const insert = btn(preview, 'Insert suggested draft into empty line');
+  const open = btn(view, 'Words and letter groups');
+  const toggle = dialog.getByLabel('Adaptive line preview', { exact: true });
+  const verify = btn(dialog, 'Verify specimen');
+  const hand = view.getByLabel('Scribal hand');
+  await expect(btn(view, 'Detect lines')).toBeEnabled();
+  for (const y of [0, 100, 200]) {
+    await view.locator('.paleo-sheet canvas').press('Enter');
+    for (const [field, value] of [['X', '0'], ['Y', String(y)], ['Width', '480'], ['Height', '100']])
+      await view.getByLabel(field, { exact: true }).fill(value);
+    await btn(view, 'Add as line').click();
+    await hand.fill('A');
+  }
+  await view.locator('.paleo-order button').first().click();
+  await text.fill('Anno Domini Domino');
+  await btn(view, 'Verify and advance').click();
+  await btn(view, 'Previous line').click();
+  await open.click();
+  for (const token of ['Anno', 'Domini', 'Domino']) {
+    await btn(dialog, 'From the verified line · ' + token).click();
+    await verify.click();
+  }
+  await btn(dialog, 'Apply to line').click();
+  await btn(view, 'Next line').click();
+  await open.click();
+  await toggle.check();
+  await expect(preview.locator('p')).toHaveText('Anno […] […]');
+  await dialog.getByRole('button', { name: /Anno · 100\/100/ }).click();
+  await verify.click();
+  await expect(preview.locator('p')).toHaveText('Anno Domini […]');
+  await dialog.getByText('Why this order?').click();
+  await expect(dialog.locator('.paleo-evidence')).toContainText('Verified word pairs · 1');
+  await dialog.getByRole('button', { name: /Domini · 100\/100/ }).click();
+  await dialog.getByLabel('Diplomatic reading').fill('Domino');
+  await expect(insert).toHaveCount(0);
+  await verify.click();
+  await expect(preview.locator('p')).toHaveText('Anno Domino Domino');
+  await expect(dialog.locator('.paleo-evidence')).toContainText('Corrections to other readings · 1');
+  await btn(dialog, 'Apply division and specimens only').click();
+  await expect(text).toHaveValue('');
+  await btn(view, 'Next line').click();
+  await hand.fill('B');
+  await open.click();
+  await toggle.check();
+  await expect(preview.locator('p')).toHaveText('[…] […] […]');
+  await expect(insert).toBeDisabled();
+  await btn(dialog, 'Cancel').click();
+  await hand.fill('A');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open.click();
+  await toggle.check();
+  await expect(preview.locator('p')).toHaveText('Anno Domino Domino');
+  await preview.getByRole('button', { name: 'Part 2 · Suggested · Domino' }).click();
+  await preview.getByRole('checkbox', { name: 'Exclude non-text mark', exact: true }).check();
+  await expect(preview.locator('p')).toHaveText('Anno Domino');
+  await preview.getByRole('checkbox', { name: 'Exclude non-text mark', exact: true }).uncheck();
+  await preview.getByLabel('Leave a gap here').check();
+  await expect(preview.locator('p')).toHaveText('Anno […] Domino');
+  await dialog.getByLabel('Right to left').check();
+  await expect(preview.locator('p')).toHaveText('Domino […] Anno');
+  await dialog.getByLabel('Right to left').uncheck();
+  await expect(preview.locator('p')).toHaveText('Anno […] Domino');
+  await insert.scrollIntoViewIfNeeded();
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await page.screenshot({ path: testInfo.outputPath('adaptive.png') });
+  await insert.click();
+  await expect(text).toHaveValue('Anno […] Domino');
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const saved = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(saved.readings).toHaveLength(5);
+  expect(saved.readings[4]).toMatchObject({ literal: 'Domino', proposal: { text: 'Domini', similarity: 100 } });
+  expect(saved.pages[0].lines[2]).toMatchObject({ verified: false, text: 'Anno […] Domino' });
+  expect(await download(page, btn(d, 'Verified lines · TXT'))).not.toContain('Anno […] Domino');
+  await btn(d, 'Line transcription').click();
+  await view.locator('.paleo-order button').last().click();
+  await open.click();
+  await toggle.check();
+  await expect(preview.locator('p')).toHaveText('Anno Domino Domino');
+  await expect(insert).toHaveCount(0);
+  await btn(dialog, 'Cancel').click();
+  await expect(text).toHaveValue('Anno […] Domino');
+});
+
 test('verified PDF words require individual approval and discarding the transcript also discards new keys', async ({ page }) => {
   const d = await start(page);
   const bytes = Buffer.alloc(820 * 540, 255);
@@ -1219,6 +1327,10 @@ test('verified PDF words require individual approval and discarding the transcri
     await btn(dialog, 'Verify specimen').click();
     await expect(btn(dialog, 'From the verified line · Domini')).toBeVisible();
     await expect(dialog.getByLabel('Use reviewed parts for the empty line draft')).toHaveCount(0);
+    await dialog.getByLabel('Adaptive line preview', { exact: true }).check();
+    await expect(dialog.locator('.paleo-adaptive .verified')).toHaveText('Anno');
+    await expect(dialog.getByText('Preview only. The line already contains text.')).toBeVisible();
+    await expect(btn(dialog, 'Insert suggested draft into empty line')).toHaveCount(0);
     await btn(dialog, 'Apply to line').click();
     await expect(view.getByLabel('Line transcription text')).toHaveValue('Anno Domini');
     if (discard) page.once('dialog', prompt => prompt.accept());

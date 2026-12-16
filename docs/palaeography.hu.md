@@ -134,6 +134,20 @@ Egy már elolvasott sorból több olvasási kulcsot is felvehetsz. Ha például 
 5. Szükség szerint javítsd az olvasatot, add meg az **Alakváltozat** nevét, majd válaszd a **Minta jóváhagyása** gombot. A többi részletet üresen hagyhatod. Üres sorba kérhetsz átírási vázlatot is. A hiányokat a `[…]` jel mutatja. A vázlatot külön kell ellenőrizni.
 6. Az **Alkalmazás a sorra** után a **Sorok mentése** rögzíti a felosztást és a jóváhagyott mintákat. A sor korábban beírt szövege megmarad. A mentett határokat a felosztáskor használt tájolásban szerkesztheted. A sorkeret átméretezése, a sor kettévágása vagy másik sorral való egyesítése törli az érintett felosztást. A már mentett írásminták megmaradnak a mintatárban.
 
+### Adaptív sorjavaslat
+
+A **Szavak és betűcsoportok** ablakban kapcsold be az **Adaptív sorjavaslat** lehetőséget. A Stúdió az aktuális felosztás minden részletéhez ugyanattól a kéztől és ugyanabból a mintatípusból keres korábban ellenőrzött példákat. A pipa az ellenőrzött olvasatot, a ceruza a gépi javaslatot, a kérdőjel a hiányt jelöli. A számláló azt mutatja, hány részletre van gépi javaslat az összes közül.
+
+1. Válassz egy részletet az előnézetben. A **Miért ez a sorrend?** alatt látod a legközelebbi minta forrását és a rangsorban figyelembe vett példák, javítások és szópárok számát.
+2. Ha például a „Domini” és a „Domino” képe nagyon hasonló, a Stúdió kezdetben hiányjelet hagyhat. Ha a bal oldali szót „Anno” alakban jóváhagyod, és ugyanettől a kéztől másik ellenőrzött sorban már előfordult az „Anno Domini” szópár, a „Domini” előrébb kerülhet. A még ellenőrizetlen javaslatok egymást sem erősítik.
+3. Kattints a kívánt olvasatra a nagyított kép alatt, szükség szerint javítsd, majd válaszd a **Minta jóváhagyása** gombot. A következő hasonló írásképnél a javított alak már példaként szolgál, a korábban tévesen javasolt szó pedig hátrébb kerülhet. Ha bizonytalan vagy, az **Itt maradjon hiányjel** kapcsolóval az adott helyen `[…]` jelet hagyhatsz a vázlatban. Ha a részlet csak szegélyt vagy foltot mutat, válaszd a **Keretvonal vagy folt kihagyása** lehetőséget. Ekkor a részlet hiányjel nélkül kimarad az aktuális vázlatból. A forráskép és a felosztás változatlan marad.
+4. A **Javasolt vázlat beszúrása az üres sorba** gomb átveszi az előnézet szövegét, a határokat és a külön jóváhagyott mintákat. Ha a szöveget kihagynád, válaszd a **Csak a felosztás és a minták átvétele** gombot. Meglévő átírást a program nem ír felül.
+5. Ellenőrizd az átírást, és a **Sorok mentése** gombbal mentsd a munkát. A beszúrt szöveg vázlat marad a sor jóváhagyásáig. A sor jóváhagyása a szópárokat teszi felhasználhatóvá. Új írásképhez a részletet külön kell jóváhagyni.
+
+A kijelzett pontszám mindig a képi hasonlóságot mutatja. A sorrendhez ugyanazon olvasat és alakváltozat legfeljebb három hasonló, különböző helyről származó példája, két ellenőrzött javítás és az ellenőrzött szomszédokkal alkotott szópárok számítanak. A szópároknál a Stúdió kihagyja az aktuális sort, és egy másik sorban azonos szópárt csak egyszer vesz figyelembe. A szóalak, a kis- és nagybetűk és az írásjelek számítanak.
+
+A vázlatba legalább 86 pontos képi hasonlóságú és legalább 86 rangsorolási pontot elérő olvasat kerülhet. Ha több különböző betűhű olvasat is lehetséges, az elsőnek legalább négy rangsorolási ponttal kell vezetnie. Ezek kezdeti küszöbértékek. A javaslatokat minden esetben vesd össze a kézirattal. A program helyben, az aktuális projektből számolja újra a sorrendet. A projektfájl formátuma a 7-es verzió marad.
+
 ### Sorvázlat több ellenőrzött mintából
 
 Ha a sor írnoki kezéhez már rögzítettél ellenőrzött mintákat, a **Sorvázlat írásmintákból** gombbal összeállíthatod a sor ismert részleteit. A kulcsokat egy másik képfájlon vagy a PDF másik oldalán is felveheted.

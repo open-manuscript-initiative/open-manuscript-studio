@@ -8,7 +8,8 @@ import { lineKeys, linePositions, lineRegion, matchLine, MAX_LINE_KEYS } from '.
 import { composeLine, conflict, propose, startDraft } from '../src/modules/palaeography/lineDraft.ts';
 import { applyRows, inkRows, insertCut, lineBands, moveCut, planRows, suggestCuts } from '../src/modules/palaeography/lineGuides.ts';
 import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains, stripPolygon } from '../src/modules/palaeography/lineStraightening.ts';
-import { partAnalysis, partGaps, partSpans, partSuggestions } from '../src/modules/palaeography/lineParts.ts';
+import { partAnalysis, partGaps, partSpans } from '../src/modules/palaeography/lineParts.ts';
+import { predict, previewDraft, readPart, visualEvidence, wordPairs, type Fragment } from '../src/modules/palaeography/adaptiveReadings.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
 import { estimateLineCuts } from '../src/modules/palaeography/lineEstimate.ts';
 import { insertRows, lineReadings, mergeRows, sameTranscript, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
@@ -603,12 +604,103 @@ test('part suggestions isolate the hand, class and reviewed forms and exclude th
     { ...key, id: 'd', status: 'uncertain', sample: undefined }, { ...key, id: 'e', page: second.sha256 },
     { ...key, id: 'f', page: second.sha256, variant: 'Short' }, { ...key, id: 'g', page: second.sha256 }];
   const current = { box: sampleBox, sample };
-  const matches = partSuggestions(readings, first.sha256, ' A ', 'group', current);
+  const matches = visualEvidence(readings, first.sha256, ' A ', 'group', current);
   assert.deepEqual(matches.map(m => [m.key.id, m.similarity]), [['e', 100], ['f', 100]]);
-  assert.deepEqual(partSuggestions(readings, first.sha256, 'C', 'group', current), []);
-  assert.deepEqual(partSuggestions([key], first.sha256, 'A', 'group', current), []);
+  assert.deepEqual(visualEvidence(readings, first.sha256, 'C', 'group', current), []);
+  assert.deepEqual(visualEvidence([key], first.sha256, 'A', 'group', current), []);
   const shifted = { ...current, box: { ...sampleBox, x: sampleBox.x + 2 } };
-  assert.deepEqual(partSuggestions([key], first.sha256, 'A', 'group', shifted), []);
+  assert.deepEqual(visualEvidence([key], first.sha256, 'A', 'group', shifted), []);
+});
+
+const word: Reading = { ...verified, literal: 'Domini', kind: 'word' };
+const alternative: Reading = { ...word, id: 'alternative', box: { ...sampleBox, x: 130 }, literal: 'Domino' };
+const part: Fragment = { sample: { sample, box: sampleBox }, kind: 'word' };
+const anno: Fragment = { kind: 'word', verified: { ...word, literal: 'Anno', id: 'anno',
+  page: second.sha256, box: { ...sampleBox, x: 230 } } };
+
+test('adaptive voting rewards independent examples, limits their impact and abstains on competing readings', () => {
+  const visual = (keys: Reading[]) => predict(visualEvidence(keys, second.sha256, 'A', 'word', part.sample!));
+  const duplicate = { ...word, id: 'duplicate', box: { ...sampleBox, x: 15 } };
+  const once = visual([alternative, word, duplicate]);
+  assert.equal(once.suggestion, undefined);
+  assert.deepEqual(once.choices.map(e => e.examples), [1, 1]);
+  const examples = [260, 360, 460, 560].map(x => ({ ...word, id: 'example-' + x, box: { ...sampleBox, x } }));
+  const result = visual([alternative, word, ...examples]);
+  assert.equal(result.suggestion?.key.literal, 'Domini');
+  assert.equal(result.suggestion?.examples, 3);
+  assert.equal(result.suggestion?.similarity, 100);
+  const variants = examples.map((r, i) => ({ ...r, variant: 'form ' + i }));
+  const tied = visual([...variants, alternative]);
+  assert.equal(tied.suggestion, undefined);
+  assert.ok(tied.choices.some(item => item.key.literal === 'Domino'));
+  assert.equal(visual(variants).suggestion?.key.literal, 'Domini');
+  const base = once.choices[1];
+  assert.equal(predict([{ ...base, similarity: 85, rank: 89 }]).suggestion, undefined);
+  assert.equal(predict([{ ...base, similarity: 86, rank: 85 }]).suggestion, undefined);
+  const boundary = { ...base, similarity: 86, rank: 86 };
+  assert.equal(predict([boundary, { ...once.choices[0], rank: 83 }]).suggestion, undefined);
+  assert.equal(predict([boundary, { ...once.choices[0], rank: 82 }]).suggestion, boundary);
+  assert.equal(visual([{ ...word, literal: '[…]' }]).choices.length, 0);
+});
+
+test('verified corrections are local to the same visual form and hand and never rewrite the source score', () => {
+  const corrected = { ...alternative, proposal: { key: word.id, text: word.literal, kind: word.kind, similarity: 100 } };
+  const read = (keys: Reading[]) => readPart([part], 0, keys, second.sha256, 'A', new Map(), false);
+  const result = read([word, corrected]);
+  assert.equal(result.suggestion?.key.literal, 'Domino');
+  assert.equal(result.choices[1].corrections, 1);
+  assert.equal(result.choices[1].similarity, 100);
+  for (const other of [{ ...corrected, hand: 'B' }, { ...corrected, kind: 'group' as const },
+    { ...corrected, status: 'uncertain' as const, sample: undefined }, { ...corrected, sample: { ...sample, width: 3 } }])
+    assert.equal(read([word, other]).choices[0].corrections, 0);
+  const rejected: Reading = { ...corrected, status: 'rejected', literal: '', sample: undefined,
+    page: second.sha256, box: sampleBox };
+  assert.equal(read([word, rejected]).choices.length, 0);
+  assert.equal(read([word, { ...rejected, hand: 'B' }]).suggestion?.key.literal, 'Domini');
+  assert.equal(read([word, { ...rejected, box: alternative.box }]).suggestion?.key.literal, 'Domini');
+});
+
+test('only other verified lines of this hand contribute word pairs and never invent an unseen shape', () => {
+  const pages = [{ ...first, lines: [{ ...line, text: 'Anno Domini Anno Domini' },
+    { ...line, id: 'L2', text: 'Anno Domino', verified: false }, { ...line, id: 'L3', text: 'Anno Domino', hand: 'B' },
+    { ...line, id: 'L4', text: 'Anno […] Domino' }] }, { ...second, lines: [{ ...line, text: 'Anno Domino' }] }];
+  const pairs = wordPairs(pages, second.sha256, line.id, ' A ');
+  assert.deepEqual([...pairs], [['Anno Domini', 1], ['Domini Anno', 1]]);
+  const read = (parts: Fragment[], rtl = false) => readPart(parts, rtl ? 0 : 1,
+    [alternative, word], second.sha256, 'A', pairs, rtl);
+  assert.equal(read([anno, part]).suggestion?.key.literal, 'Domini');
+  assert.equal(read([part, anno], true).suggestion?.pairs, 1);
+  assert.equal(read([part, part]).suggestion, undefined);
+  assert.equal(read([{ ...anno, verified: { ...anno.verified!, hand: 'B' } }, part]).suggestion, undefined);
+  assert.equal(read([anno, { kind: 'word' }]).suggestion, undefined);
+  assert.equal(read([anno, { ...part, sample: { box: sampleBox, sample: { ...sample, width: 3 } } }]).suggestion, undefined);
+  assert.equal(wordPairs([{ ...first, lines: [{ ...line, verified: false }] }], second.sha256, line.id, 'A').size, 0);
+});
+
+test('preview is reversible, respects reading direction and gaps, and never trains on its own guesses', async () => {
+  const controller = new AbortController();
+  const inputs: Fragment[] = [part, part, { ...part, treatment: 'gap' }, anno];
+  const keys = [word];
+  const draft = (parts: Fragment[], rtl = true) => previewDraft(parts, keys, second.sha256, 'A',
+    new Map([['Domini Domini', 1]]), rtl, 'word', controller.signal);
+  const before = JSON.stringify([inputs, keys]);
+  const preview = await draft(inputs);
+  assert.equal(preview.text, 'Anno […] Domini Domini');
+  assert.equal(preview.proposed, 2);
+  assert.deepEqual(preview.parts.map(p => p.index), [3, 2, 1, 0]);
+  assert.equal(preview.parts[3].suggestion?.pairs, 0);
+  assert.equal((await draft(inputs, false)).text, 'Domini Domini […] Anno');
+  assert.equal(JSON.stringify([inputs, keys]), before);
+  const ignored = await draft([part, { ...part, treatment: 'ignore' }, anno]);
+  assert.equal(ignored.text, 'Anno Domini');
+  assert.equal(ignored.proposed, 1);
+  assert.equal(ignored.parts[1].ignored, true);
+  assert.equal((await draft([{ ...anno, treatment: 'ignore' }])).text, 'Anno');
+  const groups = await previewDraft([{ ...part, kind: 'group' }, { kind: 'group' }], [{ ...word, kind: 'group', literal: 'ſt' }],
+    second.sha256, 'A', new Map(), false, 'group', controller.signal);
+  assert.equal(groups.text, 'ſt[…]');
+  controller.abort();
+  await assert.rejects(draft(inputs), { name: 'AbortError' });
 });
 
 test('portable partitions keep version and orientation through rotation and reject stale or invalid geometry', () => {
