@@ -202,9 +202,12 @@ def android_picker():
     # until Studio actually imports the chosen fixture.
     selections = 0
     provider_attempts = {}
+    drawer_pending = False
+    last_file_tap = None
+    last_provider = None
 
     def choose_and_verify():
-        nonlocal selections
+        nonlocal selections, drawer_pending, last_file_tap, last_provider
         tree = snapshot()
         nodes = list(tree.iter('node'))
         files = [node for node in nodes if provider(node)]
@@ -221,47 +224,125 @@ def android_picker():
             return False
         if not files:
             return False
+        last_provider = tree
+
+        parents = {child: parent for parent in nodes for child in parent if provider(child)}
+
+        def label(node):
+            return {node.get(key, '').strip().casefold() for key in ('text', 'content-desc')}
+
+        def hierarchy(node):
+            while node is not None and provider(node):
+                yield node
+                node = parents.get(node)
+
+        def visible(node):
+            bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+            if not bounds or node.get('enabled') == 'false':
+                return False
+            x1, y1, x2, y2 = map(int, bounds.groups())
+            return x2 > x1 and y2 > y1
+
+        def resource(node):
+            return node.get('resource-id', '').rsplit('/', 1)[-1]
+
+        def row(node):
+            # The filename is normally a TextView inside a clickable document
+            # row. Tap the actual control, rather than a potentially clipped label.
+            return next((part for part in hierarchy(node)
+                         if part.get('clickable') == 'true' and visible(part)), node)
 
         def activate(node, description):
             if provider_attempts.get(description, 0) >= 4 or not tap(node):
                 return False
             provider_attempts[description] = provider_attempts.get(description, 0) + 1
-            print('Android DocumentsUI:', description, node.get('bounds'), flush=True)
+            print('Android DocumentsUI:', description, node.get('bounds'),
+                  resource(node), 'selected=' + node.get('selected', 'unknown'), flush=True)
             # Do not tap another view while the provider animates a transition.
             time.sleep(2)
             return True
 
-        # Some providers require an explicit confirmation after the file tap.
-        # The confirmation does not replace proof of import in Studio.
-        if selections:
-            confirm = next((node for node in files
-                            if node.get('text') in ('OPEN', 'SELECT')
-                            and node.get('clickable') == 'true'
-                            and node.get('enabled') == 'true'), None)
-            if confirm is not None and activate(confirm, 'confirm selection'):
-                return False
+        def in_roots(node):
+            return any(resource(part) in ('roots_list', 'root_list', 'roots', 'roots_container', 'drawer_roots', 'roots_fragment', 'root_item')
+                       for part in hierarchy(node))
 
-        file = next((node for node in files
-                     if fixture.name in (node.get('text'), node.get('content-desc'))
-                     and node.get('enabled') == 'true'), None)
-        if file is not None:
-            # Retry a missed tap only against a fresh view of the exact fixture.
-            # A stalled provider must still fail, not loop indefinitely.
-            if selections < 4 and activate(file, 'select ' + fixture.name):
-                selections += 1
+        # When the navigation drawer opens, DocumentsUI can still expose the
+        # obscured document list in its accessibility tree. A tap at a filename's
+        # old bounds would hit the drawer instead of the file. Finish navigating
+        # the drawer before ever handling selection or confirmation.
+        drawer_open = any(visible(node) and (in_roots(node) or label(node) & {
+            'hide roots', 'close roots', 'hide navigation drawer', 'close navigation drawer'
+        }) for node in files)
+        if drawer_pending or drawer_open:
+            download_root = next((node for node in files if visible(node) and
+                                  ('downloads' in label(node) or
+                                   ('download' in label(node) and in_roots(node))) and
+                                  (in_roots(node) or row(node).get('clickable') == 'true')), None)
+            if download_root is not None:
+                if activate(row(download_root), 'navigate Downloads root'):
+                    drawer_pending = False
+                    last_file_tap = None
+                return False
+            # Some emulator images expose internal storage rather than a
+            # Downloads shortcut. Enter that known root, then its Download folder.
+            device_root = next((node for node in files if visible(node) and
+                                'sdk_gphone64_x86_64' in label(node) and
+                                (in_roots(node) or row(node).get('clickable') == 'true')), None)
+            if device_root is not None and activate(row(device_root), 'navigate emulator storage root'):
+                drawer_pending = False
+                last_file_tap = None
             return False
 
-        # The storage root uses the physical directory name "Download",
-        # while the navigation drawer uses the localized English "Downloads".
-        for label in ('Download', 'Downloads', 'Show roots', 'Show navigation drawer'):
-            target = next((node for node in files
-                           if label in (node.get('text'), node.get('content-desc'))
-                           and node.get('enabled') == 'true'), None)
-            if target is not None and activate(target, 'navigate ' + label):
+        # The production input accepts multiple files (for paired Gephi CSVs).
+        # Android can therefore select a row first and offer a distinct Open
+        # action. Accessibility text may be title case or content-description
+        # only. Never toggle a selected row while awaiting that action.
+        if selections:
+            confirm = next((node for node in files if visible(node) and
+                            (label(node) & {'open', 'select', 'done'} or
+                             resource(node) in ('action_menu_select', 'menu_open', 'action_menu_open')) and
+                            row(node).get('clickable') == 'true'), None)
+            if confirm is not None:
+                activate(row(confirm), 'confirm selection')
+                return False
+
+        file = next((node for node in files if visible(node) and fixture.name.casefold() in label(node)), None)
+        if file is not None:
+            file_row = row(file)
+            selected = any(part.get('selected') == 'true' or part.get('checked') == 'true'
+                           for part in (file, file_row))
+            selection_count = any(re.fullmatch(r'[1-9]\d* selected', value) for node in files
+                                  if visible(node) for value in label(node))
+            if selections and (selected or selection_count):
+                return False
+            # Retry a missed tap only against a fresh unselected fixture row,
+            # and allow the multi-select action bar time to appear first.
+            if last_file_tap is not None and time.monotonic() - last_file_tap < 10:
+                return False
+            if selections < 4 and activate(file_row, 'select ' + fixture.name):
+                selections += 1
+                last_file_tap = time.monotonic()
+            return False
+
+        # A physical directory can be exposed in the internal storage root.
+        for name in ('download', 'downloads', 'show roots', 'show navigation drawer'):
+            target = next((node for node in files if visible(node) and name in label(node)), None)
+            if target is not None and activate(row(target), 'navigate ' + name):
+                drawer_pending = name in ('show roots', 'show navigation drawer')
+                if not drawer_pending:
+                    last_file_tap = None
                 break
         return False
 
-    wait(choose_and_verify, passed, seconds=120)
+    try:
+        wait(choose_and_verify, passed, seconds=120)
+    except Exception:
+        # Keep the last actual provider hierarchy even when the final dump has
+        # already returned to Studio. This is a synthetic public-fixture test.
+        if last_provider is not None:
+            print('Last Android DocumentsUI hierarchy:', ET.tostring(last_provider, encoding='unicode'), flush=True)
+        raise
+
 
 
 if __name__ == '__main__':

@@ -109,7 +109,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/prepare-native-ci-downloads.mjs gradle
-      - run: npm run tauri -- android build --debug --apk --target x86_64 --ci --config tests/native-network/tauri.conf.json
+      - name: Build Android picker APK (retry only Maven rate limiting)
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/network-picker-gradle.log"
+          for attempt in 1 2 3; do
+            if npm run tauri -- android build --debug --apk --target x86_64 --ci --config tests/native-network/tauri.conf.json 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Fq 'Received status code 429 from server: Too Many Requests' "$log"; then
+              exit 1
+            fi
+            echo "Maven rate limited dependency resolution; waiting before attempt $((attempt + 1))."
+            sleep "$((30 * attempt))"
+          done
+          exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: network-picker-apk
