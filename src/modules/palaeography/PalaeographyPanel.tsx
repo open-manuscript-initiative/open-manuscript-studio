@@ -150,7 +150,7 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     }
     if (known && known.pdf?.count !== ref?.count) { setError(c.mismatch); return; }
     if (!known && ref && project.pages.length >= 200) throw new PdfFailure('pdfLimit');
-    if (!known && !commit({ ...project, version: ref ? 4 : project.version, pages: [...project.pages, value.page] })) return;
+    if (!known && !commit({ ...project, version: ref && project.version < 4 ? 4 : project.version, pages: [...project.pages, value.page] })) return;
     if (known) value.page = known;
     files.current.set(id, file);
     if (files.current.size > 5) files.current.delete(files.current.keys().next().value!);

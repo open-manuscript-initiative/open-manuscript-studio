@@ -1,9 +1,11 @@
 import { sourceLabel } from './pdfPage';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Save, ScanLine, Trash2, X } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
 import { singleLine } from './lineDraft';
+import { lineView, orientedSize, toSource, toView, viewScan, withRotation, type Rotation } from './orientation';
+import { rotationCopy } from './rotationCopy';
 import { lineCopy } from './lineCopy';
 import type { Copy } from './copy';
 import type { InkPage } from './matching';
@@ -16,15 +18,24 @@ import type { SourceFile } from './specimenImages';
 import { LineKeys } from './LineKeys';
 
 interface Props {
-  project: Project; page: PageInfo; c: Copy; scan?: Scan; initialInk?: InkPage; initialContrast: number;
+  project: Project; page: PageInfo; c: Copy; scan?: Scan; initialScan?: Scan; initialInk?: InkPage; initialContrast: number;
   sourceFile: SourceFile; hand: string; preferred?: string; commit(next: Project): boolean; close(): void;
 }
 
-export function LineDesk({ sourceFile, page, project, c, scan, initialInk, initialContrast, hand, preferred, commit, close }: Props) {
+export function LineDesk({ sourceFile, page: source, project, c, scan: original, initialScan, initialInk, initialContrast, hand, preferred, commit, close }: Props) {
   const t = lineCopy(c.locale), title = useId();
   const dialog = useRef<HTMLDialogElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const job = useRef<AbortController | null>(null);
-  const [lines, setLines] = useState<TranscriptLine[]>(page.lines ?? []);
+  const rotate = rotationCopy(c.locale);
+  const [angle, setAngle] = useState<Rotation>(source.rotation ?? 0);
+  const [stored, setStored] = useState<TranscriptLine[]>(source.lines ?? []);
+  const lines = useMemo(() => angle ? stored.map(r => ({ ...r, box: toView(r.box, source, angle) })) : stored,
+    [stored, source, angle]);
+  const turned = angle !== (source.rotation ?? 0);
+  const scan = useMemo(() => turned && original ? viewScan(original, angle) : initialScan,
+    [turned, original, angle, initialScan]);
+  const page = { ...source, ...orientedSize(source, angle), rotation: angle || undefined, lines };
+  const lookup = useMemo(() => lineView(project, source, angle, lines), [project, source, angle, lines]);
   const [id, setId] = useState(lines[0]?.id);
   const [area, setArea] = useState<Box>();
   const [contrast, setContrast] = useState(initialContrast);
@@ -32,7 +43,8 @@ export function LineDesk({ sourceFile, page, project, c, scan, initialInk, initi
   const [status, setStatus] = useState(''), [error, setError] = useState('');
   const index = lines.findIndex(row => row.id === id), line = lines[index];
   const merged = line && lines[index + 1] ? mergeRows(line, lines[index + 1]) : undefined;
-  const dirty = JSON.stringify(lines) !== JSON.stringify(page.lines ?? []);
+  const dirty = turned || JSON.stringify(stored) !== JSON.stringify(source.lines ?? []);
+  const emptyFrames = lines.filter(r => !r.text && !r.verified).length;
   const full = lines.length >= MAX_LINES;
   const defaultHand = hand.trim() || c.firstHand;
 
@@ -43,7 +55,7 @@ export function LineDesk({ sourceFile, page, project, c, scan, initialInk, initi
   }, []);
   useEffect(() => {
     if (!scan) return;
-    if (contrast === initialContrast && initialInk) { setInk(initialInk); return; }
+    if (!turned && contrast === initialContrast && initialInk) { setInk(initialInk); return; }
     const controller = new AbortController();
     const timer = setTimeout(() => {
       void prepareInk(scan, contrast, controller.signal).then(result => {
@@ -51,22 +63,33 @@ export function LineDesk({ sourceFile, page, project, c, scan, initialInk, initi
       }).catch(() => { if (!controller.signal.aborted) setError(c.failed); });
     }, 140);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [scan, contrast, initialContrast, initialInk, c]);
+  }, [scan, contrast, initialContrast, initialInk, turned, c]);
 
   function select(next: string) {
     setId(next); setArea(undefined); setStatus(''); setError('');
   }
   function change(next: TranscriptLine[], focus = id) {
-    setLines(next); select(focus);
+    setStored(angle ? next.map(r => ({ ...r, box: toSource(r.box, source, angle) })) : next);
+    select(focus);
+  }
+  function orient(next: Rotation) {
+    if (busy) return;
+    if (area) setArea(toView(toSource(area, source, angle), source, next));
+    setAngle(next); setInk(undefined); setStatus(''); setError('');
+  }
+  function clearEmpty() {
+    if (!window.confirm(rotate.confirm)) return;
+    const kept = lines.filter(r => r.text || r.verified);
+    change(kept, kept.some(r => r.id === id) ? id : kept[0]?.id ?? '');
   }
   function edit(patch: Partial<TranscriptLine>) {
     change(lines.map(r => r === line ? { ...r, verified: false, ...patch } : r));
   }
   function save() {
     if (lines.some(r => !r.hand.trim())) { setError(t.missingHand); return; }
-    const clean = lines.map(r => ({ ...r, hand: r.hand.trim() }));
-    if (!commit(withTranscript(project, page, clean))) { setError(c.storage); return; }
-    setLines(clean); setStatus(t.saved); setError('');
+    const clean = stored.map(r => ({ ...r, hand: r.hand.trim() }));
+    if (!commit(withRotation(withTranscript(project, source, clean), source, angle))) { setError(c.storage); return; }
+    setStored(clean); setStatus(t.saved); setError('');
   }
   function exit() { if (!dirty || window.confirm(t.discard)) close(); }
 
@@ -135,7 +158,7 @@ export function LineDesk({ sourceFile, page, project, c, scan, initialInk, initi
     </div>}
     <div className="paleo-desk">
       <div className="paleo-line-main">
-        {scan ? <ScanBoard c={c} scan={scan} ink={ink} box={area ?? line?.box} lines={lines} onLine={select}
+        {scan ? <ScanBoard c={c} onRotate={orient} scan={scan} ink={ink} box={area ?? line?.box} lines={lines} onLine={select}
           onSelect={box => { setArea(box); setStatus(''); setError(''); }} contrast={contrast}
           onContrast={n => { setContrast(n); setInk(undefined); setError(''); }} disabled={busy}
           reviewing={false} focusId={area ? '' : id} /> : <div className="paleo-empty">{c.noImage}</div>}
@@ -174,13 +197,15 @@ export function LineDesk({ sourceFile, page, project, c, scan, initialInk, initi
             <button type="button" onClick={() => setArea(undefined)}>{t.cancel}</button>
           </> : <>
             <button type="button" disabled={!ink || full} className="paleo-primary" onClick={() => void detect()}><ScanLine size={16}/>{t.detect}</button>
-            <small>{line ? t.help : t.intro}</small>
+            {emptyFrames > 0 && <button type="button" onClick={clearEmpty}>
+              <Trash2 size={15}/>{rotate.clear} · {emptyFrames}</button>}
+            <small>{emptyFrames && turned ? rotate.hint : line ? t.help : t.intro}</small>
           </>}
         </fieldset>}
         {line && !area && scan && <fieldset disabled={busy}>
           <legend>{t.line} {index + 1}</legend>
           <Coordinates key={id} c={c} page={page} box={line.box} change={box => edit({ box })}/>
-          <TraceSelection key={line.id + JSON.stringify(line.box)} c={c} scan={scan} box={line.box} contrast={contrast}/>
+          <TraceSelection key={line.id + angle + JSON.stringify(line.box)} c={c} scan={scan} box={line.box} contrast={contrast}/>
           <div className="paleo-row">
             <button type="button" disabled={index === 0} aria-label={t.up} title={t.up} onClick={() => move(-1)}><ArrowUp size={15}/></button>
             <button type="button" disabled={!lines[index + 1]} aria-label={t.down} title={t.down} onClick={() => move(1)}><ArrowDown size={15}/></button>
@@ -194,9 +219,9 @@ export function LineDesk({ sourceFile, page, project, c, scan, initialInk, initi
             }}>{t.merge}</button>
           </div>
         </fieldset>}
-        {line && !area && scan && !busy && <LineKeys key={[line.id, line.hand, JSON.stringify(line.box), contrast].join('|')}
+        {line && !area && scan && !busy && <LineKeys key={[line.id, line.hand, JSON.stringify(line.box), contrast, angle].join('|')}
           sourceFile={sourceFile} cursor={() => input.current?.selectionEnd ?? line.text.length}
-          page={page} project={project} scan={scan} ink={ink} c={c} line={line} preferred={preferred} insert={insert}/>}
+          page={page} project={lookup} scan={scan} ink={ink} c={c} line={line} preferred={preferred} insert={insert}/>}
         {lines.length > 0 && <fieldset disabled={busy}>
           <legend>{t.lines} · {lines.length}</legend>
           <div className="paleo-order">{lines.map((r, i) => <button key={r.id} type="button" aria-pressed={id === r.id}

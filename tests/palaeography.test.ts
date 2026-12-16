@@ -3,6 +3,7 @@ import test from 'node:test';
 import { pdfCandidate, pdfPageId, pdfScale, sourceLabel } from '../src/modules/palaeography/pdfPage.ts';
 import { knownLeaf, remainingMatches, reviewFits, sameSearch, scanRange, startReport, validRange,
   type PdfMatch } from '../src/modules/palaeography/pdfMatches.ts';
+import { lineView, orientedSize, toSource, toView, turn, withRotation } from '../src/modules/palaeography/orientation.ts';
 import { lineKeys, linePositions, lineRegion, matchLine, MAX_LINE_KEYS } from '../src/modules/palaeography/lineMatching.ts';
 import { composeLine, conflict, propose, startDraft } from '../src/modules/palaeography/lineDraft.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
@@ -88,7 +89,7 @@ test('palaeography keeps hands and decisions separate, preserves provenance, and
 });
 test('project admission rejects detached boxes, duplicate ids, unreviewed keys and foreign fields', () => {
   const project = { ...emptyProject(), pages: [first], readings: [verified] };
-  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 5 }, { readings: [verified, verified] },
+  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 6 }, { readings: [verified, verified] },
     { readings: [{ ...verified, box: { ...sampleBox, x: 899 } }] }, { readings: [{ ...verified, sample: undefined }] },
     { readings: [{ ...verified, status: 'uncertain' }] }, { sourceBytes: 'omitted' }])
     assert.throws(() => parseProject(JSON.stringify({ ...project, ...bad })));
@@ -510,4 +511,48 @@ test('draft choices preserve reading order, reject nested duplication and omit u
   const rtl = startDraft(positions, true);
   assert.equal(rtl.choices[0].candidate, after);
   assert.deepEqual(propose(word), { candidate: word, before: 'space', text: 'Kglmed', status: 'pending' });
+});
+
+test('quarter turns preserve every source pixel, including right and bottom edges', () => {
+  const size = { width: 7, height: 5 };
+  assert.deepEqual(toView({ x: 0, y: 1, width: 3, height: 4 }, size, 90), { x: 0, y: 0, width: 4, height: 3 });
+  assert.deepEqual(toView({ x: 0, y: 1, width: 3, height: 4 }, size, 270), { x: 1, y: 4, width: 4, height: 3 });
+  for (const angle of [0, 90, 180, 270] as const) {
+    const view = orientedSize(size, angle);
+    assert.equal(turn(turn(angle, -1), 1), angle);
+    for (let x = 0; x < size.width; x++) for (let y = 0; y < size.height; y++) {
+      for (let w = 1; w <= size.width - x; w++) for (let h = 1; h <= size.height - y; h++) {
+        const box = { x, y, width: w, height: h };
+        const turned = toView(box, size, angle);
+        assert.ok(turned.x >= 0 && turned.y >= 0 && turned.x + turned.width <= view.width &&
+          turned.y + turned.height <= view.height);
+        assert.deepEqual(toSource(turned, size, angle), box);
+        assert.deepEqual(toView(turned, view, 90), toView(box, size, turn(angle, 1)));
+      }
+    }
+  }
+});
+
+test('rotation is saved per leaf without changing transcript anchors, keys or other leaves', () => {
+  const project = withTranscript({ ...keyProject, pages: [first, second] }, first, [line]);
+  const rotated = withRotation(project, first, 270);
+  const reopened = parseProject(JSON.stringify(rotated));
+  assert.equal(reopened.version, 5);
+  assert.deepEqual(reopened.pages[1], second);
+  assert.deepEqual(reopened.pages[0], { ...first, lines: [line], rotation: 270 });
+  assert.deepEqual(reopened.readings, project.readings);
+  assert.equal(withTranscript(reopened, second, [line]).version, 5);
+  assert.equal(transcriptText(reopened), transcriptText(project));
+  const rows = [{ ...line, box: toView(line.box, first, 270) }];
+  const working = lineView(reopened, reopened.pages[0], 270, rows);
+  assert.equal(lineReadings(working, working.pages[0], rows[0])[0].literal, verified.literal);
+  assert.deepEqual(working.readings[0].box, rows[0].box);
+  assert.deepEqual(line.box, sampleBox);
+  assert.throws(() => combineProject(project, reopened), /Different source metadata/);
+  assert.throws(() => parseProject(JSON.stringify({ ...rotated, version: 4 })));
+  for (const rotation of [0, -90, 45, 360, '90', null]) {
+    assert.throws(() => parseProject(JSON.stringify({ ...rotated, pages: [{ ...first, rotation }] })));
+  }
+  const reset = withRotation(reopened, reopened.pages[0], 0);
+  assert.deepEqual(parseProject(JSON.stringify(reset)).pages, project.pages);
 });

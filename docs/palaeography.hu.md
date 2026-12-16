@@ -71,6 +71,15 @@ A modul az ismert írásképek keresését segíti. A teljes lap folyó szöveg�
 
 Nyisd meg a forráslapot, állítsd be a jelzetet és az írnoki kezet, majd válaszd a **Soronkénti átírás** gombot. A sorok kijelölését olvasási kulcs nélkül is elkezdheted. Az új sorok az átírás megnyitásakor kiválasztott kézhez tartoznak. Vegyes kézírás esetén soronként módosíthatod a besorolást.
 
+### Oldalra fordított felvétel
+
+A **Nagyítás** mellett a két nyíllal 90°-onként balra vagy jobbra forgathatod a lapot. Két fordítással a fejjel lefelé álló felvételt is helyreigazíthatod. A középső, szöget mutató gomb visszaállítja az eredeti tájolást. A forgatás a fájlban előírt megjelenítéshez képest értendő, és csak az adott lapra vonatkozik. A kép vagy a PDF tartalma változatlan marad.
+
+- Az olvasási munkatérben a Stúdió azonnal menti az irányt. A **Soronkénti átírás** ablakban a **Sorok mentése** gombbal rögzítheted a forgatást az átírással együtt. A mentetlen módosítások elvetésekor a korábbi irány marad meg.
+- Ha az első keresés egy teljes lapot egyetlen sorként jelölt meg, fordítsd a szöveget olvasási irányba. Az **Üres sorkeretek törlése** megerősítés után eltávolítja a lap összes üres keretét, a kézzel rajzoltakat is. A szöveget tartalmazó sorokat megőrzi. Ezután ismételd meg a sorkeresést.
+- Nyitott könyv fotóján először keretezd be a bal oldal írástükrét, és válaszd a **Sorok keresése a kijelölésben** gombot. Ismételd meg a jobb oldalon. A kötés, a lapszél és a képet tartó kéz lehetőleg maradjon a kereteken kívül. A tényleges olvasási sorrendet a számozás mutatja.
+- A sorkeresés, a minták összevetése és a vektorizálás a beállított irányt használja. Az eredeti felvételen rögzített hivatkozások helye és a sorok sorrendje megmarad. A koordinátamezők a képernyőn látható lapot követik, az exportált forráshelyek az eredeti lapra mutatnak.
+
 ### Sorhatárok és olvasási sorrend
 
 1. Egyhasábos lapon válaszd a **Sorok keresése** gombot. Többhasábos szövegnél húzz keretet az első hasábra, majd válaszd a **Sorok keresése a kijelölésben** gombot. Ismételd meg a többi hasábbal a kívánt sorrendben. A margón lévő megjegyzéseket külön is kijelölheted.
@@ -115,8 +124,8 @@ Az elemzés helyben fut. A modul a képeket és az olvasatokat nem küldi a Stú
 
 - A böngésző a felhasználóhoz és a munkatérhez rendelve tárolja az olvasatokat. Az **Új képek megőrzése ezen az eszközön** külön, választható helyi képmásolatot készít. A **Helyi képmásolat törlése** megőrzi az olvasatokat. A **Lap eltávolítása** a laphoz tartozó olvasatokat és a sorok átírását is törli a projektből.
 - A **Projekt exportálása** JSON-fájljában a jelzet, fájlnév, SHA-256-ellenőrzőösszeg, méret, koordináták, írnoki kéz, típus, alakváltozat, ellenőrzött mintajellemzők, mentett döntések és jegyzetek szerepelnek. Megosztás előtt ellenőrizd a kutatói jegyzeteket és a fájlneveket. Az előnézetek és a forrásképek kimaradnak az exportból. **Az eredeti felvételeket külön őrizd meg.** A böngészőadatok törlése a helyi projektet és az itt tárolt képmásolatokat is eltávolíthatja.
-- Képfájloknál a sorok első mentésekor a projekt a 3-as formátumverzióra vált. PDF-oldal felvételekor a Stúdió a 4-es verziót használja, amelyben a dokumentum ellenőrzőösszege, az oldalszám és az összes oldal száma is szerepel. A JSON a sorok sorrendjét, kereteit, írnoki kezét, a szöveget és a jóváhagyás állapotát is tartalmazza. Megosztás előtt nézd át a vázlatokat is. Az 1-es, 2-es és 3-as verziójú projektek továbbra is megnyithatók. A régi minták **Besorolatlan** jelölést kapnak, amíg meg nem adod a típusukat. A korábbi Stúdióval való használathoz tartsd meg az eredeti JSON-fájlt.
-- A **Projekt importálása** hozzáadja az új lapokat és olvasatokat. Ha ugyanannak a lapnak két különböző, nem üres átírása van, az importálás leáll, és a korábbi projekt érintetlen marad. Az **Eredeti kép társítása** a fájl ellenőrzőösszegét és a kép méreteit is összeveti. Az újratömörített vagy átméretezett fájl külön forrásnak számít.
+- Képfájlok esetén a sorok első mentésekor a projekt a 3-as formátumverzióra vált. PDF-oldal felvételekor a Stúdió a 4-es verziót használja, amelyben a dokumentum ellenőrzőösszege, az oldalszám és az összes oldal száma is szerepel. Az elforgatás mentésekor a projekt az 5-ös verzióra vált. A JSON a sorok sorrendjét, kereteit, írnoki kezét, a szöveget és a jóváhagyás állapotát is tartalmazza. Megosztás előtt nézd át a vázlatokat is. Az 1–4. verziójú projektek továbbra is megnyithatók. A régi minták **Besorolatlan** jelölést kapnak, amíg meg nem adod a típusukat. A korábbi Stúdióval való használathoz tartsd meg az eredeti JSON-fájlt.
+- A **Projekt importálása** hozzáadja az új lapokat és olvasatokat. Ha ugyanannak a lapnak eltér a mentett tájolása vagy két különböző, nem üres átírása van, az importálás leáll, és a korábbi projekt érintetlen marad. Az **Eredeti kép társítása** a fájl ellenőrzőösszegét és a kép méreteit is összeveti. Az újratömörített vagy átméretezett fájl külön forrásnak számít.
 - Az **Ellenőrzött olvasatok · TXT** az ellenőrzött betűhű alakokat adja ki a forráshellyel, a rögzítés sorrendjében. A szerkesztőben külön jóváhagyással illeszthető be egy kiválasztott olvasat és a hozzá tartozó forrás. A feloldás, az alternatívák és a jegyzetek a projektben maradnak.
 
 ## Telepítés és korlátok

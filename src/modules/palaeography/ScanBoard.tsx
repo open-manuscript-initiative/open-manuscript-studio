@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { RotateCcw, RotateCw } from 'lucide-react';
+import { turn, type Rotation } from './orientation';
+import { rotationCopy } from './rotationCopy';
 import { mapBox, type Box, type PageInfo, type Reading, type Size, type TranscriptLine } from './model';
 import type { InkPage } from './matching';
 import type { Scan } from './recognition';
@@ -39,6 +42,7 @@ export function Coordinates({ c, page, box, change }: { c: Copy; page: PageInfo;
 
 interface Props {
   c: Copy; scan: Scan; ink?: InkPage; box?: Box;
+  onRotate(angle: Rotation): void;
   contrast: number; onContrast(n: number): void; onSelect(box: Box): void;
   disabled: boolean; reviewing: boolean; focusId: string;
 }
@@ -54,7 +58,8 @@ export function ScanBoard(props: Props & Marks) {
   const ref = useRef<HTMLCanvasElement>(null), active = useRef<HTMLSpanElement>(null);
   const [draft, setDraft] = useState<Box>();
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
-  const page = scan.page;
+  const page = scan.page, rotation = page.rotation ?? 0;
+  const rotate = rotationCopy(c.locale);
   useLayoutEffect(() => {
     const canvas = ref.current!, context = canvas.getContext('2d')!;
     context.clearRect(0, 0, scan.width, scan.height);
@@ -66,7 +71,7 @@ export function ScanBoard(props: Props & Marks) {
   }, [scan, show, ink]);
   useEffect(() => {
     active.current?.scrollIntoView({ block: 'center', inline: 'center' });
-  }, [focusId, zoom]);
+  }, [focusId, zoom, rotation]);
   function point(e: PointerEvent<HTMLCanvasElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     return { x: Math.max(0, Math.min(page.width, Math.round((e.clientX - rect.left) / rect.width * page.width))),
@@ -85,6 +90,14 @@ export function ScanBoard(props: Props & Marks) {
       <label>{c.zoom}<select value={zoom} onChange={e => setZoom(+e.target.value)}>
         {[1, 1.5, 2, 4, 8].map(n => <option key={n} value={n}>{n === 1 ? c.fit : n * 100 + '%'}</option>)}
       </select></label>
+      <div className="paleo-rotation" role="group" aria-label={rotate.angle}>
+        <button type="button" aria-label={rotate.left} title={rotate.left} disabled={disabled || !!draft}
+          onClick={() => props.onRotate(turn(rotation, -1))}><RotateCcw size={16}/></button>
+        <button type="button" title={rotate.reset} aria-label={rotate.reset} disabled={!rotation || disabled || !!draft}
+          onClick={() => props.onRotate(0)}><bdi>{rotation === 270 ? '−90' : rotation}°</bdi></button>
+        <button type="button" aria-label={rotate.right} title={rotate.right} disabled={disabled || !!draft}
+          onClick={() => props.onRotate(turn(rotation, 1))}><RotateCw size={16}/></button>
+      </div>
       <label><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} />{c.viewInk}</label>
       <label title={props.lines ? labels.help : c.marksHint}><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />{c.marks}</label>
       <label>{c.contrast}<input type="range" min={2} max={100} disabled={disabled || reviewing} value={contrast}
@@ -93,7 +106,7 @@ export function ScanBoard(props: Props & Marks) {
     <div className="paleo-stage">
       <div className="paleo-sheet" style={{ width: 'min(' + 100 * zoom + '%, ' + 100 * zoom * page.width / page.height + 'cqh)',
         aspectRatio: page.width / page.height }}>
-        <canvas aria-label={props.lines ? labels.selection : c.select} ref={ref} width={scan.width} height={scan.height} tabIndex={0}
+        <canvas key={rotation} aria-label={props.lines ? labels.selection : c.select} ref={ref} width={scan.width} height={scan.height} tabIndex={0}
           onKeyDown={e => {
             if (disabled) return;
             if (e.key === 'Enter') {

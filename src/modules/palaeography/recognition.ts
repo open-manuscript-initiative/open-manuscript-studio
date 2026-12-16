@@ -3,6 +3,7 @@ import { renderEditedImage } from '../../services/imageEditing';
 import { DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_SOURCE_BYTES } from '../../model/imageEditing';
 import { sha256Hex } from '../../model/assets';
 import { EDGE, type Hit, type InkPage, type Query } from './matching';
+import { orientedSize, toSource, toView } from './orientation';
 import { exclusions, inside, mapBox, MAX_LINES, type Box, type PageInfo, type Project, type Reading, type Sample, type Size } from './model';
 import type { Job } from './recognition.worker';
 
@@ -51,9 +52,11 @@ export function searchPage(input: Query, signal: AbortSignal) {
 
 export async function searchReading(project: Project, page: PageInfo, ink: InkPage, key: Reading,
   samples: Sample[], signal: AbortSignal) {
-  const exclude = exclusions(project, page, key).map(box => mapBox(box, page, ink));
+  const rotation = page.rotation ?? 0;
+  const view = orientedSize(page, rotation);
+  const exclude = exclusions(project, page, key).map(box => mapBox(toView(box, page, rotation), view, ink));
   const hits = await searchPage({ page: ink, samples, exclude }, signal);
-  return hits.map(h => ({ ...h, box: mapBox(h.box, ink, page) }));
+  return hits.map(h => ({ ...h, box: toSource(mapBox(h.box, ink, view), page, rotation) }));
 }
 
 export function locateRows(page: InkPage, area: Box, signal: AbortSignal) {

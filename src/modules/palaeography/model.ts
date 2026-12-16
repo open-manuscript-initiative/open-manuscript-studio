@@ -29,6 +29,9 @@ const pdfSchema = z.strictObject({ sha256: hash, number: pdfPageNumber, count: p
 const pageSchema = z.strictObject({
   sha256: hash, name: z.string().trim().min(1).max(512), source: z.string().trim().min(1).max(1000),
   pdf: pdfSchema.optional(),
+  // Clockwise correction after the file's own EXIF or PDF orientation.
+  // Dimensions and saved boxes always refer to the uncorrected source.
+  rotation: z.union([z.literal(90), z.literal(180), z.literal(270)]).optional(),
   width: span, height: span, lines: z.array(lineSchema).max(MAX_LINES).optional(),
 }).refine(p => p.width * p.height <= 40_000_000 &&
   (!p.pdf || p.sha256 === pdfPageId(p.pdf)) &&
@@ -47,7 +50,7 @@ const readingSchema = z.strictObject({
 }).refine(r => (r.status === 'verified' ? !!r.literal && !!r.sample :
   !r.sample && (r.status === 'uncertain' ? !!(r.literal || r.alternative || r.note) : !!r.proposal && !r.literal)));
 const projectSchema = z.strictObject({
-  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
   pages: z.array(pageSchema).max(200), readings: z.array(readingSchema).max(3000),
 }).refine(project => {
   const pages = new Map(project.pages.map(page => [page.sha256, page]));
@@ -57,6 +60,7 @@ const projectSchema = z.strictObject({
     if (project.version < 4 || (documents.get(pdf.sha256) ?? pdf.count) !== pdf.count) return false;
     documents.set(pdf.sha256, pdf.count);
   }
+  if (project.version < 5 && project.pages.some(p => p.rotation !== undefined)) return false;
   if (project.version < 3 && project.pages.some(p => p.lines !== undefined)) return false;
   if (project.pages.reduce((total, p) => total + (p.lines?.length ?? 0), 0) > 5000) return false;
   return project.readings.every(r => {
@@ -125,7 +129,7 @@ export function combineProject(current: Project, incoming: Project): Project {
   for (const page of incoming.pages) {
     const known = pages.get(page.sha256);
     if (known && (known.width !== page.width || known.height !== page.height || known.source !== page.source ||
-      known.pdf?.count !== page.pdf?.count))
+      known.pdf?.count !== page.pdf?.count || known.rotation !== page.rotation))
       throw new Error('Different source metadata');
     // A folio owns an ordered transcript. Never concatenate two orderings or
     // silently replace a corrected draft when importing a second copy.

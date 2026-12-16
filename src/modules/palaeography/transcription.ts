@@ -2,7 +2,7 @@ import { sourceLabel } from './pdfPage';
 import { MAX_LINES, MAX_LINE_LENGTH, type Box, type PageInfo, type Project, type TranscriptLine } from './model';
 
 export function withTranscript(project: Project, page: PageInfo, lines: TranscriptLine[]): Project {
-  return { ...project, version: project.version === 4 ? 4 : 3, pages: project.pages.map(p => p.sha256 === page.sha256 ? { ...p, lines } : p) };
+  return { ...project, version: project.version < 3 ? 3 : project.version, pages: project.pages.map(p => p.sha256 === page.sha256 ? { ...p, lines } : p) };
 }
 
 // Preserve gaps in the diplomatic transcript. A gap must not expose draft text.
