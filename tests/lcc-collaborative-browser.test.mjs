@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as Y from 'yjs';
 import { createHash } from 'node:crypto';
-import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode, renderRequestFailure } from '../scripts/lcc-collaborative/browser.mjs';
+import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode, renderRequestFailure, sharedProjectionConverged } from '../scripts/lcc-collaborative/browser.mjs';
 import { canonicalJson, captureYjsState } from '../scripts/lcc-collaborative/browser-runtime.mjs';
 import { BLOCK_ID, INITIAL_TEXT, FINAL_TEXT, REMOVED_MARKER, SECTION_ID } from '../scripts/lcc-collaborative/fixture.mjs';
 
@@ -34,6 +34,65 @@ test('passive real Yjs capture detects a deletion that leaves its state vector u
   assert.notDeepEqual(after.update, before.update);
   after.update.fill(0);
   assert.notDeepEqual(captureYjsState(document).update, after.update);
+});
+
+test('committed-projection barrier checks Yjs clocks and deletions, even after text returns to its former value', t => {
+  const { document, text } = fixture(t);
+  const peer = new Y.Doc(); t.after(() => peer.destroy());
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), INITIAL_TEXT), true);
+  text.delete(0, REMOVED_MARKER.length + 1);
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), false);
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), true);
+  text.insert(0, 'temporary');
+  text.delete(0, 'temporary'.length);
+  assert.equal(captureYjsState(document).text, captureYjsState(peer).text);
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), false);
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), true);
+  text.insert(0, 'temporary');
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  text.delete(0, 'temporary'.length);
+  // A deletion changes the update without advancing the state vector.
+  assert.deepEqual(captureYjsState(document).vector, captureYjsState(peer).vector);
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), false);
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), true);
+});
+
+test('undo retention and garbage collection may encode the same deletion differently', t => {
+  const author = new Y.Doc({ gc: false }), owner = new Y.Doc();
+  t.after(() => { author.destroy(); owner.destroy(); });
+  const paragraph = new Y.XmlElement('paragraph'), text = new Y.XmlText();
+  paragraph.setAttribute('omiBlockId', BLOCK_ID);
+  paragraph.setAttribute('omiSectionId', SECTION_ID);
+  paragraph.insert(0, [text]);
+  author.getXmlFragment(SECTION_ID).insert(0, [paragraph]);
+  text.insert(0, INITIAL_TEXT);
+  Y.applyUpdate(owner, Y.encodeStateAsUpdate(author));
+  text.delete(0, REMOVED_MARKER.length + 1);
+  Y.applyUpdate(owner, Y.encodeStateAsUpdate(author));
+  const retained = captureYjsState(author), collected = captureYjsState(owner);
+  assert.notDeepEqual(retained.update, collected.update);
+  assert.deepEqual(retained.vector, collected.vector);
+  assert.deepEqual(retained.deletions, collected.deletions);
+  assert.equal(sharedProjectionConverged(retained, collected, FINAL_TEXT), true);
+});
+
+test('equal clocks and text do not hide different deleted character identities', t => {
+  const { document, text } = fixture(t);
+  text.insert(0, 'xx');
+  const peer = new Y.Doc(); t.after(() => peer.destroy());
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  const peerText = peer.getXmlFragment(SECTION_ID).get(0).get(0);
+  text.delete(0, 1);
+  peerText.delete(1, 1);
+  const a = captureYjsState(document), b = captureYjsState(peer);
+  assert.equal(a.text, b.text);
+  assert.deepEqual(a.vector, b.vector);
+  assert.notDeepEqual(a.deletions, b.deletions);
+  assert.equal(sharedProjectionConverged(a, b, 'x' + INITIAL_TEXT), false);
 });
 
 test('proof capture rejects unknown roots, identities and formatting without modifying the document', t => {

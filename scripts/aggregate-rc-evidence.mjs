@@ -212,8 +212,8 @@ export function assessRcEvidence({
     workflows: results, failures,
     supplemental: {
       pdfVectorFidelity: {
-        status: 'unverified', required: false, workflow: 'press-production.yml',
-        reason: 'E02 does not inspect rendered PDFs. Unit tests and reproducible fixtures do not verify vector preservation, colour or PDF/X.',
+        status: 'unverified', required: false, workflow: 'press-vector-fidelity.yml',
+        reason: 'E02 does not inspect rendered PDFs for vector fidelity. The separate manual diagnostic is not an E02 workflow class; inspect its candidate-bound results before claiming vector preservation, colour or PDF/X.',
       },
     },
     independentSecurityReviewVerified: false,

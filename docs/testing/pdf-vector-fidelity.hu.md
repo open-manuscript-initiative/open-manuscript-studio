@@ -215,12 +215,14 @@ A `npm run test:pdf-vector` **szigorú** kapu: bármely kért vektor/geometriai
 esetek ilyenkor a JSON-ban maradnak jelölve. A nyomdai ICC-színhűség külön
 nem igazolt mező, nem része a vektor/geometriai siker állításának.
 
-A meglévő **Press PDF and ink production** workflow az új kontrollokat
-automatikusan futtatja, és újragenerálja a referencia-kéziratot. Kézi indításnál
-a `vector_fidelity` kapcsoló bekapcsolja a teljes, valódi renderelési
-diagnosztikát. A jelentések sikertelen kapu esetén is feltöltődnek. Az ismert
-konverterkorlátokat ez a diagnosztika továbbra is hibának jelzi; nincs
-`continue-on-error` vagy utólagos „elfogadott raszteresedés” minősítés.
+A kötelező **Press PDF and ink production** workflow futtatja a kontrollteszteket,
+újragenerálja a referencia-kéziratot, és ellenőrzi a nyomdai mintákat és a
+hosszú lapszám átadását. A tényleges SVG/PDF-vektorhűséghez indítsd kézzel a
+**PDF vector fidelity diagnostic** (`press-vector-fidelity.yml`) workflow-t
+a vizsgált commiton. A jelentések hiba esetén is feltöltődnek. Az ismert
+konverterkorlátok továbbra is hibát okoznak a diagnosztikában, de annak
+önálló futása nem váltja ki és nem írja felül az E02 kötelező nyomdai próbáját.
+Nincs `continue-on-error` vagy utólagos „elfogadott raszteresedés” minősítés.
 
 ## A vizsgálat határai és a javított hibák
 

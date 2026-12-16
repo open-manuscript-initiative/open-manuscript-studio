@@ -19,13 +19,13 @@ The E02 report is a **candidate evidence inventory**, even when all seven workfl
 ## PDF fidelity is separate (ADR-009/019)
 
 Even seven successful classes leave `supplemental.pdfVectorFidelity.status` at `unverified`.
-The normal Press job tests the harness and fixture reproducibility. For actual output, run
-`press-production.yml` on the reviewed ref with `vector_fidelity=true` and retain the
+The mandatory Press workflow tests the harness and fixture reproducibility, generates press specimens, independently checks their structure and tests long-issue delivery. It has been required since [7 December 2026](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/a88824bec947fb8b962ecff2030921cbf88a25ca).
+For actual SVG/PDF fidelity, dispatch the separate `press-vector-fidelity.yml` workflow on the reviewed ref and retain the
 `svg-pdf-vector-fidelity` archive, including failures. Match `source.candidate_sha` to
 `reviewedSha`; a dirty or unavailable checkout has no candidate SHA. Check the fixture,
 route PDF digests and per-route object and visual results. A strict geometry pass does
 not establish full appearance or independent PDF/X compliance. Do not waive rasterized
-masks or flattened gradients on the strength of E02.
+masks or flattened gradients on the strength of E02. The diagnostic has its own workflow ID: a failing or absent diagnostic does not replace a required Press attempt or waive a required Press job.
 
 ## Required evidence classes
 

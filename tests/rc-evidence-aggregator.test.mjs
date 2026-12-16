@@ -75,6 +75,30 @@ test('complete same-SHA workflows yield only readiness for a later manual review
   assert.ok(renderRcEvidence(report).includes('not a per-installer signature'));
 });
 
+test('strict vector diagnostics are independent of mandatory Press evidence', () => {
+  const ordinary = readFileSync('.github/workflows/press-production.yml', 'utf8');
+  const diagnostic = readFileSync('.github/workflows/press-vector-fidelity.yml', 'utf8');
+  assert.match(ordinary, /\n {2}press-production:/);
+  assert.match(ordinary, /\n {2}long-issue-preview:/);
+  assert.doesNotMatch(ordinary, /\n {2}vector-fidelity:|vector_fidelity:/);
+  assert.match(diagnostic, /on:\n {2}workflow_dispatch:\npermissions:/);
+  assert.match(diagnostic, /npm run test:pdf-vector -- --include-pdfx1a/);
+  assert.match(diagnostic, /svg-pdf-vector-fidelity-/);
+  const workflows = complete();
+  // A separately dispatched failed diagnostic is neither required nor a
+  // substitute for the ordinary Press job; the latter still fails closed.
+  workflows['press-vector-fidelity.yml'] = { runs: [{ ...workflows['press-production.yml'].runs[0], conclusion: 'failure' }] };
+  const report = assess(workflows);
+  assert.equal(report.status, 'ready-for-manual-review');
+  assert.equal(report.supplemental.pdfVectorFidelity.workflow, 'press-vector-fidelity.yml');
+  assert.equal(report.supplemental.pdfVectorFidelity.required, false);
+  workflows['press-production.yml'].runs[0].conclusion = 'failure';
+  assert.ok(failureCodes(assess(workflows)).includes('INCOMPLETE_OR_FAILED_RUN'));
+  const missing = complete();
+  delete missing['press-production.yml'];
+  assert.ok(failureCodes(assess(missing)).includes('MISSING_WORKFLOW_EVIDENCE'));
+});
+
 test('missing a required workflow or valid main SHA fails closed', () => {
   const workflows = complete();
   delete workflows['codeql.yml'];
