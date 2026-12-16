@@ -17,6 +17,7 @@ const classification = {
   variant: z.string().trim().min(1).max(80).optional(),
 };
 export const MAX_LINES = 250;
+export const MAX_PROJECT_LINES = 5000;
 export const MAX_LINE_LENGTH = 4000;
 const lineSchema = z.strictObject({
   id, box: boxSchema, hand: z.string().trim().min(1).max(120),
@@ -62,7 +63,7 @@ const projectSchema = z.strictObject({
   }
   if (project.version < 5 && project.pages.some(p => p.rotation !== undefined)) return false;
   if (project.version < 3 && project.pages.some(p => p.lines !== undefined)) return false;
-  if (project.pages.reduce((total, p) => total + (p.lines?.length ?? 0), 0) > 5000) return false;
+  if (project.pages.reduce((total, p) => total + (p.lines?.length ?? 0), 0) > MAX_PROJECT_LINES) return false;
   return project.readings.every(r => {
     if (project.version === 1 && (r.kind || r.variant || r.proposal?.kind || r.proposal?.variant)) return false;
     const page = pages.get(r.page);

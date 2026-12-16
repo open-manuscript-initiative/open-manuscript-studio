@@ -6,8 +6,9 @@ import { knownLeaf, remainingMatches, reviewFits, sameSearch, scanRange, startRe
 import { lineView, orientedSize, toSource, toView, turn, withRotation } from '../src/modules/palaeography/orientation.ts';
 import { lineKeys, linePositions, lineRegion, matchLine, MAX_LINE_KEYS } from '../src/modules/palaeography/lineMatching.ts';
 import { composeLine, conflict, propose, startDraft } from '../src/modules/palaeography/lineDraft.ts';
+import { applyRows, inkRows, lineBands, moveCut, planRows, suggestCuts } from '../src/modules/palaeography/lineGuides.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
-import { insertRows, lineReadings, mergeRows, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
+import { insertRows, lineReadings, mergeRows, sameTranscript, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
 import { pageInk, findSimilar, sampleInk } from '../src/modules/palaeography/matching.ts';
 import { combineProject, emptyProject, parseProject, confirmedKeys, exclusions, mapBox, reviewedExcerpts, searchExamples,
   type PageInfo, type Reading, type TranscriptLine } from '../src/modules/palaeography/model.ts';
@@ -555,4 +556,101 @@ test('rotation is saved per leaf without changing transcript anchors, keys or ot
   }
   const reset = withRotation(reopened, reopened.pages[0], 0);
   assert.deepEqual(parseProject(JSON.stringify(reset)).pages, project.pages);
+});
+
+test('guided lines use low-ink seams inside the selection even with connected ascenders', () => {
+  const width = 90, height = 88;
+  const mask = new Uint8Array(width * height).fill(1);
+  // Densely written bands are connected by four dark columns, no blank rows.
+  for (const y of [26, 27, 44, 45, 69, 70]) {
+    mask.fill(0, y * width + 15, y * width + 71);
+  }
+  const area = { x: 30, y: 8, width: 120, height: 160 };
+  const profile = inkRows({ mask, width, height }, { width: 180, height: 176 }, area);
+  assert.equal(profile.length, 80);
+  assert.equal(profile[0], 60);
+  assert.equal(profile[22], 4);
+  assert.deepEqual(suggestCuts(area.height, 4), [40, 80, 120]);
+  assert.deepEqual(suggestCuts(area.height, 4, profile), [46, 82, 132]);
+  assert.deepEqual(suggestCuts(101, 4, new Uint16Array(80).fill(3)), [25, 51, 76]);
+  assert.deepEqual(suggestCuts(101, 4, new Uint16Array(3)), [25, 51, 76]);
+  assert.throws(() => inkRows(ink, first, { ...sampleBox, x: -1 }));
+});
+
+test('manual cuts cannot cross or leave holes, and round-trip through every page rotation', () => {
+  const cuts = suggestCuts(100, 4);
+  assert.deepEqual(moveCut(100, cuts, 1, -8), [25, 26, 75]);
+  assert.deepEqual(moveCut(100, cuts, 1, 200), [25, 74, 75]);
+  assert.deepEqual(moveCut(100, cuts, 2, 100), [25, 50, 99]);
+  assert.equal(moveCut(100, cuts, 0, NaN), cuts);
+  assert.deepEqual(cuts, [25, 50, 75]);
+  for (const bad of [0, 1, 1.5, 101, Infinity]) assert.throws(() => suggestCuts(100, bad));
+  assert.throws(() => suggestCuts(900, 251));
+  for (const bad of [[], [0], [1, 1], [1, 4, 3], [1.5], [2, NaN], [33]]) assert.throws(() => lineBands(sampleBox, bad));
+  for (const angle of [0, 90, 180, 270] as const) {
+    const area = toView(sampleBox, first, angle);
+    const profile = Uint16Array.from({ length: 60 }, (_, i) => (i * 3) % 7);
+    for (let count = 2; count <= area.height; count++) {
+      const bands = lineBands(area, suggestCuts(area.height, count, profile));
+      assert.equal(bands.length, count);
+      let top = area.y;
+      for (const band of bands) {
+        assert.equal(band.y, top);
+        assert.ok(band.height > 0);
+        assert.deepEqual(toView(toSource(band, first, angle), first, angle), band);
+        top += band.height;
+      }
+      assert.equal(top, area.y + area.height);
+    }
+  }
+});
+
+test('guided selections preserve existing rows and refuse partial insertion at capacity', () => {
+  const area = { ...line.box, y: 5, height: 80 };
+  const cuts = [20, 53];
+  const sibling = { ...line, id: 'outside', box: { ...line.box, x: 180 } };
+  const original = [line, sibling];
+  let ids = 0;
+  const makeId = () => 'new-' + (++ids);
+  assert.deepEqual(planRows(original, area, cuts, false).map(b => b.skip), [false, true, false]);
+  assert.equal(applyRows(original, area, cuts, undefined, 'C', 1, makeId), undefined);
+  assert.equal(applyRows(original, line.box, [12], undefined, 'C', 5, makeId), undefined);
+  assert.equal(ids, 0);
+  const added = applyRows(original, area, cuts, undefined, 'C', 2, makeId)!;
+  assert.equal(added.first, 'new-1');
+  assert.deepEqual(added.next.map(x => x.id), ['new-1', 'L1', 'new-2', 'outside']);
+  assert.equal(added.next[1], line);
+  assert.equal(added.next[0].hand, 'C');
+  assert.equal(original.length, 2);
+});
+
+test('dividing a verified frame keeps its hand, position, id and complete text in a draft', () => {
+  const left = { ...line, id: 'before' }, right = { ...line, id: 'after' };
+  const original = [left, line, right];
+  let id = 0;
+  const divide = (box: typeof sampleBox, room: number) =>
+    applyRows(original, box, [10, 23], line.id, 'B', room, () => 'split-' + (++id));
+  assert.equal(divide(line.box, 1), undefined);
+  assert.equal(divide({ ...line.box, x: 4 }, 2), undefined);
+  const { first: focus, next } = divide(line.box, 2)!;
+  assert.equal(focus, line.id);
+  assert.deepEqual(next.map(r => r.id), ['before', 'L1', 'split-1', 'split-2', 'after']);
+  assert.deepEqual(next.slice(1, 4).map(r => r.text), [line.text, '', '']);
+  assert.ok(next.slice(1, 4).every(r => !r.verified && r.hand === line.hand));
+  assert.equal(next[0], left);
+  assert.equal(next[4], right);
+  assert.equal(line.verified, true);
+});
+
+test('saved line state ignores property order but detects text, location, verification and order changes', () => {
+  const { x, y, width, height } = line.box;
+  const alternate = { text: line.text, hand: line.hand, box: { y, height, x, width }, verified: true, id: line.id };
+  assert.equal(sameTranscript([line], [alternate]), true);
+  for (const patch of [{ hand: 'B' }, { id: 'L2' }, { text: 'anno' }, { verified: false },
+    { box: { ...line.box, width: width - 1 } }]) {
+    assert.equal(sameTranscript([line], [{ ...alternate, ...patch }]), false);
+  }
+  const two = { ...line, id: 'L2' };
+  assert.equal(sameTranscript([line, two], [two, line]), false);
+  assert.equal(sameTranscript([line, two], [line]), false);
 });
