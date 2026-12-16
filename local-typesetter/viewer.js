@@ -25,6 +25,21 @@ window.addEventListener('message', function connect(event) {
   let all = false;
   let last = false;
   let current = 1;
+  // A change in display density can force a new layout. Vivliostyle then
+  // resolves a text offset, which may fall on the preceding physical page.
+  // This viewer has a single, immutable spine. Keep its page across the
+  // resize burst and restore it once the replacement layout has loaded.
+  let resizePage = null;
+  window.addEventListener('resize', () => {
+    if (opened && !failed && current > 1) resizePage ??= current;
+  });
+  viewer.addListener('loaded', () => {
+    const target = resizePage;
+    resizePage = null;
+    if (!failed && target !== null && current !== target) {
+      viewer.navigateToPosition({ spineIndex: 0, pageIndex: target - 1 });
+    }
+  });
   function pageState() {
     const pages = viewport.querySelectorAll('[data-vivliostyle-page-container]');
     const ready = opened && !failed && pages.length > 0 && ['interactive', 'complete'].includes(viewer.readyState);
@@ -43,8 +58,10 @@ window.addEventListener('message', function connect(event) {
   viewer.addListener('readystatechange', report);
   viewer.addListener('error', fail);
   viewer.addListener('hyperlink', event => {
-    if (event.internal) viewer.navigateToInternalUrl(event.href);
-    else if (/^https?:\/\//i.test(event.href)) window.open(event.href, '_blank', 'noopener,noreferrer');
+    if (event.internal) {
+      resizePage = null;
+      viewer.navigateToInternalUrl(event.href);
+    } else if (/^https?:\/\//i.test(event.href)) window.open(event.href, '_blank', 'noopener,noreferrer');
   });
 
   port.onmessageerror = fail;
@@ -62,6 +79,8 @@ window.addEventListener('message', function connect(event) {
         window.print();
       } else if ((data?.type === 'previous' || data?.type === 'next') &&
           pageState().ready && (!all || pageState().printable)) {
+        // A zoom-only resize has no new load event. Explicit navigation wins.
+        resizePage = null;
         viewer.navigateToPage(data.type);
       }
     } catch { fail(); }

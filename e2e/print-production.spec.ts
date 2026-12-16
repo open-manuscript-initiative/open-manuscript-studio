@@ -24,23 +24,28 @@ function previewPdf() {
   pdf += `xref\n0 7\n0000000000 65535 f \n${offsets.slice(1).map(n => `${String(n).padStart(10,'0')} 00000 n \n`).join('')}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(pdf);
 }
+async function openPrintStudy(page: Page, title: string) {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', {name: /^New OMI study/}).click();
+  await expect(page.locator('.focus-workspace-switcher:visible')).toHaveAttribute('data-workspace-switcher-mode', 'manuscript');
+  // Chromium can collect an inspector-awaited import promise. Let the browser
+  // load the module, wait only for readiness, then perform each write once.
+  await page.addScriptTag({ type: 'module', url: '/e2e/support/printStudyFixture.ts' });
+  await page.waitForFunction(() => typeof window.__omiPrintStudy?.setTitle === 'function');
+  await page.evaluate(title => window.__omiPrintStudy.setTitle(title), title);
+}
+
 async function openPanel(page: Page, prepare?: (page: Page) => Promise<void>) {
-  await installMockStudioApi(page); await signInToStudio(page);
-  await page.getByRole('button',{name:/^New OMI study/}).click();
-  await page.evaluate(async () => {
-    const {useStudioStore}=await import('/src/app/useStudioStore.ts');
-    useStudioStore.getState().setTitle('Press specimen'); useStudioStore.getState().checkpoint('manual');
-  });
+  await openPrintStudy(page, 'Press specimen');
+  await page.evaluate(() => window.__omiPrintStudy.checkpoint());
   if (prepare) await prepare(page);
   const menu = await openPublicationWorkspace(page);
   await menu.locator('button[aria-controls="publication-style-ribbon-panel-export"]').click();
   return {menu, group:menu.getByRole('group',{name:'Press output and inks',exact:true})};
 }
 async function savedState(page: Page) {
-  return page.evaluate(async () => {
-    const {useStudioStore}=await import('/src/app/useStudioStore.ts');
-    return JSON.stringify(useStudioStore.getState().manuscript);
-  });
+  return page.evaluate(() => window.__omiPrintStudy.snapshot());
 }
 function reply(settings: Record<string, unknown>, badDigest = false, pdf = previewPdf(), pageCount = 2) {
   return {pdf:pdf.toString('base64'),report:{protocol:'omi-press-pdf/1',
@@ -177,7 +182,7 @@ test('progress is visible immediately and a changed source shows an error instea
   await group.getByRole('button',{name:'Prepare print preview',exact:true}).click(); await request;
   const dialog=page.getByRole('dialog',{name:'Review press output',exact:true});
   await expect(dialog).toBeVisible(); await expect(dialog.getByRole('status')).toContainText('Creating and checking');
-  await page.evaluate(async () => { const {useStudioStore}=await import('/src/app/useStudioStore.ts'); useStudioStore.getState().setTitle('Changed during render'); });
+  await page.evaluate(() => window.__omiPrintStudy.setTitle('Changed during render'));
   release();
   await expect(dialog.getByRole('alert')).toContainText('changed');
   await expect(dialog.locator('canvas')).toHaveCount(0);
@@ -910,23 +915,12 @@ for (const runtime of ['web', 'android'] as const) {
       await page.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false }));
     }
     await page.setViewportSize({width:393, height:830});
-    await installMockStudioApi(page);
-    await signInToStudio(page);
-    await page.getByRole('button', {name:/^New OMI study/}).click();
-    await page.evaluate(async () => {
-      const {useStudioStore} = await import('/src/app/useStudioStore.ts');
-      useStudioStore.getState().setTitle('Fit page specimen');
-    });
+    await openPrintStudy(page, 'Fit page specimen');
     if (runtime === 'android') {
       // The IPC mock alone does not set Tauri's native-runtime flag.
       await page.evaluate(() => Object.defineProperty(window, 'isTauri', { value: true }));
     }
-    await page.evaluate(async () => {
-      const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-      const store = useStudioStore.getState();
-      store.loadManuscript({ ...store.manuscript, sections: [{ id: 'preview-section', title: 'Preview',
-        blocks: Array.from({ length: 60 }, (_, i) => ({ id: 'p' + i, type: 'paragraph', content: 'Typesetting sample. '.repeat(20) })) }] });
-    });
+    await page.evaluate(() => window.__omiPrintStudy.loadFitPages());
     let requests = 0;
     await page.route('**/api/publication/render/**', route => { requests++; return route.abort(); });
     const switcher = page.locator('.focus-workspace-switcher:visible');
@@ -936,16 +930,19 @@ for (const runtime of ['web', 'android'] as const) {
     const dialog = page.getByRole('dialog', {name:'Print preview'});
     const frame = dialog.frameLocator('iframe');
     const paper = frame.locator('[data-vivliostyle-page-container]:visible').first();
-    async function checkFit() {
+    const pageNumber = dialog.getByLabel('PDF page');
+    async function checkFit(expectedPage: number) {
       await expect(paper).toBeVisible();
-      await expect.poll(() => paper.evaluate(el => {
+      await expect.poll(() => paper.evaluate((el, index) => {
         const rect = el.getBoundingClientRect();
-        return rect.width > 40 && rect.height > 40 && rect.left >= -1 && rect.top >= -1 &&
+        return el.getAttribute('data-vivliostyle-page-index') === String(index) &&
+          rect.width > 40 && rect.height > 40 && rect.left >= -1 && rect.top >= -1 &&
           rect.right <= innerWidth + 2 && rect.bottom <= innerHeight + 2 &&
           (rect.width >= innerWidth - 25 || rect.height >= innerHeight - 25);
-      })).toBe(true);
+      }, expectedPage - 1)).toBe(true);
+      await expect(pageNumber).toHaveText(String(expectedPage));
     }
-    await checkFit();
+    await checkFit(1);
     if (runtime === 'android') {
       await expect(dialog.locator('iframe')).toHaveAttribute('src', '/local-typesetter/index.html');
     }
@@ -953,13 +950,16 @@ for (const runtime of ['web', 'android'] as const) {
       await expect.poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
     await dialog.getByRole('button', {name:'Next page'}).click();
     await expect(paper).toHaveAttribute('data-vivliostyle-page-index','1');
+    await expect(pageNumber).toHaveText('2');
     // Emulate device rotation without trying to resize the native fullscreen window.
     const device = await page.context().newCDPSession(page);
     for (const [width, height] of [[830, 393], [1440, 900]]) {
       await device.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 2, mobile: false});
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
-      await checkFit();
+      await checkFit(2);
     }
+    await dialog.getByRole('button', {name:'Previous page'}).click();
+    await checkFit(1);
     await device.detach();
     expect(requests).toBe(0);
     await dialog.getByRole('button', {name:'Close preview'}).click();
@@ -971,13 +971,7 @@ for (const runtime of ['web', 'android'] as const) {
 }
 
 test('the preview paints above the editor when fullscreen is granted or denied', async ({page}) => {
-  await installMockStudioApi(page);
-  await signInToStudio(page);
-  await page.getByRole('button', {name:/^New OMI study/}).click();
-  await page.evaluate(async () => {
-    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
-    useStudioStore.getState().setTitle('Fullscreen paint specimen');
-  });
+  await openPrintStudy(page, 'Fullscreen paint specimen');
   const switcher = page.locator('.focus-workspace-switcher:visible');
   const dialog = page.getByRole('dialog', {name:'Print preview'});
   for (const denied of [false, true]) {
@@ -1007,13 +1001,7 @@ test('the preview paints above the editor when fullscreen is granted or denied',
 });
 
 test('closing the workspace print preview cancels a pending render and keeps the selected workspace', async ({page}) => {
-  await installMockStudioApi(page);
-  await signInToStudio(page);
-  await page.getByRole('button', {name:/^New OMI study/}).click();
-  await page.evaluate(async () => {
-    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
-    useStudioStore.getState().setTitle('Pending print preview');
-  });
+  await openPrintStudy(page, 'Pending print preview');
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let started = false;
@@ -1037,13 +1025,8 @@ test('closing the workspace print preview cancels a pending render and keeps the
 });
 
 test('local preview isolates pagination attempts, cancels and retries without remote processing', async ({page}) => {
-  await installMockStudioApi(page);
-  await signInToStudio(page);
-  await page.getByRole('button', {name: /^New OMI study/}).click();
-  // The actual preview source validator requires a title before opening the viewer.
-  await page.evaluate(async () => {
-    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
-    useStudioStore.getState().setTitle('Local pagination lifecycle specimen');
+  await openPrintStudy(page, 'Local pagination lifecycle specimen');
+  await page.evaluate(() => {
     // Simulate a host policy which only allows external scripts. The viewer
     // must use the static sandbox before the first manuscript handoff.
     const policy = document.createElement('meta');
@@ -1108,13 +1091,7 @@ test('local preview isolates pagination attempts, cancels and retries without re
 });
 
 test('web print preview prepares a fresh isolated print session after going offline', async ({page, context}) => {
-  await installMockStudioApi(page);
-  await signInToStudio(page);
-  await page.getByRole('button', {name: /^New OMI study/}).click();
-  const setTitle = (title: string) => page.evaluate(async title => {
-    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
-    useStudioStore.getState().setTitle(title);
-  }, title);
+  await openPrintStudy(page, 'Before disconnect');
   const switcher = page.locator('.focus-workspace-switcher:visible');
   const dialog = page.getByRole('dialog', {name:'Print preview'});
   const viewer = dialog.frameLocator('iframe.local-publication-pages');
@@ -1128,7 +1105,6 @@ test('web print preview prepares a fresh isolated print session after going offl
   page.on('request', request => {
     if (request.url().includes('/local-typesetter/')) programs.push(request.url());
   });
-  await setTitle('Before disconnect');
   // Keep the actual asynchronous fixture task reachable in the browser until
   // it settles. Chromium CDP can collect an unretained evaluation promise.
   // Poll the outcome, not the setup operation: never retry a partial write.
@@ -1196,7 +1172,7 @@ test('web print preview prepares a fresh isolated print session after going offl
   await dialog.getByRole('button', {name:'Print / Save as PDF'}).click();
   await expect(viewer.locator('body')).toHaveAttribute('data-print-called', 'yes');
   await dialog.getByRole('button', {name:'Close preview'}).click();
-  await setTitle('After disconnect');
+  await page.evaluate(() => window.__omiPrintStudy.setTitle('After disconnect'));
   await page.evaluate(async () => {
     const { loadPublicationStyle, PUBLICATION_STYLE_STORAGE_KEY } = await import('/src/services/publicationStyleExport.ts');
     const style = loadPublicationStyle();
@@ -1214,13 +1190,7 @@ test('web print preview prepares a fresh isolated print session after going offl
 });
 
 test('a missing, damaged or oversized viewer never receives a manuscript and explicit retry restores the preview', async ({page}) => {
-  await installMockStudioApi(page);
-  await signInToStudio(page);
-  await page.getByRole('button', {name: /^New OMI study/}).click();
-  await page.evaluate(async () => {
-    const {useStudioStore} = await import('/src/app/useStudioStore.ts');
-    useStudioStore.getState().setTitle('Viewer integrity specimen');
-  });
+  await openPrintStudy(page, 'Viewer integrity specimen');
   let attempts = 0;
   const unexpected: string[] = [];
   page.on('request', request => {
