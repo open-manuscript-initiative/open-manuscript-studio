@@ -13,6 +13,10 @@ permissions:
   contents: read
   deployments: write
 
+# Pull Docker Official Images without relying on Docker Hub logins on hosted runners.
+env:
+  DOCKER_LIBRARY: public.ecr.aws/docker/library
+
 concurrency:
   group: omi-studio-${{ github.ref }}
   cancel-in-progress: true
@@ -331,14 +335,17 @@ jobs:
 
       - name: Build portable deployment images
         run: |
-          docker build --file deployment/Dockerfile.api --tag omi-studio-api:ci .
+          docker build --file deployment/Dockerfile.api \
+            --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" --tag omi-studio-api:ci .
           docker run --rm omi-studio-api:ci node --input-type=module -e "
             import assert from 'node:assert/strict';
             import { validatePublicationPortableState, buildPublicationInitialState, projectStoredPublicationLayout } from './dist/publication-validator/validator.mjs';
             assert.equal(validatePublicationPortableState({}), false);
             assert.equal(typeof buildPublicationInitialState, 'function');
             assert.equal(typeof projectStoredPublicationLayout, 'function');"
-          docker build --file deployment/Dockerfile.web --build-arg VITE_API_BASE_URL=/ --tag omi-studio-web:ci .
+          docker build --file deployment/Dockerfile.web \
+            --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" \
+            --build-arg VITE_API_BASE_URL=/ --tag omi-studio-web:ci .
 
   pagination-performance:
     name: Pagination performance evidence
@@ -670,12 +677,18 @@ jobs:
             *) echo 'Runner architecture mismatch' >&2; exit 1 ;;
           esac
           echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
-          docker buildx create --use
-          docker buildx inspect --bootstrap
+          # BuildKit is outside the Official Images library. The Google cache can evict tags.
+          docker buildx create --use --driver docker-container --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          if ! docker buildx inspect --bootstrap; then
+            echo "::warning::Could not start mirrored BuildKit, trying the default builder image"
+            docker buildx create --use --driver docker-container
+            docker buildx inspect --bootstrap
+          fi
           image="ghcr.io/open-manuscript-initiative/open-manuscript-studio-$IMAGE_KIND"
           docker buildx build \
             --platform "linux/$ARCH" \
             --file "deployment/Dockerfile.$IMAGE_KIND" \
+            --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" \
             --tag "$image:sha-$GITHUB_SHA-$ARCH" \
             --label org.opencontainers.image.source=https://github.com/open-manuscript-initiative/open-manuscript-studio \
             --cache-from "type=registry,ref=$image:buildcache-$ARCH" \
@@ -1024,7 +1037,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17
         env:
           POSTGRES_USER: omi_test
           POSTGRES_PASSWORD: synthetic_test_only

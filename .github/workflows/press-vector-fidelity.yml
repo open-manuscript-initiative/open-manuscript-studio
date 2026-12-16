@@ -7,7 +7,7 @@ jobs:
   vector-fidelity:
     name: Real SVG vector fidelity diagnostic
     runs-on: ubuntu-latest
-    container: debian:trixie
+    container: public.ecr.aws/docker/library/debian:trixie
     timeout-minutes: 20
     steps:
       - name: Install independent PDF inspection tools
