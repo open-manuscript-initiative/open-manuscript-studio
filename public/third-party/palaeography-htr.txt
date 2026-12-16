@@ -1,0 +1,21 @@
+OMI Medieval Latin
+
+The bundled model weights are made available under Creative Commons
+Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+Studio trained a new convolutional CTC model using cropped, binarized line
+images and normalized diplomatic transcriptions, then fused the batch
+normalization layers and quantized the model. Adapted checkpoints contain
+a locally modified output layer. The Studio source code retains its MIT license.
+
+Dataset credit
+
+Anthony Glaise, Thibault Clérice, Federico Boschetti, Franz Fischer and
+Alix Chagué. HTRomance, Medieval Latin corpus of ground-truth for
+Handwritten Text Recognition and Layout Segmentation. CC BY 4.0.
+https://doi.org/10.5281/zenodo.8288817
+https://github.com/HTRomance-Project/medieval-latin/tree/fe25eb9ffaa37a32333fe0e3f4093ff4dd8186db
+Transcriptions by Anthony Glaise. Source images from the Bibliothèque
+nationale de France (Gallica). No dataset images or transcriptions are bundled.
+The original contributors have not been asked to endorse this model.

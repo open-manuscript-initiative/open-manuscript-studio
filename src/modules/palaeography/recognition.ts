@@ -38,7 +38,7 @@ async function run<T>(job: Job, decode: (value: unknown) => T | undefined, signa
   return result.value;
 }
 export async function prepareInk({ canvas, width, height }: Pick<Scan, 'canvas' | 'width' | 'height'>,
-  contrast: number, signal: AbortSignal): Promise<InkPage> {
+  contrast: number | 'auto', signal: AbortSignal): Promise<InkPage> {
   const rgba = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
   const mask = await run({ action: 'detect', input: { width, height, rgba, contrast } },
     value => value instanceof Uint8Array && value.length === width * height && value.every(n => n <= 1) ? value : undefined, signal);

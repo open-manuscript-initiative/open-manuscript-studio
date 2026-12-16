@@ -1,7 +1,7 @@
 const en = {
   title: 'Transcribe full page', start: 'Prepare page draft', detect: 'Look for missing lines',
   hand: 'Hand for new lines', mode: 'Default division', keys: 'Verified specimens', frames: 'Existing lines',
-  intro: 'Uses verified examples on this device. Existing text, reading order, hands and saved divisions are preserved.',
+  intro: 'Recognition runs on this device. Existing text, reading order, hands and saved divisions are preserved.',
   guide: 'For columns or facing pages, frame each column first. Check the orientation before starting.',
   teach: 'No matching specimens yet. You can review the frames manually or add verified examples in Words and letter groups.',
   teacher: 'Additional page with verified lines', none: 'Current page only',
@@ -26,7 +26,7 @@ const en = {
 const hu: typeof en = {
   title: 'Teljes oldal átírása', start: 'Oldalvázlat készítése', detect: 'Hiányzó sorok keresése',
   hand: 'Az új sorok írnoki keze', mode: 'Alapértelmezett felosztás', keys: 'Ellenőrzött minták', frames: 'Meglévő sorok',
-  intro: 'A Stúdió helyben, jóváhagyott mintákkal dolgozik. Megőrzi a meglévő szöveget, a sorrendet, az írnoki kezeket és a mentett felosztást.',
+  intro: 'A felismerés ezen az eszközön fut. Megőrzi a meglévő szöveget, a sorrendet, az írnoki kezeket és a mentett felosztást.',
   guide: 'Hasáboknál vagy oldalpárnál előbb külön keretezd be a hasábok sorait. Indítás előtt ellenőrizd a tájolást.',
   teach: 'Még nincs megfelelő minta. A sorokat kézzel is átírhatod, vagy a Szavak és betűcsoportok ablakban jóváhagyhatsz néhány mintát.',
   teacher: 'További tanítólap jóváhagyott sorokkal', none: 'Csak az aktuális lap',
@@ -51,7 +51,7 @@ const hu: typeof en = {
 const de: typeof en = {
   title: 'Ganze Seite transkribieren', start: 'Seitenentwurf erstellen', detect: 'Fehlende Zeilen suchen',
   hand: 'Schreiberhand für neue Zeilen', mode: 'Standardaufteilung', keys: 'Bestätigte Schriftproben', frames: 'Vorhandene Zeilen',
-  intro: 'Die Auswertung erfolgt lokal mit bestätigten Proben. Vorhandener Text, Reihenfolge, Schreiberhände und gespeicherte Aufteilungen bleiben erhalten.',
+  intro: 'Die Erkennung läuft auf diesem Gerät. Vorhandener Text, Reihenfolge, Schreiberhände und gespeicherte Aufteilungen bleiben erhalten.',
   guide: 'Bei Spalten oder Doppelseiten zuerst die Zeilen jeder Spalte markieren. Vor dem Start die Ausrichtung prüfen.',
   teach: 'Noch keine passenden Proben. Zeilen manuell prüfen oder unter Wörter und Buchstabengruppen Proben bestätigen.',
   teacher: 'Zusätzliche Seite mit bestätigten Zeilen', none: 'Nur die aktuelle Seite',

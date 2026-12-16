@@ -1,4 +1,4 @@
-import { detectManuscriptInk } from '../../services/manuscriptInk';
+import { manuscriptInkDifference } from '../../services/manuscriptInk';
 import { inside, type Box, type Sample, type Size } from './model';
 
 export interface InkPage extends Size { mask: Uint8Array }
@@ -12,10 +12,28 @@ function checkPage(size: Size, length: number) {
     || size.width * size.height !== length) throw new RangeError('Invalid analysis dimensions.');
 }
 
+// Otsu threshold on local paper-to-ink differences. Use a single histogram
+// over all tiles so that a stroke crossing a seam receives the same treatment.
+function automaticContrast(difference: Uint8Array) {
+  const hist = new Uint32Array(256);
+  let total = 0;
+  for (const n of difference) { hist[n]++; total += n; }
+  let count = 0, sum = 0, best = 0, threshold = 18;
+  for (let i = 0; i < 255; i++) {
+    count += hist[i]; sum += hist[i] * i;
+    if (!count || count === difference.length) continue;
+    const score = (count * total - difference.length * sum) ** 2 / (count * (difference.length - count));
+    if (score > best) { best = score; threshold = Math.max(18, i + 1); }
+  }
+  return threshold;
+}
+
 /** Surround each tile by twice the closing radius so that strokes crossing a seam
  * see exactly the same neighbours as they would in a single pass. */
-export function pageInk({ width, height, rgba, contrast }: Size & { rgba: Uint8ClampedArray; contrast: number }): InkPage {
+export function pageInk({ width, height, rgba, contrast }: Size & { rgba: Uint8ClampedArray; contrast: number | 'auto' }): InkPage {
   checkPage({ width, height }, rgba.length / 4);
+  if (contrast !== 'auto' && (!Number.isSafeInteger(contrast) || contrast < 1 || contrast > 255))
+    throw new RangeError('Invalid ink contrast.');
   const mask = new Uint8Array(width * height), radius = 16, overlap = 2 * radius, tile = 800;
   for (let y = 0; y < height; y += tile) for (let x = 0; x < width; x += tile) {
     const left = Math.max(0, x - overlap), top = Math.max(0, y - overlap);
@@ -25,13 +43,15 @@ export function pageInk({ width, height, rgba, contrast }: Size & { rgba: Uint8C
       const start = ((j + top) * width + left) * 4;
       pixels.set(rgba.subarray(start, start + w * 4), j * w * 4);
     }
-    const ink = detectManuscriptInk({ grid: { kind: 'raster-vectorization/1', width: w, height: h,
-      sourceWidth: w, sourceHeight: h, rgba: pixels }, settings: { radius, contrast, minArea: 1 } });
+    const ink = manuscriptInkDifference({ kind: 'raster-vectorization/1', width: w, height: h,
+      sourceWidth: w, sourceHeight: h, rgba: pixels }, radius);
     for (let j = y; j < Math.min(y + tile, height); j++) {
       const start = (j - top) * w + x - left;
       mask.set(ink.subarray(start, start + Math.min(tile, width - x)), j * width + x);
     }
   }
+  const threshold = contrast === 'auto' ? automaticContrast(mask) : contrast;
+  for (let i = 0; i < mask.length; i++) mask[i] = Number(mask[i] >= threshold);
   return { width, height, mask };
 }
 

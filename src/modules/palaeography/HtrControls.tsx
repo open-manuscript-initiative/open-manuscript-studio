@@ -31,20 +31,30 @@ export function HtrSession({ children }: { children: ReactNode }) {
 export function useHtr(hand: string, rtl: boolean) {
   const { entries, change } = useContext(Context)!;
   const key = JSON.stringify([hand, rtl]);
-  return { entry: entries.get(key), hands: [...entries.values()].map(e => e.model.hand),
+  return { rtl, entry: entries.get(key), hands: [...entries.values()].map(e => e.model.hand),
     update: (value?: Entry) => change(key, value) };
 }
 
 interface Props {
   locale: string; count: number; current: number; hand: string;
   session: ReturnType<typeof useHtr>;
-  run(action: 'train' | 'save' | 'evaluate' | File): void;
+  autoInk: boolean; setAutoInk(value: boolean): void;
+  run(action: 'latin' | 'train' | 'save' | 'evaluate' | File): void;
 }
-export function HtrControls({ locale, count, current, hand, session: { entry, update }, run }: Props) {
+export function HtrControls({ locale, count, current, hand, session: { rtl, entry, update }, run, autoInk, setAutoInk }: Props) {
   const t = htrCopy(locale), file = useRef<HTMLInputElement>(null);
   const model = entry?.model, result = entry?.result;
   return <section className="paleo-htr">
     <small>{t.guide}</small>
+    {!rtl && !model && <div className="paleo-row">
+      <button type="button" disabled={!hand} onClick={() => run('latin')}>{t.startLatin}</button>
+      <small>{t.latinHint}</small>
+    </div>}
+    {model?.version === 2 && <>
+      <strong>{t.latin}</strong>
+      <small>{t.latinHint} · HTRomance / BnF · CC BY 4.0</small>
+      <label><input type="checkbox" checked={autoInk} onChange={e => setAutoInk(e.target.checked)}/>{t.autoInk}</label>
+    </>}
     <div className="paleo-row"><strong>{t.count} · {count}</strong>
       <button type="button" disabled={!count} onClick={() => run('train')}>{model ? t.more : t.train}</button>
       {entry?.prior && <button type="button" onClick={() => update({ model: entry.prior! })}>{t.undo}</button>}

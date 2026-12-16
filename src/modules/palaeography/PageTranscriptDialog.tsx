@@ -5,7 +5,7 @@ import { newWorkspaceId } from '../disciplineWorkspace';
 import type { Copy } from './copy';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { HtrControls, useHtr } from './HtrControls';
-import { evaluateLocal, trainLocal } from './htrClient';
+import { evaluateLocal, startLatin, trainLocal } from './htrClient';
 import { MODEL_LIMIT, teachingText, validateModel } from './htrModel';
 import { htrCopy } from './htrCopy';
 import { draftCopy } from './draftCopy';
@@ -47,6 +47,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
   const h = htrCopy(c.locale), selectedHand = settings.hand.trim();
   const session = useHtr(selectedHand, settings.rtl);
   const model = session.entry?.model;
+  const [autoInk, setAutoInk] = useState(true);
   const [training, setTraining] = useState(false);
   const [teacher, setTeacher] = useState('');
   const references = useMemo(() => project.pages.filter(p => p.sha256 !== page.sha256 &&
@@ -103,7 +104,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
   }
   function discard() { return !Object.keys(edits).length || window.confirm(t.discard); }
   function exit() { if (discard()) { task.current?.abort(); close(); } }
-  async function run(action: 'draft' | 'train' | 'save' | 'evaluate' | File = 'draft') {
+  async function run(action: 'draft' | 'latin' | 'train' | 'save' | 'evaluate' | File = 'draft') {
     if (task.current) return;
     const controller = new AbortController();
     task.current = controller; setTraining(action === 'train');
@@ -117,16 +118,26 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
         session.update({ model: imported });
         return;
       }
-      if (action === 'evaluate' && model) {
-        const { errors, characters, lines, unread } = await evaluateLocal({ action, model, page, ink }, signal);
+      if (action === 'latin') {
+        if (settings.rtl || model || !selectedHand) return;
+        const base = await startLatin(selectedHand, signal);
         signal.throwIfAborted();
-        const rate = (errors / characters).toLocaleString(c.locale, { style: 'percent', maximumFractionDigits: 2 });
-        setNotice(h.errorRate + ' (CER) · ' + rate + ' (' + errors + '/' + characters + ') · ' + h.unread + ' · ' + unread + '/' + lines);
+        session.update({ model: base });
         return;
       }
       if (action === 'save' && model) {
         await saveExportBlob(new Blob([JSON.stringify(model)], { type: 'application/json' }),
-          'omi-htr-' + model.rounds + '.json', () => signal.throwIfAborted());
+          (model.version === 2 ? 'omi-htr-latin-' : 'omi-htr-') + model.rounds + '.json', () => signal.throwIfAborted());
+        return;
+      }
+      const automatic = neural && model?.version === 2 && autoInk;
+      const workingInk = automatic ? await prepareInk(scan, 'auto', signal) : ink;
+      signal.throwIfAborted();
+      if (action === 'evaluate' && model) {
+        const { errors, characters, lines, unread } = await evaluateLocal({ action, model, page, ink: workingInk }, signal);
+        signal.throwIfAborted();
+        const rate = (errors / characters).toLocaleString(c.locale, { style: 'percent', maximumFractionDigits: 2 });
+        setNotice(h.errorRate + ' (CER) · ' + rate + ' (' + errors + '/' + characters + ') · ' + h.unread + ' · ' + unread + '/' + lines);
         return;
       }
       const options = { ...settings };
@@ -142,12 +153,12 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
             setNotice(t.missing); return;
           }
           const image = reference.rotation ? viewScan(original, reference.rotation) : original;
-          options.reference = { page: reference, ink: await prepareInk(image, contrast, signal) };
+          options.reference = { page: reference, ink: await prepareInk(image, automatic ? 'auto' : contrast, signal) };
         } catch { if (!signal.aborted) setNotice(t.missing); return; }
       }
       if (action === 'train') {
         const { model: next, ...result } = await trainLocal({ action: 'train', hand: selectedHand,
-          page, ink, reference: options.reference, rtl: settings.rtl, previous: model }, signal);
+          page, ink: workingInk, reference: options.reference, rtl: settings.rtl, previous: model }, signal);
         signal.throwIfAborted();
         if (next) session.update({ model: next, prior: model, result });
         else setNotice(h.empty);
@@ -157,7 +168,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
         if (!model) return;
         options.neural = model;
       }
-      const result = await transcribePage(project, page, ink, options, controller.signal, locateRows, newWorkspaceId,
+      const result = await transcribePage(project, page, workingInk, options, controller.signal, locateRows, newWorkspaceId,
         (done, total) => { if (!controller.signal.aborted) setProgress({ done, total }); });
       if (controller.signal.aborted) return;
       if (!result.rows.length) { setNotice(result.limited ? t.limit : l.noRows); return; }
@@ -228,7 +239,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
           {references.map(p => <option key={p.sha256} value={p.sha256}>{sourceLabel(p)}</option>)}
         </select>
       </label>}
-      {neural && <HtrControls locale={c.locale} hand={selectedHand} current={currentCount} count={currentCount + eligible(reference)}
+      {neural && <HtrControls locale={c.locale} autoInk={autoInk} setAutoInk={setAutoInk} hand={selectedHand} current={currentCount} count={currentCount + eligible(reference)}
         session={{ ...session, update: value => { session.update(value); setNotice(''); } }} run={action => void run(action)}/>}
       {!neural && settings.spell && <small>{t.method} <strong>{t.training} · {teaching}</strong></small>}
       {!neural && !examples.length && !(settings.spell && teaching) && (settings.detect || page.lines?.some(line => !line.text)) && <small className="uncertain">{t.teach}</small>}

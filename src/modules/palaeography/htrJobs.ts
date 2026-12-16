@@ -13,17 +13,17 @@ export interface InferenceJob extends TeachingPage {
   action: 'read'; model: HtrModel; lines: TranscriptLine[];
 }
 export interface EvaluationJob extends TeachingPage { action: 'evaluate'; model: HtrModel }
-export type HtrJob = TrainingJob | InferenceJob | EvaluationJob;
+export type HtrJob = TrainingJob | InferenceJob | EvaluationJob | { action: 'latin'; hand: string };
 export interface Predictions { suggestions: string[]; limited: boolean }
 
-function extractor() {
+function extractor(model?: HtrModel) {
   let pixels = 48_000_000;
   return ({ ink, page }: TeachingPage, line: TranscriptLine, rtl: boolean) => {
     const box = mapBox(line.box, page, ink);
     if (box.width * box.height > pixels) return;
     pixels -= box.width * box.height;
     const crop = line.strip ? flattenedInk(ink, page, line.box, line.strip) : lineRegion(ink, page, line).crop;
-    return features(crop, rtl);
+    return features(crop, rtl, model?.version === 2);
   };
 }
 
@@ -32,7 +32,7 @@ export function trainHtr(job: TrainingJob) {
   if (!hand || previous && (previous.hand !== hand || previous.rtl !== rtl)) throw new RangeError('Wrong HTR model');
   const alphabet = previous?.alphabet.slice() ?? [];
   const examples: Example[] = [];
-  const extract = extractor();
+  const extract = extractor(previous);
   const sources: TeachingPage[] = [job];
   if (reference && reference.page.sha256 !== job.page.sha256) {
     // The active line desk is already oriented. Stored reference boxes are not.
@@ -70,13 +70,14 @@ export function trainHtr(job: TrainingJob) {
 
 export function readHtr(job: InferenceJob): Predictions {
   const { model, page, lines } = job;
-  const extract = extractor();
+  const extract = extractor(model);
   let limited = false;
   const suggestions = lines.map(line => {
     if (line.verified || line.text || line.hand.trim() !== model.hand || !aligned(line, page)) return '';
     const frames = extract(job, line, model.rtl);
     if (!frames) { limited = true; return ''; }
-    const text = predict(frames, model);
+    const decoded = predict(frames, model);
+    const text = model.version === 2 ? decoded.replaceAll('�', '[…]') : decoded;
     if (text.length > MAX_LINE_LENGTH) { limited = true; return ''; }
     return text;
   });
@@ -98,7 +99,7 @@ export function characterErrors(target: string[], decoded: string) {
 }
 
 export function evaluateHtr(job: EvaluationJob) {
-  const { page, model } = job, extract = extractor();
+  const { page, model } = job, extract = extractor(model);
   let errors = 0, characters = 0, lines = 0, unread = 0;
   for (const line of page.lines ?? []) {
     const target = teachingText(line, page, model.hand);

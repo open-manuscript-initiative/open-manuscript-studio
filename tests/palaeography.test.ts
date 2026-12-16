@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { pdfCandidate, pdfPageId, pdfScale, sourceLabel } from '../src/modules/palaeography/pdfPage.ts';
 import { knownLeaf, remainingMatches, reviewFits, sameSearch, scanRange, startReport, validRange,
@@ -11,6 +13,7 @@ import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains
 import { partAnalysis, partGaps, partSpans } from '../src/modules/palaeography/lineParts.ts';
 import { predict, previewDraft, readPart, visualEvidence, wordPairs, type Fragment } from '../src/modules/palaeography/adaptiveReadings.ts';
 import { ctc, features } from '../src/modules/palaeography/htrNetwork.ts';
+import { latinModel } from '../src/modules/palaeography/medievalLatin.ts';
 import { teachingText, validateModel, weightCount } from '../src/modules/palaeography/htrModel.ts';
 import { characterErrors, evaluateHtr, readHtr, trainHtr, type TrainingJob } from '../src/modules/palaeography/htrJobs.ts';
 import { learnLetters, letterBudget, spellWord } from '../src/modules/palaeography/letterRecognition.ts';
@@ -1375,4 +1378,58 @@ test('HTR uses a chosen rotated teaching page, honours the reading direction and
       return readHtr(task);
     }), { name: 'AbortError' });
   assert.equal(blank.lines[0].text, '');
+});
+
+test('automatic page contrast removes faint show-through on both sides of a tile boundary', () => {
+  const width = 864, height = 60, rgba = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (y % 6 === 1 || y === 12) {
+      const start = (y * width + x) * 4;
+      rgba.fill(y === 12 ? 42 : 228, start, start + 3);
+    }
+  }
+  const input = { width, height, rgba };
+  const clean = pageInk({ ...input, contrast: 'auto' });
+  assert.equal(clean.mask.reduce((n, k) => n + k, 0), width);
+  assert.ok(clean.mask.subarray(12 * width, 13 * width).every(k => k === 1));
+  assert.equal(pageInk({ ...input, contrast: 18 }).mask[width + 800], 1);
+  assert.throws(() => pageInk({ ...input, contrast: 0 }));
+});
+
+test('medieval Latin binds the head to the bundled encoder and isolates verified corrections by hand', () => {
+  const job = joinedRows(), { ink, page } = job, source = page.lines![6];
+  const base = latinModel('A');
+  assert.equal(base.version, 2);
+  const bytes = readFileSync(new URL('../src/modules/palaeography/medievalLatin.json', import.meta.url));
+  assert.equal(base.encoder, 'omi-medieval-latin-' + createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(base.rounds, 0);
+  assert.deepEqual(validateModel(JSON.parse(JSON.stringify(base)), 'A', false), base);
+  assert.throws(() => validateModel(base, 'B', false));
+  assert.throws(() => validateModel(base, 'A', true));
+  for (const patch of [{ encoder: 'unknown' }, { rtl: true }, { rounds: -1 }, { alphabet: base.alphabet.slice().reverse() },
+    { weights: base.weights.slice(1) }, { credit: '' }, { url: 'https://example.invalid' }])
+    assert.throws(() => validateModel({ ...base, ...patch }, 'A', false));
+  const correction = { ...source, text: 'Ő', verified: true };
+  const lines = [correction, { ...correction, hand: 'B', text: 'Űr' }, { ...source, text: 'Ár' },
+    { ...correction, text: 'a[…]b' }, { ...correction, text: 'a�b' }];
+  const result = trainHtr({ ...job, previous: base, page: { ...page, lines } });
+  assert.equal(result.used, 1);
+  const adapted = validateModel(result.model, 'A', false);
+  assert.equal(adapted.version, 2);
+  assert.equal(adapted.encoder, base.encoder);
+  assert.equal(adapted.rounds, 1);
+  assert.deepEqual(adapted.alphabet, [...base.alphabet, 'Ő']);
+  assert.notDeepEqual(adapted.weights.slice(0, base.weights.length), base.weights);
+  const read = (model: typeof adapted) => readHtr({ action: 'read', page, ink, model, lines: [source] }).suggestions[0];
+  assert.notEqual(read(base), correction.text);
+  assert.equal(read(adapted), correction.text);
+  assert.deepEqual(base, latinModel('A'));
+  assert.deepEqual(teachingText({ ...correction, text: 'b\uf1ac' }, page, 'A'), ['b', '\uf1ac']);
+  assert.equal(teachingText({ ...correction, text: '\ue001' }, page, 'A'), undefined);
+  // A predicted out-of-vocabulary symbol becomes an explicit, unteachable gap.
+  const unknown = latinModel('A');
+  unknown.weights.fill(0);
+  unknown.weights[unknown.weights.length - 1] = 1;
+  assert.deepEqual(readHtr({ action: 'read', page, ink, model: unknown,
+    lines: [source, correction, { ...source, hand: 'B' }] }).suggestions, ['[…]', '', '']);
 });

@@ -10,6 +10,13 @@ async function run<T>(job: HtrJob, signal: AbortSignal, decode: (data: unknown) 
   return result.value;
 }
 
+export function startLatin(hand: string, signal: AbortSignal) {
+  return run({ action: 'latin', hand }, signal, data => {
+    const model = validateModel(data, hand, false);
+    if (model.version === 2 && model.rounds === 0) return model;
+  });
+}
+
 export function trainLocal(job: TrainingJob, signal: AbortSignal) {
   return run(job, signal, data => {
     const { used, exact, skipped, model } = data as ReturnType<typeof trainHtr>;
@@ -17,7 +24,7 @@ export function trainLocal(job: TrainingJob, signal: AbortSignal) {
         exact > used || used > MAX_TRAINING_LINES || used + skipped > MAX_LINES * 2) return;
     if (!used) return { used, exact, skipped };
     const next = validateModel(model, job.hand, job.rtl);
-    if (next.rounds !== (job.previous?.rounds ?? 0) + 1) return;
+    if (next.version !== (job.previous?.version ?? 1) || next.rounds !== (job.previous?.rounds ?? 0) + 1) return;
     return { used, exact, skipped, model: next };
   });
 }

@@ -1957,3 +1957,58 @@ test('neural HTR trains from a selected local PDF leaf and keeps the model when 
   await btn(view, 'Close').click();
   expect(JSON.parse(await download(page, btn(d, 'Export project'))).pages[0]).toEqual(initial.pages[0]);
 });
+
+test('medieval Latin starts without examples, keeps hands separate and can undo and reload a local correction', async ({ page }) => {
+  const d = await start(page);
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles(await scan(page));
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
+  const open = async () => {
+    await btn(view, 'Transcribe full page').click();
+    await batch.getByLabel(/Local neural handwriting/).check();
+    await batch.getByLabel('Hand for training and recognition').fill('MS A');
+  };
+  await open();
+  const startLatin = btn(batch, 'Start with medieval Latin');
+  const prepare = btn(batch, 'Prepare page draft'), save = btn(batch, 'Save HTR model');
+  const rtl = batch.getByLabel('Right to left');
+  await rtl.check();
+  await expect(startLatin).toHaveCount(0);
+  await rtl.uncheck();
+  await expect(btn(batch, 'Train local model')).toBeDisabled();
+  await expect(batch.getByText(/48% character error rate/)).toBeVisible();
+  await startLatin.click();
+  await expect(batch.getByLabel('Adjust ink contrast automatically for each page')).toBeChecked();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await batch.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const base = await download(page, save);
+  expect(JSON.parse(base)).toMatchObject({ version: 2, rounds: 0, hand: 'MS A', rtl: false });
+  await batch.getByLabel('Hand for training and recognition').fill('MS B');
+  await expect(prepare).toBeDisabled();
+  await batch.getByLabel('Hand for training and recognition').fill('MS A');
+  await prepare.click();
+  const field = batch.getByLabel('Review line');
+  await expect(field).toBeEditable();
+  await field.fill('Árvíz');
+  await btn(batch, 'Verify and advance').click();
+  await btn(batch, 'Apply page to lines').click();
+  await btn(view, 'Save lines').click();
+  await open();
+  await expect(batch.getByText('Eligible verified lines · 1')).toBeVisible();
+  expect(await download(page, save)).toBe(base);
+  await btn(batch, 'Continue training').click();
+  await expect(batch.getByRole('status')).toContainText('Training rounds · 1', { timeout: 15000 });
+  const adapted = await download(page, save);
+  expect(JSON.parse(adapted).alphabet).toContain('Á');
+  expect(JSON.parse(adapted).weights).not.toEqual(JSON.parse(base).weights);
+  await btn(batch, 'Undo last training').click();
+  expect(await download(page, save)).toBe(base);
+  page.once('dialog', dialog => dialog.accept());
+  await batch.locator('input[type=file]').setInputFiles({
+    name: 'latin.json', mimeType: 'application/json', buffer: Buffer.from(adapted),
+  });
+  await expect(batch.getByRole('status')).toContainText('Training rounds · 1');
+  expect(await download(page, save)).toBe(adapted);
+});
