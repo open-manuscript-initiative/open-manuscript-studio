@@ -102,3 +102,11 @@ export function applyRows(lines: TranscriptLine[], area: Box, cuts: number[], re
     text: i ? '' : original.text, verified: false }));
   return { next: [...lines.slice(0, index), ...replacements, ...lines.slice(index + 1)], first: original.id };
 }
+
+// Insert locally so correcting one missed line does not redistribute the
+// dividers the researcher already placed elsewhere in the column.
+export function insertCut(height: number, cuts: number[], offset: number) {
+  const y = Math.round(offset);
+  if (!Number.isSafeInteger(y) || y <= 0 || y >= height || cuts.length + 1 >= MAX_LINES || cuts.includes(y)) return cuts;
+  return [...cuts, y].sort((a, b) => a - b);
+}

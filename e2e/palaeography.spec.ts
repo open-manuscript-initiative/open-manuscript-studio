@@ -1255,7 +1255,7 @@ test('guided lines preview a rotated selection, adjust dividers and keep source 
     await view.getByLabel(field, { exact: true }).fill(value);
   }
   await btn(view, 'Divide into lines').click();
-  await count.fill('5');
+  await expect(count).toHaveValue('5');
   await expect(dividers).toHaveCount(4);
   await expect(guides.getByLabel('Align to ink gaps')).toBeChecked();
   await btn(guides, 'Cancel').click();
@@ -1377,7 +1377,14 @@ test('straighten a curved column on mobile, retain the original photograph and r
   const dialog = page.getByRole('dialog', { name: 'Straighten lines', exact: true });
   await expect(dialog.getByLabel('Straightened preview')).toBeVisible();
   expect(await dialog.getByLabel('Straightened preview').evaluate(el => (el as HTMLCanvasElement).height)).toBeLessThan(360);
-  await dialog.getByLabel('Number of lines').fill('5');
+  await expect(dialog.getByLabel('Number of lines')).toHaveValue('5');
+  await expect(btn(dialog, 'Estimated lines · 5')).toBeDisabled();
+  await dialog.getByLabel('Number of lines').fill('4');
+  await btn(dialog, 'Reset correction').click();
+  await expect(dialog.getByLabel('Number of lines')).toHaveValue('4');
+  await btn(dialog, 'Estimate from ink').click();
+  await expect(dialog.getByLabel('Number of lines')).toHaveValue('4');
+  await btn(dialog, 'Estimated lines · 5').click();
   await expect(dialog.locator('.paleo-divider')).toHaveCount(4);
   await dialog.getByLabel('Show original frame').check();
   await expect(dialog.getByLabel('Straightened preview')).toHaveCount(0);
@@ -1398,6 +1405,77 @@ test('straighten a curved column on mobile, retain the original photograph and r
   expect(exported.pages[0].lines[0].verified).toBe(false);
   await btn(d, 'Line transcription').click();
   await expect(view.getByLabel('Straightened preview')).toBeVisible();
+  await btn(view, 'Straighten lines').click();
+  await expect(dialog.getByLabel('Number of lines')).toHaveValue('1');
+  await btn(dialog, 'Cancel').click();
   await view.getByLabel('Show original frame').check();
   await expect(view.getByLabel('Straightened preview')).toHaveCount(0);
+});
+
+test('estimate connected lines, insert a missing divider locally and undo without moving its neighbours', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const buffer = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 480; canvas.height = 300;
+    const c = canvas.getContext('2d')!;
+    c.fillStyle = '#fff6db'; c.fillRect(0, 0, 480, 300);
+    c.fillStyle = '#493221';
+    // Even in the gaps, ink spans a fifth of the column.
+    for (let x = 0; x < 480; x += 15) {
+      c.fillRect(x, 0, 3, 300);
+      for (let y = 16; y < 300; y += 50) c.fillRect(x + 4, y, 7, 18);
+    }
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles({
+    name: 'dense.png', mimeType: 'image/png', buffer: Buffer.from(buffer, 'base64'),
+  });
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await expect(btn(view, 'Detect lines')).toBeEnabled();
+  await view.locator('.paleo-sheet canvas').press('Enter');
+  for (const [field, value] of [['X', '0'], ['Y', '0'], ['Width', '480'], ['Height', '300']])
+    await view.getByLabel(field, { exact: true }).fill(value);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await btn(view, 'Divide into lines').click();
+  const dialog = page.getByRole('dialog', { name: 'Divide into lines', exact: true });
+  const count = dialog.getByLabel('Number of lines');
+  const dividers = dialog.getByRole('slider');
+  const values = () => dividers.evaluateAll(nodes => nodes.map(n => Number(n.getAttribute('aria-valuenow'))));
+  await expect(count).toHaveValue('6');
+  const initial = await values();
+  expect(initial).toHaveLength(5);
+  await count.fill('3');
+  await expect(dividers).toHaveCount(2);
+  await btn(dialog, 'Estimated lines · 6').click();
+  expect(await values()).toEqual(initial);
+  await dividers.first().press('ArrowDown');
+  const adjusted = await values();
+  expect(adjusted[0]).toBe(initial[0] + 1);
+  await btn(dialog, 'Add divider').click();
+  await expect(btn(dialog, 'Apply frames')).toBeDisabled();
+  const paper = (await dialog.locator('.paleo-guide-paper').boundingBox())!;
+  await page.mouse.click(paper.x + paper.width / 2, paper.y + paper.height / 4);
+  await expect(count).toHaveValue('7');
+  const inserted = await values();
+  expect(Math.abs(inserted[1] - 75)).toBeLessThan(2);
+  expect(inserted.filter((_, i) => i !== 1)).toEqual(adjusted);
+  await btn(dialog, 'Remove selected divider').click();
+  expect(await values()).toEqual(adjusted);
+  await btn(dialog, 'Undo adjustment').click();
+  expect(await values()).toEqual(inserted);
+  await btn(dialog, 'Undo adjustment').click();
+  expect(await values()).toEqual(adjusted);
+  await btn(dialog, 'Add divider').press('Enter');
+  await expect(count).toHaveValue('7');
+  await btn(dialog, 'Undo adjustment').click();
+  await expect(count).toHaveValue('6');
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await dialog.screenshot({ path: testInfo.outputPath('estimated-lines.png') });
+  await btn(dialog, 'Apply frames').click();
+  await expect(view.locator('.paleo-order button')).toHaveCount(6);
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const exported = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(exported.pages[0].lines.map((l: { box: { y: number } }) => l.box.y)).toEqual([0, ...adjusted]);
 });
