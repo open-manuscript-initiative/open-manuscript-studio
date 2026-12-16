@@ -1,3 +1,4 @@
+import { sourceLabel } from './pdfPage';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Check, ScanText, Search, X, BookOpen, Library, ListOrdered } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
@@ -70,7 +71,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
     }, 140);
     return () => { controller.abort(); clearTimeout(timer); search.current?.abort(); };
   }, [scan, contrast, c]);
-  const sources = useMemo(() => new Map(project.pages.map(p => [p.sha256, p.source])), [project.pages]);
+  const sources = useMemo(() => new Map(project.pages.map(p => [p.sha256, sourceLabel(p)])), [project.pages]);
 
   function reset() { setSelected(undefined); setError(''); }
   function select(selection?: Selection) {
@@ -165,7 +166,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
           {sourceChanged && <button type="button" disabled={!source.trim()} title={c.update} aria-label={c.update}
             onClick={() => { if (commit(updateSource(project))) setSource(source.trim()); }}><Check size={16}/></button>}
         </div>
-        <small title={page.sha256}>{page.name} · SHA-256 {page.sha256.slice(0, 12)}…</small>
+        <small title={page.pdf?.sha256 ?? page.sha256}>{sourceLabel({ ...page, source: page.name })} · SHA-256 {(page.pdf?.sha256 ?? page.sha256).slice(0, 12)}…</small>
         <label>{c.hand}<input list={hands} disabled={!!s?.proposal} maxLength={120} value={hand} onChange={e => {
           onHand(e.target.value); setHits(undefined); setKeyId('');
         }} /></label>

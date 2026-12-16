@@ -1,3 +1,4 @@
+import { sourceLabel } from './pdfPage';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Save, ScanLine, Trash2, X } from 'lucide-react';
@@ -117,7 +118,7 @@ export function LineDesk({ page, project, c, scan, initialInk, initialContrast, 
   return createPortal(<dialog className="paleo-dialog paleo-transcript" ref={dialog} aria-labelledby={title}
     onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); e.stopPropagation(); exit(); }}>
     <header className="paleo-row"><h2 id={title}><ListOrdered size={20}/>{t.title}</h2>
-      <span title={page.source}>{page.source}</span>
+      <span title={sourceLabel(page)}>{sourceLabel(page)}</span>
       <strong>{t.done} · {lines.filter(r => r.verified).length}/{lines.length}</strong>
       <button className="paleo-push paleo-primary" type="button" disabled={!dirty || busy} onClick={save}><Save size={15}/>{t.save}</button>
       <button type="button" aria-label={c.close} onClick={exit}><X size={17}/></button>

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PDF_MAX_PAGES, pdfPageId, sourceLabel } from './pdfPage';
 
 export const PROJECT_LIMIT = 3 * 1024 * 1024;
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -22,10 +23,15 @@ const lineSchema = z.strictObject({
   text: z.string().max(MAX_LINE_LENGTH).regex(/^[^\r\n\u2028\u2029]*$/), verified: z.boolean(),
 }).refine(line => !line.verified || !!line.text.trim());
 export type TranscriptLine = z.infer<typeof lineSchema>;
+const pdfPageNumber = z.number().int().positive().max(PDF_MAX_PAGES);
+const pdfSchema = z.strictObject({ sha256: hash, number: pdfPageNumber, count: pdfPageNumber })
+  .refine(ref => ref.number <= ref.count);
 const pageSchema = z.strictObject({
   sha256: hash, name: z.string().trim().min(1).max(512), source: z.string().trim().min(1).max(1000),
+  pdf: pdfSchema.optional(),
   width: span, height: span, lines: z.array(lineSchema).max(MAX_LINES).optional(),
 }).refine(p => p.width * p.height <= 40_000_000 &&
+  (!p.pdf || p.sha256 === pdfPageId(p.pdf)) &&
   (!p.lines || (new Set(p.lines.map(line => line.id)).size === p.lines.length && p.lines.every(line => inside(line.box, p)))));
 const readingSchema = z.strictObject({
   id, page: hash, hand: z.string().trim().min(1).max(120), box: boxSchema,
@@ -41,11 +47,16 @@ const readingSchema = z.strictObject({
 }).refine(r => (r.status === 'verified' ? !!r.literal && !!r.sample :
   !r.sample && (r.status === 'uncertain' ? !!(r.literal || r.alternative || r.note) : !!r.proposal && !r.literal)));
 const projectSchema = z.strictObject({
-  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
   pages: z.array(pageSchema).max(200), readings: z.array(readingSchema).max(3000),
 }).refine(project => {
   const pages = new Map(project.pages.map(page => [page.sha256, page]));
   if (pages.size !== project.pages.length || new Set(project.readings.map(r => r.id)).size !== project.readings.length) return false;
+  const documents = new Map<string, number>();
+  for (const { pdf } of project.pages) if (pdf) {
+    if (project.version < 4 || (documents.get(pdf.sha256) ?? pdf.count) !== pdf.count) return false;
+    documents.set(pdf.sha256, pdf.count);
+  }
   if (project.version < 3 && project.pages.some(p => p.lines !== undefined)) return false;
   if (project.pages.reduce((total, p) => total + (p.lines?.length ?? 0), 0) > 5000) return false;
   return project.readings.every(r => {
@@ -81,7 +92,7 @@ export function mapBox(b: Box, from: Size, to: Size): Box {
 }
 export function location(r: Reading, page: PageInfo) {
   const { x, y, width, height } = r.box;
-  return page.source + ' · ' + r.hand + ' · xywh=' + [x, y, width, height].join(',');
+  return sourceLabel(page) + ' · ' + r.hand + ' · xywh=' + [x, y, width, height].join(',');
 }
 export function reviewedExcerpts(project: Project) {
   const pages = new Map(project.pages.map(p => [p.sha256, p]));
@@ -113,7 +124,8 @@ export function combineProject(current: Project, incoming: Project): Project {
   const readings = new Map(current.readings.map(r => [r.id, r]));
   for (const page of incoming.pages) {
     const known = pages.get(page.sha256);
-    if (known && (known.width !== page.width || known.height !== page.height || known.source !== page.source))
+    if (known && (known.width !== page.width || known.height !== page.height || known.source !== page.source ||
+      known.pdf?.count !== page.pdf?.count))
       throw new Error('Different source metadata');
     // A folio owns an ordered transcript. Never concatenate two orderings or
     // silently replace a corrected draft when importing a second copy.

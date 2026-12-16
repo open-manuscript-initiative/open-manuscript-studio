@@ -1,20 +1,21 @@
+import { sourceLabel } from './pdfPage';
 import { MAX_LINES, MAX_LINE_LENGTH, type Box, type PageInfo, type Project, type TranscriptLine } from './model';
 
 export function withTranscript(project: Project, page: PageInfo, lines: TranscriptLine[]): Project {
-  return { ...project, version: 3, pages: project.pages.map(p => p.sha256 === page.sha256 ? { ...p, lines } : p) };
+  return { ...project, version: project.version === 4 ? 4 : 3, pages: project.pages.map(p => p.sha256 === page.sha256 ? { ...p, lines } : p) };
 }
 
 // Preserve gaps in the diplomatic transcript. A gap must not expose draft text.
 export function transcriptText(project: Project) {
   return project.pages.filter(p => p.lines?.some(line => line.verified))
-    .map(p => [p.source, ...p.lines!.map(line => line.verified ? line.text : '')].join('\n')).join('\n\n');
+    .map(p => [sourceLabel(p), ...p.lines!.map(line => line.verified ? line.text : '')].join('\n')).join('\n\n');
 }
 
 export function transcriptExcerpts(project: Project) {
   return project.pages.flatMap(page => (page.lines ?? []).flatMap((line, i) => {
     if (!line.verified) return [];
     const { x, y, width, height } = line.box;
-    const label = page.source + ' · ' + (i + 1) + ' · ' + line.hand;
+    const label = sourceLabel(page) + ' · ' + (i + 1) + ' · ' + line.hand;
     return [{ id: 'line:' + page.sha256 + ':' + line.id, text: line.text, label,
       source: label + ' · xywh=' + [x, y, width, height].join(',') }];
   }));

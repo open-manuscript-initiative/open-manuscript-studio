@@ -1,3 +1,4 @@
+import { sourceLabel } from './pdfPage';
 import { confirmedKeys, type Project, type Reading, type SpecimenKind } from './model';
 
 export type KindFilter = SpecimenKind | 'unclassified' | 'all';
@@ -11,7 +12,7 @@ export interface SpecimenGroup {
 /** Keep exact readings distinct, including case and diacritics. Case folding
  * is only used to narrow the list, never to assign or pool examples. */
 export function specimenGroups(project: Project, hand: string, filter: KindFilter, query: string, locale: string) {
-  const sources = new Map(project.pages.map(page => [page.sha256, page.source]));
+  const sources = new Map(project.pages.map(page => [page.sha256, sourceLabel(page)]));
   const groups = new Map<string, SpecimenGroup>();
   const fold = (text: string) => text.normalize('NFC').toLocaleLowerCase(locale);
   const term = fold(query.trim());
