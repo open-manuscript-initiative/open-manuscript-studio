@@ -3,6 +3,8 @@ import test from 'node:test';
 import { pdfCandidate, pdfPageId, pdfScale, sourceLabel } from '../src/modules/palaeography/pdfPage.ts';
 import { knownLeaf, remainingMatches, reviewFits, sameSearch, scanRange, startReport, validRange,
   type PdfMatch } from '../src/modules/palaeography/pdfMatches.ts';
+import { lineKeys, linePositions, lineRegion, matchLine, MAX_LINE_KEYS } from '../src/modules/palaeography/lineMatching.ts';
+import { composeLine, conflict, propose, startDraft } from '../src/modules/palaeography/lineDraft.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
 import { insertRows, lineReadings, mergeRows, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
 import { pageInk, findSimilar, sampleInk } from '../src/modules/palaeography/matching.ts';
@@ -417,4 +419,95 @@ test('PDF candidates stay bound to the exact volume, leaf, dimensions, and verif
     proposal: { key: verified.id, text: verified.literal, similarity: 92 } };
   assert.deepEqual(remainingMatches(report, { ...project, readings: [verified, rejected] }), [other]);
   assert.deepEqual(remainingMatches(report, { ...project, readings: [verified, { ...rejected, hand: 'B' }] }), report.matches);
+});
+
+test('line keys are verified, unique by diplomatic form within one hand and prefer the chosen example', () => {
+  const other = { ...verified, id: 'later', expanded: 'Kegyelmednek' };
+  const form = { ...verified, id: 'long', variant: 'long' };
+  const letter = { ...verified, id: 'letter', kind: 'letter' as const };
+  const project = { ...keyProject, readings: [verified, other, form, letter,
+    { ...verified, id: 'second', literal: 'Kegyelmed', hand: 'B' },
+    { ...verified, id: 'uncertain', literal: 'Kglmd', status: 'uncertain' as const, sample: undefined }] };
+  assert.deepEqual(lineKeys(project, ' A ', verified.id), [verified, letter, form]);
+  assert.deepEqual(lineKeys(project, 'A'), [letter, form, other]);
+  assert.deepEqual(lineKeys(project, 'C'), []);
+  assert.equal(lineRegion(ink, first, line).query(project, verified).samples.length, 2);
+});
+
+test('cropped line queries map exclusions and repeated marks back into the original scan', async () => {
+  const last = { x: 772, y: 190, width: 60, height: 24 };
+  const target = { ...line, box: { x: 755, y: 180, width: 100, height: 52 } };
+  const rejection: Reading = { ...verified, id: 'no', status: 'rejected', literal: '', sample: undefined, box: last,
+    proposal: { key: verified.id, text: verified.literal, similarity: 100 } };
+  const project = { ...keyProject, readings: [verified, rejection] };
+  const region = lineRegion(ink, first, target);
+  const hits = findSimilar(region.query(keyProject, verified));
+  assert.deepEqual(region.onPage(hits), [{ box: last, similarity: 100 }]);
+  assert.deepEqual(findSimilar(region.query(project, verified)), []);
+  assert.equal(region.query(project, { ...verified, variant: 'short' }).exclude.length, 0);
+  const small = lineRegion(ink, { ...first, width: 1800, height: 520 },
+    { ...line, box: { x: 31, y: 49, width: 136, height: 66 } });
+  const result = small.onPage([{ box: { x: 0, y: 0, width: 68, height: 33 }, similarity: 98 }]);
+  assert.deepEqual(result[0].box, { x: 32, y: 50, width: 135, height: 65 });
+});
+
+test('a verified occurrence ranks before visual alternatives and the query loop reuses its crop', async () => {
+  const alternative = { ...verified, id: 'alt', page: second.sha256, literal: 'Kglmd' };
+  const project = { ...keyProject, pages: [first, second], readings: [verified, alternative] };
+  const progress: number[] = [];
+  let mask: Uint8Array | undefined;
+  const before = structuredClone(project);
+  const result = await matchLine(project, first, line, ink, [alternative, verified], new AbortController().signal,
+    async input => {
+      if (mask) assert.equal(input.page.mask, mask);
+      mask = input.page.mask;
+      return [{ box: { x: 1, y: 1, width: 65, height: 31 }, similarity: 100 }];
+    }, done => progress.push(done));
+  assert.deepEqual(progress, [1, 2]);
+  assert.deepEqual(result, [{ box: sampleBox, alternatives: [{ box: sampleBox, key: verified },
+    { box: { ...sampleBox, x: 17, y: 26, width: 65, height: 31 }, key: alternative, similarity: 100 }] }]);
+  assert.deepEqual(project, before);
+});
+
+test('line searches reject unsuitable keys and stop without a partial result on cancellation', async () => {
+  const keys = Array.from({ length: MAX_LINE_KEYS + 1 }, (_, i) => ({ ...verified, id: 'k' + i, literal: String(i) }));
+  const project = { ...keyProject, readings: keys };
+  const controller = new AbortController();
+  let calls = 0;
+  const run = (selected: Reading[], hand = 'A') =>
+    matchLine(project, first, { ...line, hand }, ink, selected, controller.signal,
+      async () => { calls++; controller.abort(); return []; }, () => assert.fail('Unexpected progress'));
+  await assert.rejects(run([]), RangeError);
+  await assert.rejects(run(keys), RangeError);
+  await assert.rejects(run([keys[0], keys[0]]), RangeError);
+  await assert.rejects(run([keys[0]], 'B'), RangeError);
+  await assert.rejects(run([verified]), RangeError);
+  assert.equal(calls, 0);
+  await assert.rejects(run(keys.slice(0, MAX_LINE_KEYS)), { name: 'AbortError' });
+  assert.equal(calls, 1);
+});
+
+test('draft choices preserve reading order, reject nested duplication and omit unreviewed shapes', () => {
+  const word = { key: verified, box: sampleBox };
+  const letter = { key: { ...verified, literal: 'K' }, box: { ...sampleBox, width: 15 } };
+  const after = { key: { ...verified, literal: 'ſzolgája\r\nvala' }, box: { ...sampleBox, x: 205 } };
+  const positions = linePositions([after, word, letter]);
+  assert.equal(positions.length, 3);
+  const { choices } = startDraft(positions, false);
+  assert.equal(composeLine(choices), '');
+  choices[2].status = 'include';
+  assert.equal(composeLine(choices), 'ſzolgája vala');
+  choices[0].status = 'include';
+  assert.equal(conflict(choices, 1), 0);
+  assert.equal(composeLine(choices), 'Kglmed ſzolgája vala');
+  choices[2].before = 'gap';
+  assert.equal(composeLine(choices), 'Kglmed […] ſzolgája vala');
+  choices[0].status = 'skip';
+  assert.equal(conflict(choices, 1), -1);
+  choices[1].status = 'include';
+  choices[2].before = 'join';
+  assert.equal(composeLine(choices), 'Kſzolgája vala');
+  const rtl = startDraft(positions, true);
+  assert.equal(rtl.choices[0].candidate, after);
+  assert.deepEqual(propose(word), { candidate: word, before: 'space', text: 'Kglmed', status: 'pending' });
 });

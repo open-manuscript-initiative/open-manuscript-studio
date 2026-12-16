@@ -167,3 +167,53 @@
   .paleo-dialog.paleo-range { width: 100vw; height: 100dvh; }
   .paleo-range-list { flex: none; overflow: visible; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); gap: .45rem; padding: .6rem; }
 }
+
+.paleo-dialog.paleo-draft {
+  width: min(94vw, 880px); height: fit-content; max-height: 92dvh; overflow: auto; overflow-wrap: anywhere;
+}
+.paleo-draft > * { flex: none; }
+.paleo-draft > header span { max-width: 33ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.paleo-draft-scan { padding: .8rem; background: #e2e6eb; }
+.paleo-draft-scan > div { position: relative; max-width: 100%; margin: auto; box-shadow: 0 2px 6px #14233720; }
+.paleo-draft-scan canvas { display: block; width: 100%; height: auto; }
+.paleo-draft .paleo-tools label:first-child, .paleo-draft input[type=search] { flex: 1 1 15rem; }
+.paleo-draft-note { padding: .7rem .9rem 0; }
+.paleo-draft-keys {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .45rem;
+  padding: .75rem; overflow: auto; max-height: 40dvh; min-height: 5rem; flex: 0 1 auto;
+}
+.paleo-draft-chosen { padding: .5rem .85rem 0; gap: .35rem; }
+.paleo-draft-chosen button { max-width: 100%; }
+.paleo-draft-chosen b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 15ch; }
+.paleo-draft-keys label {
+  display: flex; align-items: center; gap: .45rem; border: 1px solid #cbd5e1; border-radius: .4rem; padding: .55rem;
+}
+.paleo-draft-keys small { display: block; margin-top: .2rem; }
+.paleo-draft-keys label:has(input:checked), .paleo-draft button[aria-pressed=true] {
+  background: #fdf6f6; border-color: #6d2130; color: #6d2130;
+}
+.paleo-draft footer { padding: .65rem .85rem; background: #f8fafc; border-top: 1px solid #cbd5e1; }
+.paleo-draft .paleo-push { margin-inline-start: auto; }
+.paleo-draft .paleo-positions { display: flex; gap: .35rem; padding: .25rem; overflow-x: auto; flex: 1; }
+.paleo-positions button { flex: none; min-width: 2rem; }
+.paleo-draft-body { display: grid; gap: .55rem; padding: .85rem; grid-template-columns: minmax(0, 1fr); }
+.paleo-draft-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+.paleo-draft-pair > div {
+  display: grid; grid-template-rows: auto 1fr; gap: .5rem; background: #f1f4f7; border-radius: .45rem; padding: .65rem;
+}
+.paleo-draft-pair :is(canvas, img) { width: 100%; height: 6rem; object-fit: contain; }
+.paleo-alternatives button { flex-wrap: wrap; max-width: 100%; }
+.paleo-alternatives b, .paleo-draft .paleo-draft-edit input, .paleo-draft output { font: 1.1rem/1.35 Georgia, serif; }
+.paleo-draft-edit label { flex-direction: column; align-items: stretch; }
+.paleo-draft-edit label:first-child { flex: 1 1 12rem; }
+.paleo-draft-edit { align-items: end; }
+.paleo-draft output {
+  display: block; background: white; border-inline-start: 3px solid #6d2130; margin: .45rem 0; padding: .5rem;
+  min-height: 2.45rem; max-height: 14dvh; overflow: auto; white-space: pre-wrap;
+}
+@media (max-width: 650px) {
+  .paleo-dialog.paleo-draft { width: 100vw; max-height: 100dvh; }
+  .paleo-draft-pair :is(canvas, img) { height: 4rem; }
+  .paleo-draft-edit label:first-child { flex-basis: 100%; }
+  .paleo-draft-keys { flex: none; }
+}
