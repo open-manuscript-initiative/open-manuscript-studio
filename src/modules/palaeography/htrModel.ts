@@ -3,7 +3,7 @@ import medieval from './medievalLatin.meta.json' with { type: 'json' };
 import bullinger from './bullingerLatin.meta.json' with { type: 'json' };
 import hanse from './hanseGerman.meta.json' with { type: 'json' };
 import mikes from './hungarianSynthetic.meta.json' with { type: 'json' };
-import type { PageInfo, TranscriptLine } from './model';
+import { MAX_LINES, type PageInfo, type TranscriptLine } from './model';
 
 // Only small identities, labels and credits are needed outside the worker.
 export const catalog = { medieval, bullinger, hanse, mikes };
@@ -73,3 +73,16 @@ export function teachingText(line: TranscriptLine, page: PageInfo, hand: string)
     symbols.some(s => s.length > 12 || !symbol.test(s))) return;
   return symbols;
 }
+
+// Both rates use exactly the same reference characters. Keep integer counts so
+// rounding in the translated UI cannot hide a regression.
+const count = z.number().int().nonnegative();
+export const checkSchema = z.strictObject({
+  source: z.enum(['training', 'held-out', 'unavailable']),
+  pageId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  lines: count.positive().max(MAX_LINES), characters: count.positive(),
+  before: count.optional(), after: count, unread: count,
+}).refine(c => (c.source === 'held-out') === !!c.pageId && c.characters >= c.lines && c.characters <= 128 * c.lines && c.unread <= c.lines &&
+  c.after <= MAX_FRAMES * c.lines && (c.before ?? 0) <= MAX_FRAMES * c.lines);
+export type HtrCheck = z.infer<typeof checkSchema>;
+export const regressed = (check: HtrCheck) => check.before !== undefined && check.after > check.before;

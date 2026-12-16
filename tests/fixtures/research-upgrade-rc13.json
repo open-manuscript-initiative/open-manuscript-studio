@@ -1,0 +1,138 @@
+{
+  "graphKey": "omi:discipline-workspace:v1:user%3Ae2e-editor:default:org.omi.genealogy",
+  "project": {
+    "format": "omi-research-project",
+    "version": "0.1.0",
+    "projectId": "e10fd3fe-3311-4f22-93b9-77334bdc0586",
+    "title": "Levéltári próba · 1623",
+    "createdAt": "2026-12-13T10:00:00.000Z",
+    "updatedAt": "2026-12-13T10:00:00.000Z",
+    "resources": [
+      {
+        "resourceId": "urn:omi:resource:dde8c7ba-9550-4bff-8755-45fd89fd9c63",
+        "resourceType": "org.omi.genealogy",
+        "schemaVersion": "omi-research-graph/1",
+        "mediaType": "application/json",
+        "inline": {
+          "schema": "omi-research-graph/1",
+          "projectId": "e10fd3fe-3311-4f22-93b9-77334bdc0586",
+          "title": "Levéltári próba · 1623",
+          "nodes": [
+            {
+              "id": "a",
+              "kind": "person",
+              "label": "Írnok A",
+              "givenName": "",
+              "familyName": "",
+              "sex": "U",
+              "birthDate": "",
+              "birthPlace": "",
+              "deathDate": "",
+              "deathPlace": "",
+              "notes": "",
+              "source": "MS 1623, f. 1r",
+              "externalId": "",
+              "alternateNames": [],
+              "treePosition": {
+                "x": 115,
+                "y": 64
+              }
+            },
+            {
+              "id": "b",
+              "kind": "person",
+              "label": "Írnok B",
+              "givenName": "",
+              "familyName": "",
+              "sex": "U",
+              "birthDate": "",
+              "birthPlace": "",
+              "deathDate": "",
+              "deathPlace": "",
+              "notes": "",
+              "source": "",
+              "externalId": "",
+              "alternateNames": []
+            }
+          ],
+          "edges": [
+            {
+              "id": "edge",
+              "from": "a",
+              "to": "b",
+              "kind": "kinship",
+              "label": "",
+              "directed": false,
+              "pedigree": "unspecified",
+              "certainty": "probable",
+              "startDate": "",
+              "endDate": "",
+              "place": "",
+              "source": "",
+              "notes": "Ellenőrizendő",
+              "familyId": ""
+            }
+          ],
+          "imports": []
+        }
+      }
+    ]
+  },
+  "statistics": {
+    "key": "omi:discipline-workspace:v1:user%3Ae2e-editor:default:org.omi.statistical-analysis",
+    "workspace": {
+      "schemaVersion": 1,
+      "dataset": {
+        "id": "letters",
+        "title": "Levelek",
+        "sourceStudy": "MS 1623",
+        "importedAt": "2026-12-13T10:00:00.000Z",
+        "columns": [
+          "év",
+          "darab"
+        ],
+        "rows": [
+          [
+            "1622",
+            "7"
+          ],
+          [
+            "1623",
+            "12"
+          ]
+        ]
+      },
+      "analysisTitle": "Források száma",
+      "configuration": {
+        "valueColumn": "darab",
+        "groupColumn": "",
+        "regressionX": "",
+        "regressionY": ""
+      },
+      "design": {
+        "hypothesis": "Több levél maradt fenn a második évből.",
+        "primaryOutcome": "",
+        "groups": [
+          "Control",
+          "Treatment"
+        ],
+        "alpha": 0.05,
+        "power": 0.8,
+        "standardizedEffect": 0.5,
+        "randomizationSeed": "omi-seed",
+        "inclusionCriteria": [],
+        "exclusionCriteria": [],
+        "analysisPlan": "",
+        "preregisteredAt": null,
+        "preregisteredSnapshot": null,
+        "deviations": []
+      }
+    }
+  },
+  "archiveKey": "omi:history-archive-sources:v1:user%3Ae2e-editor:default",
+  "sources": [
+    "hungarian",
+    "romanian",
+    "europeana"
+  ]
+}

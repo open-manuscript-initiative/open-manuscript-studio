@@ -17,7 +17,8 @@ import { openScan, type Scan } from './recognition';
 import { palaeographyCopy, type Copy } from './copy';
 import { transcriptText } from './transcription';
 import { lineCopy } from './lineCopy';
-import { HtrSession } from './HtrControls';
+import { htrCopy } from './htrCopy';
+import { HtrSession, HtrStorageControl, useModelStorage } from './HtrControls';
 import { ReadingDesk } from './ReadingDesk';
 import './palaeography.css';
 
@@ -29,7 +30,7 @@ export function PalaeographyPanel({ storageKey, locale }: Props) {
   return <section className="paleo-launch">
     <button type="button" onClick={() => setOpen(true)}><BookOpen size={16} />{c.open}</button>
     <p>{c.privacy}</p>
-    {open && createPortal(<HtrSession key={storageKey}><Workspace storageKey={storageKey} c={c} close={() => setOpen(false)} /></HtrSession>, document.body)}
+    {open && createPortal(<HtrSession key={storageKey} storageKey={storageKey}><Workspace storageKey={storageKey} c={c} close={() => setOpen(false)} /></HtrSession>, document.body)}
   </section>;
 }
 
@@ -77,7 +78,11 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
   }, [manuscript]);
   const excerpts = reviewedExcerpts(project);
   const proceed = () => !dirty.current || window.confirm(c.warning);
-  function exit() { if (proceed()) { job.current?.abort(); close(); } }
+  const models = useModelStorage();
+  function exit() {
+    if (models.saving || (models.failed && models.entries.size && !window.confirm(htrCopy(c.locale).leave))) return;
+    if (proceed()) { job.current?.abort(); close(); }
+  }
   function commit(next: Project) {
     if (state.failed) return false;
     try {
@@ -269,7 +274,7 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
         {project.pages.some(p => p.lines?.length) && <button type="button"
           disabled={busy || !project.pages.some(p => p.lines?.some(line => line.verified))} onClick={() => void exportLines()}>
           {lineCopy(c.locale).export} · TXT</button>}
-        <button type="button" aria-label={c.close} onClick={exit}><X size={18}/></button>
+        <button type="button" aria-label={c.close} disabled={models.saving} onClick={exit}><X size={18}/></button>
       </div>
     </header>
     {state.failed ? <p role="alert">{c.readOnly}</p> : <>
@@ -289,6 +294,7 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
           <button type="button" onClick={fromManuscript} disabled={busy || !blockId}>{c.use}</button>
         </>}
         <label><input type="checkbox" checked={remember} disabled={busy} onChange={e => setRemember(e.target.checked)} />{c.remember}</label>
+        <HtrStorageControl locale={c.locale} compact/>
         {page && <div className="paleo-row paleo-push">
           {cached && <button type="button" disabled={busy} onClick={() => void run(async signal => {
             await localScan(storageKey, page.sha256, null); signal.throwIfAborted(); setCached(false);
