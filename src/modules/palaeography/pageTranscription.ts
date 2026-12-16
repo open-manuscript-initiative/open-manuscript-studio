@@ -1,5 +1,6 @@
 import { previewDraft, wordPairs, type Fragment } from './adaptiveReadings';
 import { partAnalysis, partSpans, type Mode } from './lineParts';
+import { learnLetters, letterBudget, spellWord, type Alphabet, type Spelling, type TeachingPage } from './letterRecognition';
 import type { InkPage } from './matching';
 import { mapBox, MAX_LINES, MAX_LINE_LENGTH, MAX_PROJECT_LINES,
   type Box, type PageInfo, type Project, type Reading, type TranscriptLine } from './model';
@@ -10,18 +11,22 @@ export interface PageOptions {
   hand: string;
   mode: Mode;
   rtl: boolean;
+  spell?: boolean;
+  reference?: TeachingPage;
 }
 export interface PageRow {
   line: TranscriptLine;
   original?: TranscriptLine;
   state: 'protected' | 'existing' | 'orientation' | 'hand' | 'noKeys' | 'unread' | 'tooLong' | 'draft';
   gaps: { left: number; right: number }[];
+  spellings?: Spelling[];
   matched: number;
   total: number;
 }
 export interface PageReview {
   rows: PageRow[];
   limited: boolean;
+  letterLimit: boolean;
 }
 export interface ReviewEdit { text: string; verified: boolean; excluded?: boolean }
 export type ReviewEdits = Record<string, ReviewEdit>;
@@ -87,6 +92,8 @@ export async function transcribePage(project: Project, page: PageInfo, ink: InkP
   const rotation = page.rotation ?? 0;
   // Only empty, unverified lines are candidates. All such lines of a hand
   // share one immutable vocabulary, so earlier guesses can never reinforce later ones.
+  const alphabets = new Map<string, Alphabet>();
+  const budget = letterBudget();
   const contexts = new Map<string, Map<string, number>>();
   const byHand = new Map<string, Reading[]>();
   for (const r of project.readings) {
@@ -104,10 +111,15 @@ export async function transcribePage(project: Project, page: PageInfo, ink: InkP
       return { ...base, state: 'orientation' };
     if (line.text) return { ...base, state: 'existing' };
     const mode = line.parts?.mode ?? options.mode;
-    const keys = (byHand.get(hand) ?? []).filter(r => r.kind === mode);
-    if (!keys.some(r => r.status === 'verified' && r.sample)) return { ...base, state: 'noKeys' };
+    const handKeys = byHand.get(hand) ?? [];
+    const keys = handKeys.filter(r => r.kind === mode);
+    if (options.spell && !alphabets.has(hand))
+      alphabets.set(hand, await learnLetters(page, ink, hand, handKeys, options.rtl, signal, options.reference, budget));
+    const alphabet = alphabets.get(hand);
+    if (!alphabet?.examples.length && !keys.some(r => r.status === 'verified' && r.sample))
+      return { ...base, state: 'noKeys' };
     const local = keys.filter(r => r.page === page.sha256);
-    const analysis = partAnalysis(ink, page, line);
+    const analysis = partAnalysis(ink, page, line, !!alphabet?.examples.length && mode === 'word');
     const cuts = line.parts?.cuts ?? analysis.cuts(analysis.minimum(mode));
     const spans = partSpans(line.box.width, cuts);
     const fragments = spans.map(span => {
@@ -119,12 +131,32 @@ export async function transcribePage(project: Project, page: PageInfo, ink: InkP
       contexts.set(hand, wordPairs(project.pages, page.sha256, line.id, hand));
     const result = await previewDraft(fragments, keys, page.sha256, hand, contexts.get(hand) ?? new Map(),
       options.rtl, mode, signal);
-    const gaps = result.parts.filter(part => !part.verified && !part.suggestion).map(part => spans[part.index]);
-    const matched = spans.length - gaps.length;
+    const spellings: Spelling[] = [], gaps: PageRow['gaps'] = [], pieces: string[] = [];
+    let matched = 0;
+    for (const part of result.parts) {
+      const span = spans[part.index];
+      if (part.verified || part.suggestion) {
+        pieces.push(part.text);
+        matched++;
+        continue;
+      }
+      const spelling = alphabet && await spellWord(analysis, line, span, alphabet, page.sha256,
+        options.rtl, signal, budget);
+      if (spelling) {
+        spellings.push(spelling);
+        gaps.push(...spelling.gaps);
+        pieces.push(spelling.text);
+        matched++;
+      } else {
+        gaps.push(span);
+        pieces.push(part.text);
+      }
+    }
     if (!matched) return { ...base, state: 'unread', total: spans.length };
-    if (result.text.length > MAX_LINE_LENGTH) return { ...base, state: 'tooLong' };
-    return { ...base, state: 'draft', gaps, matched, total: spans.length,
-      line: { ...line, text: result.text, verified: false, parts: line.parts ?? { mode, cuts, rotation } } };
+    const text = pieces.join(mode === 'word' ? ' ' : '');
+    if (text.length > MAX_LINE_LENGTH) return { ...base, state: 'tooLong' };
+    return { ...base, state: 'draft', gaps, spellings, matched, total: spans.length,
+      line: { ...line, text, verified: false, parts: line.parts ?? { mode, cuts, rotation } } };
   }
   progress(0, lines.length);
   let start = performance.now();
@@ -139,5 +171,5 @@ export async function transcribePage(project: Project, page: PageInfo, ink: InkP
     }
   }
   signal.throwIfAborted();
-  return { rows, limited };
+  return { rows, limited, letterLimit: budget.limited || [...alphabets.values()].some(a => a.truncated) };
 }

@@ -5,24 +5,28 @@ import { newWorkspaceId } from '../disciplineWorkspace';
 import type { Copy } from './copy';
 import { draftCopy } from './draftCopy';
 import { lineCopy } from './lineCopy';
+import { letterKey, type LetterMatch } from './letterRecognition';
 import { singleLine } from './lineDraft';
 import type { InkPage } from './matching';
 import { MAX_LINE_LENGTH, type PageInfo, type Project, type TranscriptLine } from './model';
+import { orientedSize, toSource, viewScan } from './orientation';
 import { pageCopy } from './pageCopy';
 import { locked, meaningful, nextReview, reviewedLines, rowEdit, transcribePage,
   type PageOptions, type PageReview, type ReviewEdit, type ReviewEdits } from './pageTranscription';
 import { sourceLabel } from './pdfPage';
-import { locateRows, type Scan } from './recognition';
+import type { SourceFile } from './specimenImages';
+import { locateRows, openScan, prepareInk, type Scan } from './recognition';
 import { Detail } from './ScanBoard';
 import { StraightenedDetail } from './StraightenedDetail';
 import './pageTranscript.css';
 
 interface Props {
   project: Project; page: PageInfo; scan: Scan; ink: InkPage; hand: string; c: Copy;
+  sourceFile: SourceFile; contrast: number;
   close(): void; apply(lines: TranscriptLine[], focus: string): void;
 }
 
-export function PageTranscriptDialog({ project, page, scan, ink, hand, c, close, apply }: Props) {
+export function PageTranscriptDialog({ project, page, scan, ink, hand, c, sourceFile, contrast, close, apply }: Props) {
   const t = pageCopy(c.locale), l = lineCopy(c.locale), title = useId(), list = useId();
   const dialog = useRef<HTMLDialogElement>(null), field = useRef<HTMLTextAreaElement>(null);
   const task = useRef<AbortController | null>(null);
@@ -34,6 +38,11 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, close,
     return { detect: !count, hand, rtl: false, mode: has('group') && !has('word') ? 'group' : 'word' };
   });
   const [progress, setProgress] = useState<{ done: number; total: number }>();
+  const [teacher, setTeacher] = useState('');
+  const references = useMemo(() => project.pages.filter(p => p.sha256 !== page.sha256 &&
+    p.lines?.some(r => r.verified)), [project.pages, page.sha256]);
+  const reference = settings.spell ? references.find(p => p.sha256 === teacher) : undefined;
+  const [selected, setSelected] = useState<LetterMatch>();
   const [notice, setNotice] = useState('');
   const [review, setReview] = useState<PageReview>();
   const [edits, setEdits] = useState<ReviewEdits>({});
@@ -48,6 +57,16 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, close,
     if (settings.detect) targets.add(settings.mode + '/' + settings.hand.trim());
     return keys.filter(r => targets.has(r.kind + '/' + r.hand));
   }, [page.lines, settings, keys]);
+  const teaching = useMemo(() => {
+    const hands = new Set((page.lines ?? []).filter(r => !r.text).map(r => r.hand.trim()));
+    if (settings.detect) hands.add(settings.hand.trim());
+    return project.readings.filter(r => hands.has(r.hand) && (letterKey(r) ||
+      r.status === 'verified' && r.kind === 'word' && r.page === page.sha256)).length +
+      [...(page.lines ?? []), ...(reference?.lines ?? [])].filter(r => r.verified && hands.has(r.hand.trim())).length;
+  }, [page, settings, project.readings, reference]);
+  const angle = page.rotation ?? 0;
+  const sourceBox = selected && (selected.source.page === page.sha256
+    ? toSource(selected.source.box, orientedSize(page, angle), angle) : selected.source.box);
   const strip = line?.strip?.rotation === (page.rotation ?? 0) ? line.strip : undefined;
   const disabled = !current || locked(current) || !!entry.excluded;
   useLayoutEffect(() => {
@@ -56,11 +75,17 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, close,
     return () => { task.current?.abort(); target.close(); };
   }, []);
   useLayoutEffect(() => {
+    setSelected(undefined);
     dialog.current?.querySelector('.paleo-page-list [aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
     const pane = dialog.current?.querySelector('.paleo-page-image');
     if (pane) pane.scrollLeft = settings.rtl ? pane.scrollWidth : 0;
   }, [active, review, settings.rtl, zoom]);
 
+  function inspect(match: LetterMatch) {
+    setSelected(match === selected ? undefined : match);
+    const pane = dialog.current?.querySelector('.paleo-page-image');
+    if (pane) pane.scrollLeft = pane.scrollWidth * (match.left + match.right) / (2 * line.box.width) - pane.clientWidth / 2;
+  }
   function stop() {
     task.current?.abort(); task.current = null; setProgress(undefined); setNotice(t.stopped);
   }
@@ -72,7 +97,24 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, close,
     task.current = controller;
     setNotice(''); setProgress({ done: 0, total: 0 });
     try {
-      const result = await transcribePage(project, page, ink, settings, controller.signal, locateRows, newWorkspaceId,
+      const options = { ...settings };
+      if (reference) {
+        const { signal } = controller;
+        try {
+          const file = await sourceFile(reference, signal);
+          signal.throwIfAborted();
+          if (!file) { setNotice(t.missing); return; }
+          // The local source resolver already authenticates PDF rasters.
+          const original = await openScan(file, signal);
+          if ((!reference.pdf && original.page.sha256 !== reference.sha256) ||
+              original.page.width !== reference.width || original.page.height !== reference.height) {
+            setNotice(t.missing); return;
+          }
+          const image = reference.rotation ? viewScan(original, reference.rotation) : original;
+          options.reference = { page: reference, ink: await prepareInk(image, contrast, signal) };
+        } catch { if (!signal.aborted) setNotice(t.missing); return; }
+      }
+      const result = await transcribePage(project, page, ink, options, controller.signal, locateRows, newWorkspaceId,
         (done, total) => { if (!controller.signal.aborted) setProgress({ done, total }); });
       if (controller.signal.aborted) return;
       if (!result.rows.length) { setNotice(result.limited ? t.limit : l.noRows); return; }
@@ -125,7 +167,16 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, close,
           {draftCopy(c.locale).rtl}</label>
       </div>
       <strong>{t.keys} · {examples.length}</strong>
-      {!examples.length && (settings.detect || page.lines?.some(line => !line.text)) && <small className="uncertain">{t.teach}</small>}
+      <label className="paleo-page-option"><input type="checkbox" checked={!!settings.spell}
+        onChange={e => { setSettings({ ...settings, spell: e.target.checked }); setNotice(''); }}/>{t.spell}</label>
+      {settings.spell && !!references.length && <label>{t.teacher}
+        <select value={teacher} onChange={e => { setTeacher(e.target.value); setNotice(''); }}>
+          <option value="">{t.none}</option>
+          {references.map(p => <option key={p.sha256} value={p.sha256}>{sourceLabel(p)}</option>)}
+        </select>
+      </label>}
+      {settings.spell && <small>{t.method} <strong>{t.training} · {teaching}</strong></small>}
+      {!examples.length && !(settings.spell && teaching) && (settings.detect || page.lines?.some(line => !line.text)) && <small className="uncertain">{t.teach}</small>}
       <small>{t.guide}</small>
       {notice && <p role="status">{notice}</p>}
       <div className="paleo-row"><button type="button" onClick={exit}>{c.cancel}</button>
@@ -139,6 +190,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, close,
           if (discard()) { setReview(undefined); setEdits({}); setZoom(1); }
         }}>{t.back}</button>
       </div>
+      {review.letterLimit && <small role="alert" className="paleo-notice">{t.bounded}</small>}
       {review.limited && <small role="alert" className="paleo-notice">{t.limit}</small>}
       <div className="paleo-page-work">
         <section>
@@ -151,13 +203,32 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, close,
             <div style={{ width: zoom * 100 + '%' }}>
               {strip ? <StraightenedDetail scan={scan} box={line.box} strip={strip} label={c.excerpt}/> :
                 <Detail scan={scan} box={line.box} label={c.excerpt}/>}
+              {selected && <i aria-hidden="true" className="paleo-letter-mark"
+                style={{ left: 100 * selected.left / line.box.width + '%', width: 100 * (selected.right - selected.left) / line.box.width + '%' }}/>}
               {current.gaps.map(({ left, right }) => <i key={left} aria-hidden="true"
                 style={{ left: 100 * left / line.box.width + '%', width: 100 * (right - left) / line.box.width + '%' }}/>)}
             </div>
           </div>
-          <small>{current.state === 'draft' ? t.draft + ' · ' + current.matched + '/' + current.total :
+          <small>{current.state === 'draft' ? (current.gaps.length && current.spellings?.length
+            ? t.partial : t.draft + ' · ' + current.matched + '/' + current.total) :
             current.state === 'tooLong' ? l.tooLong : current.state === 'hand' ? l.missingHand : t[current.state]}
             {!!current.gaps.length && ' · ' + t.highlight}</small>
+          {!!current.spellings?.length && <details key={line.id} className="paleo-letter-results"
+            onToggle={e => { if (!e.currentTarget.open) setSelected(undefined); }}>
+            <summary>{t.evidence} · <bdi>{current.spellings.map(s => s.text).join(' · ')}</bdi></summary>
+            <small>{t.inspect}</small>
+            {current.spellings.map(s => <div key={s.matches[0].left} className="paleo-row" dir={settings.rtl ? 'rtl' : 'ltr'}>
+              <strong>{s.text}</strong>
+              {s.matches.map(m => <button key={m.left} type="button" aria-pressed={selected === m}
+                onClick={() => inspect(m)}><bdi>{m.text}</bdi> <small>{m.similarity}/100</small></button>)}
+            </div>)}
+            {selected && sourceBox && <div role="status">{selected.source.word
+              ? <>{t.derived} · <bdi>{selected.source.word}</bdi></> : t.explicit}
+              {' · '}{sourceLabel(project.pages.find(p => p.sha256 === selected.source.page)!)}
+              {selected.source.line && ' · ' + l.line + ' ' + selected.source.line}
+              {' · xywh=' + [sourceBox.x, sourceBox.y, sourceBox.width, sourceBox.height].join(',')}
+            </div>}
+          </details>}
           <textarea aria-label={t.review} rows={3} ref={field} dir={settings.rtl ? 'rtl' : 'auto'} spellCheck={false}
             readOnly={disabled || entry.verified} value={entry.text} maxLength={MAX_LINE_LENGTH}
             onChange={e => edit({ text: singleLine(e.target.value), verified: false })}
