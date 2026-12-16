@@ -478,6 +478,116 @@ class ProcessImageGuards(unittest.TestCase):
         self.api['close_handle'].assert_called_once_with(70)
 
 
+class WebViewStartupGuards(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('windows_upgrade', Path(__file__).with_name('windows-upgrade.py'))
+        cls.upgrade = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.upgrade)
+
+    def setUp(self):
+        self.studio = Mock(pid=42, returncode=None)
+        self.studio.poll.side_effect = lambda: self.studio.returncode
+        self.clock = 0
+        self.app = Path('Studio.exe')
+        self.command = Mock(return_value=['node', 'check'])
+        self.api = self.enterContext(patch.multiple(
+            self.upgrade, free_port=DEFAULT, port_closed=DEFAULT, webview_policy=DEFAULT,
+            windows=DEFAULT, close_studio=DEFAULT, time=DEFAULT, subprocess=DEFAULT, socket=DEFAULT))
+        self.api['time'].monotonic.side_effect = lambda: self.clock
+        self.api['time'].sleep.side_effect = self.advance
+        self.api['free_port'].side_effect = [50101, 50102]
+        self.api['port_closed'].return_value = True
+        self.api['windows'].return_value = {'tauri window': [12]}
+        self.api['subprocess'].Popen.side_effect = self.launch
+        self.api['close_studio'].side_effect = self.close
+        self.connect = self.api['socket'].socket.return_value.__enter__.return_value.connect
+        self.enterContext(patch.dict(self.upgrade._smoke, process_entries=lambda: [(55, 42, 'msedgewebview2.exe')]))
+        self.enterContext(patch('builtins.print'))
+
+    def advance(self, seconds):
+        self.clock += seconds
+
+    def launch(self, *args, **kwargs):
+        self.studio.returncode = None
+        return self.studio
+
+    def close(self, studio, timeout):
+        studio.returncode = 0
+
+    def test_slow_initial_listener_reuses_the_original_process(self):
+        def delayed(address):
+            self.assertEqual(address, ('127.0.0.1', 50101))
+            if self.clock < 55:
+                raise ConnectionRefusedError()
+        self.connect.side_effect = delayed
+        self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.assertEqual(self.clock, 55)
+        self.assertEqual(self.command.call_args.args[0], 50101)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.api['subprocess'].run.assert_called_once()
+
+    def test_only_clean_pre_seed_refusal_can_retry_on_a_fresh_port(self):
+        def refused(address):
+            if address[1] == 50101:
+                raise ConnectionRefusedError()
+            self.api['close_studio'].assert_called_once()
+            self.api['webview_policy'].return_value.__exit__.assert_called_once()
+        self.connect.side_effect = refused
+        self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.assertEqual(self.clock, 90)
+        self.assertEqual(self.command.call_args.args[0], 50102)
+        self.api['subprocess'].run.assert_called_once()
+        self.assertEqual(self.api['subprocess'].Popen.call_count, 2)
+        self.assertEqual(self.api['close_studio'].call_count, 2)
+
+    def test_continuous_refusal_fails_after_two_launches_without_seeding(self):
+        self.connect.side_effect = ConnectionRefusedError()
+        with self.assertRaisesRegex(RuntimeError, 'after two clean launches'):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.assertEqual(self.clock, 180)
+        self.assertEqual(self.api['subprocess'].Popen.call_count, 2)
+        self.command.assert_not_called()
+
+    def test_refused_listener_does_not_hide_failed_shutdown(self):
+        self.connect.side_effect = ConnectionRefusedError()
+        self.api['close_studio'].side_effect = lambda studio, timeout: setattr(studio, 'returncode', 1)
+        with self.assertRaisesRegex(RuntimeError, 'exited with 1'):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.command.assert_not_called()
+
+    def test_other_socket_errors_fail_immediately(self):
+        self.connect.side_effect = PermissionError()
+        with self.assertRaises(PermissionError):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.command.assert_not_called()
+
+    def test_exited_baseline_is_not_relaunched(self):
+        def exited(address):
+            self.studio.returncode = 9
+            raise ConnectionRefusedError()
+        self.connect.side_effect = exited
+        with self.assertRaisesRegex(RuntimeError, 'Baseline exited before WebView2'):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.command.assert_not_called()
+
+    def test_driver_failures_never_replay_any_phase(self):
+        for phase in ('seed', 'old-restart', 'upgrade', 'new-restart', 'installer-hu'):
+            with self.subTest(phase=phase):
+                self.api['free_port'].side_effect = [50101]
+                self.api['subprocess'].reset_mock()
+                self.connect.reset_mock()
+                self.api['subprocess'].run.side_effect = subprocess.CalledProcessError(1, ['node'])
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.upgrade.native_ui_check(self.app, phase, self.command)
+                self.api['subprocess'].Popen.assert_called_once()
+                self.api['subprocess'].run.assert_called_once()
+                self.assertEqual(self.connect.call_count, int(phase == 'seed'))
+
+
 @unittest.skipUnless(sys.platform == 'win32', 'Requires real Windows process APIs')
 class NativeProcessLookup(unittest.TestCase):
     def test_finds_owned_child_without_powershell_or_cim(self):

@@ -119,11 +119,55 @@ def webview_policy(app, arguments):
                 winreg.DeleteValue(key, name)
 
 
+def seed_listener_ready(studio, port, seconds=90):
+    """Wait for the historical runtime before starting the stateful UI driver."""
+    start = time.monotonic()
+    report = 15
+    while True:
+        require(studio.poll() is None, f'Baseline exited before WebView2 was ready: {studio.returncode}')
+        elapsed = time.monotonic() - start
+        if elapsed >= report:
+            children = sum(parent == studio.pid and name.lower() == 'msedgewebview2.exe'
+                           for _, parent, name in _smoke['process_entries']())
+            print(f'seed: still waiting for WebView2 after {elapsed:.1f}s '
+                  f'(direct WebView2 children={children}, port={port})', flush=True)
+            report += 15
+        if elapsed >= seconds:
+            return False
+        try:
+            with socket.socket() as client:
+                # Do not shorten the last connect until a normal Windows
+                # refusal would be misclassified as a socket timeout.
+                client.settimeout(4)
+                client.connect(('127.0.0.1', port))
+        except ConnectionRefusedError:
+            time.sleep(0.25)
+            continue
+        print(f'seed: WebView2 listener accepted a connection after {time.monotonic() - start:.1f}s',
+              flush=True)
+        return True
+
+
 def native_ui_check(app, phase, command):
     """Use the real default WebView2 profile; never substitute Edge/localStorage."""
     require(port_closed(9), 'Expected the test-only loopback proxy port to be closed')
     port = free_port()
     require(port_closed(port), 'Expected an unused loopback CDP port')
+    if native_launch(app, phase, command, port):
+        return
+    # Only continuous connection refusals before the old application's first
+    # UI check can reach this point. No restart, migration or assertion retries.
+    require(phase == 'seed', 'Unexpected missing native UI check')
+    print('::warning::Historical WebView2 refused every connection before seeding. '
+          'Retrying its cleanly closed launch once on a fresh loopback port.', flush=True)
+    require(port_closed(9), 'Expected the test-only loopback proxy port to be closed')
+    retry_port = free_port()
+    require(retry_port != port and port_closed(retry_port), 'Expected a fresh loopback CDP port')
+    require(native_launch(app, phase, command, retry_port),
+            'Historical WebView2 listener unavailable after two clean launches')
+
+
+def native_launch(app, phase, command, port):
     env = os.environ.copy()
     # Use the same app-scoped admin policy for all phases, with a new loopback
     # port for each launch. A closed local proxy blocks external web requests.
@@ -148,7 +192,10 @@ def native_ui_check(app, phase, command):
 
             wait_until(window_ready, f'Studio main window did not appear in {phase}', seconds=30)
             print(f'{phase}: native main window is visible', flush=True)
-            subprocess.run(command(port, started), env=env, timeout=150, check=True)
+            ready = phase != 'seed' or seed_listener_ready(studio, port)
+            if ready:
+                require(studio.poll() is None, f'Studio exited before the {phase} UI check')
+                subprocess.run(command(port, started), env=env, timeout=150, check=True)
             require(studio.poll() is None, f'Studio exited unexpectedly in {phase}')
         finally:
             try:
@@ -160,6 +207,7 @@ def native_ui_check(app, phase, command):
                 raise RuntimeError(f'{phase}: {error}. Storage flush is unverified.') from error
             wait_until(lambda: port_closed(port), 'WebView2 debug listener survived shutdown')
         require(studio.returncode == 0, f'Studio exited with {studio.returncode} in {phase}')
+    return ready
 
 
 def native_phase(app, phase, fixture, checkpoint, *documents):
