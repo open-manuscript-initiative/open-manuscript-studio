@@ -52,13 +52,13 @@ async function scan(page: Page, leaf = 1) {
   return { name: 'folio-' + leaf + '.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') };
 }
 const btn = (d: Locator, name: string) => d.getByRole('button', { name, exact: true });
-async function select(page: Page, d: Locator) {
+async function select(page: Page, d: Locator, left = 63, right = 183, dy = 0) {
   const area = d.locator('.paleo-sheet canvas');
   await expect(area).toBeVisible();
   const box = (await area.boundingBox())!;
-  await page.mouse.move(box.x + box.width * 63 / 820, box.y + box.height * 119 / 540);
+  await page.mouse.move(box.x + box.width * left / 820, box.y + box.height * (119 + dy) / 540);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 183 / 820, box.y + box.height * 168 / 540, { steps: 4 });
+  await page.mouse.move(box.x + box.width * right / 820, box.y + box.height * (168 + dy) / 540, { steps: 4 });
   await page.mouse.up();
 }
 async function download(page: Page, button: Locator) {
@@ -823,4 +823,110 @@ test('PDF range search pauses, resumes and pages through matches without importi
   await btn(view, 'Close').click();
   await expect(d.getByLabel('Source page').locator('option')).toHaveCount(2);
   await btn(d, 'Close').click();
+});
+
+test('draft from specimens reviews two keys, preserves selected text and reopens the line for verification', async ({ page }, testInfo) => {
+  const d = await start(page);
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles(await scan(page));
+  await select(page, d);
+  await d.getByLabel('Diplomatic reading').fill('Kglmed');
+  await d.getByLabel('Expanded form').fill('Kegyelmed');
+  await btn(d, 'Verify reading').click();
+  await select(page, d, 214, 322);
+  await d.getByLabel('Diplomatic reading').fill('litterae');
+  await btn(d, 'Verify reading').click();
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  const rows = view.locator('.paleo-order button');
+  const text = view.getByLabel('Line transcription text');
+  await btn(view, 'Detect lines').click();
+  await expect(rows).toHaveCount(5);
+  await rows.nth(2).click();
+  await text.fill('ante  post');
+  await btn(view, 'Verify and advance').click();
+  await rows.nth(2).click();
+  const open = btn(view, 'Draft from specimens');
+  const draft = page.getByRole('dialog', { name: 'Draft from specimens' });
+  await open.click();
+  await draft.screenshot({ path: testInfo.outputPath('draft-choose.png') });
+  await btn(draft, 'Clear all').click();
+  await expect(btn(draft, 'Find readings')).toBeDisabled();
+  await draft.getByLabel('Filter specimens').fill('Kegyelmed');
+  await expect(draft.locator('.paleo-draft-keys label')).toHaveCount(1);
+  await draft.getByRole('checkbox', { name: /Kglmed/ }).check();
+  await btn(draft, 'Find readings').click();
+  await btn(draft, 'Skip').click();
+  await expect(btn(draft, 'Insert draft')).toBeDisabled();
+  page.once('dialog', prompt => prompt.accept());
+  await btn(draft, 'Close').click();
+  await expect(rows.nth(2)).toContainText('Verified');
+  await text.focus();
+  await text.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(0, 5));
+  await open.click();
+  await btn(draft, 'Find readings').click();
+  await expect(draft.locator('.paleo-draft-pair canvas')).toHaveCount(2);
+  await expect(btn(draft, 'Insert draft')).toBeDisabled();
+  await expect(draft.getByLabel('Diplomatic reading')).toHaveValue('Kglmed');
+  await btn(draft, 'Use reading').click();
+  await expect(draft.getByLabel('Diplomatic reading')).toHaveValue('litterae');
+  await draft.getByLabel('Diplomatic reading').fill('litteræ');
+  await draft.getByLabel('Before this reading').selectOption('gap');
+  await btn(draft, 'Use reading').click();
+  await expect(draft.getByLabel('Draft preview')).toHaveText('Kglmed […] litteræ');
+  await draft.screenshot({ path: testInfo.outputPath('draft.png') });
+  await btn(draft, 'Insert draft').click();
+  await expect(text).toHaveValue('ante Kglmed […] litteræ post');
+  await expect(text).toBeFocused();
+  await expect(rows.nth(2)).toContainText('Draft');
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  await expect(btn(d, 'Verified lines · TXT')).toBeDisabled();
+  const project = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(project.readings.map((item: { literal: string }) => item.literal)).toEqual(['Kglmed', 'litterae']);
+  expect(project.pages[0].lines[2]).toMatchObject({ verified: false, text: 'ante Kglmed […] litteræ post' });
+});
+
+test('PDF line draft compares competing readings with another leaf and keeps the researcher in control', async ({ page }, testInfo) => {
+  const d = await start(page);
+  await d.locator('input[aria-label="Open scan"]').setInputFiles(await archivePdf(page));
+  const chooser = page.getByRole('dialog', { name: 'Choose PDF page', exact: true });
+  await btn(chooser, 'Open selected page').click();
+  for (const [dy, literal] of [[0, 'Kglmed'], [285, 'Kglmd']] as const) {
+    await select(page, d, 63, 183, dy);
+    await d.getByLabel('Diplomatic reading').fill(literal);
+    await btn(d, 'Verify reading').click();
+  }
+  await btn(d, 'Browse PDF').click();
+  await btn(chooser, 'Next PDF page').click();
+  await btn(chooser, 'Open selected page').click();
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await btn(view, 'Detect lines').click();
+  await view.locator('.paleo-order button').nth(1).click();
+  const text = view.getByLabel('Line transcription text');
+  await text.fill('a'.repeat(3996));
+  await btn(view, 'Draft from specimens').click();
+  const draft = page.getByRole('dialog', { name: 'Draft from specimens' });
+  await expect(draft.locator('header')).toContainText('PDF 2/3');
+  await btn(draft, 'Find readings').click();
+  await expect(draft.locator('.paleo-positions button')).toHaveCount(1);
+  await expect(draft.locator('.paleo-alternatives button')).toHaveCount(2);
+  await expect(draft.locator('.paleo-draft-pair')).toContainText('PDF 1/3');
+  await expect(draft.getByRole('img', { name: 'Reference' })).toBeVisible();
+  await draft.getByRole('button', { name: /Kglmed/ }).click();
+  await btn(draft, 'Use reading').click();
+  await expect(draft.getByRole('alert')).toContainText('length limit');
+  await expect(btn(draft, 'Insert draft')).toBeDisabled();
+  await draft.getByRole('button', { name: /Kglmd/ }).click();
+  await expect(draft.getByLabel('Diplomatic reading')).toHaveValue('Kglmd');
+  await expect(draft.getByLabel('Draft preview')).toBeEmpty();
+  await draft.getByLabel('Diplomatic reading').fill('Kglm');
+  await btn(draft, 'Use reading').click();
+  await expect(draft.getByRole('img', { name: 'Reference' })).toBeVisible();
+  await draft.screenshot({ path: testInfo.outputPath('pdf-draft.png') });
+  await btn(draft, 'Insert draft').click();
+  await expect(text).toHaveValue('a'.repeat(3996) + 'Kglm');
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  await expect(btn(d, 'Verified lines · TXT')).toBeDisabled();
 });

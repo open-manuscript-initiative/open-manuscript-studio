@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Save, ScanLine, Trash2, X } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
+import { singleLine } from './lineDraft';
 import { lineCopy } from './lineCopy';
 import type { Copy } from './copy';
 import type { InkPage } from './matching';
@@ -11,14 +12,15 @@ import { locateRows, prepareInk, type Scan } from './recognition';
 import { Coordinates, Detail, ScanBoard } from './ScanBoard';
 import { insertRows, mergeRows, splitRow, withTranscript } from './transcription';
 import { TraceSelection } from './TraceSelection';
+import type { SourceFile } from './specimenImages';
 import { LineKeys } from './LineKeys';
 
 interface Props {
   project: Project; page: PageInfo; c: Copy; scan?: Scan; initialInk?: InkPage; initialContrast: number;
-  hand: string; preferred?: string; commit(next: Project): boolean; close(): void;
+  sourceFile: SourceFile; hand: string; preferred?: string; commit(next: Project): boolean; close(): void;
 }
 
-export function LineDesk({ page, project, c, scan, initialInk, initialContrast, hand, preferred, commit, close }: Props) {
+export function LineDesk({ sourceFile, page, project, c, scan, initialInk, initialContrast, hand, preferred, commit, close }: Props) {
   const t = lineCopy(c.locale), title = useId();
   const dialog = useRef<HTMLDialogElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const job = useRef<AbortController | null>(null);
@@ -104,15 +106,20 @@ export function LineDesk({ page, project, c, scan, initialInk, initialContrast, 
     if (lines[index + 1]) setId(lines[index + 1].id);
     input.current?.focus();
   }
-  function insert(text: string) {
+  function insert(literal: string, at?: number) {
+    const text = singleLine(literal);
     const field = input.current;
     if (!field) return;
-    const { selectionStart: start, selectionEnd: end } = field;
+    const start = at ?? field.selectionStart, end = at ?? field.selectionEnd;
     const next = line.text.slice(0, start) + text + line.text.slice(end);
     if (next.length > MAX_LINE_LENGTH) { setError(t.tooLong); return; }
     edit({ text: next });
-    field.focus();
-    requestAnimationFrame(() => field.setSelectionRange(start + text.length, start + text.length));
+    // A nested modal can still own focus until React unmounts it.
+    requestAnimationFrame(() => {
+      if (field !== input.current) return;
+      field.focus();
+      field.setSelectionRange(start + text.length, start + text.length);
+    });
   }
 
   return createPortal(<dialog className="paleo-dialog paleo-transcript" ref={dialog} aria-labelledby={title}
@@ -147,7 +154,7 @@ export function LineDesk({ page, project, c, scan, initialInk, initialContrast, 
           </div>
           <textarea ref={input} rows={2} aria-label={t.text} placeholder={t.text} dir="auto" spellCheck={false}
             disabled={busy} value={line.text} maxLength={MAX_LINE_LENGTH}
-            onChange={e => edit({ text: e.target.value.replace(/[\r\n\u2028\u2029]+/g, ' ') })}
+            onChange={e => edit({ text: singleLine(e.target.value) })}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -188,6 +195,7 @@ export function LineDesk({ page, project, c, scan, initialInk, initialContrast, 
           </div>
         </fieldset>}
         {line && !area && scan && !busy && <LineKeys key={[line.id, line.hand, JSON.stringify(line.box), contrast].join('|')}
+          sourceFile={sourceFile} cursor={() => input.current?.selectionEnd ?? line.text.length}
           page={page} project={project} scan={scan} ink={ink} c={c} line={line} preferred={preferred} insert={insert}/>}
         {lines.length > 0 && <fieldset disabled={busy}>
           <legend>{t.lines} · {lines.length}</legend>

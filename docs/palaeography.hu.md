@@ -90,6 +90,19 @@ Kattints egy számozott keretre vagy az **Olvasási sorrend** egyik sorára. A n
 
 A munkatérben az **Ellenőrzött sorok · TXT** laponként a jelzetet és a jóváhagyott sorokat adja ki. A vázlatok helyén üres sor marad, a teljesen ellenőrizetlen lapok kimaradnak. A szerkesztő kutatási részletei közül egy jóváhagyott sor külön is beilleszthető a jelzettel, a sorszámmal, az írnoki kézzel és a keret koordinátáival. A beillesztéshez külön megerősítés kell.
 
+### Sorvázlat több ellenőrzött mintából
+
+Ha a sor írnoki kezéhez már rögzítettél ellenőrzött mintákat, a **Sorvázlat írásmintákból** gombbal összeállíthatod a sor ismert részleteit. A kulcsokat egy másik képfájlon vagy a PDF másik oldalán is felveheted.
+
+1. Állítsd a kurzort az átírásban a beszúrás helyére, majd nyisd meg a **Sorvázlat írásmintákból** ablakot. Egy kereséshez legfeljebb 12 kulcsot választhatsz. Ha ennél több van, kezdetben csak a sorhoz kiválasztott kulcs van bejelölve. A szűrés megtartja a korábbi kijelöléseket.
+2. A Stúdió egy kulcs alá gyűjti az azonos típusú, betűhű olvasatú és alakváltozatú mintákat. A keresés kulcsonként legfeljebb három példát használ. Szükség esetén jelöld be a **Jobbról balra** lehetőséget, majd válaszd az **Olvasatok keresése** gombot.
+3. A számozott gombokkal lépkedhetsz a részletek között. A sor képén a keret mutatja az aktuális helyet. Alatta összehasonlíthatod a részletet a mintával, ha annak forrása elérhető. Az itt már ellenőrzött olvasatok külön jelölést kapnak. A többi találat pontszáma az alakok hasonlóságát méri.
+4. Válassz az ugyanarra a helyre javasolt olvasatok közül, és szükség szerint javítsd a betűhű szöveget. Az **Olvasat átvétele** a vázlatba teszi, a **Kihagyás** csak ebből a vázlatból hagyja ki a részletet. Korábbi döntésedet a sorszámra kattintva módosíthatod. Ha egy szó és a benne lévő betű is találat, csak az egyiket veheted át.
+5. A **Szóköz**, **Egybeírás** vagy **Hiányjel […]** beállítás az előző átvett részlethez kapcsolja az olvasatot. Ha például a „Kglmed” és a „ſzolgája” között olvasatlan szöveget látsz, a második előtt válaszd a hiányjelet. A vázlat így „Kglmed […] ſzolgája” lesz. A kereső magától nem jelöli a hiányokat.
+6. Nézd át az előnézetet. A **Vázlat beszúrása** csak az átvett szöveget illeszti be a kurzorhoz, kijelölés esetén a kijelölt szöveg után. A már jóváhagyott sor ilyenkor újra vázlat lesz. Egészítsd ki az átírást, majd külön hagyd jóvá és mentsd a sorokat.
+
+A keresés helyben fut, és megszakítható. A vázlatban végzett javítások nem írják át az írásmintatárat. A találatlista és az egyes döntések az ablak bezárásáig élnek. A projektbe a beszúrt szöveg kerül a sorok mentésekor.
+
 ## Írásminta vizsgálata és mentése
 
 A **Részlet vizsgálata és vektorizálása** gomb újra az eredeti képből vágja ki a kijelölt részletet. Nagyítás után az ecsettel pótolhatod a hiányos vonásokat, a radírral eltávolíthatod a tévesen észlelt tintát. Az **Írásminta mentése SVG-ként** átlátszó hátterű, szerkeszthető körvonalakat ment a kivágás méretében. A kézi tintajavítás csak az SVG-re vonatkozik. A forráskép, a keresési minta és az OMI-kézirat változatlan marad.

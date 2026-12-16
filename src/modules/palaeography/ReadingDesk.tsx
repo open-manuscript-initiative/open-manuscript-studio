@@ -161,7 +161,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
       review={(state, match) => {
         if (reviewMatch(state, match)) setSearchingVolume(false);
       }} />}
-    {transcribing && page && <LineDesk project={project} page={page} scan={scan} c={c} hand={hand} preferred={key?.id}
+    {transcribing && page && <LineDesk sourceFile={sourceFile} project={project} page={page} scan={scan} c={c} hand={hand} preferred={key?.id}
       initialInk={ink} initialContrast={contrast} close={() => setTranscribing(false)} commit={commit} />}
     {library && page && <SpecimenLibrary project={project} page={page} c={c} hand={hand.trim()} keyReading={key}
       canSearch={!!ink && !blocked} sourceFile={sourceFile} close={() => setLibrary(false)}
