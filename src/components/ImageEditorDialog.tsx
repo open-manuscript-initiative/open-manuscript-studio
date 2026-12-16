@@ -38,6 +38,7 @@ import { ScanCorrectionDialog } from './ScanCorrectionDialog';
 import { useScanPreview } from './useScanPreview';
 import { RasterDetailDialog } from './RasterDetailDialog';
 import { RasterPrintSize } from './RasterPrintSize';
+import { RasterHistogramPanel } from './RasterHistogramPanel';
 import { ArtworkColors } from './PublicationSwatches';
 import { VectorArtworkEditor } from './VectorArtworkEditor';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
@@ -58,11 +59,12 @@ interface CropDrag {
   crop: Crop;
   before: DraftHistory;
 }
-interface Preview { session: ImageEditingSession; perspective?: ScanCorners; key: string; vectorSvg?: string; url: string }
+interface Preview { session: ImageEditingSession; perspective?: ScanCorners; key: string; vectorSvg?: string; url: string; blob: Blob }
 interface Failure { phase: 'load' | 'preview' | 'apply'; error: unknown }
 
 const MAX_DRAFT_HISTORY = 60;
 const PREVIEW_DELAY_MS = 180;
+const PREVIEW_MAX_EDGE = 1200;
 const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
 const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string, artboard?: VectorArtboard, swatches: Swatches | null = null, perspective?: ScanCorners): DraftHistory => ({
   past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free', vectorSvg, artboard, swatches, perspective }, future: [],
@@ -238,11 +240,11 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
     const timer = setTimeout(() => {
       void renderEditedImage(vectorSvg === undefined ? session.sourceBytes : new TextEncoder().encode(vectorSvg),
         vectorSvg === undefined ? session.sourceMediaType : 'image/svg+xml', recipe, {
-        previewMaxEdge: 1200, signal: controller.signal, perspective: vectorSvg ? undefined : perspective,
+        previewMaxEdge: PREVIEW_MAX_EDGE, signal: controller.signal, perspective: vectorSvg ? undefined : perspective,
       }).then(result => {
         if (!active || controller.signal.aborted) return;
         url = URL.createObjectURL(result.blob);
-        setPreview({ session, perspective, key: JSON.stringify(recipe), vectorSvg, url });
+        setPreview({ session, perspective, key: JSON.stringify(recipe), vectorSvg, url, blob: result.blob });
       }).catch(error => {
         if (active && !controller.signal.aborted) setFailure({ phase: 'preview', error });
       });
@@ -632,6 +634,9 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
               onChange={event => patch({ [key]: event.currentTarget.valueAsNumber }, key)} onPointerUp={endGroup} onKeyUp={endGroup} onBlur={endGroup} />
           </label>)}
           <label className="image-editor-checkbox"><input type="checkbox" checked={recipe.grayscale} onChange={event => patch({ grayscale: event.target.checked })} />{copy.grayscale}</label>
+          {rasterSource && !vector && !unavailable && <RasterHistogramPanel locale={locale} session={session}
+            geometryKey={JSON.stringify({ ...DEFAULT_IMAGE_EDITS, ...geometry(recipe) })} perspective={perspective}
+            edited={previewReady ? preview.blob : undefined} previewFailed={failure?.phase === 'preview'} previewMaxEdge={PREVIEW_MAX_EDGE} />}
         </fieldset>
         </aside>}>
       <div className="image-editor-previews" data-expanded={largePreview}>
