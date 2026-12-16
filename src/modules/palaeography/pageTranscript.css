@@ -36,3 +36,6 @@
 .paleo-letter-results button[aria-pressed=true] { border-color: #006289; background: #ddf2ff; }
 .paleo-letter-results [role=status] { font-size: .86rem; }
 .paleo-page-setup > label select { max-width: 100%; min-width: 0; }
+.paleo-page-setup { grid-template-columns: minmax(0, 1fr); }
+.paleo-htr { display: grid; gap: .55rem; padding: .8rem; border: 1px solid #cbd5e1; border-radius: .4rem; background: #f8fafc; }
+.paleo-htr [role=status] { border-inline-start: 3px solid #26634b; padding-inline-start: .55rem; overflow-wrap: anywhere; }

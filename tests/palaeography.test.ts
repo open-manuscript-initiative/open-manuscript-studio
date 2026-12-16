@@ -10,6 +10,9 @@ import { applyRows, inkRows, insertCut, lineBands, moveCut, planRows, suggestCut
 import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains, stripPolygon } from '../src/modules/palaeography/lineStraightening.ts';
 import { partAnalysis, partGaps, partSpans } from '../src/modules/palaeography/lineParts.ts';
 import { predict, previewDraft, readPart, visualEvidence, wordPairs, type Fragment } from '../src/modules/palaeography/adaptiveReadings.ts';
+import { ctc, features } from '../src/modules/palaeography/htrNetwork.ts';
+import { teachingText, validateModel, weightCount } from '../src/modules/palaeography/htrModel.ts';
+import { characterErrors, evaluateHtr, readHtr, trainHtr, type TrainingJob } from '../src/modules/palaeography/htrJobs.ts';
 import { learnLetters, letterBudget, spellWord } from '../src/modules/palaeography/letterRecognition.ts';
 import { nextReview, reviewedLines, transcribePage, type PageOptions } from '../src/modules/palaeography/pageTranscription.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
@@ -1242,4 +1245,134 @@ test('letter recognition keeps a thin arch inside a word while preserving a real
     const parts = partGaps({ width, height, mask }, 280, height, true);
     assert.deepEqual(parts.cuts(parts.minimum('word')), [140]);
   }
+});
+
+test('CTC sums valid alignments, requires a blank between repeats and differentiates the logits', () => {
+  const logits = [.3, .7, .2, -.8, -.1, .9, -.2, .5, .4, .3, -.2, .8];
+  function evaluate(values: number[], labels: number[]) {
+    const logP = values.map((value, i) => {
+      const start = i - i % 3;
+      return value - Math.log(values.slice(start, start + 3).map(Math.exp).reduce((a, b) => a + b));
+    });
+    return ctc(Float64Array.from(logP), 3, labels);
+  }
+  for (const labels of [[1, 1], [1, 2]]) {
+    const { gradient } = evaluate(logits, labels);
+    for (let i = 0; i < logits.length; i++) {
+      const loss = (d: number) => evaluate(logits.map((v, j) => i === j ? v + d : v), labels).loss;
+      assert.ok(Math.abs((loss(.00001) - loss(-.00001)) / .00002 - gradient[i]) < 1e-8);
+    }
+  }
+  const scores = new Float64Array(6).fill(-Math.log(2));
+  assert.ok(Math.abs(ctc(scores, 2, [1, 1]).loss - Math.log(8)) < 1e-10);
+  assert.throws(() => ctc(scores.slice(0, 4), 2, [1, 1]), RangeError);
+});
+
+function joinedRows(): TrainingJob {
+  const words = ['TIL', 'LLT', 'ILT', 'TLI', 'LIT', 'ITL', 'TILT', 'TTL'];
+  const width = 48, height = words.length * 15, mask = new Uint8Array(width * height);
+  const lines = words.map((word, i) => {
+    const top = 15 * i;
+    for (const [j, letter] of [...word].entries()) for (let y = 0; y < 12; y++) for (let x = 0; x < 8; x++) {
+      if (letter === 'L' ? y >= 10 || x < 2 : letter === 'T' && y < 2 || x === 3 || x === 4)
+        mask[(top + y) * width + 9 * j + x] = 1;
+    }
+    // A held-out accented I is visually different from the plain training I.
+    if (i === 6) for (let k = 0; k < 5; k++) {
+      const col = (top + k) * width + 9;
+      mask[col + 3] = mask[col + 4] = 0;
+      if (k < 3) mask[col + 6 - k] = mask[col + 7 - k] = 1;
+    }
+    const bridge = (top + 8) * width;
+    mask.fill(1, bridge, bridge + word.length * 9);
+    return { id: 'joined-' + i, hand: 'A', box: { x: 0, y: top, width, height: 12 },
+      verified: i < 6, text: i < 6 ? word : '' };
+  });
+  return { action: 'train', hand: 'A', rtl: false,
+    page: { ...first, width, height, lines }, ink: { width, height, mask } };
+}
+
+test('local convolutional HTR reads novel uncut lines, resumes weights, learns a correction and never auto-verifies', async () => {
+  const job = joinedRows(), { ink, page } = job;
+  const { model, used, exact } = trainHtr(job);
+  assert.ok(model);
+  assert.equal(used, 6);
+  assert.equal(exact, 6);
+  assert.deepEqual(model.alphabet, ['T', 'I', 'L']);
+  const copy = JSON.stringify(model);
+  const options: PageOptions = { mode: 'word', hand: 'A', detect: false, rtl: false,
+    neural: validateModel(JSON.parse(copy), 'A', false) };
+  const draft = await transcribePage({ ...emptyProject(), pages: [page] }, page, ink, options,
+    new AbortController().signal, async () => assert.fail(), () => assert.fail(), () => {}, async task => readHtr(task));
+  assert.deepEqual(draft.rows.slice(6).map(r => [r.state, r.line.text, r.line.verified]),
+    [['neural', 'TILT', false], ['neural', 'TTL', false]]);
+  assert.equal(page.lines![6].text, '');
+  const target = page.lines![6];
+  const strip = { tops: Array(9).fill(0), height: 12, rotation: 0 as const };
+  const mixed: TranscriptLine[] = [
+    { ...target, hand: 'B' }, { ...target, text: 'My draft' }, { ...target, text: 'Verified', verified: true },
+    { ...target, strip: { ...strip, rotation: 180 } }, { ...target, strip },
+  ];
+  assert.deepEqual(readHtr({ action: 'read', model, page, ink, lines: mixed }).suggestions, ['', '', '', '', 'TILT']);
+  const lines = reviewedLines(draft.rows, { 'joined-6': { verified: true, text: 'TI\u0301LT' } });
+  assert.equal(lines[7].verified, false);
+  const testPage = { ...page, lines: lines.slice(6) };
+  assert.deepEqual(evaluateHtr({ action: 'evaluate', page: testPage, ink, model }),
+    { errors: 1, characters: 4, lines: 1, unread: 0 });
+  assert.deepEqual(evaluateHtr({ action: 'evaluate', page: testPage, ink: { ...ink, mask: ink.mask.map(() => 0) }, model }),
+    { errors: 4, characters: 4, lines: 1, unread: 1 });
+  assert.equal(characterErrors(['ő', ' ', 'ſ'], 'o\u030bſ'), 1);
+  assert.equal(characterErrors(['a'], 'aaa'), 2);
+  const next = trainHtr({ ...job, previous: model, page: { ...page, lines } });
+  assert.equal(next.used, 7);
+  assert.deepEqual(next.model?.alphabet, ['T', 'I', 'L', 'Í']);
+  assert.equal(next.model?.rounds, 2);
+  assert.notDeepEqual(next.model?.weights.slice(0, 50), model.weights.slice(0, 50));
+  assert.equal(JSON.stringify(model), copy);
+  assert.deepEqual(readHtr({ action: 'read', page, ink, model: next.model!, lines: [page.lines![6]] }).suggestions, ['TÍLT']);
+});
+
+test('HTR filters hands, incomplete, unverified, misoriented and impossible training examples and rejects unsafe models', () => {
+  const job = joinedRows(), { page } = job, source = page.lines![0];
+  const lines: TranscriptLine[] = [
+    { ...source, hand: 'B' }, { ...source, text: 'TI[…]T' }, { ...source, verified: false },
+    { ...source, parts: { mode: 'word', rotation: 90, cuts: [] } }, { ...source, text: 'x'.repeat(129) },
+    { ...source, text: 'a'.repeat(16) }, { ...source, text: '\u0301' },
+  ];
+  assert.deepEqual(trainHtr({ ...job, page: { ...page, lines } }), { used: 0, exact: 0, skipped: 1 });
+  assert.deepEqual(teachingText({ ...source, text: ' o\u030b ſa\u0308 ' }, page, 'A'), ['ő', ' ', 'ſ', 'ä']);
+  const model = { format: 'omi-line-htr', version: 1, rounds: 1, rtl: false, hand: 'A', alphabet: ['a', 'b'],
+    weights: Array(weightCount(2)).fill(0) };
+  for (const patch of [{ hand: 'B' }, { rtl: true }, { version: 2 }, { alphabet: ['a', 'a'] },
+    { alphabet: ['a', '\n'] }, { alphabet: ['a', '\u202e'] }, { weights: [] }, { source: 'page' },
+    { weights: [NaN, ...model.weights.slice(1)] }, { weights: [33, ...model.weights.slice(1)] }])
+    assert.throws(() => validateModel({ ...model, ...patch }, 'A', false));
+  const checked = validateModel(model, 'A', false);
+  assert.throws(() => trainHtr({ ...job, previous: checked, rtl: true }));
+  assert.throws(() => trainHtr({ ...job, previous: checked, hand: 'B' }));
+  assert.deepEqual(readHtr({ action: 'read', model: checked, ink: job.ink, page, lines }).suggestions, lines.map(() => ''));
+  assert.equal(features({ width: 10, height: 20, mask: new Uint8Array(200) }, false), undefined);
+  assert.equal(features({ width: 10, height: 20, mask: new Uint8Array(200).fill(1) }, false), undefined);
+});
+
+test('HTR uses a chosen rotated teaching page, honours the reading direction and cancels without applying a result', async () => {
+  const job = joinedRows(), { ink, page } = job;
+  const blank = { ...second, width: page.width, height: page.height, lines: page.lines!.slice(6) };
+  const rotated: PageInfo = { ...page, rotation: 90, width: page.height, height: page.width,
+    lines: page.lines!.map(r => ({ ...r, box: toSource(r.box, orientedSize(page, 90), 90) })) };
+  const { model, used } = trainHtr({ ...job, page: blank, reference: { ink, page: rotated } });
+  assert.equal(used, 6);
+  assert.ok(model);
+  assert.deepEqual(readHtr({ action: 'read', page: blank, ink, model, lines: blank.lines }).suggestions, ['TILT', 'TTL']);
+  const ltr = features(ink, false)!, rtl = features(ink, true)!;
+  for (let i = 0; i < ltr.steps; i++) assert.deepEqual(ltr.pixels.slice((3 + i) * 12, (4 + i) * 12),
+    rtl.pixels.slice((rtl.steps + 2 - i) * 12, (rtl.steps + 3 - i) * 12));
+  const controller = new AbortController();
+  await assert.rejects(() => transcribePage(emptyProject(), blank, ink,
+    { hand: 'A', mode: 'word', detect: false, rtl: false, neural: model }, controller.signal,
+    async () => assert.fail(), () => assert.fail(), () => {}, async task => {
+      controller.abort();
+      return readHtr(task);
+    }), { name: 'AbortError' });
+  assert.equal(blank.lines[0].text, '');
 });

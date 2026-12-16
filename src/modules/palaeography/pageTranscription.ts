@@ -1,6 +1,9 @@
 import { previewDraft, wordPairs, type Fragment } from './adaptiveReadings';
 import { partAnalysis, partSpans, type Mode } from './lineParts';
 import { learnLetters, letterBudget, spellWord, type Alphabet, type Spelling, type TeachingPage } from './letterRecognition';
+import { aligned, type HtrModel } from './htrModel';
+import { readLocal } from './htrClient';
+import type { InferenceJob, Predictions } from './htrJobs';
 import type { InkPage } from './matching';
 import { mapBox, MAX_LINES, MAX_LINE_LENGTH, MAX_PROJECT_LINES,
   type Box, type PageInfo, type Project, type Reading, type TranscriptLine } from './model';
@@ -12,12 +15,13 @@ export interface PageOptions {
   mode: Mode;
   rtl: boolean;
   spell?: boolean;
+  neural?: HtrModel;
   reference?: TeachingPage;
 }
 export interface PageRow {
   line: TranscriptLine;
   original?: TranscriptLine;
-  state: 'protected' | 'existing' | 'orientation' | 'hand' | 'noKeys' | 'unread' | 'tooLong' | 'draft';
+  state: 'protected' | 'existing' | 'orientation' | 'hand' | 'noKeys' | 'unread' | 'tooLong' | 'draft' | 'neural' | 'otherHand';
   gaps: { left: number; right: number }[];
   spellings?: Spelling[];
   matched: number;
@@ -27,6 +31,7 @@ export interface PageReview {
   rows: PageRow[];
   limited: boolean;
   letterLimit: boolean;
+  neuralLimit?: boolean;
 }
 export interface ReviewEdit { text: string; verified: boolean; excluded?: boolean }
 export type ReviewEdits = Record<string, ReviewEdit>;
@@ -73,7 +78,8 @@ function readAnchor(readings: Reading[], fragment: Fragment) {
 
 export async function transcribePage(project: Project, page: PageInfo, ink: InkPage, options: PageOptions,
   signal: AbortSignal, locate: (page: InkPage, area: Box, signal: AbortSignal) => Promise<Box[]>,
-  makeId: () => string, progress: (done: number, total: number) => void): Promise<PageReview> {
+  makeId: () => string, progress: (done: number, total: number) => void,
+  recognise: (job: InferenceJob, signal: AbortSignal) => Promise<Predictions> = readLocal): Promise<PageReview> {
   signal.throwIfAborted();
   const original = page.lines ?? [];
   const previous = new Map(original.map(r => [r.id, r]));
@@ -89,6 +95,11 @@ export async function transcribePage(project: Project, page: PageInfo, ink: InkP
     lines = insertRows(original, missing.slice(0, capacity), options.hand.trim(), makeId).next;
   }
   const rows: PageRow[] = [];
+  const model = options.neural;
+  if (model && (model.rtl !== options.rtl || model.hand !== options.hand.trim())) throw new RangeError('Wrong HTR model');
+  progress(0, lines.length);
+  const predictions = model ? await recognise({ action: 'read', page, ink, lines, model }, signal) : undefined;
+  signal.throwIfAborted();
   const rotation = page.rotation ?? 0;
   // Only empty, unverified lines are candidates. All such lines of a hand
   // share one immutable vocabulary, so earlier guesses can never reinforce later ones.
@@ -107,9 +118,15 @@ export async function transcribePage(project: Project, page: PageInfo, ink: InkP
     if (line.verified) return { ...base, state: 'protected' };
     const hand = line.hand.trim();
     if (!hand) return { ...base, state: 'hand' };
-    if ((line.strip && line.strip.rotation !== rotation) || (line.parts && line.parts.rotation !== rotation))
+    if (!aligned(line, page))
       return { ...base, state: 'orientation' };
     if (line.text) return { ...base, state: 'existing' };
+    if (model && predictions) {
+      if (hand !== model.hand) return { ...base, state: 'otherHand' };
+      const text = predictions.suggestions[rows.length];
+      if (!text) return { ...base, state: 'unread' };
+      return { ...base, state: 'neural', line: { ...line, text, verified: false } };
+    }
     const mode = line.parts?.mode ?? options.mode;
     const handKeys = byHand.get(hand) ?? [];
     const keys = handKeys.filter(r => r.kind === mode);
@@ -158,7 +175,6 @@ export async function transcribePage(project: Project, page: PageInfo, ink: InkP
     return { ...base, state: 'draft', gaps, spellings, matched, total: spans.length,
       line: { ...line, text, verified: false, parts: line.parts ?? { mode, cuts, rotation } } };
   }
-  progress(0, lines.length);
   let start = performance.now();
   for (const line of lines) {
     signal.throwIfAborted();
@@ -171,5 +187,5 @@ export async function transcribePage(project: Project, page: PageInfo, ink: InkP
     }
   }
   signal.throwIfAborted();
-  return { rows, limited, letterLimit: budget.limited || [...alphabets.values()].some(a => a.truncated) };
+  return { rows, limited, neuralLimit: predictions?.limited, letterLimit: budget.limited || [...alphabets.values()].some(a => a.truncated) };
 }

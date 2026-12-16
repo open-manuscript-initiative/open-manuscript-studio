@@ -1256,7 +1256,7 @@ test('unseen words are spelt locally from one verified line with inspectable evi
   expect(external).toEqual([]);
 });
 
-test('unseen words can use a separate verified teaching leaf from the original PDF without changing that leaf', async ({ page }) => {
+async function teachingPdf(page: Page) {
   const d = await start(page);
   const bytes = Buffer.alloc(820 * 540, 255);
   for (const [j, word] of ['TIL', 'LIT'].entries()) {
@@ -1289,6 +1289,11 @@ test('unseen words can use a separate verified teaching leaf from the original P
   await btn(d, 'Line transcription').click();
   await btn(view, 'Transcribe full page').click();
   const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
+  return { d, view, batch, initial };
+}
+
+test('unseen words can use a separate verified teaching leaf from the original PDF without changing that leaf', async ({ page }) => {
+  const { d, view, batch, initial } = await teachingPdf(page);
   await batch.getByLabel(/Read unfamiliar words/).check();
   const leaf = batch.getByLabel('Additional page with verified lines');
   await expect(leaf).toHaveValue('');
@@ -1834,4 +1839,121 @@ test('estimate connected lines, insert a missing divider locally and undo withou
   await btn(view, 'Close').click();
   const exported = JSON.parse(await download(page, btn(d, 'Export project')));
   expect(exported.pages[0].lines.map((l: { box: { y: number } }) => l.box.y)).toEqual([0, ...adjusted]);
+});
+
+test('local neural HTR learns joined lines, saves weights separately and trains again only on verified corrections', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const words = ['TIL', 'LLT', 'ILT', 'TLI', 'LIT', 'ITL'];
+  const png = await page.evaluate(rows => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 360; canvas.height = 640;
+    const c = canvas.getContext('2d')!;
+    c.fillStyle = '#fff'; c.fillRect(0, 0, canvas.width, canvas.height);
+    c.fillStyle = '#322319';
+    for (const [j, word] of rows.entries()) {
+      const y = 16 + 80 * j;
+      for (let i = 0; i < word.length; i++) {
+        const x = 25 + i * 36;
+        if (j === 6 && i === 1) {
+          for (let k = 0; k < 3; k++) c.fillRect(x + 24 - k * 4, y + k * 4, 8, 4);
+          c.fillRect(x + 12, y + 20, 8, 28);
+        } else c.fillRect(x + (word[i] === 'L' ? 0 : 12), y, 8, 48);
+        if (word[i] !== 'I') c.fillRect(x, y + (word[i] === 'T' ? 0 : 40), 32, 8);
+      }
+      c.fillRect(25, y + 32, word.length * 36, 4);
+    }
+    return canvas.toDataURL('image/png').split(',')[1];
+  }, [...words, 'TILT', 'TTL']);
+  const uploads: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && /modules|transkribus|htr/.test(r.url())) uploads.push(r.url()); });
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles({
+    name: 'connected.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  });
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await btn(view, 'Detect lines').click();
+  await expect(view.locator('.paleo-order button')).toHaveCount(8);
+  const text = view.getByLabel('Line transcription text');
+  for (const word of words) {
+    await text.fill(word);
+    await text.press('Control+Enter');
+  }
+  await btn(view, 'Save lines').click();
+  const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
+  const enable = async () => {
+    await btn(view, 'Transcribe full page').click();
+    await batch.getByLabel(/Local neural handwriting/).check();
+  };
+  await enable();
+  const prepare = btn(batch, 'Prepare page draft');
+  await expect(prepare).toBeDisabled();
+  await expect(batch.getByText('Eligible verified lines · 6')).toBeVisible();
+  await btn(batch, 'Train local model').click();
+  await expect(batch.getByText('Exact matches on training lines · 6/6', { exact: false })).toBeVisible({ timeout: 15000 });
+  const saved = await download(page, btn(batch, 'Save HTR model'));
+  const model = JSON.parse(saved);
+  expect(model).toMatchObject({ format: 'omi-line-htr', rounds: 1, alphabet: ['T', 'I', 'L'] });
+  expect(Object.keys(model).sort()).toEqual(['alphabet', 'format', 'hand', 'rounds', 'rtl', 'version', 'weights']);
+  page.once('dialog', dialog => dialog.accept());
+  await btn(batch, 'Forget model').click();
+  await expect(prepare).toBeDisabled();
+  const file = batch.locator('input[type=file]');
+  const load = (data: string) => file.setInputFiles({ name: 'model.json', mimeType: 'application/json', buffer: Buffer.from(data) });
+  await load(JSON.stringify({ ...model, hand: 'Other' }));
+  await expect(batch.getByText(/Invalid OMI HTR file/)).toBeVisible();
+  await expect(prepare).toBeDisabled();
+  await load(saved);
+  await expect(prepare).toBeEnabled();
+  await prepare.click();
+  const field = batch.getByLabel('Review line');
+  await expect(field).toHaveValue('TILT');
+  await expect(batch.getByText(/Neural draft/)).toBeVisible();
+  await field.fill('TÍLT');
+  await btn(batch, 'Verify and advance').click();
+  await expect(field).toHaveValue('TTL');
+  await btn(batch, 'Apply page to lines').click();
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const exported = await download(page, btn(d, 'Export project'));
+  expect(exported).not.toContain('weights');
+  expect(JSON.parse(exported).pages[0].lines[7]).toMatchObject({ verified: false, text: 'TTL' });
+  expect(await download(page, btn(d, 'Verified lines · TXT'))).toBe(['connected.png', ...words, 'TÍLT', ''].join('\n'));
+  await btn(d, 'Line transcription').click();
+  await enable();
+  await expect(batch.getByText('Eligible verified lines · 7')).toBeVisible();
+  await btn(batch, 'Test on current page · 7').click();
+  await expect(batch.getByText(/Character error rate .*1\/22/)).toBeVisible();
+  await btn(batch, 'Continue training').click();
+  await expect(batch.getByRole('status')).toContainText('Training rounds · 2 · Symbols · 4', { timeout: 15000 });
+  await expect(batch.getByRole('status')).toContainText('Exact matches on training lines · 7/7');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await batch.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await batch.screenshot({ path: testInfo.outputPath('neural-mobile.png') });
+  await btn(batch, 'Undo last training').click();
+  expect(await download(page, btn(batch, 'Save HTR model'))).toBe(saved);
+  expect(uploads).toEqual([]);
+});
+
+test('neural HTR trains from a selected local PDF leaf and keeps the model when continuing is stopped', async ({ page }) => {
+  const { d, view, batch, initial } = await teachingPdf(page);
+  await batch.getByLabel(/Local neural handwriting/).check();
+  await expect(btn(batch, 'Train local model')).toBeDisabled();
+  await batch.getByLabel('Additional page with verified lines').selectOption({ label: 'MS-1623.pdf · PDF 1/3' });
+  await btn(batch, 'Train local model').click();
+  await expect(batch.getByRole('status')).toContainText('Exact matches on training lines · 1/1', { timeout: 15000 });
+  const checkpoint = await download(page, btn(batch, 'Save HTR model'));
+  // Keep the worker pending for deterministic cancellation on fast machines.
+  const worker = /\/htr\.worker[^/]*$/;
+  await page.route(worker, route => route.fulfill({ contentType: 'text/javascript', body: 'self.onmessage = () => {};' }));
+  await btn(batch, 'Continue training').click();
+  await btn(batch, 'Stop').click();
+  await page.unroute(worker);
+  await expect(batch.getByText('Stopped. No changes were applied.')).toBeVisible();
+  expect(await download(page, btn(batch, 'Save HTR model'))).toBe(checkpoint);
+  await batch.getByLabel('Additional page with verified lines').selectOption({ index: 0 });
+  await btn(batch, 'Prepare page draft').click();
+  await expect(batch.getByLabel('Review line')).toHaveValue('TIL');
+  await btn(batch, 'Cancel').click();
+  await btn(view, 'Close').click();
+  expect(JSON.parse(await download(page, btn(d, 'Export project'))).pages[0]).toEqual(initial.pages[0]);
 });
