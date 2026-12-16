@@ -48,8 +48,9 @@ the distribution.
   cannot learn entirely new visual features.
 - Version 2 files include the projection, alphabet, attribution, local round
   count, hand, direction and SHA-256 identity of the bundled network. A different
-  encoder, alphabet prefix or direction is rejected. Save the checkpoint
-  separately before closing the workspace. Learned weights may carry information
+  encoder, alphabet prefix or direction is rejected. Keep a separate checkpoint backup
+  even when using [optional device storage](MODERN.md#using-the-models).
+  Learned weights may carry information
   about the training material. Keep them private when working on restricted scans.
 
 ## Evaluation

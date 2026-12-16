@@ -48,6 +48,8 @@ on:
       - 'tests/windows-login-heading.ps1'
       - 'tests/windows-upgrade.py'
       - 'tests/windows-upgrade-ui.mjs'
+      - 'tests/research-upgrade.mjs'
+      - 'tests/fixtures/research-upgrade-rc13.json'
       - 'tests/windows-msi-transition.py'
       - 'tests/windows-exe-to-msi.py'
       - 'tests/windows-exe-to-msi-test.py'

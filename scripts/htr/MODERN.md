@@ -13,8 +13,11 @@ In **Line transcription → Transcribe full page**, enable local neural handwrit
 recognition and enter a hand name. For left-to-right text, choose a model
 and start it before drafting. **My own model** trains from scratch in either
 direction. A new selection preserves the other models for that hand, including
-their respective undo copies, until the workspace closes. Save each checkpoint
-separately. The project export excludes the weights. Only load or share models
+their respective undo copies. By default these are session-only. Enable
+**Remember HTR models on this device** to restore them from IndexedDB in the
+same profile, account and workspace. Disabling it removes those saved copies
+after confirmation. Keep a separate checkpoint backup for each active reader.
+The project export excludes the weights. Only load or share models
 from sources appropriate for the material. Adapted weights can reveal information
 about training examples.
 
@@ -24,6 +27,12 @@ about training examples.
 - **Continue training** updates only the selected reader's output layer using
   verified lines. Include older examples to reduce forgetting. Hold back an
   independent page for testing.
+- Each training round checks CER automatically. Choose a test page containing
+  verified lines for this hand. It cannot be the current or additional training
+  page. Keep it out of earlier and later rounds yourself. If the page is missing
+  or no test page is chosen, Studio labels the score as training-only. The first
+  round from scratch has no baseline. A higher error count on the paired lines
+  raises a warning and leaves the decision to undo with the researcher.
 - **Test on current page** evaluates the active model. When an undo copy is
   available, the same test also runs on that copy. Check both character error
   rates before deciding whether to keep the new weights. A lower rate is better.

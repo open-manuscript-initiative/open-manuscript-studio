@@ -47,6 +47,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
   const h = htrCopy(c.locale), selectedHand = settings.hand.trim();
   const session = useHtr(selectedHand, settings.rtl);
   const model = session.entry?.model;
+  const tested = project.pages.find(p => p.sha256 === session.entry?.check?.pageId);
   const [autoInk, setAutoInk] = useState(true);
   const [operation, setOperation] = useState('');
   const [teacher, setTeacher] = useState('');
@@ -55,6 +56,10 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
   const reference = neural || settings.spell ? references.find(p => p.sha256 === teacher) : undefined;
   const eligible = (source?: PageInfo) => source?.lines?.filter(r => teachingText(r, source, selectedHand)).length ?? 0;
   const currentCount = neural ? eligible(page) : 0;
+  const [testId, setTestId] = useState<string>();
+  const testPages = useMemo(() => neural ? references.filter(p => p !== reference &&
+    p.lines?.some(line => teachingText(line, p, selectedHand))) : [], [neural, references, reference, selectedHand]);
+  const validation = testId === '' ? undefined : testPages.find(p => p.sha256 === testId) ?? testPages[0];
   const [selected, setSelected] = useState<LetterMatch>();
   const [notice, setNotice] = useState('');
   const [review, setReview] = useState<PageReview>();
@@ -98,6 +103,17 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
     setSelected(match === selected ? undefined : match);
     const pane = dialog.current?.querySelector('.paleo-page-image');
     if (pane) pane.scrollLeft = pane.scrollWidth * (match.left + match.right) / (2 * line.box.width) - pane.clientWidth / 2;
+  }
+  async function loadTeachingPage(source: PageInfo, automatic: boolean, signal: AbortSignal) {
+    const file = await sourceFile(source, signal);
+    signal.throwIfAborted();
+    if (!file) return;
+    // The local source resolver already authenticates PDF rasters.
+    const original = await openScan(file, signal);
+    if ((!source.pdf && original.page.sha256 !== source.sha256) ||
+        original.page.width !== source.width || original.page.height !== source.height) return;
+    const image = source.rotation ? viewScan(original, source.rotation) : original;
+    return { page: source, ink: await prepareInk(image, automatic ? 'auto' : contrast, signal) };
   }
   function stop() {
     task.current?.abort(); task.current = null; setProgress(undefined); setNotice(t.stopped);
@@ -166,24 +182,18 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
       const options = { ...settings };
       if (reference && (!neural || action === 'train')) {
         try {
-          const file = await sourceFile(reference, signal);
-          signal.throwIfAborted();
-          if (!file) { setNotice(t.missing); return; }
-          // The local source resolver already authenticates PDF rasters.
-          const original = await openScan(file, signal);
-          if ((!reference.pdf && original.page.sha256 !== reference.sha256) ||
-              original.page.width !== reference.width || original.page.height !== reference.height) {
-            setNotice(t.missing); return;
-          }
-          const image = reference.rotation ? viewScan(original, reference.rotation) : original;
-          options.reference = { page: reference, ink: await prepareInk(image, automatic ? 'auto' : contrast, signal) };
+          options.reference = await loadTeachingPage(reference, automatic, signal);
+          if (!options.reference) { setNotice(t.missing); return; }
         } catch { if (!signal.aborted) setNotice(t.missing); return; }
       }
       if (action === 'train') {
-        const { model: next, ...result } = await trainLocal({ action: 'train', hand: selectedHand,
+        const test = validation ? await loadTeachingPage(validation, automatic, signal).catch(() => undefined) : undefined;
+        signal.throwIfAborted();
+        const { model: next, check, ...result } = await trainLocal({ action: 'train', hand: selectedHand, validation: test,
           page, ink: workingInk, reference: options.reference, rtl: settings.rtl, previous: model }, signal);
         signal.throwIfAborted();
-        if (next) session.update({ model: next, prior: model, result });
+        if (next && check) session.update({ model: next, prior: model, result,
+          check: validation && !test ? { ...check, source: 'unavailable' } : check });
         else setNotice(h.empty);
         return;
       }
@@ -235,7 +245,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
         <label><input type="checkbox" checked={settings.detect} disabled={!count}
           onChange={e => setSettings({ ...settings, detect: e.target.checked })}/>{t.detect}</label>
       </div>
-      <label className="paleo-page-option"><input type="checkbox" checked={neural}
+      <label className="paleo-page-option"><input type="checkbox" checked={neural} disabled={session.loading}
         onChange={e => { setNeural(e.target.checked); setNotice(''); }}/>{h.option}</label>
       {(settings.detect || neural) && <label>{neural ? h.hand : t.hand}<input list={list} maxLength={120} value={settings.hand}
         onChange={e => { setSettings({ ...settings, hand: e.target.value }); setNotice(''); }}/></label>}
@@ -262,7 +272,13 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
           {references.map(p => <option key={p.sha256} value={p.sha256}>{sourceLabel(p)}</option>)}
         </select>
       </label>}
-      {neural && <HtrControls locale={c.locale} autoInk={autoInk} setAutoInk={value => { setAutoInk(value); setNotice(''); }} hand={selectedHand} current={currentCount} count={currentCount + eligible(reference)}
+      {neural && testPages.length > 0 && <label>{h.validation}
+        <select value={validation?.sha256 ?? ''} onChange={e => setTestId(e.target.value)}>
+          {testPages.map(p => <option key={p.sha256} value={p.sha256}>{sourceLabel(p)}</option>)}
+          <option value="">{h.trainingOnly}</option>
+        </select>
+      </label>}
+      {neural && <HtrControls locale={c.locale} testedPage={tested && sourceLabel(tested)} autoInk={autoInk} setAutoInk={value => { setAutoInk(value); setNotice(''); }} hand={selectedHand} current={currentCount} count={currentCount + eligible(reference)}
         session={{ ...session, select: value => { session.select(value); setNotice(''); }, update: value => { session.update(value); setNotice(''); } }} run={action => void run(action)}/>}
       {!neural && settings.spell && <small>{t.method} <strong>{t.training} · {teaching}</strong></small>}
       {!neural && !examples.length && !(settings.spell && teaching) && (settings.detect || page.lines?.some(line => !line.text)) && <small className="uncertain">{t.teach}</small>}

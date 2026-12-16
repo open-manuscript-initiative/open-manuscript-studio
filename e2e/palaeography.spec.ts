@@ -1256,8 +1256,9 @@ test('unseen words are spelt locally from one verified line with inspectable evi
   expect(external).toEqual([]);
 });
 
-async function teachingPdf(page: Page) {
+async function teachingPdf(page: Page, keep = false) {
   const d = await start(page);
+  if (keep) await d.getByLabel('Keep new scans on this device').check();
   const bytes = Buffer.alloc(820 * 540, 255);
   for (const [j, word] of ['TIL', 'LIT'].entries()) {
     let x = 70;
@@ -2064,4 +2065,110 @@ test('historical HTR keeps all models and undo copies separate while switching w
   await btn(batch, 'Cancel').click();
   await btn(view, 'Close').click();
   expect(JSON.parse(await download(page, btn(d, 'Export project')))).toEqual(initial);
+});
+
+test('HTR warns about a held-out regression, restores both versions after reload and removes local copies', async ({ page }) => {
+  test.setTimeout(90_000); // Includes two full application reloads and two real training rounds.
+  const { d, view, batch, initial } = await teachingPdf(page, true);
+  const neural = batch.getByLabel(/Local neural handwriting/);
+  const remember = batch.getByLabel('Remember HTR models on this device');
+  const save = btn(batch, 'Save HTR model');
+  const enable = async () => {
+    await btn(view, 'Transcribe full page').click();
+    await neural.check();
+  };
+  const reopen = async () => {
+    await page.reload();
+    await start(page);
+    await expect(d.locator('.paleo-sheet canvas')).toBeVisible();
+    await btn(d, 'Line transcription').click();
+    await enable();
+  };
+  await neural.check();
+  await expect(remember).not.toBeChecked();
+  await batch.getByLabel('Handwriting model').selectOption('own');
+  await batch.getByLabel('Additional page with verified lines').selectOption({ index: 1 });
+  await expect(batch.getByLabel('Test page excluded from this training round')).toHaveCount(0);
+  await btn(batch, 'Train local model').click();
+  await expect(batch.getByRole('status')).toContainText('Training lines only', { timeout: 15000 });
+  const first = await download(page, save);
+  await remember.check();
+  await expect(remember).toBeEnabled();
+  await btn(batch, 'Cancel').click();
+  // Give a duplicate letter form a deliberately conflicting label on the second leaf.
+  await btn(view, 'Detect lines').click();
+  await view.getByLabel('Line transcription text').fill('XXX');
+  await btn(view, 'Verify and advance').click();
+  await btn(view, 'Save lines').click();
+  await enable();
+  await expect(batch.getByLabel('Test page excluded from this training round').locator('option:checked'))
+    .toHaveText('MS-1623.pdf · PDF 1/3');
+  await btn(batch, 'Continue training').click();
+  await expect(batch.getByRole('alert')).toContainText('Character error rate increased', { timeout: 15000 });
+  await expect(batch.getByRole('status')).toContainText('Test lines excluded from this round');
+  await expect(batch.getByRole('status')).toContainText('(0/3) →');
+  await expect(remember).toBeEnabled();
+  const next = await download(page, save);
+  await reopen();
+  await expect(remember).toBeChecked();
+  await expect(batch.getByRole('alert')).toContainText('Character error rate increased');
+  expect(await download(page, save)).toBe(next);
+  await btn(batch, 'Undo last training').click();
+  await expect(batch.getByRole('alert')).toHaveCount(0);
+  await expect(remember).toBeEnabled();
+  expect(await download(page, save)).toBe(first);
+  await btn(batch, 'Cancel').click();
+  await btn(view, 'Close').click();
+  const exported = await download(page, btn(d, 'Export project'));
+  expect(exported).not.toContain('weights');
+  expect(JSON.parse(exported).pages[0]).toEqual(initial.pages[0]);
+  await btn(d, 'Close').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  await btn(d, 'Line transcription').click();
+  await enable();
+  expect(await download(page, save)).toBe(first);
+  await expect(btn(batch, 'Undo last training')).toHaveCount(0);
+  page.once('dialog', dialog => dialog.accept());
+  await remember.uncheck();
+  await expect(remember).toBeEnabled();
+  await reopen();
+  await expect(remember).not.toBeChecked();
+  await batch.getByLabel('Handwriting model').selectOption('own');
+  await expect(save).toHaveCount(0);
+});
+
+test('a stale HTR workspace cannot restore a model removed by another writer', async ({ page }) => {
+  const d = await start(page);
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles(await scan(page));
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await btn(view, 'Transcribe full page').click();
+  const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
+  await batch.getByLabel(/Local neural handwriting/).check();
+  await btn(batch, 'Start with medieval Latin').click();
+  const remember = batch.getByLabel('Remember HTR models on this device');
+  const save = btn(batch, 'Save HTR model');
+  const base = await download(page, save);
+  const key = 'omi:discipline-workspace:v1:user%3Ae2e-editor:default:org.omi.palaeography';
+  const inspect = (remove: boolean) => page.evaluate(({ remove, key }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('omi-palaeography-htr');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('workspaces', 'readwrite');
+      const store = tx.objectStore('workspaces'), record = store.get(key);
+      if (remove) store.delete(key);
+      tx.onabort = () => { db.close(); reject(tx.error); };
+      tx.oncomplete = () => { db.close(); resolve(record.result?.rows.length ?? null); };
+    };
+  }), { remove, key });
+  expect(await inspect(false)).toBeNull();
+  await remember.check();
+  await expect(remember).toBeEnabled();
+  expect(await inspect(true)).toEqual(1);
+  await batch.getByLabel('Handwriting model').selectOption('own');
+  await expect(batch.getByRole('alert')).toContainText('changed in another window');
+  await batch.getByLabel('Handwriting model').selectOption('medieval');
+  expect(await download(page, save)).toBe(base);
+  expect(await inspect(false)).toBeNull();
 });
