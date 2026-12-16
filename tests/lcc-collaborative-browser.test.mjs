@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as Y from 'yjs';
 import { createHash } from 'node:crypto';
-import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode, renderRequestFailure, sharedProjectionConverged } from '../scripts/lcc-collaborative/browser.mjs';
+import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode, renderRequestFailure, diagnoseReaderAbort, sharedProjectionConverged } from '../scripts/lcc-collaborative/browser.mjs';
 import { canonicalJson, captureYjsState } from '../scripts/lcc-collaborative/browser-runtime.mjs';
 import { BLOCK_ID, INITIAL_TEXT, FINAL_TEXT, REMOVED_MARKER, SECTION_ID } from '../scripts/lcc-collaborative/fixture.mjs';
 
@@ -293,5 +293,18 @@ test('terminal render failures retain only a bounded transport category and the 
     const error = renderRequestFailure({ failure: () => errorText ? { errorText } : null });
     assert.equal(browserFailureCode(error, 'INITIAL_EXPORT'), 'LCC_BROWSER_INITIAL_EXPORT_RENDER_' + expected);
     assert.equal(error.cause, undefined);
+  }
+});
+
+// An observed abort is never converted into success, even if a reader exposes a file.
+test('aborted reader exports keep only fixed contextual diagnostics', () => {
+  for (const [messages, ready, code] of [
+    [['The manuscript, account or PDF processor changed. Prepare the PDF again.'], false, 'CONTEXT_CHANGED'],
+    [['The PDF could not be verified against this request. The result was discarded.'], false, 'COMPUTE_INTEGRITY'],
+    [['private manuscript text and account data'], false, 'ABORTED'],
+    [[], true, 'UI_READY_AFTER_ABORT'],
+  ]) {
+    const failure = diagnoseReaderAbort(messages, ready);
+    assert.equal(browserFailureCode(failure, 'INITIAL_EXPORT'), 'LCC_BROWSER_INITIAL_EXPORT_RENDER_' + code);
   }
 });

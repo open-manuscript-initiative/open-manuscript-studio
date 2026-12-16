@@ -19,7 +19,7 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 
 interface ReaderGate { reached: boolean; release(): void; restore(): void }
 
-async function openReader(page: Page) {
+async function openReader(page: Page, verified = false) {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   const remotePosts: string[] = [], renders: Array<{ html: string; fileName: string }> = [];
@@ -28,21 +28,31 @@ async function openReader(page: Page) {
     return route.abort();
   });
   const headers = { 'Access-Control-Allow-Origin': new URL(page.url()).origin,
-    'Access-Control-Allow-Headers': 'authorization,content-type',
+    'Access-Control-Allow-Headers': 'authorization,content-type,x-omi-compute-profile,x-omi-compute-job,x-omi-compute-input',
     'Access-Control-Allow-Methods': 'POST,GET,OPTIONS', 'Access-Control-Allow-Private-Network': 'true',
-    'Access-Control-Expose-Headers': 'X-OMI-PDF-Renderer,X-OMI-PDF-Renderer-Version' };
+    'Access-Control-Expose-Headers': 'X-OMI-PDF-Renderer,X-OMI-PDF-Renderer-Version,X-OMI-Compute-Profile,X-OMI-Compute-Job,X-OMI-Compute-Input,X-OMI-Compute-Output,Content-Length' };
   await page.route(endpoint + '/**', route => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     expect(request.headers().authorization).toBe('Bearer ' + pairingCode);
     expect(request.headers().cookie).toBeUndefined();
     if (new URL(request.url()).pathname === '/capability') {
-      return route.fulfill({ headers, body: 'omi-workstation-pdf/1' });
+      return route.fulfill({ headers: { ...headers, ...(verified ? { 'X-OMI-Compute-Profile': 'render-pdf/1' } : {}) }, body: 'omi-workstation-pdf/1' });
     }
     expect(new URL(request.url()).pathname).toBe('/render/pdf');
     renders.push(request.postDataJSON());
+    const binding: Record<string, string> = {};
+    if (verified) {
+      const sent = request.headers();
+      expect(sent['x-omi-compute-profile']).toBe('render-pdf/1');
+      expect(sent['x-omi-compute-job']).toMatch(/^[a-f0-9]{32}$/);
+      expect(sent['x-omi-compute-input']).toBe(hash(request.postDataBuffer()!));
+      Object.assign(binding, { 'X-OMI-Compute-Profile': 'render-pdf/1',
+        'X-OMI-Compute-Job': sent['x-omi-compute-job'], 'X-OMI-Compute-Input': sent['x-omi-compute-input'],
+        'X-OMI-Compute-Output': hash(pdf), 'Content-Length': String(pdf.length) });
+    }
     return route.fulfill({ contentType: 'application/pdf', body: pdf,
-      headers: { ...headers, 'X-OMI-PDF-Renderer': 'vivliostyle-cli', 'X-OMI-PDF-Renderer-Version': '11.0.4' } });
+      headers: { ...headers, ...binding, 'X-OMI-PDF-Renderer': 'vivliostyle-cli', 'X-OMI-PDF-Renderer-Version': '11.0.4' } });
   });
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await page.evaluate(async code => {
@@ -111,7 +121,7 @@ async function releaseSidecar(page: Page) {
 }
 
 test('reader preview stays read-only; explicit PDF export checkpoints and delivers exact provenance through two clicks', async ({ page }) => {
-  const { reader, renders, remotePosts, before, api } = await openReader(page);
+  const { reader, renders, remotePosts, before, api } = await openReader(page, true);
   expect(before.pending).toBe(true);
   expect(await snapshot(page)).toEqual(before);
   await reader.getByRole('button', { name: 'Refresh preview', exact: true }).click();
