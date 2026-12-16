@@ -44,6 +44,7 @@ interface Props {
 
 export function ScanBoard({ c, scan, ink, box, readings, hits, contrast, onContrast, onSelect, onReading, onHit, disabled, reviewing, focusId }: Props) {
   const [zoom, setZoom] = useState(1), [show, setShow] = useState(false);
+  const [marks, setMarks] = useState(true);
   const ref = useRef<HTMLCanvasElement>(null), active = useRef<HTMLSpanElement>(null);
   const [draft, setDraft] = useState<Box>();
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -79,6 +80,7 @@ export function ScanBoard({ c, scan, ink, box, readings, hits, contrast, onContr
         {[1, 1.5, 2, 4, 8].map(n => <option key={n} value={n}>{n === 1 ? c.fit : n * 100 + '%'}</option>)}
       </select></label>
       <label><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} />{c.viewInk}</label>
+      <label title={c.marksHint}><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />{c.marks}</label>
       <label>{c.contrast}<input type="range" min={2} max={100} disabled={disabled || reviewing} value={contrast}
         onChange={e => onContrast(+e.target.value)} />{contrast}</label>
     </div>
@@ -107,10 +109,10 @@ export function ScanBoard({ c, scan, ink, box, readings, hits, contrast, onContr
             if (!disabled && b.width > 1 && b.height > 1) onSelect(b);
           }}
           onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDraft(undefined); } }} />
-        {readings.filter(r => r.status !== 'rejected').map(r => <button key={r.id} type="button" className={'paleo-mark ' + r.status}
+        {marks && readings.filter(r => r.status !== 'rejected').map(r => <button key={r.id} type="button" className={'paleo-mark ' + r.status}
           title={r.literal || r.alternative} aria-label={c[r.status] + ' · ' + (r.literal || r.alternative)}
           disabled={disabled} style={frame(r.box, page)} onClick={() => onReading(r)} />)}
-        {hits.map((b, i) => <button key={i} type="button" className="paleo-mark hit" aria-label={c.review + ' ' + (i + 1)}
+        {marks && hits.map((b, i) => <button key={i} type="button" className="paleo-mark hit" aria-label={c.review + ' ' + (i + 1)}
           disabled={disabled} style={frame(b, page)} onClick={() => onHit(i)} />)}
         {current && <span ref={active} aria-label={c.active} className="paleo-mark active" style={frame(current, page)} />}
       </div>

@@ -193,3 +193,216 @@ test('trace a manually corrected excerpt from an OMI figure without changing the
   expect(await snapshot()).toEqual(before);
   await modules.dispose();
 });
+
+test('compare original specimens across pages and hands, search the current page and return to the exact source', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const input = d.locator('input[type=file][accept*=png]').first();
+  const book = page.getByRole('dialog', { name: 'Specimen library', exact: true });
+  const cards = book.getByRole('article');
+  await d.getByLabel('Keep new scans on this device').check();
+  await input.setInputFiles(await scan(page));
+  await select(page, d);
+  await d.getByLabel('Scribal hand').fill('A');
+  await d.getByLabel('Specimen type').selectOption('abbreviation');
+  await d.getByLabel('Form variant').fill('Overbar');
+  await d.getByLabel('Diplomatic reading').fill('Kglmed');
+  await d.getByLabel('Expanded form').fill('Kegyelmed');
+  await btn(d, 'Verify reading').click();
+
+  // Select a nested letter without the existing region intercepting the pointer.
+  await d.getByLabel('Show frames').uncheck();
+  await expect(d.locator('.paleo-mark.verified')).toHaveCount(0);
+  await select(page, d);
+  await d.getByLabel('Width', { exact: true }).fill('34');
+  await d.getByLabel('Specimen type').selectOption('letter');
+  await d.getByLabel('Form variant').fill('Initial');
+  await d.getByLabel('Diplomatic reading').fill('K');
+  await btn(d, 'Verify reading').click();
+  await d.getByLabel('Show frames').check();
+  await expect(d.locator('.paleo-mark.verified')).toHaveCount(2);
+
+  await input.setInputFiles(await scan(page, 2));
+  await expect(d.getByLabel('Shelfmark and folio')).toHaveValue('folio-2.png');
+  await select(page, d);
+  await d.getByLabel('Width', { exact: true }).fill('37');
+  await d.getByLabel('Specimen type').selectOption('letter');
+  await d.getByLabel('Form variant').fill('Looped');
+  await d.getByLabel('Diplomatic reading').fill('K');
+  await btn(d, 'Verify reading').click();
+
+  await btn(d, 'Specimen library').click();
+  await expect(cards).toHaveCount(2);
+  await expect(book.getByRole('img')).toHaveCount(2);
+  await expect(cards.first().getByRole('img')).toHaveJSProperty('naturalWidth', 34);
+  await expect(cards.last().getByRole('img')).toHaveJSProperty('naturalWidth', 37);
+  await btn(cards.first(), 'Pin for comparison').click();
+  await book.getByLabel('Filter specimens').fill('Kegyelmed');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText('Reference');
+  await expect(cards.last()).toContainText('Overbar');
+  await expect(book.getByRole('img')).toHaveCount(2);
+  await book.screenshot({ path: testInfo.outputPath('comparison.png') });
+  await btn(cards.last(), 'Search this page').click();
+  await expect(book).toHaveCount(0);
+  await expect(d.getByLabel('Shelfmark and folio')).toHaveValue('folio-2.png');
+  const hits = d.locator('button[aria-label^="Matches "]');
+  await expect(hits).toHaveCount(4);
+  await hits.first().click();
+  await expect(d.getByLabel('Specimen type')).toHaveValue('abbreviation');
+  await expect(d.getByLabel('Form variant')).toHaveValue('Overbar');
+  await expect(d.getByLabel('Expanded form')).toHaveValue('');
+  await btn(d, 'Verify reading').click();
+
+  await d.getByLabel('Scribal hand').fill('B');
+  await d.getByLabel('Show frames').uncheck();
+  await select(page, d);
+  await d.getByLabel('Specimen type').selectOption('ligature');
+  await d.getByLabel('Diplomatic reading').fill('ff');
+  await btn(d, 'Verify reading').click();
+  await btn(d, 'Specimen library').click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Ligature');
+  await btn(cards.first(), 'Pin for comparison').click();
+  await book.getByLabel('Scribal hand').selectOption('A');
+  await book.getByLabel('Specimen type').selectOption('letter');
+  await expect(cards).toHaveCount(3);
+  await expect(cards.first()).toContainText('ff');
+  await btn(cards.filter({ hasText: 'Initial' }), 'Open source').click();
+  await expect(d.getByLabel('Shelfmark and folio')).toHaveValue('folio-1.png');
+  await expect(d.getByLabel('Scribal hand')).toHaveValue('A');
+  await expect(d.getByLabel('Form variant')).toHaveValue('Initial');
+  await expect(d.getByLabel('Width', { exact: true })).toHaveValue('34');
+  await expect(d.locator('.paleo-mark.active')).toBeVisible();
+
+  const json = await download(page, btn(d, 'Export project'));
+  expect(json).not.toContain('data:image');
+  const project = JSON.parse(json);
+  expect(project.version).toBe(2);
+  expect(project.readings[3]).toMatchObject({ kind: 'abbreviation', variant: 'Overbar', expanded: '',
+    proposal: { text: 'Kglmed', kind: 'abbreviation', variant: 'Overbar' } });
+  await btn(d, 'Close').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  await btn(d, 'Specimen library').click();
+  await book.getByLabel('Scribal hand').selectOption('A');
+  await book.getByLabel('Specimen type').selectOption('letter');
+  await expect(book.getByRole('img')).toHaveCount(2);
+});
+
+test('preview the open scan after forgetting its local copy and refuse a different file under a saved hash', async ({ page }) => {
+  const d = await start(page);
+  await d.getByLabel('Keep new scans on this device').check();
+  for (const leaf of [1, 2]) {
+    await d.locator('input[type=file][accept*=png]').first().setInputFiles(await scan(page, leaf));
+    await expect(d.getByLabel('Shelfmark and folio')).toHaveValue('folio-' + leaf + '.png');
+    await select(page, d);
+    await d.getByLabel('Diplomatic reading').fill('s');
+    await btn(d, 'Verify reading').click();
+  }
+  await btn(d, 'Close').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  await btn(d, 'Forget local copy').click();
+  const book = page.getByRole('dialog', { name: 'Specimen library', exact: true });
+  const cards = book.getByRole('article');
+  await btn(d, 'Specimen library').click();
+  await expect(book.getByRole('img')).toHaveCount(2);
+  await btn(book, 'Close').click();
+
+  // A stale local copy must never supply a crop under another scan's identity.
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('omi-palaeography');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('scans', 'readwrite');
+      const cursor = tx.objectStore('scans').openCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        if (row.value.name === 'folio-2.png') row.update(new File(['changed'], row.value.name, { type: 'image/png' }));
+        row.continue();
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  }));
+  await btn(d, 'Specimen library').click();
+  await expect(cards.first().getByRole('img')).toHaveCount(1);
+  await expect(cards.last()).toContainText('does not match');
+  await expect(cards.last().getByRole('img')).toHaveCount(0);
+});
+
+test('legacy images can be relinked and classified without losing the source or a draft', async ({ page }) => {
+  const d = await start(page);
+  const file = await scan(page);
+  await d.locator('input[type=file][accept*=png]').first().setInputFiles(file);
+  await select(page, d);
+  await d.getByLabel('Diplomatic reading').fill('ff');
+  await btn(d, 'Verify reading').click();
+  const old = JSON.parse(await download(page, btn(d, 'Export project')));
+  old.version = 1;
+  delete old.readings[0].kind;
+  page.once('dialog', dialog => dialog.accept());
+  await btn(d, 'Remove page').click();
+  await d.locator('input[type=file][accept*=json]').setInputFiles({ name: 'v1.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(old)) });
+  await btn(d, 'Specimen library').click();
+  const book = page.getByRole('dialog', { name: 'Specimen library', exact: true });
+  await expect(book.getByRole('article')).toContainText('Unclassified');
+  await expect(book.getByText('Original not linked')).toBeVisible();
+  await expect(btn(book, 'Search this page')).toBeDisabled();
+  await btn(book, 'Open source').click();
+  await d.locator('input[aria-label="Relink original"]').setInputFiles(file);
+  await expect(d.locator('.paleo-sheet canvas')).toBeVisible();
+  await expect(d.getByLabel('Diplomatic reading')).toHaveValue('ff');
+  await expect(d.locator('.paleo-mark.active')).toBeVisible();
+  await d.getByLabel('Specimen type').selectOption('ligature');
+  await d.getByLabel('Form variant').fill('Joined');
+  await btn(d, 'Specimen library').click();
+  await expect(book.getByRole('img')).toHaveCount(1);
+  page.once('dialog', dialog => dialog.dismiss());
+  await btn(book, 'Search this page').click();
+  await expect(book).toBeVisible();
+  await btn(book, 'Close').click();
+  await expect(d.getByLabel('Form variant')).toHaveValue('Joined');
+  await btn(d, 'Verify reading').click();
+  const updated = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(updated.readings[0]).toMatchObject({ kind: 'ligature', variant: 'Joined', literal: 'ff',
+    id: old.readings[0].id, box: old.readings[0].box, page: old.readings[0].page });
+});
+
+test('large groups open at the active key and keep a reference across pagination', async ({ page }) => {
+  const d = await start(page);
+  await d.locator('input[type=file][accept*=png]').first().setInputFiles(await scan(page));
+  await select(page, d);
+  await d.getByLabel('Diplomatic reading').fill('s');
+  await d.getByLabel('Specimen type').selectOption('letter');
+  await btn(d, 'Verify reading').click();
+  const project = JSON.parse(await download(page, btn(d, 'Export project')));
+  const first = project.readings[0];
+  project.readings = Array.from({ length: 12 }, (_, i) => ({
+    ...first, id: 'example_' + i, variant: 'Form ' + (i + 2), box: { ...first.box, x: first.box.x + i + 1 },
+  }));
+  await d.locator('input[type=file][accept*=json]').setInputFiles({ name: 'more.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(project)) });
+  await d.getByLabel('Reading key').selectOption('example_11');
+  await btn(d, 'Specimen library').click();
+  const book = page.getByRole('dialog', { name: 'Specimen library', exact: true });
+  const cards = book.getByRole('article');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('Form 13');
+  await btn(book, 'Pin for comparison').click();
+  await btn(book, 'Previous specimens').click();
+  await expect(cards).toHaveCount(13);
+  await expect(book.getByRole('img')).toHaveCount(13);
+  await expect(cards.first()).toContainText('Form 13');
+  await btn(book, 'Next specimens').click();
+  await expect(cards).toHaveCount(1);
+  await btn(book, 'Unpin').click();
+  await book.getByLabel('Filter specimens').fill('absent');
+  await expect(cards).toHaveCount(0);
+  await expect(book.getByRole('status')).toContainText('No verified specimens');
+  // Escape in a non-empty search field clears the filter before dismissing the dialog.
+  await btn(book, 'Close').press('Escape');
+  await expect(book).toHaveCount(0);
+  await expect(d.getByLabel('Reading key')).toHaveValue('example_11');
+});

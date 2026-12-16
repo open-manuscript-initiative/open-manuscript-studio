@@ -1,31 +1,48 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Check, ScanText, Search, X, BookOpen } from 'lucide-react';
+import { Check, ScanText, Search, X, BookOpen, Library } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
-import { confirmedKeys, exclusions, mapBox, searchExamples, type Box, type PageInfo, type Project, type Reading } from './model';
+import { confirmedKeys, exclusions, mapBox, searchExamples, specimenKinds, type SpecimenKind, type Box, type PageInfo, type Project, type Reading } from './model';
 import { sampleInk, type Hit, type InkPage } from './matching';
 import { prepareInk, searchPage, type Scan } from './recognition';
 import { Coordinates, Detail, ScanBoard } from './ScanBoard';
+import { SpecimenLibrary } from './SpecimenLibrary';
+import type { SourceFile } from './specimenImages';
 import { TraceSelection } from './TraceSelection';
 import type { Copy } from './copy';
 
-type Entry = Pick<Reading, 'literal' | 'expanded' | 'modern' | 'alternative' | 'note'>;
+type Entry = Pick<Reading, 'kind' | 'variant' | 'literal' | 'expanded' | 'modern' | 'alternative' | 'note'>;
 type Selection = { box: Box; fields: Entry; saved?: Reading; proposal?: Reading['proposal']; hit?: Hit };
-const blank: Entry = { literal: '', expanded: '', modern: '', alternative: '', note: '' };
-const fields = (r: Reading): Entry => ({ literal: r.literal, expanded: r.expanded, modern: r.modern, alternative: r.alternative, note: r.note });
+const blank: Entry = { kind: 'word', variant: '', literal: '', expanded: '', modern: '', alternative: '', note: '' };
+const suggested = (p: NonNullable<Reading['proposal']>): Entry =>
+  ({ ...blank, literal: p.text, kind: p.kind, variant: p.variant ?? '' });
+const fields = (r: Reading): Entry => ({ kind: r.kind, variant: r.variant ?? '', literal: r.literal, expanded: r.expanded, modern: r.modern, alternative: r.alternative, note: r.note });
+
+function corrected(fields: Entry, proposal: NonNullable<Reading['proposal']>) {
+  return fields.literal.trim() !== proposal.text || fields.kind !== proposal.kind ||
+    (fields.variant?.trim() || undefined) !== proposal.variant;
+}
+
+function selectionOf(r: Reading): Selection {
+  return { saved: r, box: r.box, fields: fields(r), proposal: r.proposal };
+}
 
 interface Props {
   c: Copy; page?: PageInfo; scan?: Scan; project: Project; hand: string;
-  onHand(name: string): void; disabled: boolean; attach: ReactNode;
+  onHand(name: string): void; disabled: boolean; attach(focus?: string): ReactNode;
+  sourceFile: SourceFile; jumpTo(r: Reading): boolean; initialReading?: Reading;
+  keyId: string; setKeyId(id: string): void;
   commit(project: Project): boolean; dirty: RefObject<boolean>;
 }
-export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disabled, dirty, attach }: Props) {
+export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disabled, dirty, attach,
+  initialReading, jumpTo, sourceFile, keyId, setKeyId }: Props) {
   const [source, setSource] = useState(page?.source ?? '');
-  const [selected, setSelected] = useState<Selection>();
+  const [selected, setSelected] = useState<Selection | undefined>(() => initialReading && selectionOf(initialReading));
   const [contrast, setContrast] = useState(18);
   const [ink, setInk] = useState<InkPage>();
   const [error, setError] = useState('');
   const [hits, setHits] = useState<Hit[]>();
-  const [keyId, setKeyId] = useState('');
+  const [library, setLibrary] = useState(false);
+  const variants = useId();
   const [working, setWorking] = useState(false);
   const search = useRef<AbortController | null>(null);
   const inspector = useRef<HTMLElement>(null), hands = useId();
@@ -37,7 +54,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
   const sourceChanged = !!page && source !== page.source;
   const initialBox = selected?.saved?.box ?? selected?.hit?.box;
   const changed = !!selected && (JSON.stringify(selected.fields) !== JSON.stringify(selected.saved ? fields(selected.saved) :
-    { ...blank, literal: selected.proposal?.text ?? '' }) || (selected.saved && hand.trim() !== selected.saved.hand) ||
+    selected.proposal ? suggested(selected.proposal) : blank) || (selected.saved && hand.trim() !== selected.saved.hand) ||
     (initialBox && JSON.stringify(selected.box) !== JSON.stringify(initialBox)));
   useEffect(() => { dirty.current = !!(sourceChanged || changed); }, [sourceChanged, changed, dirty]);
   useEffect(() => {
@@ -54,7 +71,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
 
   function reset() { setSelected(undefined); setError(''); }
   function select(selection?: Selection) {
-    if (changed && !window.confirm(c.warning)) return;
+    if (changed && !window.confirm(c.warning)) return false;
     setError(''); setSelected(selection);
     if (selection?.saved) {
       if (selection.saved.hand !== hand) { setHits(undefined); onHand(selection.saved.hand); }
@@ -64,14 +81,15 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
       }
     }
     if (inspector.current) inspector.current.scrollTop = 0;
+    return true;
   }
   function edit(r: Reading) {
-    select({ saved: r, box: r.box, fields: fields(r), proposal: r.proposal });
+    return select(selectionOf(r));
   }
   function review(hit: Hit) {
     if (!key || !hit) return;
-    select({ hit, box: hit.box, proposal: { key: key.id, text: key.literal, similarity: hit.similarity },
-      fields: { ...blank, literal: key.literal } });
+    const proposal = { key: key.id, text: key.literal, similarity: hit.similarity, kind: key.kind, variant: key.variant };
+    select({ hit, box: hit.box, proposal, fields: suggested(proposal) });
   }
   function updateSource(next: Project): Project {
     return { ...next, pages: next.pages.map(p => p === page ? { ...p, source: source.trim() } : p) };
@@ -83,7 +101,9 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
     const sample = status === 'verified' && ink ? sampleInk(ink, mapBox(box, page, ink)) : undefined;
     if (status === 'verified' && !sample) { setError(c.small); return; }
     const record: Reading = { id: saved?.id ?? newWorkspaceId(), hand: hand.trim(), page: page.sha256, box, status,
-      ...(status === 'rejected' ? blank : selected.fields), sample, proposal, updated: new Date().toISOString() };
+      ...(status === 'rejected' ? { ...blank, kind: proposal?.kind, variant: proposal?.variant } :
+        { ...selected.fields, variant: selected.fields.variant?.trim() || undefined }),
+      sample, proposal, updated: new Date().toISOString() };
     const readings = saved ? project.readings.map(r => r.id === saved.id ? record : r) : [...project.readings, record];
     if (!commit(updateSource({ ...project, readings }))) return;
     setSource(source.trim());
@@ -97,21 +117,26 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
   function cancel() {
     search.current?.abort(); search.current = null; setWorking(false);
   }
-  async function find() {
-    if (!page || !key || !ink || blocked || (changed && !window.confirm(c.warning))) return;
+  async function find(example = key) {
+    if (!page || !example || !ink || blocked || (changed && !window.confirm(c.warning))) return;
+    setLibrary(false); onHand(example.hand); setKeyId(example.id);
     reset(); setHits(undefined); setWorking(true);
     const controller = new AbortController();
     search.current = controller;
     try {
-      const result = await searchPage({ page: ink, samples: searchExamples(project, key),
-        exclude: exclusions(project, page, key).map(box => mapBox(box, page, ink)) }, controller.signal);
+      const result = await searchPage({ page: ink, samples: searchExamples(project, example),
+        exclude: exclusions(project, page, example).map(box => mapBox(box, page, ink)) }, controller.signal);
       if (!controller.signal.aborted) setHits(result.map(h => ({ ...h, box: mapBox(h.box, ink, page) })));
     } catch { if (!controller.signal.aborted) setError(c.failed); }
     finally { if (search.current === controller) cancel(); }
   }
 
   const s = selected;
+  const variantNames = new Set(keys.filter(r => r.kind === s?.fields.kind && r.variant).map(r => r.variant));
   return <div className="paleo-desk">
+    {library && page && <SpecimenLibrary project={project} page={page} c={c} hand={hand.trim()} keyReading={key}
+      canSearch={!!ink && !blocked} sourceFile={sourceFile} close={() => setLibrary(false)}
+      jump={r => { if (r.page === page.sha256 ? edit(r) : jumpTo(r)) setLibrary(false); }} search={r => void find(r)} />}
     {scan ? <ScanBoard c={c} scan={scan} ink={ink} box={s?.box} readings={pageReadings} hits={hits?.map(h => h.box) ?? []}
       contrast={contrast} reviewing={!!s?.hit} onContrast={n => { setContrast(n); setInk(undefined); setHits(undefined); }}
       onSelect={box => select({ box, fields: blank })} onReading={edit} onHit={i => review(hits![i])}
@@ -120,12 +145,14 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
         <BookOpen size={35} aria-hidden="true" />
         <h3>{page?.source ?? c.title}</h3>
         <p>{page ? c.noImage : c.intro}</p>
-        {page && attach}
+        {page && attach(s?.saved?.id)}
         <small>{c.formats}</small>
       </section>}
     <aside ref={inspector} className="paleo-inspector">
       {page && <fieldset disabled={blocked}>
         <legend>{c.pageLabel}</legend>
+        <button type="button" onClick={() => setLibrary(true)} disabled={!project.readings.some(r => r.status === 'verified')}>
+          <Library size={16}/>{c.library}</button>
         <div className="paleo-row"><label style={{ flex: 1 }}>{c.source}<input value={source} maxLength={1000}
           onChange={e => setSource(e.target.value)} /></label>
           {sourceChanged && <button type="button" disabled={!source.trim()} title={c.update} aria-label={c.update}
@@ -145,6 +172,16 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
           c={c} scan={scan} box={s.box} contrast={contrast} />}
         {s.proposal && <p className="paleo-proposal">{c.proposal} · <strong>{s.proposal.text}</strong> · {c.score} {s.proposal.similarity}/100</p>}
         <Coordinates c={c} box={s.box} page={page} change={box => setSelected({ ...s, box })} />
+        <div className="paleo-classification">
+          <label>{c.kind}<select value={s.fields.kind ?? 'unclassified'} onChange={e => setSelected({ ...s,
+            fields: { ...s.fields, kind: e.target.value === 'unclassified' ? undefined : e.target.value as SpecimenKind } })}>
+            <option value="unclassified">{c.unclassified}</option>
+            {specimenKinds.map(kind => <option key={kind} value={kind}>{c[kind]}</option>)}
+          </select></label>
+          <label>{c.variant}<input list={variants} maxLength={80} value={s.fields.variant}
+            onChange={e => setSelected({ ...s, fields: { ...s.fields, variant: e.target.value } })} /></label>
+          <datalist id={variants}>{[...variantNames].map(name => <option key={name}>{name}</option>)}</datalist>
+        </div>
         <label>{c.literal}<input value={s.fields.literal} maxLength={2000}
           onChange={e => setSelected({ ...s, fields: { ...s.fields, literal: e.target.value } })} /></label>
         <label>{c.expanded}<input value={s.fields.expanded} maxLength={2000}
@@ -155,7 +192,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
               onChange={e => setSelected({ ...s, fields: { ...s.fields, [field]: e.target.value } })} /></label>)}
         </details>
         <button type="button" className="paleo-primary" disabled={!ink || !s.fields.literal.trim() || !hand.trim() || !source.trim()}
-          onClick={() => save('verified')}><Check size={15}/>{s.proposal && s.fields.literal.trim() !== s.proposal.text ? c.change : c.save}</button>
+          onClick={() => save('verified')}><Check size={15}/>{s.proposal && corrected(s.fields, s.proposal) ? c.change : c.save}</button>
         <div className="paleo-row">
           <button type="button" disabled={!scan || !hand.trim() || !source.trim() || !(s.fields.literal.trim() || s.fields.note.trim() || s.fields.alternative.trim())}
             onClick={() => save('uncertain')}>{c.maybe}</button>
@@ -167,12 +204,12 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
           }}>{c.deleted}</button>}
           <button type="button" onClick={() => select()}>{c.cancel}</button>
         </div>
-      </fieldset> : scan && <p className="paleo-instruction"><ScanText size={17} />{c.method}</p>}
+      </fieldset> : scan && <p className="paleo-instruction"><ScanText size={17} />{c.method} {pageReadings.length > 0 && c.marksHint}</p>}
       {page && <fieldset disabled={disabled}>
         <legend>{c.matchLabel}</legend>
         {key ? <>
           <label>{c.keys}<select value={key.id} disabled={working || !!s?.hit} onChange={e => { setKeyId(e.target.value); setHits(undefined); }}>
-            {keys.map(r => <option key={r.id} value={r.id}>{r.literal} · {sources.get(r.page)} · {r.box.x},{r.box.y}</option>)}
+            {keys.map(r => <option key={r.id} value={r.id}>{r.literal} · {c[r.kind ?? 'unclassified']}{r.variant && ' · ' + r.variant} · {sources.get(r.page)} · {r.box.x},{r.box.y}</option>)}
           </select></label>
           <div className="paleo-row">
             <button type="button" className="paleo-primary" disabled={!ink || working} onClick={() => void find()}>
@@ -193,7 +230,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
         {!pageReadings.length && <small>{c.noReadings}</small>}
         <div className="paleo-list">{pageReadings.map(r => <button key={r.id} type="button" aria-pressed={s?.saved?.id === r.id} onClick={() => edit(r)}>
           <span className={r.status}>{c[r.status]}</span><strong>{r.literal || r.alternative || r.proposal?.text || '…'}</strong>
-          <small>{r.hand} · {r.proposal ? (r.status === 'verified' ? (r.proposal.text === r.literal ? c.accepted : c.corrected) : c.proposal) : c.manual}</small>
+          <small>{r.hand} · {c[r.kind ?? 'unclassified']} · {r.proposal ? (r.status === 'verified' ? (corrected(r, r.proposal) ? c.corrected : c.accepted) : c.proposal) : c.manual}</small>
         </button>)}</div>
       </fieldset>}
       <fieldset><legend>{c.project}</legend><small>{c.privacy}</small><small>{c.format}</small></fieldset>

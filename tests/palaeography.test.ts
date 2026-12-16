@@ -4,6 +4,7 @@ import { pageInk, findSimilar, sampleInk } from '../src/modules/palaeography/mat
 import { combineProject, emptyProject, parseProject, confirmedKeys, exclusions, mapBox, reviewedExcerpts, searchExamples,
   type PageInfo, type Reading } from '../src/modules/palaeography/model.ts';
 import { loadProject, storeProject } from '../src/modules/palaeography/storage.ts';
+import { specimenGroups } from '../src/modules/palaeography/specimens.ts';
 import { readResearchExcerpts } from '../src/modules/researchModuleProjection.ts';
 import { getDisciplineWorkspaceStorageKey } from '../src/modules/disciplineWorkspace.ts';
 
@@ -80,7 +81,7 @@ test('palaeography keeps hands and decisions separate, preserves provenance, and
 });
 test('project admission rejects detached boxes, duplicate ids, unreviewed keys and foreign fields', () => {
   const project = { ...emptyProject(), pages: [first], readings: [verified] };
-  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 2 }, { readings: [verified, verified] },
+  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 3 }, { readings: [verified, verified] },
     { readings: [{ ...verified, box: { ...sampleBox, x: 899 } }] }, { readings: [{ ...verified, sample: undefined }] },
     { readings: [{ ...verified, status: 'uncertain' }] }, { sourceBytes: 'omitted' }])
     assert.throws(() => parseProject(JSON.stringify({ ...project, ...bad })));
@@ -114,4 +115,55 @@ test('workspace storage refuses stale writes and preserves unreadable data for r
     assert.throws(() => storeProject('b', null, emptyProject()));
     assert.equal(data.get('b'), '{bad');
   } finally { if (old) Object.defineProperty(globalThis, 'localStorage', old); else Reflect.deleteProperty(globalThis, 'localStorage'); }
+});
+
+test('older reading projects stay unclassified and adopt v2 without losing provenance or accepting invalid labels', () => {
+  const legacy = { ...emptyProject(), version: 1, pages: [first], readings: [verified] };
+  const migrated = parseProject(JSON.stringify(legacy));
+  assert.equal(migrated.version, 2);
+  assert.deepEqual(migrated.readings[0], verified);
+  assert.equal(specimenGroups(migrated, 'A', 'unclassified', '', 'hu')[0].examples.length, 1);
+  assert.deepEqual(combineProject(migrated, migrated), migrated);
+  const classified: Reading = { ...verified, kind: 'abbreviation', variant: 'Raised ending' };
+  const current = { ...migrated, readings: [classified] };
+  assert.deepEqual(parseProject(JSON.stringify(current)), current);
+  assert.deepEqual(reviewedExcerpts(current), reviewedExcerpts(migrated));
+  assert.throws(() => parseProject(JSON.stringify({ ...current, version: 1 })));
+  for (const bad of [{ kind: 'invalid' }, { variant: '   ' }, { variant: 'x'.repeat(81) }]) {
+    assert.throws(() => parseProject(JSON.stringify({ ...current, readings: [{ ...classified, ...bad }] })));
+  }
+});
+
+test('the specimen index separates hands and kinds, groups variants and filters by expansion and source', () => {
+  const a: Reading = { ...verified, kind: 'letter', literal: 's', variant: 'final', expanded: '' };
+  const b: Reading = { ...a, id: 'long', page: second.sha256, variant: 'long' };
+  const c: Reading = { ...a, id: 'abbr', kind: 'abbreviation', expanded: 'salutem' };
+  const project = { ...emptyProject(), pages: [first, second], readings: [a, b, c,
+    { ...a, id: 'capital', literal: 'S' }, { ...a, id: 'other', hand: 'B' },
+    { ...a, id: 'uncertain', status: 'uncertain' as const, sample: undefined }] };
+  const index = specimenGroups(project, 'A', 'all', '', 'hu');
+  assert.equal(index.length, 3);
+  assert.deepEqual(index.find(g => g.kind === 'letter' && g.literal === 's')?.examples, [a, b]);
+  assert.deepEqual(specimenGroups(project, 'A', 'all', 'SALUTEM', 'hu')[0].examples, [c]);
+  assert.deepEqual(specimenGroups(project, 'A', 'letter', 'f. 1V', 'hu')[0].examples, [b]);
+  assert.deepEqual(specimenGroups(project, 'A', 'letter', 'long', 'hu')[0].examples, [b]);
+  assert.deepEqual(specimenGroups(project, 'A', 'letter', 'editorial note', 'hu'), []);
+  assert.equal(specimenGroups(project, 'B', 'all', '', 'hu')[0].examples.length, 1);
+});
+
+test('letter searches can look inside a verified word and rejected variants stay scoped to the original proposal', () => {
+  const letter: Reading = { ...verified, kind: 'letter', literal: 's', variant: 'long' };
+  const short = { ...letter, id: 'short', variant: 'short' };
+  const other: Reading = { ...letter, id: 'sign', kind: 'sign' };
+  const rejected: Reading = { ...letter, id: 'bad', page: second.sha256, literal: '', status: 'rejected', sample: undefined,
+    proposal: { key: letter.id, text: letter.literal, kind: 'letter', variant: 'long', similarity: 92 } };
+  const word: Reading = { ...verified, id: 'word', page: second.sha256, kind: 'word' };
+  const project = { ...emptyProject(), pages: [first, second], readings: [letter, short, other, rejected, word,
+    { ...letter, id: 'b', hand: 'B' }, { ...letter, id: 'same' }] };
+  assert.equal(searchExamples(project, letter).length, 2);
+  assert.equal(searchExamples(project, short).length, 1);
+  assert.deepEqual(exclusions(project, second, letter), [rejected.box]);
+  assert.deepEqual(exclusions(project, second, short), []);
+  assert.deepEqual(exclusions(project, second, other), []);
+  assert.deepEqual(exclusions(project, second, word), [word.box]);
 });

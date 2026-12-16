@@ -1,17 +1,18 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, Download, FileImage, FolderOpen, Trash2, X } from 'lucide-react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { loadImageEditingSession } from '../../app/imageEditingActions';
 import { walkManuscriptStructure } from '../../model/manuscriptTreeTraversal';
 import { saveExportBlob } from '../../services/exportFileDelivery';
-import { combineProject, parseProject, PROJECT_LIMIT, reviewedExcerpts, type PageInfo, type Project } from './model';
+import { combineProject, parseProject, PROJECT_LIMIT, reviewedExcerpts, type PageInfo, type Project, type Reading } from './model';
 import { loadProject, localScan, storeProject } from './storage';
 import { openScan, type Scan } from './recognition';
 import { palaeographyCopy, type Copy } from './copy';
 import { ReadingDesk } from './ReadingDesk';
 import './palaeography.css';
 
+interface Relink { hash: string; focus?: string }
 interface Props { storageKey: string; locale: string }
 export function PalaeographyPanel({ storageKey, locale }: Props) {
   const c = palaeographyCopy(locale);
@@ -28,6 +29,8 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
   const [state, setState] = useState(() => loadProject(storageKey));
   const { project } = state;
   const [pageId, setPageId] = useState(project.pages[0]?.sha256 ?? '');
+  const [keyId, setKeyId] = useState('');
+  const [focusId, setFocusId] = useState('');
   const [revision, setRevision] = useState(0);
   const page = project.pages.find(p => p.sha256 === pageId);
   const [scan, setScan] = useState<Scan>(), [cached, setCached] = useState(false);
@@ -37,6 +40,8 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
   const dirty = useRef(false), job = useRef<AbortController | null>(null);
   // Only retain a few active file handles in this dialog. A persistent copy requires opt-in.
   const files = useRef(new Map<string, File>());
+  const sourceFile = useCallback(async (hash: string) =>
+    scan?.page.sha256 === hash ? scan.file : files.current.get(hash) ?? await localScan(storageKey, hash), [scan, storageKey]);
   const [blockId, setBlockId] = useState('');
   const manuscript = useStudioStore(s => s.hasOpenDocument ? s.manuscript : null);
   const sources = useMemo(() => {
@@ -67,26 +72,33 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     catch { if (!controller.signal.aborted) setError(failure); }
     finally { if (job.current === controller) { job.current = null; setBusy(false); } }
   }
-  function showPage(id: string, value: Scan | undefined, kept: boolean) {
-    setPageId(id); setScan(value); setCached(kept); dirty.current = false;
+  function showPage(id: string, value: Scan | undefined, kept: boolean, focus = '') {
+    setFocusId(focus); setPageId(id); setScan(value); setCached(kept); dirty.current = false;
     setRevision(n => n + 1);
   }
-  async function restore(p: PageInfo, signal: AbortSignal) {
+  function jumpTo(r: Reading) {
+    const target = project.pages.find(p => p.sha256 === r.page);
+    if (!target || !proceed()) return false;
+    setHand(r.hand); setKeyId(r.id);
+    void run(signal => restore(target, signal, r.id));
+    return true;
+  }
+  async function restore(p: PageInfo, signal: AbortSignal, focus = '') {
     const kept = await localScan(storageKey, p.sha256).catch(() => undefined);
     signal.throwIfAborted();
-    const file = kept ?? files.current.get(p.sha256);
-    if (!file) { showPage(p.sha256, undefined, false); return; }
+    const file = files.current.get(p.sha256) ?? kept;
+    if (!file) { showPage(p.sha256, undefined, false, focus); return; }
     let value: Scan;
-    try { value = await openScan(file, signal); }
+    try { value = await openScan(file, signal, file === kept); }
     catch (e) {
-      if (!signal.aborted) showPage(p.sha256, undefined, !!kept);
+      if (!signal.aborted) showPage(p.sha256, undefined, !!kept, focus);
       throw e;
     }
     signal.throwIfAborted();
     if (value.page.sha256 !== p.sha256 || value.page.width !== p.width || value.page.height !== p.height) {
-      showPage(p.sha256, undefined, !!kept); setError(c.mismatch); return;
+      showPage(p.sha256, undefined, !!kept, focus); setError(c.mismatch); return;
     }
-    showPage(p.sha256, value, !!kept);
+    showPage(p.sha256, value, !!kept, focus);
   }
   useLayoutEffect(() => {
     const target = dialog.current!;
@@ -100,12 +112,12 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     if (initial) void run(signal => restore(initial, signal));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  async function receive(file: File, signal: AbortSignal, expected?: string) {
+  async function receive(file: File, signal: AbortSignal, expected?: Relink) {
     const value = await openScan(file, signal);
     signal.throwIfAborted();
     const id = value.page.sha256;
     const known = project.pages.find(p => p.sha256 === id);
-    if ((expected && expected !== id) || (known && (known.width !== value.page.width || known.height !== value.page.height))) {
+    if ((expected && expected.hash !== id) || (known && (known.width !== value.page.width || known.height !== value.page.height))) {
       setError(c.mismatch); return;
     }
     if (!known && !commit({ ...project, pages: [...project.pages, value.page] })) return;
@@ -117,10 +129,10 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
       else if (known) kept = !!await localScan(storageKey, id);
     } catch { if (remember && !signal.aborted) setError(c.storage); }
     signal.throwIfAborted();
-    showPage(id, value, kept);
+    showPage(id, value, kept, expected?.focus);
   }
-  function chooseFile(file: File, reattach: boolean) {
-    if (proceed()) void run(signal => receive(file, signal, reattach ? pageId : undefined));
+  function chooseFile(file: File, expected?: Relink) {
+    if (proceed()) void run(signal => receive(file, signal, expected));
   }
   function fromManuscript() {
     if (!blockId || !proceed()) return;
@@ -184,7 +196,7 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     </header>
     {state.failed ? <p role="alert">{c.readOnly}</p> : <>
       <div className="paleo-row paleo-files">
-        <Picker label={c.add} disabled={busy} onFile={file => chooseFile(file, false)} />
+        <Picker label={c.add} disabled={busy} onFile={file => chooseFile(file)} />
         {!!project.pages.length && <select aria-label={c.page} value={pageId} disabled={busy} onChange={e => {
           const selected = project.pages.find(p => p.sha256 === e.target.value);
           if (selected && proceed()) void run(signal => restore(selected, signal));
@@ -206,7 +218,10 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
       </div>
       {(busy || error || notice) && <div className="paleo-notice" role={error ? 'alert' : 'status'}>{error || (busy ? c.busy : notice)}</div>}
       <ReadingDesk key={pageId + '-' + revision} page={page} scan={scan} c={c} project={project} hand={hand} onHand={setHand}
-        commit={commit} disabled={busy} dirty={dirty} attach={<Picker label={c.attach} disabled={busy} onFile={file => chooseFile(file, true)} />} />
+        sourceFile={sourceFile} jumpTo={jumpTo} keyId={keyId} setKeyId={setKeyId}
+        initialReading={project.readings.find(r => r.id === focusId && r.page === pageId)}
+        commit={commit} disabled={busy} dirty={dirty}
+        attach={focus => <Picker label={c.attach} disabled={busy} onFile={file => chooseFile(file, { hash: pageId, focus })} />} />
     </>}
   </dialog>;
 }

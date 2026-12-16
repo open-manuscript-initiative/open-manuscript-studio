@@ -1,0 +1,55 @@
+import { sha256Hex } from '../../model/assets';
+import { IMAGE_EDIT_MAX_SOURCE_BYTES } from '../../model/imageEditing';
+import { openRasterDetail } from '../../services/imageEditing';
+import type { Box, PageInfo, Reading } from './model';
+
+export type SourceFile = (hash: string) => Promise<File | undefined>;
+type PreviewError = 'detached' | 'mismatch' | 'failed';
+export type Preview = { url: string } | { error: PreviewError };
+
+function crop(image: CanvasImageSource, box: Box) {
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, 600 / box.width, 320 / box.height);
+  canvas.width = Math.max(1, Math.round(box.width * scale));
+  canvas.height = Math.max(1, Math.round(box.height * scale));
+  const context = canvas.getContext('2d')!;
+  context.drawImage(image, box.x, box.y, box.width, box.height, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/png');
+}
+
+async function renderPage(page: PageInfo, examples: Reading[], sourceFile: SourceFile, signal: AbortSignal) {
+  const fail = (error: PreviewError) => new Map<string, Preview>(examples.map(r => [r.id, { error }]));
+  try {
+    const file = await sourceFile(page.sha256);
+    signal.throwIfAborted();
+    if (!file) return fail('detached');
+    if (file.size > IMAGE_EDIT_MAX_SOURCE_BYTES) return fail('failed');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    signal.throwIfAborted();
+    if (await sha256Hex(bytes) !== page.sha256) return fail('mismatch');
+    const image = await openRasterDetail(bytes, file.type, signal);
+    try {
+      signal.throwIfAborted();
+      if (page.width !== image.sourceWidth || page.height !== image.sourceHeight) return fail('mismatch');
+      return new Map<string, Preview>(examples.map(r => [r.id, { url: crop(image.decoded, r.box) }]));
+    } finally { image.dispose(); }
+  } catch { return fail('failed'); }
+}
+
+// Decode one authenticated, oriented source at a time for the visible cards.
+export async function renderSpecimens(
+  visible: Reading[], pages: Map<string, PageInfo>, sourceFile: SourceFile, signal: AbortSignal,
+  onPage: (crops: Map<string, Preview>) => void,
+) {
+  const batches = new Map<string, Reading[]>();
+  for (const r of visible) {
+    const list = batches.get(r.page) ?? [];
+    list.push(r);
+    batches.set(r.page, list);
+  }
+  for (const [hash, examples] of batches) {
+    if (signal.aborted) return;
+    const crops = await renderPage(pages.get(hash)!, examples, sourceFile, signal);
+    if (!signal.aborted) onPage(crops);
+  }
+}
