@@ -21,6 +21,20 @@ export function transcriptExcerpts(project: Project) {
   }));
 }
 
+export function sameBox(a: Box, b: Box) {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+// Parsing a saved project may reorder object keys. Compare the transcript
+// fields and reading order rather than the serialized property sequence.
+export function sameTranscript(a: TranscriptLine[], b: TranscriptLine[]) {
+  return a.length === b.length && a.every((r, i) => {
+    const other = b[i];
+    return r.id === other.id && r.hand === other.hand && r.text === other.text &&
+      r.verified === other.verified && sameBox(r.box, other.box);
+  });
+}
+
 function intersection(a: Box, b: Box) {
   const x = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   const y = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
@@ -32,6 +46,10 @@ export function lineReadings(project: Project, page: PageInfo, line: TranscriptL
     intersection(r.box, line.box) >= .7 * r.box.width * r.box.height).sort((a, b) => a.box.x - b.box.x);
 }
 
+export function rowTaken(lines: TranscriptLine[], box: Box) {
+  return lines.some(({ box: old }) => intersection(box, old) >= .5 * Math.min(old.width * old.height, box.width * box.height));
+}
+
 // Insert missing rows in a column without interleaving it with another column
 // or changing the relative order of any existing, manually arranged lines.
 export function insertRows(lines: TranscriptLine[], boxes: Box[], hand: string, makeId: () => string) {
@@ -39,7 +57,7 @@ export function insertRows(lines: TranscriptLine[], boxes: Box[], hand: string, 
   let first = '', minimum = 0;
   for (const box of boxes) {
     if (next.length >= MAX_LINES) break;
-    if (lines.some(({ box: old }) => intersection(box, old) >= .5 * Math.min(old.width * old.height, box.width * box.height))) continue;
+    if (rowTaken(lines, box)) continue;
     const line = { id: makeId(), box, hand, text: '', verified: false };
     if (!first) first = line.id;
     let at = next.length;

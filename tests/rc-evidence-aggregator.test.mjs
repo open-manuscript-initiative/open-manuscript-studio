@@ -78,10 +78,10 @@ test('complete same-SHA workflows yield only readiness for a later manual review
 test('strict vector diagnostics are independent of mandatory Press evidence', () => {
   const ordinary = readFileSync('.github/workflows/press-production.yml', 'utf8');
   const diagnostic = readFileSync('.github/workflows/press-vector-fidelity.yml', 'utf8');
-  assert.match(ordinary, /\n  press-production:/);
-  assert.match(ordinary, /\n  long-issue-preview:/);
-  assert.doesNotMatch(ordinary, /\n  vector-fidelity:|vector_fidelity:/);
-  assert.match(diagnostic, /on:\n  workflow_dispatch:\npermissions:/);
+  assert.match(ordinary, /\n {2}press-production:/);
+  assert.match(ordinary, /\n {2}long-issue-preview:/);
+  assert.doesNotMatch(ordinary, /\n {2}vector-fidelity:|vector_fidelity:/);
+  assert.match(diagnostic, /on:\n {2}workflow_dispatch:\npermissions:/);
   assert.match(diagnostic, /npm run test:pdf-vector -- --include-pdfx1a/);
   assert.match(diagnostic, /svg-pdf-vector-fidelity-/);
   const workflows = complete();

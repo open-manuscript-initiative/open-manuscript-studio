@@ -88,6 +88,18 @@ A **Nagyítás** mellett a két nyíllal 90°-onként balra vagy jobbra forgatha
 4. Ha két sor egy keretbe került, a **Sor kettévágása** két egyenlő magasságú keretet készít. A szöveg az első résznél marad. Igazítsd meg a kereteket, majd oszd el a szöveget. Az **Egyesítés a következővel** azonos írnoki kéz esetén összevonja a két keretet, és a két szöveget szóközzel kapcsolja össze.
 5. A fel és le nyilakkal állítsd be az olvasási sorrendet. A lista és az export ezt a sorrendet követi.
 
+### Sűrű kézírás felosztása sorokra
+
+Ha a szomszédos sorok betűszárai összeérnek, az automatikus keresés több sort is egyetlen keretbe foglalhat. Ilyenkor a **Felosztás sorokra** gombbal egyszerre több javítható sorkeretet készíthetsz.
+
+1. Forgasd olvasási irányba a felvételt. Jelöld ki szorosan egy hasáb szövegét az első sor tetejétől az utolsó sor aljáig. Ha már van egy több sort összefogó keret, kattints rá. Nyitott könyv esetén a két lapot külön kezeld.
+2. Válaszd a **Felosztás sorokra** gombot, majd add meg a képen megszámolt sorok számát. Az **Igazítás a sorközökhöz** az egyenletes beosztás közelében ritkábban tintázott sávokat keres. Kapcsold ki, ha egyenlő magasságú keretekből szeretnél kiindulni. A sorok számának vagy az igazítási módnak a megváltoztatása újraosztja a kijelölést.
+3. Ellenőrizd a számozott előnézetet. Érintéssel vagy egérrel húzd a határokat a megfelelő helyre. A bal és jobb nyílgombbal kiválaszthatod a következő javítandó határt, a fel és le nyílgombbal egy képpontonként igazíthatod. A billentyűzeten a **Shift** és a nyíl együtt tíz képpontot lép. Az **Igazítás visszavonása** visszavonja a legutóbbi kézi igazítást. Szükség esetén nagyíts a képre.
+4. Új kijelölésnél a sraffozott, gondolatjellel jelölt sávok helyén már van keret. A Stúdió ezeket kihagyja. Ha meglévő keretet osztasz fel, az új sorok öröklik az írnoki kéz azonosítóját. A teljes korábbi szöveg az első sorban marad. Oszd el kézzel, majd külön ellenőrizd a sorokat.
+5. A **Keretek alkalmazása** átvezeti a módosítást a soronkénti átírásba. A **Mégse** változtatás nélkül visszatér. A projektbe a **Sorok mentése** gombbal menthetsz.
+
+A határok vízszintesek. Erősen ívelt soroknál jelölj ki kisebb szövegrészeket, vagy a felosztás után egyenként pontosítsd a kereteket.
+
 ### Olvasás és jóváhagyás
 
 Kattints egy számozott keretre vagy az **Olvasási sorrend** egyik sorára. A nagyított sor alatt írd be a betűhű átírást. Az eredeti képrészlet tintavonásait a **Részlet vizsgálata és vektorizálása** gombbal külön is megvizsgálhatod.

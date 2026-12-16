@@ -1,18 +1,21 @@
 import { sourceLabel } from './pdfPage';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Save, ScanLine, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Rows3, Save, ScanLine, Trash2, X } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
 import { singleLine } from './lineDraft';
 import { lineView, orientedSize, toSource, toView, viewScan, withRotation, type Rotation } from './orientation';
 import { rotationCopy } from './rotationCopy';
+import { GuidedLines } from './GuidedLines';
+import { applyRows } from './lineGuides';
+import { guidedCopy } from './guidedCopy';
 import { lineCopy } from './lineCopy';
 import type { Copy } from './copy';
 import type { InkPage } from './matching';
-import { mapBox, MAX_LINES, MAX_LINE_LENGTH, type Box, type PageInfo, type Project, type TranscriptLine } from './model';
+import { mapBox, MAX_LINES, MAX_LINE_LENGTH, MAX_PROJECT_LINES, type Box, type PageInfo, type Project, type TranscriptLine } from './model';
 import { locateRows, prepareInk, type Scan } from './recognition';
 import { Coordinates, Detail, ScanBoard } from './ScanBoard';
-import { insertRows, mergeRows, splitRow, withTranscript } from './transcription';
+import { insertRows, mergeRows, sameTranscript, splitRow, withTranscript } from './transcription';
 import { TraceSelection } from './TraceSelection';
 import type { SourceFile } from './specimenImages';
 import { LineKeys } from './LineKeys';
@@ -26,7 +29,8 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
   const t = lineCopy(c.locale), title = useId();
   const dialog = useRef<HTMLDialogElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const job = useRef<AbortController | null>(null);
-  const rotate = rotationCopy(c.locale);
+  const rotate = rotationCopy(c.locale), guide = guidedCopy(c.locale);
+  const [guiding, setGuiding] = useState(false);
   const [angle, setAngle] = useState<Rotation>(source.rotation ?? 0);
   const [stored, setStored] = useState<TranscriptLine[]>(source.lines ?? []);
   const lines = useMemo(() => angle ? stored.map(r => ({ ...r, box: toView(r.box, source, angle) })) : stored,
@@ -43,9 +47,12 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
   const [status, setStatus] = useState(''), [error, setError] = useState('');
   const index = lines.findIndex(row => row.id === id), line = lines[index];
   const merged = line && lines[index + 1] ? mergeRows(line, lines[index + 1]) : undefined;
-  const dirty = turned || JSON.stringify(stored) !== JSON.stringify(source.lines ?? []);
+  const dirty = turned || !sameTranscript(stored, source.lines ?? []);
   const emptyFrames = lines.filter(r => !r.text && !r.verified).length;
   const full = lines.length >= MAX_LINES;
+  const target = area ?? line?.box;
+  const otherCount = project.pages.reduce((n, p) => n + (p.sha256 === source.sha256 ? 0 : p.lines?.length ?? 0), 0);
+  const capacity = Math.max(0, Math.min(MAX_LINES, MAX_PROJECT_LINES - otherCount) - lines.length);
   const defaultHand = hand.trim() || c.firstHand;
 
   useLayoutEffect(() => {
@@ -107,6 +114,14 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
     } catch { if (!controller.signal.aborted) setError(c.failed); }
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
+  function divide(cuts: number[]) {
+    if (!target || busy) return;
+    const result = applyRows(lines, target, cuts, area ? undefined : line.id, defaultHand, capacity, newWorkspaceId);
+    if (!result) return;
+    setGuiding(false);
+    change(result.next, result.first);
+    if (!area && line.text) setStatus(guide.existing);
+  }
   function add(box: Box) {
     const row = { id: newWorkspaceId(), box, text: '', hand: defaultHand, verified: false };
     const next = [...lines];
@@ -156,6 +171,8 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
     {(busy || status || error || full) && <div className="paleo-notice" role={error ? 'alert' : 'status'}>
       {error || (busy ? t.busy : status || t.limit)}
     </div>}
+    {guiding && target && scan && <GuidedLines c={c} area={target} original={area ? undefined : line}
+      lines={lines} scan={scan} ink={ink} capacity={capacity} close={() => setGuiding(false)} apply={divide}/>}
     <div className="paleo-desk">
       <div className="paleo-line-main">
         {scan ? <ScanBoard c={c} onRotate={orient} scan={scan} ink={ink} box={area ?? line?.box} lines={lines} onLine={select}
@@ -192,6 +209,8 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
           {area ? <>
             <Coordinates c={c} box={area} page={page} change={setArea}/>
             <button type="button" className="paleo-primary" disabled={full || !ink} onClick={() => void detect(area)}>{t.region}</button>
+            <button type="button" disabled={full || area.height < 2} onClick={() => setGuiding(true)}>
+              <Rows3 size={15}/>{guide.title}</button>
             <button type="button" disabled={full} onClick={() => add(area)}>{t.add}</button>
             {line && <button type="button" onClick={() => edit({ box: area })}>{t.replace}</button>}
             <button type="button" onClick={() => setArea(undefined)}>{t.cancel}</button>
@@ -199,7 +218,9 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
             <button type="button" disabled={!ink || full} className="paleo-primary" onClick={() => void detect()}><ScanLine size={16}/>{t.detect}</button>
             {emptyFrames > 0 && <button type="button" onClick={clearEmpty}>
               <Trash2 size={15}/>{rotate.clear} · {emptyFrames}</button>}
-            <small>{emptyFrames && turned ? rotate.hint : line ? t.help : t.intro}</small>
+            {line && <button type="button" disabled={full || line.box.height < 2} onClick={() => setGuiding(true)}>
+              <Rows3 size={15}/>{guide.title}</button>}
+            <small>{emptyFrames && turned ? rotate.hint : line ? t.help : t.intro + ' ' + guide.split}</small>
           </>}
         </fieldset>}
         {line && !area && scan && <fieldset disabled={busy}>
