@@ -1,10 +1,14 @@
 import { sourceLabel } from './pdfPage';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Check, ScanText, Search, X, BookOpen, Library, ListOrdered } from 'lucide-react';
+import { Check, ScanText, Search, X, BookOpen, Library, ListOrdered, FileSearch } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
-import { confirmedKeys, exclusions, mapBox, searchExamples, specimenKinds, type SpecimenKind, type Box, type PageInfo, type Project, type Reading } from './model';
+import { confirmedKeys, mapBox, searchExamples, specimenKinds, type SpecimenKind, type Box, type PageInfo, type Project, type Reading } from './model';
 import { sampleInk, type Hit, type InkPage } from './matching';
-import { prepareInk, searchPage, type Scan } from './recognition';
+import { prepareInk, searchReading, type Scan } from './recognition';
+import { PdfSearchDialog, type PdfSearchState } from './PdfSearchDialog';
+import { pdfMatchCopy } from './pdfMatchCopy';
+import { sameSearch, type PdfMatch, type PdfReview } from './pdfMatches';
+import type { PdfSource } from './pdfSource';
 import { Coordinates, Detail, ScanBoard } from './ScanBoard';
 import { LineDesk } from './LineDesk';
 import { lineCopy } from './lineCopy';
@@ -29,18 +33,28 @@ function selectionOf(r: Reading): Selection {
   return { saved: r, box: r.box, fields: fields(r), proposal: r.proposal };
 }
 
+function proposedSelection(key: Reading, hit: Hit): Selection {
+  const proposal = { key: key.id, text: key.literal, similarity: hit.similarity, kind: key.kind, variant: key.variant };
+  return { hit, box: hit.box, proposal, fields: suggested(proposal) };
+}
+
 interface Props {
   c: Copy; page?: PageInfo; scan?: Scan; project: Project; hand: string;
   onHand(name: string): void; disabled: boolean; attach(focus?: string): ReactNode;
   sourceFile: SourceFile; jumpTo(r: Reading): boolean; initialReading?: Reading;
   keyId: string; setKeyId(id: string): void;
+  volume?: PdfSource; initialReview?: PdfReview; results?: PdfSearchState;
+  setResults(state?: PdfSearchState): void; reviewMatch(state: PdfSearchState, match: PdfMatch): boolean;
   commit(project: Project): boolean; dirty: RefObject<boolean>;
 }
 export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disabled, dirty, attach,
-  initialReading, jumpTo, sourceFile, keyId, setKeyId }: Props) {
+  initialReading, jumpTo, sourceFile, keyId, setKeyId, volume, initialReview, results, setResults, reviewMatch }: Props) {
   const [source, setSource] = useState(page?.source ?? '');
-  const [selected, setSelected] = useState<Selection | undefined>(() => initialReading && selectionOf(initialReading));
-  const [contrast, setContrast] = useState(18);
+  const [selected, setSelected] = useState<Selection | undefined>(() => initialReview
+    ? proposedSelection(initialReview.key, initialReview.match) : initialReading && selectionOf(initialReading));
+  const [contrast, setContrast] = useState(initialReview?.contrast ?? 18);
+  const [searchingVolume, setSearchingVolume] = useState(false);
+  const t = pdfMatchCopy(c.locale);
   const [ink, setInk] = useState<InkPage>();
   const [error, setError] = useState('');
   const [hits, setHits] = useState<Hit[]>();
@@ -52,6 +66,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
   const inspector = useRef<HTMLElement>(null), hands = useId();
   const keys = confirmedKeys(project, hand.trim());
   const key = keys.find(item => item.id === keyId) ?? keys.at(-1);
+  const previous = volume && key && results && sameSearch(results.report, volume, key) ? results : undefined;
   const pageReadings = project.readings.filter(r => r.page === page?.sha256);
   const names = new Set([c.firstHand, ...project.readings.map(r => r.hand)]);
   const blocked = working || disabled;
@@ -92,8 +107,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
   }
   function review(hit: Hit) {
     if (!key || !hit) return;
-    const proposal = { key: key.id, text: key.literal, similarity: hit.similarity, kind: key.kind, variant: key.variant };
-    select({ hit, box: hit.box, proposal, fields: suggested(proposal) });
+    select(proposedSelection(key, hit));
   }
   function updateSource(next: Project): Project {
     return { ...next, pages: next.pages.map(p => p === page ? { ...p, source: source.trim() } : p) };
@@ -113,6 +127,10 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
     setSource(source.trim());
     if (hit && key && proposal?.key === key.id) {
       setKeyId(key.id); setHits(hits?.filter(h => h !== hit));
+      if (previous && hit === initialReview?.match) {
+        const { report } = previous;
+        setResults({ ...previous, report: { ...report, matches: report.matches.filter(m => m !== hit) } });
+      }
     } else {
       setHits(undefined); if (status === 'verified') setKeyId(record.id);
     }
@@ -128,9 +146,8 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
     const controller = new AbortController();
     search.current = controller;
     try {
-      const result = await searchPage({ page: ink, samples: searchExamples(project, example),
-        exclude: exclusions(project, page, example).map(box => mapBox(box, page, ink)) }, controller.signal);
-      if (!controller.signal.aborted) setHits(result.map(h => ({ ...h, box: mapBox(h.box, ink, page) })));
+      const result = await searchReading(project, page, ink, example, searchExamples(project, example), controller.signal);
+      if (!controller.signal.aborted) setHits(result);
     } catch { if (!controller.signal.aborted) setError(c.failed); }
     finally { if (search.current === controller) cancel(); }
   }
@@ -138,6 +155,12 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
   const s = selected;
   const variantNames = new Set(keys.filter(r => r.kind === s?.fields.kind && r.variant).map(r => r.variant));
   return <div className="paleo-desk">
+    {searchingVolume && volume && key && <PdfSearchDialog project={project} source={volume} example={key}
+      contrast={contrast} c={c} sourceFile={sourceFile} first={page?.pdf?.sha256 === volume.sha256 ? page.pdf.number : 1}
+      initial={previous} close={state => { if (state) setResults(state); setSearchingVolume(false); }}
+      review={(state, match) => {
+        if (reviewMatch(state, match)) setSearchingVolume(false);
+      }} />}
     {transcribing && page && <LineDesk project={project} page={page} scan={scan} c={c} hand={hand} preferred={key?.id}
       initialInk={ink} initialContrast={contrast} close={() => setTranscribing(false)} commit={commit} />}
     {library && page && <SpecimenLibrary project={project} page={page} c={c} hand={hand.trim()} keyReading={key}
@@ -146,7 +169,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
     {scan ? <ScanBoard c={c} scan={scan} ink={ink} box={s?.box} readings={pageReadings} hits={hits?.map(h => h.box) ?? []}
       contrast={contrast} reviewing={!!s?.hit} onContrast={n => { setContrast(n); setInk(undefined); setHits(undefined); }}
       onSelect={box => select({ box, fields: blank })} onReading={edit} onHit={i => review(hits![i])}
-      disabled={blocked} focusId={s?.saved?.id ?? (s?.hit ? JSON.stringify(s.hit) : '')} />
+      disabled={blocked} focusId={s?.saved?.id ?? (s?.hit ? JSON.stringify(s.hit.box) : '')} />
       : <section className="paleo-empty">
         <BookOpen size={35} aria-hidden="true" />
         <h3>{page?.source ?? c.title}</h3>
@@ -222,6 +245,8 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
           <div className="paleo-row">
             <button type="button" className="paleo-primary" disabled={!ink || working} onClick={() => void find()}>
               <Search size={15} />{c.match}</button>
+            {volume && <button type="button" disabled={working} title={volume.name} onClick={() => setSearchingVolume(true)}>
+              <FileSearch size={15}/>{previous ? t.back : t.title}</button>}
             {working && <button type="button" onClick={cancel}>{c.cancel}</button>}
           </div>
           {working && <span role="status">{c.busy}</span>}

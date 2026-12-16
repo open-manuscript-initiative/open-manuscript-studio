@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pdfCandidate, pdfPageId, pdfScale, sourceLabel } from '../src/modules/palaeography/pdfPage.ts';
+import { knownLeaf, remainingMatches, reviewFits, sameSearch, scanRange, startReport, validRange,
+  type PdfMatch } from '../src/modules/palaeography/pdfMatches.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
 import { insertRows, lineReadings, mergeRows, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
 import { pageInk, findSimilar, sampleInk } from '../src/modules/palaeography/matching.ts';
@@ -344,4 +346,75 @@ test('PDF selection accepts extension or media type and bounds rotated and large
     }
   }
   for (const invalid of [0, -13, Infinity, NaN, 1e100]) assert.throws(() => pdfScale(invalid, 720));
+});
+
+const volume = { sha256: '3'.repeat(64), count: 100_000 };
+const keyProject = { ...emptyProject(), pages: [first], readings: [verified] };
+const candidate: PdfMatch = { ref: { ...volume, number: 42 }, size: { width: 900, height: 260 },
+  box: sampleBox, similarity: 92, preview: 'local' };
+
+test('PDF searches require a verified key and a bounded one-based page interval', () => {
+  assert.ok(validRange(1, 25, 100_000));
+  assert.ok(validRange(100_000, 100_000, 100_000));
+  for (const [from, to, count] of [[0, 1, 2], [2, 1, 2], [1, 26, 26], [1, 3, 2], [1.5, 2, 2], [1, 2, 100_001]]) {
+    assert.equal(validRange(from, to, count), false);
+  }
+  assert.throws(() => startReport(volume, keyProject, verified, 18, 30, 55));
+  assert.throws(() => startReport(volume, emptyProject(), verified, 18, 1, 2));
+  const uncertain = { ...verified, status: 'uncertain' as const, sample: undefined };
+  assert.throws(() => startReport(volume, { ...keyProject, readings: [uncertain] }, uncertain, 18, 1, 1));
+  const report = startReport(volume, keyProject, verified, 18, 42, 44);
+  assert.ok(sameSearch(report, volume, verified));
+  assert.equal(sameSearch(report, { ...volume, sha256: first.sha256 }, verified), false);
+  assert.equal(sameSearch(report, volume, { ...verified, updated: '2026-01-02T00:00:00.000Z' }), false);
+  assert.equal(sameSearch(report, volume, uncertain), false);
+});
+
+test('PDF range cancellation discards in-flight results and resume skips completed pages, reporting errors separately', async () => {
+  const request = startReport(volume, keyProject, verified, 19, 42, 45);
+  const controller = new AbortController();
+  const visited: number[] = [];
+  let latest = request;
+  await assert.rejects(scanRange(request, controller.signal, async ref => {
+    visited.push(ref.number);
+    if (ref.number === 43) controller.abort();
+    return [{ ...candidate, ref }];
+  }, progress => { latest = progress; }), { name: 'AbortError' });
+  assert.equal(latest.completed, 1);
+  assert.deepEqual(latest.matches, [candidate]);
+  assert.deepEqual(latest.failed, []);
+  const resumed = await scanRange(latest, new AbortController().signal, async ref => {
+    visited.push(ref.number);
+    if (ref.number === 43) throw new Error('Bad leaf');
+    return ref.number === 44 ? [] : [{ ...candidate, ref }];
+  }, progress => { latest = progress; });
+  assert.deepEqual(visited, [42, 43, 43, 44, 45]);
+  assert.deepEqual(resumed.failed, [43]);
+  assert.equal(resumed.completed, 4);
+  assert.deepEqual(resumed.matches.map(m => m.ref.number), [42, 45]);
+  assert.deepEqual(resumed.samples, [sample]);
+  assert.equal(request.matches.length, 0);
+  assert.equal(request.completed, 0);
+});
+
+test('PDF candidates stay bound to the exact volume, leaf, dimensions, and verified key and respect review decisions', () => {
+  const { ref, size } = candidate;
+  const leaf = { ...second, sha256: pdfPageId(ref), pdf: ref };
+  const reviewed = { ...verified, id: 'later', page: leaf.sha256, box: { ...sampleBox, x: sampleBox.x + 1 } };
+  const project = { ...keyProject, version: 4 as const, pages: [first, leaf], readings: [verified, reviewed] };
+  const review = { match: candidate, key: verified, contrast: 18 };
+  assert.equal(knownLeaf(project, ref, size), leaf);
+  assert.throws(() => knownLeaf(project, ref, { ...size, height: 300 }));
+  assert.ok(reviewFits(review, size, ref, project));
+  assert.equal(reviewFits(review, size, { ...ref, number: 43 }, project), false);
+  assert.equal(reviewFits(review, size, { ...ref, sha256: second.sha256 }, project), false);
+  assert.equal(reviewFits(review, { ...size, width: 899 }, ref, project), false);
+  assert.equal(reviewFits(review, size, ref, emptyProject()), false);
+  const other = { ...candidate, ref: { ...ref, number: 43 } };
+  const report = { ...startReport(volume, keyProject, verified, 18, 42, 43), matches: [candidate, other] };
+  assert.deepEqual(remainingMatches(report, project), [other]);
+  const rejected = { ...reviewed, status: 'rejected' as const, sample: undefined, literal: '',
+    proposal: { key: verified.id, text: verified.literal, similarity: 92 } };
+  assert.deepEqual(remainingMatches(report, { ...project, readings: [verified, rejected] }), [other]);
+  assert.deepEqual(remainingMatches(report, { ...project, readings: [verified, { ...rejected, hand: 'B' }] }), report.matches);
 });

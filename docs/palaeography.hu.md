@@ -1,6 +1,6 @@
 # Paleográfia és kézírás-felismerés
 
-Egy már megfejtett betű, ligatúra, szó vagy rövidítés segíthet ugyanannak az írásképnek a megtalálásában a kézirat más részein. A kutató az eredeti képrészletet és a hozzá tartozó betűhű olvasatot együtt rögzíti olvasási kulcsként. A Stúdió az aktuális lapon keres hasonló írásképeket. Minden javaslatot külön kell ellenőrizni.
+Egy már megfejtett betű, ligatúra, szó vagy rövidítés segíthet ugyanannak az írásképnek a megtalálásában a kézirat más részein. A kutató az eredeti képrészletet és a hozzá tartozó betűhű olvasatot együtt rögzíti olvasási kulcsként. A Stúdió az aktuális lapon, egy kijelölt sorban vagy a megnyitott PDF több oldalán is keres hasonló írásképeket. Minden javaslatot külön kell ellenőrizni.
 
 ## Az első olvasási kulcs
 
@@ -22,6 +22,19 @@ A **Lap megnyitása** gombbal egy- és többoldalas PDF-et is választhatsz. A k
 4. Ugyanabból a kötetből további oldalakat a **PDF lapozása** gombbal választhatsz, amíg a fájl nyitva van. Egy már felvett oldal ismételt megnyitása visszavisz a korábbi olvasatokhoz. Két különböző sorszámú, azonos képű oldal külön marad.
 
 A Stúdió helyben olvassa a fájlt. Az **Új képek megőrzése ezen az eszközön** a kiválasztott oldalak PNG-képét tárolja. Az eredeti PDF-et külön tartsd meg. Ha egy oldal képe hiányzik, válaszd az **Eredeti PDF társítása** gombot. A fájl SHA-256-ellenőrzőösszege alapján a Stúdió ugyanannak a kötetnek a többi felvett oldalát is eléri. Az átnevezett eredeti használható, az újratömörített vagy újrarendezett kötet önálló forrásnak számít.
+
+## Keresés a PDF oldalain
+
+Tegyük fel, hogy a kötet 42. oldalán megfejtetted a „Kglmed” rövidítést, és meg szeretnéd találni a következő húsz oldalon.
+
+1. A megnyitott PDF mellett válaszd ki az **Írnoki kéz** mezőben a megfelelő kezet, majd az **Olvasási kulcs** listában a jóváhagyott mintát. A kulcs külön képfájlból is származhat.
+2. Kattints a **Keresés a PDF oldalain** gombra. Az **Első oldal** mezőbe írj 43-at, az **Utolsó oldal** mezőbe 62-t, majd válaszd a **Keresés indítása** gombot. Mindkét határérték beleszámít. A PDF oldalszámait használd, a levéltári fóliószámozás eltérhet.
+3. Az eredeti mintát a forráshellyel együtt látod, ha a képe elérhető. A kivágások mellett megjelenik az oldalszám, a hely és az alaki hasonlóság pontszáma. A **Rendezés** mezővel válthatsz oldalsorrendre. A **Legkisebb hasonlóság** csúszka 74 és 100 között szűri a már megtalált részleteket.
+4. Nyiss meg egy találatot. A Stúdió a jelölt részletre ugrik. Ellenőrizd az írnoki kezet és a környező szöveget, szükség esetén igazítsd a keretet és javítsd az olvasatot. A mentés után a **PDF-találatok** gombbal visszatérhetsz a fennmaradó javaslatokhoz.
+
+Egy menetben legfeljebb 25 egymást követő oldal vizsgálható, oldalanként legfeljebb 30 találattal. A **Következő oldaltartomány** kitölti az új határokat. Az új keresés indítása lecseréli az előző listát. A **Szünet** megőrzi az elkészült oldalakat. A **Keresés folytatása** a félbehagyott oldal elején folytatja a vizsgálatot, az eredeti mintákkal és kontraszttal. Ha valamelyik lap feldolgozása sikertelen, az oldalszáma külön megjelenik. Egy ilyen lapról nem állapítható meg, van-e rajta egyezés.
+
+A keresés helyben fut. A vizsgált lapok közül csak a megnyitottak számítanak bele a projekt 200 lapos keretébe. A találati lista és a kis képkivágások ideiglenesek, a munkatér bezárásakor elvesznek. A projekt JSON-fájlja a mentett döntéseket és azok forráshelyét őrzi meg.
 
 ## Írásminták összevetése
 
@@ -48,7 +61,7 @@ A zöld keret ellenőrzött, az okkersárga bizonytalan olvasatot jelöl. Az **O
 
 ## Mit jelent a pontszám?
 
-A program a környező papírhoz képest sötétebb tintát keresi, majd 16 × 8 mezőben összehasonlítja a tinta eloszlását. Öt méretarányt vizsgál. A kiválasztott mintához legfeljebb két további, azonos kézhez, betűhű olvasathoz, típushoz és alakváltozathoz tartozó példát vesz figyelembe. Legfeljebb 30 találatot mutat legalább 74 pontos alaki hasonlósággal.
+A program a környező papírhoz képest sötétebb tintát keresi, majd 16 × 8 mezőben összehasonlítja a tinta eloszlását. Öt méretarányt vizsgál. A kiválasztott mintához legfeljebb két további, azonos kézhez, betűhű olvasathoz, típushoz és alakváltozathoz tartozó példát vesz figyelembe. Oldalanként legfeljebb 30 találatot mutat legalább 74 pontos alaki hasonlósággal.
 
 **A 90/100 értékből nem következik, hogy az olvasat 90% valószínűséggel helyes.** Egy folt, egy áthúzás vagy egy másik szó is hasonlíthat a mintára. A kereső a lap legfeljebb 1600 képpontos hosszabbik oldalú munkaképét használja. Nagyon eltérő méret, elfordulás, egymásba érő sorok vagy apró betűk esetén előfordulhat, hogy egy azonos szó kimarad.
 
