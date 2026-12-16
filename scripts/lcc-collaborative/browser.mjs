@@ -160,26 +160,37 @@ async function storeText(page) {
   }, BLOCK_ID);
 }
 
-/** Equal projected text (or equal clocks) alone does not establish that the
- * two mounted documents have applied the same Yjs operations and deletions. */
+/** A live replica may keep deleted content for undo even when its peer
+ * garbage-collects that content. For this single-paragraph fixture, require
+ * equal visible content, clocks and deletion coverage, not identical encoding
+ * of deleted payloads. Owner/server full-update evidence remains byte-exact. */
 export function sharedProjectionConverged(owner, peer, expectedText) {
   return owner.text === expectedText && peer.text === expectedText &&
-    Buffer.from(owner.update).equals(Buffer.from(peer.update)) &&
-    Buffer.from(owner.vector).equals(Buffer.from(peer.vector));
+    Buffer.from(owner.vector).equals(Buffer.from(peer.vector)) &&
+    Array.isArray(owner.deletions) && Array.isArray(peer.deletions) &&
+    JSON.stringify(owner.deletions) === JSON.stringify(peer.deletions);
 }
 
 async function waitForCommittedProjection(owner, editor, documentId, expectedText) {
-  // Let the normal collaboration projection and idle checkpoint settle. Do
-  // not checkpoint on behalf of the UI, modify the source, or retry a render.
-  await expect.poll(async () => {
-    const [ownerState, peerState, ownerText, peerText, ownerSource, peerSource] = await Promise.all([
-      readSharedState(owner), readSharedState(editor), storeText(owner), storeText(editor),
-      captureSource(owner, true), captureSource(editor, true),
-    ]);
-    return sharedProjectionConverged(ownerState, peerState, expectedText) &&
-      ownerText === expectedText && peerText === expectedText &&
-      ownerSource?.manuscriptId === documentId && peerSource?.manuscriptId === documentId;
-  }, { timeout: 30000 }).toBe(true);
+  // Only the owner's OMI revision is being exported. The peer must have
+  // projected the same edit, but own revision IDs and idle commits independently.
+  // Never checkpoint on behalf of the UI or retry a render.
+  let pending = 'REPLICAS';
+  try {
+    await expect.poll(async () => {
+      const [ownerState, peerState, ownerText, peerText, ownerSource] = await Promise.all([
+        readSharedState(owner), readSharedState(editor), storeText(owner), storeText(editor),
+        captureSource(owner, true),
+      ]);
+      if (!sharedProjectionConverged(ownerState, peerState, expectedText)) { pending = 'REPLICAS'; return false; }
+      if (ownerText !== expectedText || peerText !== expectedText) { pending = 'TEXT'; return false; }
+      if (ownerSource?.manuscriptId !== documentId) { pending = 'OWNER_REVISION'; return false; }
+      return true;
+    }, { timeout: 30000 }).toBe(true);
+  } catch {
+    // Report only a bounded condition code; never copy browser/store data.
+    throw new Error('LCC_BROWSER_PROJECTION_' + pending);
+  }
 }
 
 async function selectPeerText(page, remove) {

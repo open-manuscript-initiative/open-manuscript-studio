@@ -25,7 +25,14 @@ export function captureYjsState(document) {
   const update = Y.encodeStateAsUpdate(document), vector = Y.encodeStateVector(document);
   if (!update.length || update.length > 1024 * 1024 || !vector.length || vector.length > 4096 ||
       text.length > 4096) fail();
-  return { update: Array.from(update), vector: Array.from(vector), text,
+  // Yjs may retain a locally deleted item for undo while another replica
+  // has garbage-collected its contents. Compare the canonical deletion
+  // ranges separately; full update bytes remain available for owner/server
+  // evidence and must not be substituted by a vector or deletion digest.
+  const deletions = [...Y.decodeUpdate(update).ds.clients]
+    .sort(([a], [b]) => a - b)
+    .map(([client, ranges]) => [client, ranges.map(({ clock, len }) => [clock, len])]);
+  return { update: Array.from(update), vector: Array.from(vector), deletions, text,
     rootIds, blockIds: [BLOCK_ID] };
 }
 
