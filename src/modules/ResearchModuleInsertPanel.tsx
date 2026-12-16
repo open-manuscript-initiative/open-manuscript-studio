@@ -12,6 +12,7 @@ import { getModuleShellCopy } from './moduleShellTranslations';
 import { normalizeModuleLocale } from './moduleLocale';
 import { newWorkspaceId } from './disciplineWorkspace';
 import { readResearchExcerpts, type ResearchExcerpt } from './researchModuleProjection';
+import { buildResearchExcerptContribution, MAX_RESEARCH_EXCERPT_LENGTH } from './researchExcerptContribution';
 
 const WORKSPACE_ID = 'default';
 interface ResearchModuleInsertPanelProps {
@@ -92,21 +93,19 @@ export function ResearchModuleInsertPanel({
       setError(actionCopy.changed);
       return;
     }
-    if (selected.text.length > 20000) {
+    if (selected.text.length > MAX_RESEARCH_EXCERPT_LENGTH) {
       setError(actionCopy.tooLong);
       return;
     }
-    const content = [
-      heading(selected.label),
-      ...selected.text.split(/\r?\n/).map(paragraph),
-      paragraph(`${actionCopy.source}: ${source.trim()}`),
-    ];
-    const block: OmiBlock = {
-      id: newWorkspaceId(),
-      type: 'paragraph',
-      content: JSON.stringify({ type: 'doc', content }),
-    };
-    if (stageInsertBlocks(sectionId, gapIndex, [block], `Insert sourced research excerpt`)) {
+    if (!selected.label.trim() || !selected.text.trim()) {
+      setError(actionCopy.missing);
+      return;
+    }
+    const contribution = buildResearchExcerptContribution(
+      current, source, actionCopy.source, new Date().toISOString(), newWorkspaceId,
+    );
+    if (stageInsertBlocks(sectionId, gapIndex, contribution.blocks, 'Insert sourced research excerpt',
+      [], contribution.sourceAttributions, contribution.bibliographicRecords)) {
       setApproved(false);
       setSelectedId('');
       onInserted?.();
@@ -163,7 +162,7 @@ export function ResearchModuleInsertPanel({
                     {actionCopy.approve}
                   </label>
                   {error && <p role="alert">{error}</p>}
-                  <button type="button" disabled={!source.trim() || !approved || selected.text.length > 20000} onClick={insertExcerpt}>
+                  <button type="button" disabled={!source.trim() || !approved || selected.text.length > MAX_RESEARCH_EXCERPT_LENGTH} onClick={insertExcerpt}>
                     {actionCopy.confirm}
                   </button>
                 </>

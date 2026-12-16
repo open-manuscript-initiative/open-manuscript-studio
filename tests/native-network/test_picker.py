@@ -25,6 +25,11 @@ STUDIO = window('org.openmanuscript.studio', {'text': picker.ready},
                 {'text': 'Import GEDCOM / JSON', 'clickable': 'true', 'class': 'android.widget.Button',
                  'bounds': '[0,913][968,1372]'})
 FILES = window('com.google.android.documentsui', {'text': picker.fixture.name, 'bounds': '[0,200][100,300]'})
+DEVICE_ROOT = window('com.google.android.documentsui',
+                     {'text': 'sdk_gphone64_x86_64'},
+                     {'text': 'Download', 'bounds': '[681,988][854,1041]'})
+CONFIRM = window('com.google.android.documentsui',
+                 {'text': 'OPEN', 'clickable': 'true', 'bounds': '[800,100][1000,200]'})
 DONE = window('org.openmanuscript.studio', {'text': picker.passed})
 
 
@@ -96,3 +101,34 @@ class AndroidPickerTest(unittest.TestCase):
     def test_missing_import_confirmation_is_a_failure(self):
         with self.assertRaisesRegex(RuntimeError, picker.passed):
             self.replay([HOME, HOME, STUDIO, FILES, FILES, HOME])
+
+    def test_return_to_device_root_after_file_tap_recovers_via_download(self):
+        self.replay([HOME, HOME, STUDIO, FILES, FILES, DEVICE_ROOT, FILES, DONE])
+        self.assertEqual(self.taps, [('193', '970'), ('50', '250'), ('767', '1014'), ('50', '250')])
+
+    def test_physical_download_folder_from_initial_device_root(self):
+        self.replay([HOME, HOME, STUDIO, DEVICE_ROOT, DEVICE_ROOT, FILES, CONFIRM, DONE])
+        self.assertEqual(self.taps, [('193', '970'), ('767', '1014'), ('50', '250'), ('900', '150')])
+
+    def test_success_log_cannot_hide_a_picker_still_in_foreground(self):
+        with self.assertRaisesRegex(RuntimeError, picker.passed):
+            self.replay([HOME, HOME, STUDIO, FILES, FILES, DEVICE_ROOT],
+                        log='[network-picker] ' + picker.passed)
+        self.assertEqual(self.taps.count(('767', '1014')), 4)
+
+    def test_stalled_file_taps_are_bounded_and_do_not_pass(self):
+        with self.assertRaisesRegex(RuntimeError, picker.passed):
+            self.replay([HOME, HOME, STUDIO, FILES, FILES])
+        self.assertEqual(self.taps.count(('50', '250')), 4)
+
+    def test_unrelated_file_never_selected(self):
+        wrong = window('com.google.android.documentsui',
+                       {'text': 'unrelated.graphml', 'bounds': '[0,200][100,300]'})
+        with self.assertRaisesRegex(RuntimeError, picker.passed):
+            self.replay([HOME, HOME, STUDIO, wrong, wrong])
+        self.assertEqual(self.taps, [('193', '970')])
+
+    def test_stalled_confirmation_is_bounded_and_does_not_pass(self):
+        with self.assertRaisesRegex(RuntimeError, picker.passed):
+            self.replay([HOME, HOME, STUDIO, FILES, FILES, CONFIRM])
+        self.assertEqual(self.taps.count(('900', '150')), 4)

@@ -197,31 +197,71 @@ def android_picker():
 
     wait(open_provider, 'Android DocumentsUI to open')
 
-    def choose():
-        nodes = [n for n in snapshot().iter('node') if provider(n)]
-        file = next((n for n in nodes if fixture.name in (n.get('text'), n.get('content-desc'))), None)
+    # A tap is not proof of selection. DocumentsUI can still be navigating
+    # (or return to the device root), so keep driving the visible provider
+    # until Studio actually imports the chosen fixture.
+    selections = 0
+    provider_attempts = {}
+
+    def choose_and_verify():
+        nonlocal selections
+        tree = snapshot()
+        nodes = list(tree.iter('node'))
+        files = [node for node in nodes if provider(node)]
+        app = [node for node in nodes if node.get('package') == studio]
+        if not files and app:
+            if selections and (reported(passed) or any(
+                    passed in (node.get('text'), node.get('content-desc')) for node in app)):
+                return True
+            for node in app:
+                error = next((node.get(key, '') for key in ('text', 'content-desc')
+                              if node.get(key, '').startswith('Network picker error:')), None)
+                if error:
+                    raise RuntimeError(error)
+            return False
+        if not files:
+            return False
+
+        def activate(node, description):
+            if provider_attempts.get(description, 0) >= 4 or not tap(node):
+                return False
+            provider_attempts[description] = provider_attempts.get(description, 0) + 1
+            print('Android DocumentsUI:', description, node.get('bounds'), flush=True)
+            # Do not tap another view while the provider animates a transition.
+            time.sleep(2)
+            return True
+
+        # Some providers require an explicit confirmation after the file tap.
+        # The confirmation does not replace proof of import in Studio.
+        if selections:
+            confirm = next((node for node in files
+                            if node.get('text') in ('OPEN', 'SELECT')
+                            and node.get('clickable') == 'true'
+                            and node.get('enabled') == 'true'), None)
+            if confirm is not None and activate(confirm, 'confirm selection'):
+                return False
+
+        file = next((node for node in files
+                     if fixture.name in (node.get('text'), node.get('content-desc'))
+                     and node.get('enabled') == 'true'), None)
         if file is not None:
-            return tap(file)
-        for label in ('Downloads', 'Show roots', 'Show navigation drawer'):
-            target = next((n for n in nodes if label in (n.get('text'), n.get('content-desc'))), None)
-            if target is not None:
-                tap(target)
+            # Retry a missed tap only against a fresh view of the exact fixture.
+            # A stalled provider must still fail, not loop indefinitely.
+            if selections < 4 and activate(file, 'select ' + fixture.name):
+                selections += 1
+            return False
+
+        # The storage root uses the physical directory name "Download",
+        # while the navigation drawer uses the localized English "Downloads".
+        for label in ('Download', 'Downloads', 'Show roots', 'Show navigation drawer'):
+            target = next((node for node in files
+                           if label in (node.get('text'), node.get('content-desc'))
+                           and node.get('enabled') == 'true'), None)
+            if target is not None and activate(target, 'navigate ' + label):
                 break
         return False
-    wait(choose, 'Android document selection')
-    def approved():
-        tree = snapshot()
-        if tree.find('.//node') is None:
-            return False
-        if reported(passed):
-            return True
-        for node in tree.iter('node'):
-            if passed in (node.get('text'), node.get('content-desc')):
-                return True
-            if node.get('text') in ('OPEN', 'SELECT') and provider(node):
-                tap(node)
-        return False
-    wait(approved, passed)
+
+    wait(choose_and_verify, passed, seconds=120)
 
 
 if __name__ == '__main__':

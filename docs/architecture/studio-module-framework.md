@@ -204,11 +204,20 @@ compatibility guarantees. Browser storage may be cleared, unavailable, or
 device-specific. Users should retain an explicit export for important records;
 sensitive projects require an appropriate storage and retention policy.
 
-The current excerpt projection is an initial, reviewed allow-list, not a full
-OMI citation record. Its source is visible manuscript text. Formal bibliography
-linkage, provenance/loss diagnostics, authorization for confidential datasets
-and a versioned cross-module contribution contract remain follow-up gates;
-these are required before claiming stable module interchange.
+The excerpt projection uses the existing OMI source-attribution contract. Each
+non-empty excerpt paragraph and its label links to a provisional bibliographic
+record containing the exact source approved by the researcher. The visible
+source line remains editable; the relation is an author-confirmed derivation
+claim, not an independently verified bibliographic citation. A label is an
+ordinary formatted paragraph, so insertion does not create a new manuscript
+section. Blocks, record and relations are staged together in the same revision
+batch. Continuous editing removes relations for deleted blocks, retains them in
+revision history, and recovers them when ordinary undo restores the same
+non-tombstoned block ID and the bibliographic target still exists. The portable
+OMI retains the relation and the existing export loss
+diagnostics identify formats that cannot represent it. Authorization for
+confidential datasets and a versioned cross-module contribution contract remain
+follow-up gates before claiming stable module interchange.
 
 Every later module-to-manuscript contribution must declare a typed, versioned
 projection with an allow-list of fields, provenance and loss diagnostics.

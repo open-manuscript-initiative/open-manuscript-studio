@@ -1,5 +1,6 @@
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { synchronizeCrossReferenceLabels } from '../model/crossReferences';
+import { reconcileContinuousSourceAttributions } from '../model/continuousSourceAttributions';
 import { recordSectionTextChanges } from '../model/proofing';
 import { reduceVolumeWorkingPublication, type prepareVolumeWorkingPublication } from '../editor/volumeWorkingFormatting';
 import { stagePendingChanges } from '../model/workingState';
@@ -31,6 +32,8 @@ export function stageContinuousDocumentChange(
       : [...nextSections];
 
     const timestamp = new Date().toISOString();
+    const sourceAttributions = reconcileContinuousSourceAttributions(state.manuscript, synchronizedSections, state.pendingChangeSet);
+    const sourceAttributionsChanged = sourceAttributions !== state.manuscript.sourceAttributions;
     const proofing = recordSectionTextChanges(
       state.manuscript.sections,
       synchronizedSections,
@@ -53,6 +56,13 @@ export function stageContinuousDocumentChange(
             previousValue: state.manuscript.sections,
             nextValue: synchronizedSections,
           },
+          ...(sourceAttributionsChanged ? [{
+            operation: 'manuscript.structure.set' as const,
+            targetId: state.manuscript.id,
+            path: '/sourceAttributions',
+            previousValue: state.manuscript.sourceAttributions ?? [],
+            nextValue: sourceAttributions ?? [],
+          }] : []),
           ...(proofingChanged ? [{
             operation: 'proofing.change.record' as const,
             targetId: state.manuscript.id,
@@ -83,6 +93,7 @@ export function stageContinuousDocumentChange(
         ...manuscriptWithoutLegacyAuthors,
         tombstones: state.manuscript.tombstones ?? [],
         sections: synchronizedSections,
+        ...(sourceAttributionsChanged ? { sourceAttributions } : {}),
         ...(proofing ? { proofing } : {}),
         updatedAt: timestamp,
       },
