@@ -57,7 +57,7 @@ export function lineRegion(ink: InkPage, page: PageInfo, line: TranscriptLine) {
       return box && (!line.strip || stripCoverage(box, line.box, line.strip, page.rotation ?? 0) >= .7) ? [{ ...hit, box }] : [];
     }).sort((a, b) => a.box.x - b.box.x);
   }
-  return { query, onPage };
+  return { query, onPage, crop: { width, height, mask } };
 }
 
 export interface LineCandidate { key: Reading; box: Box; similarity?: number }

@@ -3,7 +3,8 @@ import { sourceLabel } from './pdfPage';
 import { MAX_LINES, MAX_LINE_LENGTH, type Box, type PageInfo, type Project, type TranscriptLine } from './model';
 
 export function withTranscript(project: Project, page: PageInfo, lines: TranscriptLine[]): Project {
-  return { ...project, version: lines.some(line => line.strip) ? 6 : project.version < 3 ? 3 : project.version, pages: project.pages.map(p => p.sha256 === page.sha256 ? { ...p, lines } : p) };
+  const minimum = lines.some(r => r.parts) ? 7 : lines.some(r => r.strip) ? 6 : 3;
+  return { ...project, version: project.version < minimum ? minimum : project.version, pages: project.pages.map(p => p.sha256 === page.sha256 ? { ...p, lines } : p) };
 }
 
 // Preserve gaps in the diplomatic transcript. A gap must not expose draft text.
@@ -33,6 +34,9 @@ export function sameTranscript(a: TranscriptLine[], b: TranscriptLine[]) {
     const other = b[i];
     return r.id === other.id && r.hand === other.hand && r.text === other.text &&
       r.verified === other.verified && sameBox(r.box, other.box) &&
+      (r.parts && other.parts ? r.parts.rotation === other.parts.rotation && r.parts.mode === other.parts.mode &&
+        r.parts.cuts.length === other.parts.cuts.length && r.parts.cuts.every((x, j) => x === other.parts!.cuts[j]) :
+        r.parts === other.parts) &&
       (r.strip && other.strip ? r.strip.rotation === other.strip.rotation && r.strip.height === other.strip.height &&
         r.strip.tops.every((top, index) => top === other.strip!.tops[index]) : r.strip === other.strip);
   });
@@ -87,7 +91,7 @@ export function mergeRows(a: TranscriptLine, b: TranscriptLine): TranscriptLine 
   const height = Math.max(a.box.y + a.box.height, b.box.y + b.box.height) - y;
   const text = [a.text, b.text].filter(Boolean).join(' ');
   if (a.hand.trim() !== b.hand.trim() || text.length > MAX_LINE_LENGTH) return;
-  return { ...a, strip: undefined, box: { x, y, width, height }, text, verified: false };
+  return { ...a, strip: undefined, parts: undefined, box: { x, y, width, height }, text, verified: false };
 }
 
 export function splitRow(line: TranscriptLine, id: string): TranscriptLine[] {
@@ -96,6 +100,6 @@ export function splitRow(line: TranscriptLine, id: string): TranscriptLine[] {
   const height = Math.floor(box.height / 2);
   // There is no reliable mapping from an arbitrary text offset to a scan
   // coordinate. Keep all existing text with the first half for correction.
-  return [{ ...line, strip: undefined, box: { ...box, height }, verified: false },
-    { ...line, strip: undefined, id, box: { ...box, y: box.y + height, height: box.height - height }, text: '', verified: false }];
+  return [{ ...line, strip: undefined, parts: undefined, box: { ...box, height }, verified: false },
+    { ...line, strip: undefined, parts: undefined, id, box: { ...box, y: box.y + height, height: box.height - height }, text: '', verified: false }];
 }

@@ -1,0 +1,41 @@
+.paleo-dialog.paleo-parts { width: min(96vw, 1100px); height: fit-content; max-height: 96dvh; overflow: auto; }
+.paleo-parts > * { flex: none; }
+.paleo-parts .paleo-tools { gap: .45rem .7rem; }
+.paleo-part-scroll { overflow: auto; padding: 1.4rem .8rem; max-height: 40dvh; background: #d5d9df; }
+.paleo-parts .paleo-push { margin-inline-start: auto; }
+.paleo-part-paper { position: relative; margin: auto; min-height: 3rem; background: #fff; }
+.paleo-part-paper canvas { display: block; position: absolute; width: 100%; height: 100%; object-fit: contain; }
+.paleo-part-paper button.paleo-part {
+  position: absolute; height: 100%; border: 0; border-radius: 0; padding: 0; background: transparent;
+  align-items: flex-start; color: #12563d;
+}
+.paleo-part svg { margin-top: -1.1rem; }
+.paleo-part-paper button[aria-pressed=true] { background: #8d173320; box-shadow: inset 0 0 0 2px #8d1733; }
+.paleo-part-divider {
+  position: absolute; cursor: ew-resize; touch-action: none; top: -.5rem; bottom: -.5rem;
+  width: 1rem; transform: translateX(-50%); display: grid; justify-items: center;
+}
+.paleo-part-divider::before { content: ''; border-left: 2px dashed #155e75; }
+.paleo-part-divider::after { content: ''; position: absolute; bottom: -.25rem; width: .68rem; height: .68rem; border-radius: 50%; background: #155e75; }
+.paleo-parts .paleo-tools button[aria-pressed=true] { color: white; background: #6d2130; }
+.paleo-part-review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; padding: .8rem; }
+.paleo-part-review section { display: grid; align-content: start; gap: .5rem; min-width: 0; }
+.paleo-parts .paleo-part-review label { display: grid; min-width: 0; flex: 1 1 8rem; font-size: .79rem; gap: .25rem; }
+.paleo-part-review button, .paleo-parts p, .paleo-parts header span { overflow-wrap: anywhere; max-width: 100%; }
+.paleo-part-detail { display: grid; place-items: center; background: #f3f4f6; padding: .5rem; min-height: 7rem; }
+.paleo-part-detail canvas { width: 100%; height: 8rem; object-fit: contain; }
+.paleo-parts footer { background: #f8fafc; border-top: 1px solid #cbd5e1; display: grid; gap: .5rem; padding: .75rem; }
+.paleo-parts footer small { flex: 1 1 15rem; }
+@media (max-width: 720px) {
+  .paleo-dialog.paleo-parts { width: 100vw; max-height: 100dvh; }
+  .paleo-parts .paleo-tools { padding: .38rem .6rem; gap: .35rem .5rem; }
+  .paleo-parts .paleo-tools input[type=range] { width: 5rem; }
+  .paleo-part-review { grid-template-columns: 1fr; gap: .4rem; padding: .5rem .65rem; }
+  .paleo-part-review section, .paleo-parts footer { gap: .35rem; }
+  .paleo-parts footer { padding: .45rem .65rem; }
+  .paleo-parts .paleo-part-scroll { padding: 1.15rem .65rem; }
+  .paleo-part-review label { gap: .1rem; }
+  .paleo-part-detail { min-height: 4rem; }
+  .paleo-part-detail canvas { height: 4rem; }
+  .paleo-parts footer small { flex-basis: 100%; }
+}

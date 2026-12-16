@@ -28,7 +28,7 @@ export function toSource(box: Box, size: Size, angle: Rotation): Box {
 
 export function withRotation(project: Project, page: PageInfo, angle: Rotation): Project {
   if ((page.rotation ?? 0) === angle) return project;
-  return { ...project, version: project.version === 6 ? 6 : 5, pages: project.pages.map(p => p.sha256 === page.sha256
+  return { ...project, version: project.version < 5 ? 5 : project.version, pages: project.pages.map(p => p.sha256 === page.sha256
     ? { ...p, rotation: angle || undefined } : p) };
 }
 

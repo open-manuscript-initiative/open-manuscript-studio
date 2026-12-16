@@ -1,7 +1,7 @@
 import { sourceLabel } from './pdfPage';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Rows3, Save, ScanLine, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Rows3, Save, ScanLine, Scissors, Trash2, X } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
 import { singleLine } from './lineDraft';
 import { lineView, orientedSize, toSource, toView, viewScan, withRotation, type Rotation } from './orientation';
@@ -14,13 +14,15 @@ import { guidedCopy } from './guidedCopy';
 import { lineCopy } from './lineCopy';
 import type { Copy } from './copy';
 import type { InkPage } from './matching';
-import { mapBox, MAX_LINES, MAX_LINE_LENGTH, MAX_PROJECT_LINES, type Box, type LineStrip, type PageInfo, type Project, type TranscriptLine } from './model';
+import { mapBox, MAX_LINES, MAX_LINE_LENGTH, MAX_PROJECT_LINES, type Box, type LineStrip, type PageInfo, type Project, type Reading, type TranscriptLine } from './model';
 import { locateRows, prepareInk, type Scan } from './recognition';
 import { Coordinates, Detail, ScanBoard } from './ScanBoard';
 import { insertRows, mergeRows, sameBox, sameTranscript, splitRow, withTranscript } from './transcription';
 import { TraceSelection } from './TraceSelection';
 import type { SourceFile } from './specimenImages';
 import { LineKeys } from './LineKeys';
+import { LinePartsDialog } from './LinePartsDialog';
+import { partsCopy } from './partsCopy';
 
 interface Props {
   project: Project; page: PageInfo; c: Copy; scan?: Scan; initialScan?: Scan; initialInk?: InkPage; initialContrast: number;
@@ -43,7 +45,14 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
   const scan = useMemo(() => turned && original ? viewScan(original, angle) : initialScan,
     [turned, original, angle, initialScan]);
   const page = { ...source, ...orientedSize(source, angle), rotation: angle || undefined, lines };
-  const lookup = useMemo(() => lineView(project, source, angle, lines), [project, source, angle, lines]);
+  const parts = partsCopy(c.locale);
+  const [dividing, setDividing] = useState(false);
+  const [pending, setPending] = useState<Reading[]>([]);
+  // New specimens are anchored to the source as soon as the preview is accepted.
+  // Keep them in the same unsaved transaction as the transcript.
+  const working = useMemo<Project>(() => pending.length
+    ? { ...project, version: 7, readings: [...project.readings, ...pending] } : project, [project, pending]);
+  const lookup = useMemo(() => lineView(working, source, angle, lines), [working, source, angle, lines]);
   const [id, setId] = useState(lines[0]?.id);
   const [area, setArea] = useState<Box>();
   const [contrast, setContrast] = useState(initialContrast);
@@ -55,7 +64,8 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
     if (!line?.strip || !scan) return undefined;
     return line.strip.rotation === angle ? scan : original ? viewScan(original, line.strip.rotation) : undefined;
   }, [line?.strip, scan, angle, original]);
-  const dirty = turned || !sameTranscript(stored, source.lines ?? []);
+  const wrongAngle = (line?.strip?.rotation ?? line?.parts?.rotation ?? angle) !== angle;
+  const dirty = pending.length > 0 || turned || !sameTranscript(stored, source.lines ?? []);
   const emptyFrames = lines.filter(r => !r.text && !r.verified).length;
   const full = lines.length >= MAX_LINES;
   const target = area ?? line?.box;
@@ -98,13 +108,13 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
     change(kept, kept.some(r => r.id === id) ? id : kept[0]?.id ?? '');
   }
   function edit(patch: Partial<TranscriptLine>) {
-    change(lines.map(r => r === line ? { ...r, ...(patch.box && !sameBox(patch.box, r.box) ? { strip: undefined } : {}), verified: false, ...patch } : r));
+    change(lines.map(r => r === line ? { ...r, ...(patch.box && !sameBox(patch.box, r.box) ? { strip: undefined, parts: undefined } : {}), verified: false, ...patch } : r));
   }
   function save() {
     if (lines.some(r => !r.hand.trim())) { setError(t.missingHand); return; }
     const clean = stored.map(r => ({ ...r, hand: r.hand.trim() }));
-    if (!commit(withRotation(withTranscript(project, source, clean), source, angle))) { setError(c.storage); return; }
-    setStored(clean); setStatus(t.saved); setError('');
+    if (!commit(withRotation(withTranscript(working, source, clean), source, angle))) { setError(c.storage); return; }
+    setPending([]); setStored(clean); setStatus(t.saved); setError('');
   }
   function exit() { if (!dirty || window.confirm(t.discard)) close(); }
 
@@ -179,6 +189,12 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
     {(busy || status || error || full) && <div className="paleo-notice" role={error ? 'alert' : 'status'}>
       {error || (busy ? t.busy : status || t.limit)}
     </div>}
+    {dividing && line && ink && scan && <LinePartsDialog c={c} page={page} scan={scan} ink={ink} project={lookup} line={line}
+      close={() => setDividing(false)} apply={(parts, readings, text) => {
+        setDividing(false);
+        if (readings.length) setPending(old => [...old, ...readings.map(r => ({ ...r, box: toSource(r.box, source, angle) }))]);
+        change(lines.map(r => r === line ? { ...r, parts, ...(text ? { text, verified: false } : {}) } : r));
+      }}/>}
     {guiding && target && scan && <GuidedLines c={c} area={target} original={area ? undefined : line}
       lines={lines} scan={scan} ink={ink} capacity={capacity} straighten={guiding === 'straighten'} close={() => setGuiding(undefined)} apply={divide}/>}
     <div className="paleo-desk">
@@ -242,6 +258,11 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
         </fieldset>}
         {line && !area && scan && <fieldset disabled={busy}>
           <legend>{t.line} {index + 1}</legend>
+          <button type="button" disabled={!ink || wrongAngle || !line.hand.trim()}
+            onClick={() => setDividing(true)}><Scissors size={15}/>{parts.title}</button>
+          {wrongAngle && <small>{parts.rotate}</small>}
+          {!line.hand.trim() && <small>{t.missingHand}</small>}
+          {pending.length > 0 && <small>{parts.staged} · {pending.length} · {parts.save}</small>}
           <Coordinates key={id} c={c} page={page} box={line.box} change={box => edit({ box })}/>
           <TraceSelection key={line.id + angle + JSON.stringify(line.box)} c={c} scan={scan} box={line.box} contrast={contrast}/>
           <div className="paleo-row">

@@ -1092,6 +1092,151 @@ test('PDF rotation respects the file orientation and aligns tracing, specimen se
   expect(project.readings[1].box.height).toBeGreaterThan(90);
 });
 
+test('word and letter group dividers on a rotated scan teach only reviewed specimens to the current hand', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const bytes = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 100; canvas.height = 480;
+    const c = canvas.getContext('2d')!;
+    c.setTransform(0, 1, -1, 0, 100, 0);
+    c.fillStyle = '#fff6db'; c.fillRect(0, 0, 480, 100);
+    c.fillStyle = '#493221';
+    for (const x of [25, 185, 345]) for (const dx of [0, 42]) {
+      c.fillRect(x + dx, 25, 6, 48); c.fillRect(x + dx, 58, 36, 5);
+      c.fillRect(x + dx + 30, 43, 6, 20);
+    }
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles({
+    name: 'repeated.png', mimeType: 'image/png', buffer: Buffer.from(bytes, 'base64'),
+  });
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await btn(view, 'Rotate left 90°').click();
+  await expect(btn(view, 'Detect lines')).toBeEnabled();
+  await view.locator('.paleo-sheet canvas').press('Enter');
+  for (const [field, value] of [['X', '0'], ['Y', '0'], ['Width', '480'], ['Height', '100']])
+    await view.getByLabel(field, { exact: true }).fill(value);
+  await btn(view, 'Add as line').click();
+  await view.getByLabel('Scribal hand').fill('A');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await btn(view, 'Words and letter groups').click();
+  const dialog = page.getByRole('dialog', { name: 'Words and letter groups' });
+  const parts = dialog.locator('.paleo-part');
+  const boundaries = dialog.getByRole('slider', { name: /Part boundary/ });
+  await expect(parts).toHaveCount(3);
+  await dialog.getByLabel('Divide into').selectOption('group');
+  await expect(parts).toHaveCount(6);
+  await btn(dialog, 'Merge with next').click();
+  await expect(parts).toHaveCount(5);
+  await btn(dialog, 'Undo division change').click();
+  await expect(parts).toHaveCount(6);
+  await btn(dialog, 'Split part').click();
+  await parts.first().press('Enter');
+  await expect(parts).toHaveCount(7);
+  await btn(dialog, 'Undo division change').click();
+  await expect(boundaries.first()).toHaveAttribute('aria-valuenow', '64');
+  await boundaries.first().press('ArrowRight');
+  await expect(boundaries.first()).toHaveAttribute('aria-valuenow', '65');
+  await dialog.getByLabel('Diplomatic reading').fill('ſt');
+  await dialog.getByLabel('Form variant').fill('Long');
+  await expect(btn(dialog, 'Apply to line')).toBeDisabled();
+  await btn(dialog, 'Verify specimen').click();
+  const choice = dialog.getByRole('button', { name: /ſt Long · 100\/100/ });
+  await expect(choice).toBeVisible();
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await dialog.screenshot({ path: testInfo.outputPath('parts-mobile.png') });
+  await choice.click();
+  await expect(dialog.getByLabel('Diplomatic reading')).toHaveValue('ſt');
+  await dialog.getByLabel('Diplomatic reading').fill('st');
+  await btn(dialog, 'Verify specimen').click();
+  await dialog.getByLabel('Use reviewed parts for the empty line draft').check();
+  await btn(dialog, 'Apply to line').click();
+  await expect(view.getByLabel('Line transcription text')).toHaveValue('ſtst[…][…][…][…]');
+  await btn(view, 'Save lines').click();
+  await expect(btn(view, 'Save lines')).toBeDisabled();
+  await btn(view, 'Close').click();
+  await expect(btn(d, 'Verified lines · TXT')).toBeDisabled();
+  const saved = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(saved.version).toBe(7);
+  expect(saved.readings).toHaveLength(2);
+  expect(saved.readings[0]).toMatchObject({ literal: 'ſt', kind: 'group', hand: 'A', variant: 'Long',
+    box: { x: 27, y: 25, width: 48, height: 36 } });
+  expect(saved.readings[1]).toMatchObject({ literal: 'st', proposal: { key: saved.readings[0].id, text: 'ſt', similarity: 100 } });
+  expect(saved.pages[0].lines[0].parts.cuts[0]).toBe(65);
+  await btn(d, 'Specimen library').click();
+  const book = page.getByRole('dialog', { name: 'Specimen library' });
+  await book.getByLabel('Specimen type').selectOption('group');
+  await expect(book.locator('nav button')).toHaveCount(2);
+  await btn(book, 'Close').click();
+  await btn(d, 'Line transcription').click();
+  await btn(view, 'Words and letter groups').click();
+  await expect(boundaries.first()).toHaveAttribute('aria-valuenow', '65');
+  await expect(dialog.getByText('Already in the library')).toBeVisible();
+  await btn(dialog, 'Cancel').click();
+  await view.getByLabel('Scribal hand').fill('B');
+  await btn(view, 'Words and letter groups').click();
+  await expect(choice).toHaveCount(0);
+  await expect(dialog.getByLabel('Diplomatic reading')).toHaveValue('');
+});
+
+test('verified PDF words require individual approval and discarding the transcript also discards new keys', async ({ page }) => {
+  const d = await start(page);
+  const bytes = Buffer.alloc(820 * 540, 255);
+  for (const x of [30, 230]) for (let y = 16; y < 55; y++)
+    for (let k = 0; k < 120; k += 10) bytes.fill(20, y * 820 + x + k, y * 820 + x + k + 5);
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles(makeScanPdf(bytes,
+    '/Width 820 /Height 540 /ColorSpace /DeviceGray /BitsPerComponent 8'));
+  await btn(page.getByRole('dialog', { name: 'Choose PDF page' }), 'Open selected page').click();
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await expect(btn(view, 'Detect lines')).toBeEnabled();
+  await view.locator('.paleo-sheet canvas').press('Enter');
+  for (const [field, value] of [['X', '0'], ['Y', '0'], ['Width', '400'], ['Height', '80']])
+    await view.getByLabel(field, { exact: true }).fill(value);
+  await btn(view, 'Add as line').click();
+  await view.getByLabel('Line transcription text').fill('Anno Domini');
+  await btn(view, 'Verify and advance').click();
+  await btn(view, 'Save lines').click();
+  const dialog = page.getByRole('dialog', { name: 'Words and letter groups' });
+  for (const discard of [true, false]) {
+    await btn(view, 'Words and letter groups').click();
+    await expect(dialog.locator('.paleo-part')).toHaveCount(2);
+    await expect(dialog.getByLabel('Diplomatic reading')).toHaveValue('');
+    if (discard) {
+      await dialog.getByLabel('Right to left').check();
+      await btn(dialog, 'Detect again').click();
+      await expect(dialog.locator('.paleo-part').last()).toHaveAttribute('aria-pressed', 'true');
+      await expect(btn(dialog, 'From the verified line · Anno')).toBeVisible();
+      await btn(dialog, 'Merge with next').click();
+      await expect(dialog.locator('.paleo-part')).toHaveCount(1);
+      await expect(btn(dialog, 'From the verified line · Anno')).toHaveCount(0);
+      await btn(dialog, 'Undo division change').click();
+      await expect(dialog.locator('.paleo-part').last()).toHaveAttribute('aria-pressed', 'true');
+      await dialog.getByLabel('Right to left').uncheck();
+    }
+    await btn(dialog, 'From the verified line · Anno').click();
+    await btn(dialog, 'Verify specimen').click();
+    await expect(btn(dialog, 'From the verified line · Domini')).toBeVisible();
+    await expect(dialog.getByLabel('Use reviewed parts for the empty line draft')).toHaveCount(0);
+    await btn(dialog, 'Apply to line').click();
+    await expect(view.getByLabel('Line transcription text')).toHaveValue('Anno Domini');
+    if (discard) page.once('dialog', prompt => prompt.accept());
+    else await btn(view, 'Save lines').click();
+    await btn(view, 'Close').click();
+    const saved = JSON.parse(await download(page, btn(d, 'Export project')));
+    expect(saved.readings).toHaveLength(discard ? 0 : 1);
+    expect(saved.pages[0].lines[0]).toMatchObject({ verified: true, text: 'Anno Domini' });
+    if (discard) {
+      expect(saved.pages[0].lines[0].parts).toBeUndefined();
+      await btn(d, 'Line transcription').click();
+    } else {
+      expect(saved.readings[0]).toMatchObject({ page: saved.pages[0].sha256, status: 'verified', kind: 'word', literal: 'Anno' });
+      expect(saved.pages[0].pdf.number).toBe(1);
+    }
+  }
+});
+
 test('guided lines preview a rotated selection, adjust dividers and keep source coordinates', async ({ page }, testInfo) => {
   const d = await start(page);
   await d.getByLabel('Open scan', { exact: true }).setInputFiles(await sidewaysScan(page));
