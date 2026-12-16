@@ -3,7 +3,7 @@ import { IMAGE_EDIT_MAX_SOURCE_BYTES } from '../../model/imageEditing';
 import { openRasterDetail } from '../../services/imageEditing';
 import type { Box, PageInfo, Reading } from './model';
 
-export type SourceFile = (hash: string) => Promise<File | undefined>;
+export type SourceFile = (page: PageInfo, signal: AbortSignal) => Promise<File | undefined>;
 type PreviewError = 'detached' | 'mismatch' | 'failed';
 export type Preview = { url: string } | { error: PreviewError };
 
@@ -20,13 +20,15 @@ function crop(image: CanvasImageSource, box: Box) {
 async function renderPage(page: PageInfo, examples: Reading[], sourceFile: SourceFile, signal: AbortSignal) {
   const fail = (error: PreviewError) => new Map<string, Preview>(examples.map(r => [r.id, { error }]));
   try {
-    const file = await sourceFile(page.sha256);
+    const file = await sourceFile(page, signal);
     signal.throwIfAborted();
     if (!file) return fail('detached');
     if (file.size > IMAGE_EDIT_MAX_SOURCE_BYTES) return fail('failed');
     const bytes = new Uint8Array(await file.arrayBuffer());
     signal.throwIfAborted();
-    if (await sha256Hex(bytes) !== page.sha256) return fail('mismatch');
+    // PDF pages come from the matching local decoder or a separately
+    // checksum-verified cached rendering. Their ids are not PNG digests.
+    if (!page.pdf && await sha256Hex(bytes) !== page.sha256) return fail('mismatch');
     const image = await openRasterDetail(bytes, file.type, signal);
     try {
       signal.throwIfAborted();

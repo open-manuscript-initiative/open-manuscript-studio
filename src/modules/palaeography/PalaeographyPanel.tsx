@@ -1,6 +1,10 @@
+import { PdfFailure, pdfCandidate, pdfPageId, sourceLabel, type PdfRef } from './pdfPage';
+import { pdfCopy } from './pdfCopy';
+import type { PdfSource } from './pdfSource';
+import { PdfPagePicker } from './PdfPagePicker';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Download, FileImage, FolderOpen, Trash2, X } from 'lucide-react';
+import { BookOpen, Download, FileText, FileImage, FolderOpen, Trash2, X } from 'lucide-react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { loadImageEditingSession } from '../../app/imageEditingActions';
 import { walkManuscriptStructure } from '../../model/manuscriptTreeTraversal';
@@ -30,6 +34,12 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
   const title = useId(), dialog = useRef<HTMLDialogElement>(null);
   const [state, setState] = useState(() => loadProject(storageKey));
   const { project } = state;
+  const t = pdfCopy(c.locale);
+  const pdf = useRef<PdfSource | undefined>(undefined);
+  const [picker, setPicker] = useState<PdfSource>();
+  useEffect(() => () => {
+    if (picker && picker !== pdf.current) picker.dispose();
+  }, [picker]);
   const [pageId, setPageId] = useState(project.pages[0]?.sha256 ?? '');
   const [keyId, setKeyId] = useState('');
   const [focusId, setFocusId] = useState('');
@@ -42,8 +52,11 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
   const dirty = useRef(false), job = useRef<AbortController | null>(null);
   // Only retain a few active file handles in this dialog. A persistent copy requires opt-in.
   const files = useRef(new Map<string, File>());
-  const sourceFile = useCallback(async (hash: string) =>
-    scan?.page.sha256 === hash ? scan.file : files.current.get(hash) ?? await localScan(storageKey, hash), [scan, storageKey]);
+  const sourceFile = useCallback(async (p: PageInfo, signal: AbortSignal) => {
+    if (scan?.page.sha256 === p.sha256) return scan.file;
+    const file = files.current.get(p.sha256) ?? await localScan(storageKey, p.sha256, undefined, !!p.pdf).catch(() => undefined);
+    return file ?? renderLinkedPage(pdf.current, p.pdf, signal);
+  }, [scan, storageKey]);
   const [blockId, setBlockId] = useState('');
   const manuscript = useStudioStore(s => s.hasOpenDocument ? s.manuscript : null);
   const sources = useMemo(() => {
@@ -71,7 +84,7 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     const controller = new AbortController();
     job.current = controller; setBusy(true); setError(''); setNotice('');
     try { await task(controller.signal); }
-    catch { if (!controller.signal.aborted) setError(failure); }
+    catch (e) { if (!controller.signal.aborted) setError(e instanceof PdfFailure ? t[e.code] : failure); }
     finally { if (job.current === controller) { job.current = null; setBusy(false); } }
   }
   function showPage(id: string, value: Scan | undefined, kept: boolean, focus = '') {
@@ -86,9 +99,10 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     return true;
   }
   async function restore(p: PageInfo, signal: AbortSignal, focus = '') {
-    const kept = await localScan(storageKey, p.sha256).catch(() => undefined);
+    const kept = await localScan(storageKey, p.sha256, undefined, !!p.pdf).catch(() => undefined);
     signal.throwIfAborted();
-    const file = files.current.get(p.sha256) ?? kept;
+    const file = files.current.get(p.sha256) ?? kept ?? await renderLinkedPage(pdf.current, p.pdf, signal);
+    signal.throwIfAborted();
     if (!file) { showPage(p.sha256, undefined, false, focus); return; }
     let value: Scan;
     try { value = await openScan(file, signal, file === kept); }
@@ -97,15 +111,15 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
       throw e;
     }
     signal.throwIfAborted();
-    if (value.page.sha256 !== p.sha256 || value.page.width !== p.width || value.page.height !== p.height) {
+    if ((!p.pdf && value.page.sha256 !== p.sha256) || value.page.width !== p.width || value.page.height !== p.height) {
       showPage(p.sha256, undefined, !!kept, focus); setError(c.mismatch); return;
     }
-    showPage(p.sha256, value, !!kept, focus);
+    showPage(p.sha256, { ...value, page: p }, !!kept, focus);
   }
   useLayoutEffect(() => {
     const target = dialog.current!;
     target.showModal();
-    return () => { target.close(); job.current?.abort(); };
+    return () => { target.close(); job.current?.abort(); pdf.current?.dispose(); };
   }, []);
   // Restore once for this account and workspace. Later transitions are explicit.
   const initialPage = useRef(page);
@@ -114,27 +128,55 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     if (initial) void run(signal => restore(initial, signal));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  async function receive(file: File, signal: AbortSignal, expected?: Relink) {
+  async function receive(file: File, signal: AbortSignal, expected?: Relink, ref?: PdfRef) {
     const value = await openScan(file, signal);
     signal.throwIfAborted();
+    if (ref) {
+      const name = pdf.current!.name;
+      value.page = { ...value.page, sha256: pdfPageId(ref), pdf: ref, name, source: name };
+    }
     const id = value.page.sha256;
     const known = project.pages.find(p => p.sha256 === id);
     if ((expected && expected.hash !== id) || (known && (known.width !== value.page.width || known.height !== value.page.height))) {
       setError(c.mismatch); return;
     }
-    if (!known && !commit({ ...project, pages: [...project.pages, value.page] })) return;
+    if (known && known.pdf?.count !== ref?.count) { setError(c.mismatch); return; }
+    if (!known && ref && project.pages.length >= 200) throw new PdfFailure('pdfLimit');
+    if (!known && !commit({ ...project, version: ref ? 4 : project.version, pages: [...project.pages, value.page] })) return;
+    if (known) value.page = known;
     files.current.set(id, file);
     if (files.current.size > 5) files.current.delete(files.current.keys().next().value!);
     let kept = false;
     try {
-      if (remember) { await localScan(storageKey, id, file); kept = true; }
-      else if (known) kept = !!await localScan(storageKey, id);
+      if (remember) { await localScan(storageKey, id, file, !!ref); kept = true; }
+      else if (known) kept = !!await localScan(storageKey, id, undefined, !!ref);
     } catch { if (remember && !signal.aborted) setError(c.storage); }
     signal.throwIfAborted();
     showPage(id, value, kept, expected?.focus);
   }
+  async function receivePdf(source: PdfSource, number: number, signal: AbortSignal, expected?: Relink) {
+    if (pdf.current !== source) { pdf.current?.dispose(); pdf.current = source; }
+    const ref = { sha256: source.sha256, number, count: source.count };
+    const file = await source.render(number, false, signal);
+    signal.throwIfAborted();
+    await receive(file, signal, expected, ref);
+  }
   function chooseFile(file: File, expected?: Relink) {
-    if (proceed()) void run(signal => receive(file, signal, expected));
+    const linked = expected ? page?.pdf : undefined;
+    if (!pdfCandidate(file)) {
+      if (linked) { setError(t.mismatch); return; }
+      if (proceed()) void run(signal => receive(file, signal, expected));
+      return;
+    }
+    if (expected && !linked) { setError(c.mismatch); return; }
+    if (expected && !proceed()) return;
+    void run(async signal => {
+      const { openPdf } = await import('./pdfSource');
+      const source = await openPdf(file, signal, linked);
+      if (signal.aborted) { source.dispose(); return; }
+      if (linked) await receivePdf(source, linked.number, signal, expected);
+      else setPicker(source);
+    }, t.pdfInvalid);
   }
   function fromManuscript() {
     if (!blockId || !proceed()) return;
@@ -158,6 +200,9 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
       }
       if (!commit(next)) return;
       files.current.delete(p.sha256);
+      if (p.pdf && pdf.current?.sha256 === p.pdf.sha256 && !next.pages.some(other => other.pdf?.sha256 === p.pdf?.sha256)) {
+        pdf.current.dispose(); pdf.current = undefined;
+      }
       const first = next.pages[0];
       showPage(first?.sha256 ?? '', undefined, false);
       if (first) await restore(first, signal);
@@ -191,6 +236,13 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
 
   return <dialog ref={dialog} className="paleo-dialog" aria-labelledby={title}
     onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); e.stopPropagation(); exit(); }}>
+    {picker && <PdfPagePicker source={picker} c={c} close={() => setPicker(undefined)}
+      initial={page?.pdf?.sha256 === picker.sha256 ? page.pdf.number : 1}
+      open={number => {
+        if (!proceed()) return;
+        setPicker(undefined);
+        void run(signal => receivePdf(picker, number, signal), t.pdfRender);
+      }}/>}
     <header className="paleo-row"><h2 id={title}><BookOpen size={19} />{c.title}</h2>
       <span>{c.local}</span>
       <div className="paleo-row paleo-push">
@@ -206,10 +258,12 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     {state.failed ? <p role="alert">{c.readOnly}</p> : <>
       <div className="paleo-row paleo-files">
         <Picker label={c.add} disabled={busy} onFile={file => chooseFile(file)} />
+        {pdf.current && <button type="button" disabled={busy} title={pdf.current.name} onClick={() => setPicker(pdf.current)}>
+          <FileText size={15}/>{t.browse}</button>}
         {!!project.pages.length && <select aria-label={c.page} value={pageId} disabled={busy} onChange={e => {
           const selected = project.pages.find(p => p.sha256 === e.target.value);
           if (selected && proceed()) void run(signal => restore(selected, signal));
-        }}>{project.pages.map(p => <option key={p.sha256} value={p.sha256}>{p.source}</option>)}</select>}
+        }}>{project.pages.map(p => <option key={p.sha256} value={p.sha256}>{sourceLabel(p)}</option>)}</select>}
         {sources.length > 0 && <>
           <select aria-label={c.image} value={blockId} onChange={e => setBlockId(e.target.value)} disabled={busy}>
             <option value="">{c.image}</option>
@@ -230,15 +284,21 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
         sourceFile={sourceFile} jumpTo={jumpTo} keyId={keyId} setKeyId={setKeyId}
         initialReading={project.readings.find(r => r.id === focusId && r.page === pageId)}
         commit={commit} disabled={busy} dirty={dirty}
-        attach={focus => <Picker label={c.attach} disabled={busy} onFile={file => chooseFile(file, { hash: pageId, focus })} />} />
+        attach={focus => <Picker label={page?.pdf ? t.relink : c.attach}
+          accept={page?.pdf ? '.pdf,application/pdf' : 'image/png,image/jpeg,image/webp'} disabled={busy} onFile={file => chooseFile(file, { hash: pageId, focus })} />} />
     </>}
   </dialog>;
+}
+
+function renderLinkedPage(source: PdfSource | undefined, ref: PdfRef | undefined, signal: AbortSignal) {
+  if (source && ref && source.sha256 === ref.sha256 && source.count === ref.count)
+    return source.render(ref.number, false, signal);
 }
 
 function Picker({ label, accept, onFile, disabled }: { label: string; accept?: string; disabled: boolean; onFile(file: File): void }) {
   const input = useRef<HTMLInputElement>(null);
   return <>
-    <input hidden ref={input} aria-label={label} type="file" accept={accept ?? 'image/png,image/jpeg,image/webp'} disabled={disabled}
+    <input hidden ref={input} aria-label={label} type="file" accept={accept ?? 'image/png,image/jpeg,image/webp,.pdf,application/pdf'} disabled={disabled}
       onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) onFile(file); }} />
     <button type="button" className={accept ? '' : 'paleo-primary'} disabled={disabled} onClick={() => input.current?.click()}>
       {accept ? <FolderOpen size={15} /> : <FileImage size={16} />}{label}

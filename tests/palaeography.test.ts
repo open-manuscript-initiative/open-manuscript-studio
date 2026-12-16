@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { pdfCandidate, pdfPageId, pdfScale, sourceLabel } from '../src/modules/palaeography/pdfPage.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
 import { insertRows, lineReadings, mergeRows, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
 import { pageInk, findSimilar, sampleInk } from '../src/modules/palaeography/matching.ts';
@@ -83,7 +84,7 @@ test('palaeography keeps hands and decisions separate, preserves provenance, and
 });
 test('project admission rejects detached boxes, duplicate ids, unreviewed keys and foreign fields', () => {
   const project = { ...emptyProject(), pages: [first], readings: [verified] };
-  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 4 }, { readings: [verified, verified] },
+  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 5 }, { readings: [verified, verified] },
     { readings: [{ ...verified, box: { ...sampleBox, x: 899 } }] }, { readings: [{ ...verified, sample: undefined }] },
     { readings: [{ ...verified, status: 'uncertain' }] }, { sourceBytes: 'omitted' }])
     assert.throws(() => parseProject(JSON.stringify({ ...project, ...bad })));
@@ -302,4 +303,45 @@ test('detached strokes between lines do not create extra rows at different slope
     assert.equal(boxes.length, 11, JSON.stringify({ angle, spacing, boxes }));
     assert.ok(boxes.every((b, i) => Math.abs(b.y + b.height / 2 - (64 + i * spacing - 6)) < 16));
   }
+});
+
+test('PDF pages retain document identity and physical position across grouping, export and transcript updates', () => {
+  const ref = { sha256: 'c'.repeat(64), number: 42, count: 700 };
+  const page = { ...first, name: 'register.pdf', pdf: ref, sha256: pdfPageId(ref) };
+  const otherRef = { ...ref, number: 43 };
+  const next = { ...page, pdf: otherRef, sha256: pdfPageId(otherRef) };
+  const reading = { ...verified, page: page.sha256 };
+  const project = parseProject(JSON.stringify({ ...emptyProject(), version: 4, pages: [page, next], readings: [reading] }));
+  assert.notEqual(page.sha256, next.sha256);
+  assert.notEqual(page.sha256, pdfPageId({ ...ref, sha256: 'd'.repeat(64) }));
+  assert.equal(sourceLabel(page), first.source + ' · PDF 42/700');
+  assert.equal(sourceLabel(first), first.source);
+  assert.deepEqual(specimenGroups(project, 'A', 'all', 'PDF 42/700', 'hu')[0].examples, [reading]);
+  assert.match(reviewedExcerpts(project)[0].source, /PDF 42\/700 · A · xywh=/);
+  const updated = withTranscript(project, page, [line]);
+  assert.equal(updated.version, 4);
+  assert.equal(transcriptText(updated), sourceLabel(page) + '\n' + line.text);
+  assert.deepEqual(combineProject(emptyProject(), updated), updated);
+  assert.deepEqual(combineProject(updated, updated), updated);
+  assert.throws(() => parseProject(JSON.stringify({ ...project, version: 3 })));
+  assert.throws(() => parseProject(JSON.stringify({ ...project, pages: [page, { ...next, pdf: { ...otherRef, count: 701 } }] })));
+  for (const bad of [{ number: 0 }, { number: 41 }, { number: 1.2 }, { count: 41 }, { count: 100001 },
+    { sha256: first.sha256 }, { bytes: 'file data' }, { url: 'https://example.invalid' }]) {
+    assert.throws(() => parseProject(JSON.stringify({ ...project, pages: [{ ...page, pdf: { ...ref, ...bad } }] })));
+  }
+});
+
+test('PDF selection accepts extension or media type and bounds rotated and large page canvases', () => {
+  assert.ok(pdfCandidate({ name: 'folio.PDF', type: '' }));
+  assert.ok(pdfCandidate({ name: 'folio', type: 'application/pdf' }));
+  assert.ok(!pdfCandidate({ name: 'folio.pdf.png', type: 'image/png' }));
+  for (const [w, h] of [[595, 842], [842, 595], [25000, 38000], [14000, 810], [180, 90]]) {
+    for (const preview of [true, false]) {
+      const scale = pdfScale(w, h, preview);
+      assert.equal(scale, pdfScale(h, w, preview));
+      assert.ok(Math.max(w, h) * scale <= (preview ? 1000 : 4096) + .001);
+      assert.ok(w * h * scale * scale <= (preview ? 900000 : 8000000) + .001);
+    }
+  }
+  for (const invalid of [0, -13, Infinity, NaN, 1e100]) assert.throws(() => pdfScale(invalid, 720));
 });

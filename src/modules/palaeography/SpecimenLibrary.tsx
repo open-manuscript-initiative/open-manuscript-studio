@@ -1,3 +1,4 @@
+import { sourceLabel } from './pdfPage';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, ChevronLeft, ChevronRight, MapPin, Pin, PinOff, Search, X } from 'lucide-react';
@@ -84,12 +85,12 @@ export function SpecimenLibrary({ project, page, c, hand, keyReading, canSearch,
             <button type="button" disabled={offset + perPage >= current.examples.length} aria-label={c.next}
               onClick={() => setOffset(offset + perPage)}><ChevronRight size={16}/></button>
           </div>}
-          <small className="paleo-push">{c.target} · {page.source}</small>
+          <small className="paleo-push">{c.target} · {sourceLabel(page)}</small>
         </div>
         {!current && <p role="status">{c.noExamples}</p>}
         <div className="paleo-cards">
           {visible.map(r => {
-            const preview = images.get(r.id), pin = pinned === r, source = pages.get(r.page)!.source;
+            const preview = images.get(r.id), pin = pinned === r, source = sourceLabel(pages.get(r.page)!);
             const Icon = pin ? PinOff : Pin;
             return <article key={r.id} className={pin ? 'paleo-pinned' : ''}>
               <div className="paleo-row">

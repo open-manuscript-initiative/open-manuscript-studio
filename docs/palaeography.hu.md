@@ -5,12 +5,23 @@ Egy már megfejtett betű, ligatúra, szó vagy rövidítés segíthet ugyananna
 ## Az első olvasási kulcs
 
 1. A **Kutatási modulok** között kapcsold be a **Paleográfia és kézírás-felismerés** modult, majd válaszd az **Olvasási munkatér megnyitása** gombot.
-2. A **Lap megnyitása** gombbal válassz egy PNG-, JPEG- vagy WebP-képet. Ha már van megfelelő kép a megnyitott OMI-kéziratban, válaszd ki a listából, majd kattints az **Eredeti használata** gombra. A Stúdió a megőrzött eredeti felvételt veszi elő, így a vektorizált ábrához is visszakereshető a kézirat képe, ha a forrás rendelkezésre áll.
+2. A **Lap megnyitása** gombbal válassz egy PNG-, JPEG- vagy WebP-képet, illetve egy helyi PDF-fájlt. PDF esetén az előnézetben válaszd ki a megfelelő oldalt. Ha már van megfelelő kép a megnyitott OMI-kéziratban, válaszd ki a listából, majd kattints az **Eredeti használata** gombra. A Stúdió a megőrzött eredeti felvételt veszi elő, így a vektorizált ábrához is visszakereshető a kézirat képe, ha a forrás rendelkezésre áll.
 3. Add meg a jelzetet, a fóliót és az írnoki kéz azonosítóját. Több kéz esetén használj következetes elnevezést, például „A kéz” és „B kéz”. A besorolást a kutató végzi.
 4. Húzz szoros keretet egy jól olvasható részlet köré. Hagyd benne az ékezeteket és a rövidítésjelet. Billentyűzettel a képre lépve az Enter létrehoz egy kezdőkeretet. Az X és Y a bal felső sarkot jelöli, a szélesség és magasság az eredeti, helyes tájolású kép képpontjaiban értendő.
 5. A **Minta típusa** mezőben válaszd ki, hogy betűt, ligatúrát, rövidítést, szót vagy egyéb jelet vizsgálsz. Az új kijelölés alapértelmezése a szó. Az **Alakváltozat** mezőben megadhatsz egy rövid leírást, például „hurkos” vagy „áthúzott”. Ugyanannak a kéznek és típusnak a korábbi elnevezései a listából is kiválaszthatók.
 6. A **Betűhű olvasat** mezőbe az átírási szabályaid szerinti alakot írd. Szemléltető példaként a „Kglmed” rövidítés feloldása „Kegyelmed” lehet. A **Feloldás** mezőben ezt külön tárolhatod. A modernizált alaknak, az alternatív olvasatnak és a kutatói jegyzetnek saját mezője van.
 7. Az **Olvasat jóváhagyása** menti az első kulcsot. Ha kevés a felismerhető tinta, kapcsold be a **Felismert tinta megjelenítése** nézetet. Halvány vonásokhoz csökkentsd a kontrasztküszöböt. Ha még nem dönthető el a szó, mentsd bizonytalanként.
+
+## Levéltári PDF használata
+
+A **Lap megnyitása** gombbal egy- és többoldalas PDF-et is választhatsz. A képként szkennelt lapokhoz kereshető szövegrétegre vagy előzetes OCR-re sincs szükség.
+
+1. Az előnézetben lapozz a nyilakkal, vagy írd be az oldalszámot. A számozás a PDF első oldalán kezdődik, a borító és az üres lapok is számítanak. A **Kijelölt oldal megnyitása** csak ezt az egy oldalt adja a projekthez.
+2. A **Jelzet és lapszám** mezőbe írd be a levéltári hivatkozást, például „MS 12 · f. 7r”. A Stúdió ettől függetlenül feltünteti a fájlon belüli helyet is. A „PDF 42/700” a 700 oldalas fájl 42. oldalát jelöli. Az oldalszám akkor is megmarad, ha a jelzetet később javítod.
+3. Az oldal képe ugyanúgy használható az írásmintatárban, a soronkénti átírásban, a minták keresésénél és a vektorizálásban, mint egy külön képfájl. A Stúdió a PDF látható, helyes tájolású oldalképét dolgozza fel, a PDF-hez fűzött megjegyzések nélkül. A keretek koordinátái ennek az oldalképnek a képpontjaira vonatkoznak.
+4. Ugyanabból a kötetből további oldalakat a **PDF lapozása** gombbal választhatsz, amíg a fájl nyitva van. Egy már felvett oldal ismételt megnyitása visszavisz a korábbi olvasatokhoz. Két különböző sorszámú, azonos képű oldal külön marad.
+
+A Stúdió helyben olvassa a fájlt. Az **Új képek megőrzése ezen az eszközön** a kiválasztott oldalak PNG-képét tárolja. Az eredeti PDF-et külön tartsd meg. Ha egy oldal képe hiányzik, válaszd az **Eredeti PDF társítása** gombot. A fájl SHA-256-ellenőrzőösszege alapján a Stúdió ugyanannak a kötetnek a többi felvett oldalát is eléri. Az átnevezett eredeti használható, az újratömörített vagy újrarendezett kötet önálló forrásnak számít.
 
 ## Írásminták összevetése
 
@@ -78,7 +89,7 @@ Az elemzés helyben fut. A modul a képeket és az olvasatokat nem küldi a Stú
 
 - A böngésző a felhasználóhoz és a munkatérhez rendelve tárolja az olvasatokat. Az **Új képek megőrzése ezen az eszközön** külön, választható helyi képmásolatot készít. A **Helyi képmásolat törlése** megőrzi az olvasatokat. A **Lap eltávolítása** a laphoz tartozó olvasatokat és a sorok átírását is törli a projektből.
 - A **Projekt exportálása** JSON-fájljában a jelzet, fájlnév, SHA-256-ellenőrzőösszeg, méret, koordináták, írnoki kéz, típus, alakváltozat, ellenőrzött mintajellemzők, mentett döntések és jegyzetek szerepelnek. Megosztás előtt ellenőrizd a kutatói jegyzeteket és a fájlneveket. Az előnézetek és a forrásképek kimaradnak az exportból. **Az eredeti felvételeket külön őrizd meg.** A böngészőadatok törlése a helyi projektet és az itt tárolt képmásolatokat is eltávolíthatja.
-- A sorok első mentésekor a projekt a 3-as formátumverzióra vált. A JSON a sorok sorrendjét, kereteit, írnoki kezét, a szöveget és a jóváhagyás állapotát is tartalmazza. Megosztás előtt nézd át a vázlatokat is. Az 1-es és a 2-es verziójú projektek megnyithatók, a sorok mentéséig a Stúdió továbbra is a 2-es verziót exportálja. A régi minták **Besorolatlan** jelölést kapnak, amíg meg nem adod a típusukat. A korábbi Stúdióval való használathoz tartsd meg az eredeti JSON-fájlt.
+- Képfájloknál a sorok első mentésekor a projekt a 3-as formátumverzióra vált. PDF-oldal felvételekor a Stúdió a 4-es verziót használja, amelyben a dokumentum ellenőrzőösszege, az oldalszám és az összes oldal száma is szerepel. A JSON a sorok sorrendjét, kereteit, írnoki kezét, a szöveget és a jóváhagyás állapotát is tartalmazza. Megosztás előtt nézd át a vázlatokat is. Az 1-es, 2-es és 3-as verziójú projektek továbbra is megnyithatók. A régi minták **Besorolatlan** jelölést kapnak, amíg meg nem adod a típusukat. A korábbi Stúdióval való használathoz tartsd meg az eredeti JSON-fájlt.
 - A **Projekt importálása** hozzáadja az új lapokat és olvasatokat. Ha ugyanannak a lapnak két különböző, nem üres átírása van, az importálás leáll, és a korábbi projekt érintetlen marad. Az **Eredeti kép társítása** a fájl ellenőrzőösszegét és a kép méreteit is összeveti. Az újratömörített vagy átméretezett fájl külön forrásnak számít.
 - Az **Ellenőrzött olvasatok · TXT** az ellenőrzött betűhű alakokat adja ki a forráshellyel, a rögzítés sorrendjében. A szerkesztőben külön jóváhagyással illeszthető be egy kiválasztott olvasat és a hozzá tartozó forrás. A feloldás, az alternatívák és a jegyzetek a projektben maradnak.
 
@@ -86,4 +97,6 @@ Az elemzés helyben fut. A modul a képeket és az olvasatokat nem küldi a Stú
 
 A modul azonosítója `org.omi.palaeography`. Ha a telepítés saját `STUDIO_ENABLED_MODULES` listát használ, az azonosítót add hozzá a meglévő értékekhez. Az alapértelmezett listán már szerepel. A kutató ezután a munkaterében aktiválhatja. Az elemzéshez külön szerveroldali felismerőmotor vagy API-kulcs nem szükséges.
 
-Egy forráskép legfeljebb 32 MiB és 40 millió képpont lehet. Egy projekt legfeljebb 200 lapot, 3000 olvasati döntést és 5000 sort tartalmazhat. Egy lapon legfeljebb 250 sor, soronként legfeljebb 4000 karakter tárolható. A JSON mérethatára 3 MiB. A böngésző szabad tárhelye korábban is elfogyhat.
+Egy PDF legfeljebb 256 MiB méretű és 100 000 oldalas lehet. A projekt lapkeretébe csak a megnyitott oldalak számítanak bele. Jelszót igénylő vagy a másolást tiltó PDF-ből a modul nem vesz át oldalt. A program legfeljebb 300 dpi felbontású munkaképet készít, a hosszabbik oldal legfeljebb 4096 képpont, a kép legfeljebb körülbelül 8 megapixel. Nagy lapoknál és apró betűknél a külön megnyitott, nagy felbontású képkivágás több részletet őrizhet meg.
+
+Egy külön megnyitott forráskép legfeljebb 32 MiB és 40 millió képpont lehet. Egy projekt legfeljebb 200 lapot, 3000 olvasati döntést és 5000 sort tartalmazhat. Egy lapon legfeljebb 250 sor, soronként legfeljebb 4000 karakter tárolható. A JSON mérethatára 3 MiB. A böngésző szabad tárhelye korábban is elfogyhat.

@@ -528,3 +528,165 @@ test('line transcription allows hand-drawn frames, split, merge, reorder, discar
   await btn(d, 'Line transcription').click();
   await expect(text).toHaveValue('altera prima');
 });
+
+// An image-only archival PDF. The first two leaves intentionally contain
+// identical scans and the last uses the PDF rotation flag.
+async function archivePdf(page: Page) {
+  const file = await scan(page);
+  const jpeg = Buffer.from(await page.evaluate(async png => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + png;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width; canvas.height = image.height;
+    canvas.getContext('2d')!.drawImage(image, 0, 0);
+    return canvas.toDataURL('image/jpeg', .98).split(',')[1];
+  }, file.buffer.toString('base64')), 'base64');
+  return makeScanPdf(jpeg, '/Width 820 /Height 540 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode');
+}
+
+function makeScanPdf(bytes: Buffer, image: string) {
+  const paint = 'q 196.8 0 0 129.6 0 0 cm /Leaf Do Q';
+  const pageObject = (rotation: number) => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 196.8 129.6] /Rotate ' + rotation +
+    ' /Resources << /XObject << /Leaf 6 0 R >> >> /Contents 7 0 R >>';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>',
+    pageObject(0), pageObject(0), pageObject(90),
+    '<< /Type /XObject /Subtype /Image ' + image + ' /Length ' + bytes.length +
+      ' >>\nstream\n' + bytes.toString('latin1') + '\nendstream',
+    '<< /Length ' + paint.length + ' >>\nstream\n' + paint + '\nendstream',
+  ];
+  let pdf = '%PDF-1.6\n';
+  const offsets = objects.map((body, i) => {
+    const offset = pdf.length;
+    pdf += (i + 1) + ' 0 obj\n' + body + '\nendobj\n';
+    return offset.toString().padStart(10, '0') + ' 00000 n \n';
+  });
+  const start = pdf.length;
+  pdf += 'xref\n0 8\n0000000000 65535 f \n' + offsets.join('') +
+    'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n';
+  return { name: 'MS-1623.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf, 'latin1') };
+}
+
+test('PDF source supports page selection, distinct identical leaves, transcription and relinking the whole volume', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const pdf = await archivePdf(page);
+  const open = d.locator('input[aria-label="Open scan"]');
+  const chooser = page.getByRole('dialog', { name: 'Choose PDF page', exact: true });
+  const posts: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && /modules|transkribus|pdf/.test(r.url())) posts.push(r.url()); });
+  await expect(open).toHaveAttribute('accept', /application\/pdf/);
+  await open.setInputFiles(pdf);
+  await expect(chooser).toBeVisible();
+  await expect(btn(chooser, 'Previous PDF page')).toBeDisabled();
+  await btn(chooser, 'Next PDF page').click();
+  await expect(chooser.getByRole('img', { name: 'PDF page 2' })).toBeVisible();
+  await chooser.screenshot({ path: testInfo.outputPath('pdf-preview.png') });
+  await btn(chooser, 'Open selected page').click();
+  await expect(d.getByLabel('Source page')).toContainText('MS-1623.pdf · PDF 2/3');
+  await select(page, d);
+  await d.getByLabel('Shelfmark and folio').fill('MS 12 · f. 7r');
+  await d.getByLabel('Diplomatic reading').fill('Kglmed');
+  await btn(d, 'Verify reading').click();
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await btn(view, 'Detect lines').click();
+  await expect(view.locator('.paleo-order button')).toHaveCount(5);
+  await view.getByLabel('Line transcription text').fill('Anno Domini');
+  await btn(view, 'Verify and advance').click();
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  expect(await download(page, btn(d, 'Verified lines · TXT'))).toContain('MS 12 · f. 7r · PDF 2/3\nAnno Domini');
+  await btn(d, 'Browse PDF').click();
+  await expect(chooser.getByLabel('PDF page', { exact: true })).toHaveValue('2');
+  await btn(chooser, 'Previous PDF page').click();
+  await btn(chooser, 'Open selected page').click();
+  await expect(d.getByLabel('Shelfmark and folio')).toHaveValue(pdf.name);
+  await expect(d.locator('.paleo-mark.verified')).toHaveCount(0);
+  await btn(d, 'Find similar shapes').click();
+  await expect(d.locator('button[aria-label^="Matches "]')).toHaveCount(4);
+  const json = await download(page, btn(d, 'Export project'));
+  const project = JSON.parse(json);
+  expect(project.version).toBe(4);
+  expect(project.pages.map((p: {pdf: { number: number }}) => p.pdf.number)).toEqual([2, 1]);
+  expect(project.pages[0].sha256).not.toBe(project.pages[1].sha256);
+  expect(project.pages[0].pdf.sha256).toBe(project.pages[1].pdf.sha256);
+  expect(json).not.toMatch(/data:image|%PDF-|base64/);
+  await btn(d, 'Close').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  await expect(btn(d, 'Relink original PDF')).toBeVisible();
+  const relink = d.locator('input[aria-label="Relink original PDF"]');
+  await relink.setInputFiles({ ...pdf, buffer: Buffer.concat([pdf.buffer, Buffer.from('\n')]) });
+  await expect(d.getByRole('alert')).toContainText('does not match');
+  await expect(d.locator('.paleo-sheet canvas')).toHaveCount(0);
+  await relink.setInputFiles({ ...pdf, name: 'renamed.pdf' });
+  await expect(d.locator('.paleo-mark.verified')).toHaveCount(1);
+  await d.getByLabel('Source page').selectOption({ index: 1 });
+  await expect(d.locator('.paleo-mark.verified')).toHaveCount(0);
+  await expect(d.locator('.paleo-sheet canvas')).toBeVisible();
+  await btn(d, 'Specimen library').click();
+  const book = page.getByRole('dialog', { name: 'Specimen library', exact: true });
+  await expect(book.getByRole('img')).toHaveCount(1);
+  await expect(book.getByRole('article')).toContainText('MS 12 · f. 7r · PDF 2/3');
+  await btn(book, 'Open source').click();
+  await expect(d.getByLabel('Diplomatic reading')).toHaveValue('Kglmed');
+  expect(posts).toEqual([]);
+});
+
+test('PDF source rejects invalid input, cancels cleanly and remembers only a selected rotated page', async ({ page }) => {
+  const d = await start(page);
+  const open = d.locator('input[aria-label="Open scan"]');
+  await open.setInputFiles({ name: 'broken.pdf', mimeType: 'application/pdf', buffer: Buffer.from('not a PDF') });
+  await expect(d.getByRole('alert')).toContainText('Could not open this PDF');
+  const pdf = { ...await archivePdf(page), name: 'archívum.PDF', mimeType: 'application/octet-stream' };
+  const chooser = page.getByRole('dialog', { name: 'Choose PDF page', exact: true });
+  await open.setInputFiles(pdf);
+  await chooser.getByLabel('PDF page', { exact: true }).fill('4');
+  await expect(btn(chooser, 'Open selected page')).toBeDisabled();
+  await expect(chooser.getByRole('alert')).toBeVisible();
+  await btn(chooser, 'Close').click();
+  await expect(d.getByLabel('Source page')).toHaveCount(0);
+  await d.getByLabel('Keep new scans on this device').check();
+  await open.setInputFiles(pdf);
+  await chooser.getByLabel('PDF page', { exact: true }).fill('3');
+  await expect(btn(chooser, 'Next PDF page')).toBeDisabled();
+  await btn(chooser, 'Open selected page').click();
+  await expect(d.getByLabel('Source page')).toContainText('PDF 3/3');
+  const canvas = d.locator('.paleo-sheet canvas');
+  await expect(canvas).toBeVisible();
+  expect(await canvas.evaluate((el: HTMLCanvasElement) => el.width < el.height)).toBe(true);
+  await btn(d, 'Close').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  await expect(canvas).toBeVisible();
+  await expect(btn(d, 'Browse PDF')).toHaveCount(0);
+  await btn(d, 'Forget local copy').click();
+  await btn(d, 'Close').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  await expect(btn(d, 'Relink original PDF')).toBeVisible();
+});
+
+test('PDF source renders CCITT Group 4 and JPEG 2000 scans with the bundled codecs', async ({ page }) => {
+  const d = await start(page);
+  // Two losslessly encoded 16 by 16 test patterns, white on the left and black on the right.
+  const images = [
+    makeScanPdf(Buffer.from('JqL///////4AIAI=', 'base64'), '/Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 1 ' +
+      '/Filter /CCITTFaxDecode /DecodeParms << /Columns 16 /Rows 16 /K -1 /BlackIs1 true >>'),
+    makeScanPdf(Buffer.from('/0//UQAsAAAAAAAQAAAAEAAAAAAAAAAAAAAAEAAAABAAAAAAAAAAAAACBwEBBwEB/1IADAAAAAEABAQEAAH/XAAQQEBISFBISFBISFBISFD/ZAAlAAFDcmVhdGVkIGJ5IE9wZW5KUEVHIHZlcnNpb24gMi41LjP/kAAKAAAAAAA6AAH/k8+0CARfz7QEAM/ACAmngM/AFAI5NrFvgM/AHBfYqogoRD+Az8AUIhoPKD+A/9k=', 'base64'),
+      '/Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JPXDecode'),
+  ];
+  for (const [i, image] of images.entries()) {
+    image.name = 'compressed-' + i + '.pdf';
+    await d.locator('input[aria-label="Open scan"]').setInputFiles(image);
+    const chooser = page.getByRole('dialog', { name: 'Choose PDF page', exact: true });
+    await expect(chooser.getByRole('img')).toBeVisible();
+    await btn(chooser, 'Open selected page').click();
+    await expect(d.getByLabel('Shelfmark and folio')).toHaveValue(image.name);
+    const tones = await d.locator('.paleo-sheet canvas').evaluate((el: HTMLCanvasElement) => {
+      const context = el.getContext('2d')!;
+      return [.25, .75].map(x => context.getImageData(el.width * x, el.height / 2, 1, 1).data[0]);
+    });
+    expect(tones[0]).toBeGreaterThan(240);
+    expect(tones[1]).toBeLessThan(15);
+  }
+});
