@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PNG } from 'pngjs';
 import { createAssetMetadata } from '../src/model/assets.ts';
-import { DEFAULT_IMAGE_EDITS } from '../src/model/imageEditing.ts';
+import { DEFAULT_IMAGE_EDITS, DEFAULT_RASTER_TONE } from '../src/model/imageEditing.ts';
 import { findManuscriptBlock } from '../src/model/manuscriptTreeTraversal.ts';
 import { publicPublicationManuscript } from '../src/model/publicationAnnotations.ts';
 import { commitManuscriptRevision, extractManuscriptState } from '../src/model/versioning.ts';
@@ -240,6 +240,38 @@ test('v2 is opt-in per image and revision, with strict geometry and private scan
     for (const history of [false, true]) {
       const bad = structuredClone(file);
       Object.assign(history ? previous(bad) : figure(bad).imageEditing!, image.imageEditing, update);
+      assert.throws(() => parseOmiJson(JSON.stringify(bad)), /invalid image-editing profile/);
+    }
+  }
+});
+
+test('v3 tone stays portable in JSON and archives; invalid cross-field values reject in current state and history', async () => {
+  const { manuscript, originalBytes, editedBytes } = await fixture();
+  const state = figure(manuscript).imageEditing!;
+  const tone = { ...DEFAULT_RASTER_TONE, gamma: 1.5 };
+  Object.assign(state, { version: 3, recipe: { ...state.recipe, tone } });
+  const committed = commitManuscriptRevision(manuscript, extractManuscriptState(manuscript), {
+    summary: 'Apply advanced tonal adjustment', events: [{ operation: 'block.update', targetId: 'block-one',
+      nextValue: manuscript.sections[0]!.blocks[0] }], timestamp: '2026-12-15T09:00:00.000Z',
+  });
+  const portable = toPortableOmiManuscript(committed) as OmiManuscript;
+  const parsed = parseOmiJson(JSON.stringify(portable));
+  assert.deepEqual(figure(parsed).imageEditing!.recipe.tone, tone);
+  assert.equal(figure(publicPublicationManuscript(parsed)).imageEditing, undefined);
+  const archive = await buildOmiContainer(parsed, async () => undefined);
+  assert.equal(archive.validForExport, true, JSON.stringify(archive.diagnostics));
+  const reopened = await inspectOmiContainer(archive.bytes);
+  assert.equal(reopened.validForImport, true, JSON.stringify(reopened.diagnostics));
+  assert.deepEqual(figure(reopened.manuscript!).imageEditing!.recipe.tone, tone);
+  assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === 'original-asset')!.bytes, originalBytes);
+  assert.deepEqual(reopened.assets.find(asset => asset.metadata.id === 'edited-asset')!.bytes, editedBytes);
+  for (const invalid of [{ blackPoint: 200, whitePoint: 100 }, { curve: [128, 64, 192] }, { gamma: 9 }]) {
+    for (const history of [false, true]) {
+      const bad = structuredClone(portable);
+      const target = history
+        ? (findManuscriptBlock(bad.revisionHistory.revisions.at(-1)!.snapshot.state.sections, figureId)!.block.visual as OmiImageBlockData)
+        : figure(bad);
+      Object.assign(target.imageEditing!, { version: 3, recipe: { ...state.recipe, tone: { ...tone, ...invalid } } });
       assert.throws(() => parseOmiJson(JSON.stringify(bad)), /invalid image-editing profile/);
     }
   }

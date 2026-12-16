@@ -38,6 +38,9 @@ import { ScanCorrectionDialog } from './ScanCorrectionDialog';
 import { useScanPreview } from './useScanPreview';
 import { RasterDetailDialog } from './RasterDetailDialog';
 import { RasterPrintSize } from './RasterPrintSize';
+import { RasterHistogramPanel } from './RasterHistogramPanel';
+import { RasterToneControls } from './RasterToneControls';
+import { rasterToneCopy } from '../i18n/rasterTone';
 import { ArtworkColors } from './PublicationSwatches';
 import { VectorArtworkEditor } from './VectorArtworkEditor';
 import { getVectorEditingCopy } from '../i18n/vectorEditing';
@@ -58,11 +61,12 @@ interface CropDrag {
   crop: Crop;
   before: DraftHistory;
 }
-interface Preview { session: ImageEditingSession; perspective?: ScanCorners; key: string; vectorSvg?: string; url: string }
+interface Preview { session: ImageEditingSession; perspective?: ScanCorners; key: string; vectorSvg?: string; url: string; blob: Blob }
 interface Failure { phase: 'load' | 'preview' | 'apply'; error: unknown }
 
 const MAX_DRAFT_HISTORY = 60;
 const PREVIEW_DELAY_MS = 180;
+const PREVIEW_MAX_EDGE = 1200;
 const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
 const initialHistory = (recipe: ImageEditRecipe, vectorSvg?: string, artboard?: VectorArtboard, swatches: Swatches | null = null, perspective?: ScanCorners): DraftHistory => ({
   past: [], present: { recipe: normalizeImageEdits(recipe), aspect: 'free', vectorSvg, artboard, swatches, perspective }, future: [],
@@ -139,7 +143,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
   const vector = vectorSvg !== undefined;
   const perspective = history.present.perspective;
   const rasterSource = !!session && ['image/png', 'image/jpeg', 'image/webp'].includes(session.sourceMediaType);
-  const inkOpen = !!session && inkDraft?.session === session && inkDraft.draft === history.present &&
+  const inkOpen = !recipe.tone && !!session && inkDraft?.session === session && inkDraft.draft === history.present &&
     !vectorPending && !stale && !mutationBlocked && !busy && !geometryLocked;
   const cropped = recipe.crop.width < 1 || recipe.crop.height < 1;
   // Sample a selected line before downscaling. Enlarging the full-page
@@ -238,11 +242,11 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
     const timer = setTimeout(() => {
       void renderEditedImage(vectorSvg === undefined ? session.sourceBytes : new TextEncoder().encode(vectorSvg),
         vectorSvg === undefined ? session.sourceMediaType : 'image/svg+xml', recipe, {
-        previewMaxEdge: 1200, signal: controller.signal, perspective: vectorSvg ? undefined : perspective,
+        previewMaxEdge: PREVIEW_MAX_EDGE, signal: controller.signal, perspective: vectorSvg ? undefined : perspective,
       }).then(result => {
         if (!active || controller.signal.aborted) return;
         url = URL.createObjectURL(result.blob);
-        setPreview({ session, perspective, key: JSON.stringify(recipe), vectorSvg, url });
+        setPreview({ session, perspective, key: JSON.stringify(recipe), vectorSvg, url, blob: result.blob });
       }).catch(error => {
         if (active && !controller.signal.aborted) setFailure({ phase: 'preview', error });
       });
@@ -355,7 +359,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
     setTracePending(false);
   }
   async function traceRaster(region = false, ink?: RasterVectorizationRequest) {
-    if (!session || !rasterSource || unavailable || vectorPending || geometryLocked || traceController.current) return;
+    if (!session || !rasterSource || unavailable || vectorPending || geometryLocked || historyRef.current.present.recipe.tone || traceController.current) return;
     const target = session, before = historyRef.current;
     const controller = new AbortController();
     traceController.current = controller;
@@ -519,7 +523,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
   const error = stale ? copy.stale : mutationBlocked ? copy.locked : failure ? errorText(failure, copy, vector)
     : outputTooLarge ? copy.outputLimit : '';
   const tracing = rasterSource ? <RasterVectorizationControls locale={locale} settings={traceSettings}
-        disabled={unavailable || vectorPending} locked={geometryLocked} pending={tracePending} hasVector={vector}
+        disabled={unavailable || vectorPending || !!recipe.tone} locked={geometryLocked} pending={tracePending} hasVector={vector}
         objectMode={vector && editMode === 'objects'}
         summary={traceSummary && traceSummary.svg === vectorSvg ? traceSummary : undefined} error={traceError}
         onChange={settings => { setTraceSettings(settings); setTraceError(undefined); }}
@@ -543,7 +547,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
           <button type="button" disabled={unavailable || vectorPending} onClick={reset}>{geometryLocked ? copy.resetAdjustments : copy.reset}</button>
           {!vector && rasterSource && !geometryLocked && <button type="button" disabled={unavailable}
             onClick={() => setCorrecting(true)}><ScanLine size={16} aria-hidden="true" />{scan.title}</button>}
-          {rasterSource && !geometryLocked && <button type="button" disabled={unavailable || vectorPending}
+          {rasterSource && !geometryLocked && <button type="button" disabled={unavailable || vectorPending || !!recipe.tone}
             onClick={() => { endGroup(); setTraceError(undefined); setInkDraft({ session, draft: history.present }); }}>
             <Feather size={16} aria-hidden="true" />{inkCopy(locale).title}</button>}
           {!vector && rasterSource && <button type="button" disabled={unavailable || !outputSize || !previewReady} onClick={() => setDetail(true)}>
@@ -585,6 +589,7 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
         dock={<aside className="image-editor-controls" aria-label={vectorCopy.properties}>
         <h3><SlidersHorizontal size={15} aria-hidden="true" />{vectorCopy.properties}</h3>
         {tracing}
+        {recipe.tone && <p className="image-editor-hint" role="status">{rasterToneCopy(locale).vectorHint}</p>}
         <fieldset tabIndex={-1} ref={element => { imageSections.current.crop = element; }} disabled={unavailable || geometryLocked}><legend>{copy.crop}</legend>
           <label>{copy.aspect}<select value={history.present.aspect} onChange={event => selectAspect(event.target.value as Aspect)}>
             {([['free', copy.free], ['original', copy.originalAspect], ['square', copy.square], ['4:3', copy.landscape43], ['3:2', copy.landscape32], ['16:9', copy.wide], ['3:4', copy.portrait]] as const).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
@@ -632,6 +637,11 @@ export function ImageEditorDialog({ blockId, frame, production, onClose }: { blo
               onChange={event => patch({ [key]: event.currentTarget.valueAsNumber }, key)} onPointerUp={endGroup} onKeyUp={endGroup} onBlur={endGroup} />
           </label>)}
           <label className="image-editor-checkbox"><input type="checkbox" checked={recipe.grayscale} onChange={event => patch({ grayscale: event.target.checked })} />{copy.grayscale}</label>
+          {rasterSource && !vector && <RasterToneControls locale={locale} tone={recipe.tone}
+            onChange={(tone, group) => patch({ tone }, group)} onEnd={endGroup} />}
+          {rasterSource && !vector && !unavailable && <RasterHistogramPanel locale={locale} session={session}
+            geometryKey={JSON.stringify({ ...DEFAULT_IMAGE_EDITS, ...geometry(recipe) })} perspective={perspective}
+            edited={previewReady ? preview.blob : undefined} previewFailed={failure?.phase === 'preview'} previewMaxEdge={PREVIEW_MAX_EDGE} />}
         </fieldset>
         </aside>}>
       <div className="image-editor-previews" data-expanded={largePreview}>

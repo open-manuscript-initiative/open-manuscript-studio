@@ -86,6 +86,9 @@ const RENDER_OBSERVATION_FAILURES = new Set([
   'LCC_BROWSER_RENDER_STATUS', 'LCC_BROWSER_RENDER_HEADERS', 'LCC_BROWSER_RENDER_BODY_UNAVAILABLE',
   'LCC_BROWSER_RENDER_BODY_SIZE', 'LCC_BROWSER_RENDER_BINDING', 'LCC_BROWSER_RENDER_REQUEST_FAILED',
   'LCC_BROWSER_RENDER_ABORTED', 'LCC_BROWSER_RENDER_DISCONNECTED', 'LCC_BROWSER_RENDER_TIMEOUT',
+  'LCC_BROWSER_RENDER_CONTEXT_CHANGED', 'LCC_BROWSER_RENDER_COMPUTE_INTEGRITY',
+  'LCC_BROWSER_RENDER_COMPUTE_FAILED', 'LCC_BROWSER_RENDER_COMPUTE_BUSY',
+  'LCC_BROWSER_RENDER_UI_READY_AFTER_ABORT',
 ]);
 
 export function renderRequestFailure(request) {
@@ -98,6 +101,23 @@ export function renderRequestFailure(request) {
     case 'net::ERR_TIMED_OUT': return new Error('LCC_BROWSER_RENDER_TIMEOUT');
     default: return new Error('LCC_BROWSER_RENDER_REQUEST_FAILED');
   }
+}
+
+/** An aborted fetch is sometimes the consequence of an explicit reader
+ * rejection, rather than its cause. Only allow fixed UI messages; never
+ * put rendered manuscript, a URL, arbitrary errors or credentials in a receipt. */
+export function diagnoseReaderAbort(messages, artifactReady) {
+  const known = new Map([
+    ['The manuscript, account or PDF processor changed. Prepare the PDF again.', 'CONTEXT_CHANGED'],
+    ['The PDF could not be verified against this request. The result was discarded.', 'COMPUTE_INTEGRITY'],
+    ['PDF processing failed. Check the workstation tools and settings.', 'COMPUTE_FAILED'],
+    ['The PDF processor is busy. Retry when it is available.', 'COMPUTE_BUSY'],
+  ]);
+  for (const message of messages) {
+    const code = known.get(message);
+    if (code) return new Error('LCC_BROWSER_RENDER_' + code);
+  }
+  return new Error(artifactReady ? 'LCC_BROWSER_RENDER_UI_READY_AFTER_ABORT' : 'LCC_BROWSER_RENDER_ABORTED');
 }
 
 /** The receipt has a bounded code field, so retain the scenario phase in that
@@ -265,7 +285,7 @@ async function download(page, button, maximumBytes) {
  * owner consumes the normal hidden Yjs-to-OMI projection and reader export UI. */
 export async function runBrowserScenario({ browser, origin, mode, accounts, documentId,
   pairingCode, addEditor, verifyPdf, signal }) {
-  let phase = 'CONFIGURATION', observerFailure = null;
+  let phase = 'CONFIGURATION', observerFailure = null, reader;
   const contexts = [], downloads = [], records = [], observations = [];
   let otherProcessingPosts = 0, staleDownloads;
   const interrupted = () => { void Promise.allSettled(contexts.map(context => context.close())); };
@@ -399,15 +419,24 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
     await expect(publication).not.toHaveAttribute('aria-disabled', 'true');
     phase = 'READER_OPEN';
     await publication.click();
-    const reader = owner.locator('[data-publication-reader-workspace] .mobile-publication-presentation');
+    reader = owner.locator('[data-publication-reader-workspace] .mobile-publication-presentation');
     await expect(reader).toBeVisible();
     await expect(owner.locator('[data-integrated-publication-workspace]')).toHaveCount(0);
     const save = reader.getByRole('button', { name: 'Save print PDF', exact: true });
     const refresh = reader.getByRole('button', { name: 'Refresh preview', exact: true });
     const artifactButton = reader.getByRole('button', { name: /^Download document \(/ });
     const sidecarButton = reader.getByRole('button', { name: 'Download verification JSON', exact: true });
+    phase = 'READER_COMMITTED_PROJECTION';
+    // Switching workspaces parks the authoring view, but its collaborative
+    // projection continues to run. Confirm convergence on the retained editor
+    // after that transition, then refresh the read-only preview from the final
+    // committed source. This is setup only: never retry or hide a failed render.
+    await waitForCommittedProjection(owner, editor, documentId, INITIAL_TEXT);
     phase = 'READER_READY';
+    await expect(refresh).toBeEnabled({ timeout: 30000 });
+    await refresh.click();
     await expect(save).toBeEnabled({ timeout: 30000 });
+    active();
 
     const verifyExport = async (index, recovered) => {
       await expect.poll(() => { active(); return artifactButton.isVisible(); }, { timeout: 180000 }).toBe(true);
@@ -505,6 +534,16 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
   } catch (error) {
     // eslint-disable-next-line preserve-caught-error -- Raw Playwright errors can contain private account inputs or document data.
     if (signal?.aborted) throw new Error('LCC_BROWSER_' + phase + '_INTERRUPTED');
+    // Let an aborted reader settle before reading only its known, fixed UI
+    // rejection categories. Do not retry, deliver, or accept an aborted response.
+    if (observerFailure?.message === 'LCC_BROWSER_RENDER_ABORTED' && reader) {
+      try {
+        await expect(reader.getByRole('button', { name: 'Refresh preview', exact: true }))
+          .toBeEnabled({ timeout: 5000 });
+        observerFailure = diagnoseReaderAbort(await reader.getByRole('alert').allTextContents(),
+          await reader.getByRole('button', { name: /^Download document \(/ }).isVisible());
+      } catch { /* The original fixed transport code is sufficient. */ }
+    }
     // A failed response may prevent the download button from ever appearing.
     // Keep that observed failure instead of the resulting visibility timeout.
     // eslint-disable-next-line preserve-caught-error -- Only bounded stage codes may cross the browser child boundary.

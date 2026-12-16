@@ -335,3 +335,25 @@
   background: var(--image-editor-accent); color: white; border-color: white; z-index: 1;
 }
 .scan-correction .image-editor-footer > span { flex: 1; color: var(--image-editor-muted); font-size: .75rem; }
+
+/* Preview-only tonal diagnostics in the image properties dock. */
+.raster-histogram { display: grid; gap: .45rem; min-width: 0; }
+.raster-histogram > button { justify-self: start; }
+.raster-histogram-chart { display: grid; gap: .2rem; }
+.raster-histogram-chart svg { display: block; width: 100%; height: 3rem; background: var(--image-editor-paper); border: 1px solid var(--image-editor-border); }
+.raster-histogram-chart path { fill: none; stroke-width: 1; }
+.raster-histogram-before { stroke: var(--image-editor-muted); }
+.raster-histogram-after { stroke: var(--image-editor-accent); }
+.raster-histogram-chart > div { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; color: var(--image-editor-muted); }
+.raster-histogram-values { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .73rem; font-variant-numeric: tabular-nums; }
+.raster-histogram-values :is(th,td) { border-bottom: 1px solid var(--image-editor-border); padding: .2rem; text-align: end; overflow-wrap: anywhere; }
+.raster-histogram-values th[scope=row] { width: 40%; text-align: start; font-weight: normal; }
+
+.raster-tone-controls { display: grid; gap: .45rem; min-width: 0; }
+.raster-tone-controls > button { justify-self: start; }
+.raster-tone-controls fieldset { border: 1px solid var(--image-editor-border); padding: .45rem; }
+.raster-tone-curve { display: block; width: 100%; max-height: 12rem; background: var(--image-editor-paper); border: 1px solid var(--image-editor-border); }
+.raster-tone-grid { fill: none; stroke: var(--image-editor-muted); stroke-width: .8; opacity: .6; }
+.raster-tone-line { fill: none; stroke: var(--image-editor-accent); stroke-width: 2.5; }
+.raster-tone-point { fill: var(--image-editor-accent); stroke: var(--image-editor-paper); stroke-width: 1; }
+.raster-tone-axis { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; color: var(--image-editor-muted); }

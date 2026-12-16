@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  DEFAULT_IMAGE_EDITS,
+  DEFAULT_IMAGE_EDITS, DEFAULT_RASTER_TONE,
   ImageEditingError,
   applyImageEditTones,
   hasImageEdits,
@@ -10,7 +10,7 @@ import {
   normalizeImageEditingState,
   normalizeImageEdits,
   sameImageEditGeometry,
-  type ImageEditRecipe,
+  type ImageEditRecipe, type RasterToneRecipe,
 } from '../src/model/imageEditing.ts';
 import { imageEditingRenderPlan } from '../src/services/imageEditingWorkerProtocol.ts';
 import { pageProjection, rectangleCorners, scanSurface, straightenAngle, suggestScanCrop, validCorners, type ScanCorners } from '../src/model/scanCorrection.ts';
@@ -330,4 +330,44 @@ test('only strict v2 raster profiles retain a convex scan mapping, independently
     { source: { ...state.source, mediaType: 'image/svg+xml' } }]) {
     assert.throws(() => normalizeImageEditingState({ ...state, ...change }), ImageEditingError);
   }
+});
+
+test('advanced raster levels, gamma, gains and monotone curve preserve alpha and use the documented order', () => {
+  const tones = (patch: Partial<RasterToneRecipe>) => edits({ tone: { ...DEFAULT_RASTER_TONE, ...patch } });
+  const levels = new Uint8ClampedArray([10, 110, 210, 77, 0, 240, 110, 255]);
+  applyImageEditTones(levels, tones({ blackPoint: 10, whitePoint: 210 }));
+  assert.deepEqual([...levels], [0, 128, 255, 77, 0, 255, 128, 255]);
+  const gamma = new Uint8ClampedArray([64, 0, 255, 123]);
+  applyImageEditTones(gamma, tones({ gamma: 2 }));
+  assert.deepEqual([...gamma], [128, 0, 255, 123]);
+  const balance = new Uint8ClampedArray([100, 100, 100, 200]);
+  applyImageEditTones(balance, tones({ redGain: 1.5, greenGain: .5 }));
+  assert.deepEqual([...balance], [150, 50, 100, 200]);
+  const curve = new Uint8ClampedArray([64, 128, 192, 0, 32, 96, 224, 255]);
+  applyImageEditTones(curve, tones({ curve: [32, 96, 224] }));
+  assert.deepEqual([...curve], [32, 96, 224, 0, 16, 64, 240, 255]);
+  const composed = new Uint8ClampedArray([100, 100, 100, 128]);
+  applyImageEditTones(composed, edits({ brightness: 10, tone: {
+    ...DEFAULT_RASTER_TONE, redGain: 2, blackPoint: 20, whitePoint: 220, gamma: 1, curve: [32, 128, 192],
+  } }));
+  assert.deepEqual([...composed], [255, 115, 115, 128]);
+  assert.equal(tones({}).tone, undefined);
+  assert.equal(hasImageEdits(tones({})), false);
+  assert.equal(sameImageEditGeometry(tones({ gamma: 2 }), DEFAULT_IMAGE_EDITS), true);
+});
+
+test('advanced raster tone rejects crossing levels, nonmonotone curves, unknown and nonfinite fields', () => {
+  for (const patch of [
+    { blackPoint: 128, whitePoint: 128 }, { blackPoint: 160, whitePoint: 100 }, { blackPoint: .5 },
+    { gamma: 0 }, { gamma: Infinity }, { redGain: 2.01 }, { greenGain: .49 },
+    { curve: [64, 128, 127] }, { curve: [64, 128] }, { curve: [64, 128, 256] }, { unknown: 1 },
+  ]) assert.throws(() => normalizeImageEdits({ tone: { ...DEFAULT_RASTER_TONE, ...patch } }), ImageEditingError);
+  const state = { version: 3, source: { assetId: 'original', mediaType: 'image/png', width: 10, height: 8 },
+    renderedAssetId: 'edited', recipe: { tone: { ...DEFAULT_RASTER_TONE, gamma: 2 } } };
+  assert.equal(normalizeImageEditingState(state).version, 3);
+  assert.equal(normalizeImageEditingState({ ...state, perspective: rectangleCorners(DEFAULT_IMAGE_EDITS.crop) }).version, 3);
+  for (const patch of [
+    { version: 1 }, { version: 2, perspective: rectangleCorners(DEFAULT_IMAGE_EDITS.crop) }, { recipe: { tone: DEFAULT_RASTER_TONE } },
+    { source: { ...state.source, mediaType: 'image/svg+xml' } }, { vector: { version: 1, svg: '<svg/>' } },
+  ]) assert.throws(() => normalizeImageEditingState({ ...state, ...patch }), ImageEditingError);
 });

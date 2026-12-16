@@ -80,6 +80,61 @@ async function openImageEditor(page: Page) {
   return dialog;
 }
 
+test('tone histogram compares the same raster crop and refreshes after tone changes without saving', async ({ page }) => {
+  const fixture = await openImageDocument(page);
+  const dialog = await openImageEditor(page);
+  await dialog.getByRole('button', { name: 'Tone histogram' }).click();
+  const table = dialog.getByRole('table', { name: 'Tone histogram' });
+  const samples = table.getByRole('row', { name: /Sampled pixels/ });
+  const white = table.getByRole('row', { name: /Pure white/ });
+  await expect(samples.getByRole('cell')).toHaveText(['51,200', '51,200']);
+  await expect(white.getByRole('cell')).toHaveText(['0%', '0%']);
+
+  await dialog.getByRole('spinbutton', { name: 'Crop width (px)' }).fill('160');
+  await dialog.getByRole('spinbutton', { name: 'Crop width (px)' }).press('Tab');
+  await expect(samples.getByRole('cell')).toHaveText(['25,600', '25,600']);
+  await dialog.getByRole('combobox', { name: 'Histogram channel' }).selectOption('red');
+  await dialog.getByRole('slider', { name: 'Brightness' }).fill('100');
+  await expect(white.getByRole('cell')).toHaveText(['0%', '100%']);
+  await dialog.getByRole('slider', { name: 'Brightness' }).fill('0');
+  await expect(white.getByRole('cell')).toHaveText(['0%', '0%']);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const image = await readImage(page);
+  expect(image.digest).toBe(fixture.sourceDigest);
+  expect(image.assetIds).toEqual([fixture.asset.id]);
+});
+
+test('advanced raster tone renders, saves and reopens without altering the original asset', async ({ page }) => {
+  const fixture = await openImageDocument(page);
+  let dialog = await openImageEditor(page);
+  await dialog.getByRole('button', { name: 'Advanced tone', exact: true }).click();
+  await dialog.getByRole('slider', { name: 'Blue gain' }).fill('0.5');
+  await dialog.getByRole('slider', { name: 'Curve midtones (128)' }).fill('100');
+  await expect(dialog.getByText('Preview ready', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const edited = await readImage(page);
+  expect(edited.visual.imageEditing?.version).toBe(3);
+  expect(edited.visual.imageEditing?.recipe.tone).toMatchObject({ blueGain: .5, curve: [64, 100, 192] });
+  expect(edited.pixels).toEqual([0, 0, 100, 255]);
+  expect(edited.assetIds).toContain(fixture.asset.id);
+  dialog = await openImageEditor(page);
+  await expect(dialog.getByRole('slider', { name: 'Blue gain' })).toHaveValue('0.5');
+  await expect(dialog.getByRole('slider', { name: 'Curve midtones (128)' })).toHaveValue('100');
+  await dialog.getByRole('button', { name: 'Reset advanced tone', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(dialog.getByRole('slider', { name: 'Blue gain' })).toHaveValue('0.5');
+  await dialog.getByRole('button', { name: 'Reset advanced tone', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Apply changes', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const restored = await readImage(page);
+  expect(restored.visual.imageEditing).toBeUndefined();
+  expect(restored.digest).toBe(fixture.sourceDigest);
+});
+
 function storedZipEntries(values: number[]) {
   const bytes = Uint8Array.from(values), view = new DataView(bytes.buffer);
   const entries = new Map<string, Uint8Array>();
@@ -193,7 +248,7 @@ test('the real local worker produces exact crop, clockwise rotation and flip pix
 test('fallback rendering preserves pixels and cancellation, unsupported inputs and source limits reject cleanly', async ({ page }) => {
   await installMockStudioApi(page); await page.goto('/');
   const result = await page.evaluate(async () => {
-    const [{ renderEditedImage }, { DEFAULT_IMAGE_EDITS }, { sha256Hex }] = await Promise.all([
+    const [{ renderEditedImage }, { DEFAULT_IMAGE_EDITS, DEFAULT_RASTER_TONE }, { sha256Hex }] = await Promise.all([
       import('/src/services/imageEditing.ts'), import('/src/model/imageEditing.ts'), import('/src/model/assets.ts'),
     ]);
     const canvas = document.createElement('canvas'); canvas.width = 2; canvas.height = 1;
@@ -202,13 +257,21 @@ test('fallback rendering preserves pixels and cancellation, unsupported inputs a
     const bytes = new Uint8Array(await blob.arrayBuffer()), before = await sha256Hex(bytes);
     const originalWorker = window.Worker;
     Object.defineProperty(window, 'Worker', { configurable: true, writable: true, value: undefined });
-    let fallback;
+    let fallback, advancedFallback;
+    const advanced = { ...DEFAULT_IMAGE_EDITS, tone: { ...DEFAULT_RASTER_TONE, blueGain: .5, curve: [64, 100, 192] as const } };
+    const pixels = async (result: Awaited<ReturnType<typeof renderEditedImage>>) => {
+      const bitmap = await createImageBitmap(result.blob);
+      const context = canvas.getContext('2d')!; context.clearRect(0, 0, 2, 1); context.drawImage(bitmap, 0, 0); bitmap.close();
+      return { backend: result.backend, pixels: Array.from(context.getImageData(0, 0, 2, 1).data) };
+    };
     try {
       const rendered = await renderEditedImage(bytes, 'image/png', { ...DEFAULT_IMAGE_EDITS, flipX: true });
       const bitmap = await createImageBitmap(rendered.blob);
       const context = canvas.getContext('2d')!; context.clearRect(0, 0, 2, 1); context.drawImage(bitmap, 0, 0); bitmap.close();
       fallback = { backend: rendered.backend, pixels: Array.from(context.getImageData(0, 0, 2, 1).data) };
+      advancedFallback = await pixels(await renderEditedImage(bytes, 'image/png', advanced));
     } finally { Object.defineProperty(window, 'Worker', { configurable: true, writable: true, value: originalWorker }); }
+    const advancedWorker = await pixels(await renderEditedImage(bytes, 'image/png', advanced));
     const errors: string[] = [];
     const reject = async (operation: Promise<unknown>) => {
       try { await operation; return 'resolved'; } catch (error) { return (error as { code?: string; name: string }).code ?? (error as Error).name; }
@@ -226,8 +289,12 @@ test('fallback rendering preserves pixels and cancellation, unsupported inputs a
     const pending = renderEditedImage(bytes, 'image/png', DEFAULT_IMAGE_EDITS, { signal: active.signal });
     active.abort(); errors.push(await reject(pending));
     const recovery = await renderEditedImage(bytes, 'image/png', DEFAULT_IMAGE_EDITS);
-    return { fallback, errors, before, after: await sha256Hex(bytes), recovery: [recovery.width, recovery.height] };
+    return { fallback, advancedFallback, advancedWorker, errors, before, after: await sha256Hex(bytes), recovery: [recovery.width, recovery.height] };
   });
+  expect(result.advancedFallback.backend).toBe('main-thread');
+  expect(result.advancedWorker.backend).toBe('worker');
+  expect(result.advancedFallback.pixels).toEqual([255, 0, 0, 255, 0, 0, 100, 255]);
+  expect(result.advancedWorker.pixels).toEqual(result.advancedFallback.pixels);
   expect(result.fallback.backend).toBe('main-thread');
   expect(result.fallback.pixels).toEqual([0, 0, 255, 255, 255, 0, 0, 255]);
   expect(result.errors[0]).toBe('cancelled');
