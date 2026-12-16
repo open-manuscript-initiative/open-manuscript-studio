@@ -1198,3 +1198,61 @@ test('guided lines divide one verified PDF frame on a narrow screen without disc
   expect(saved.pages[0].lines[0]).toMatchObject({ verified: false, text: 'Kglmed ſzolgája', hand: 'B' });
   await expect(btn(d, 'Verified lines · TXT')).toBeDisabled();
 });
+
+test('straighten a curved column on mobile, retain the original photograph and reopen corrected rows', async ({ page }) => {
+  const d = await start(page);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640; canvas.height = 360;
+    const c = canvas.getContext('2d')!;
+    c.fillStyle = '#fff6db'; c.fillRect(0, 0, canvas.width, canvas.height);
+    c.fillStyle = '#493221'; c.font = '18px serif';
+    for (let i = 0; i < 5; i++) for (let x = 20; x < 600; x += 22) {
+      const t = x / 640;
+      const y = 55 + i * 44 + 36 * (t - .5) + 60 * 4 * t * (1 - t);
+      c.fillText('m', x, y);
+    }
+    return canvas.toDataURL('image/png').split(',')[1]!;
+  });
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles({
+    name: 'curved-folio.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  });
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  const canvas = view.locator('.paleo-sheet canvas');
+  await expect(btn(view, 'Detect lines')).toBeEnabled();
+  await canvas.press('Enter');
+  for (const [field, value] of [['X', '0'], ['Y', '0'], ['Width', '640'], ['Height', '360']])
+    await view.getByLabel(field, { exact: true }).fill(value);
+  await btn(view, 'Add as line').click();
+  await view.getByLabel('Line transcription text').fill('Earlier transcription');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const original = await canvas.evaluate(el => (el as HTMLCanvasElement).toDataURL());
+  await btn(view, 'Straighten lines').click();
+  const dialog = page.getByRole('dialog', { name: 'Straighten lines', exact: true });
+  await expect(dialog.getByLabel('Straightened preview')).toBeVisible();
+  expect(await dialog.getByLabel('Straightened preview').evaluate(el => (el as HTMLCanvasElement).height)).toBeLessThan(360);
+  await dialog.getByLabel('Number of lines').fill('5');
+  await expect(dialog.locator('.paleo-divider')).toHaveCount(4);
+  await dialog.getByLabel('Show original frame').check();
+  await expect(dialog.getByLabel('Straightened preview')).toHaveCount(0);
+  await expect(btn(dialog, 'Apply frames')).toBeDisabled();
+  await dialog.getByLabel('Show original frame').uncheck();
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await btn(dialog, 'Apply frames').click();
+  await expect(view.locator('.paleo-order button')).toHaveCount(5);
+  await expect(view.getByLabel('Line transcription text')).toHaveValue('Earlier transcription');
+  await expect(view.getByLabel('Straightened preview')).toBeVisible();
+  expect(await canvas.evaluate(el => (el as HTMLCanvasElement).toDataURL())).toBe(original);
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const exported = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(exported.version).toBe(6);
+  expect(exported.pages[0].lines).toHaveLength(5);
+  expect(exported.pages[0].lines[0].strip.tops).toHaveLength(9);
+  expect(exported.pages[0].lines[0].verified).toBe(false);
+  await btn(d, 'Line transcription').click();
+  await expect(view.getByLabel('Straightened preview')).toBeVisible();
+  await view.getByLabel('Show original frame').check();
+  await expect(view.getByLabel('Straightened preview')).toHaveCount(0);
+});

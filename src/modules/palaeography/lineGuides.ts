@@ -1,5 +1,6 @@
 import type { InkPage } from './matching';
-import { inside, mapBox, MAX_LINES, type Box, type Size, type TranscriptLine } from './model';
+import { inside, mapBox, MAX_LINES, type Box, type LineStrip, type Size, type TranscriptLine } from './model';
+import { stripBand } from './lineStraightening';
 import { insertRows, rowTaken, sameBox } from './transcription';
 
 // A compact projection of the already bounded, oriented analysis mask.
@@ -67,23 +68,37 @@ export function lineBands(area: Box, cuts: number[]) {
   });
 }
 
-export function planRows(lines: TranscriptLine[], area: Box, cuts: number[], replace: boolean) {
-  return lineBands(area, cuts).map(box => ({ box, skip: !replace && rowTaken(lines, box) }));
+export function planRows(lines: TranscriptLine[], area: Box, cuts: number[], replace: boolean, plan?: LineStrip) {
+  const regions: { box: Box; strip?: LineStrip }[] = plan
+    ? [...cuts, plan.height].map((bottom, i) => stripBand(area, plan, cuts[i - 1] ?? 0, bottom))
+    : lineBands(area, cuts).map(box => ({ box }));
+  return regions.map(row => ({ ...row, skip: !replace && rowTaken(lines, row.box) }));
 }
 
 // Commit the entire preview or nothing. New selections follow normal column
 // ordering. Splitting a row preserves its place, hand, id and undivided text.
 export function applyRows(lines: TranscriptLine[], area: Box, cuts: number[], replaceId: string | undefined,
-  hand: string, capacity: number, makeId: () => string) {
+  hand: string, capacity: number, makeId: () => string, plan?: LineStrip) {
   const replacing = replaceId !== undefined;
-  const boxes = planRows(lines, area, cuts, replacing).filter(row => !row.skip).map(row => row.box);
-  const added = boxes.length - Number(replacing);
-  if (!added || added > capacity || added + lines.length > MAX_LINES) return;
-  if (!replacing) return insertRows(lines, boxes, hand, makeId);
+  const rows = planRows(lines, area, cuts, replacing, plan).filter(row => !row.skip);
+  const added = rows.length - Number(replacing);
+  if (!rows.length || (!added && !plan) || added > capacity || added + lines.length > MAX_LINES) return;
+  if (!replacing) {
+    // All generated bands use the same original selection. Their source
+    // envelopes can overlap, so carry the shape by id, not by area matching.
+    const shapes = new Map<string, LineStrip>();
+    let created = 0;
+    const result = insertRows(lines, rows.map(row => row.box), hand, () => {
+      const id = makeId(), shape = rows[created++].strip;
+      if (shape) shapes.set(id, shape);
+      return id;
+    });
+    return { ...result, next: result.next.map(row => shapes.has(row.id) ? { ...row, strip: shapes.get(row.id) } : row) };
+  }
   const index = lines.findIndex(line => line.id === replaceId);
   const original = lines[index];
   if (!original || !sameBox(original.box, area)) return;
-  const rows = boxes.map((box, i) => ({ id: i ? makeId() : original.id, box, hand: original.hand,
+  const replacements = rows.map(({ box, strip }, i) => ({ id: i ? makeId() : original.id, box, ...(strip ? { strip } : {}), hand: original.hand,
     text: i ? '' : original.text, verified: false }));
-  return { next: [...lines.slice(0, index), ...rows, ...lines.slice(index + 1)], first: original.id };
+  return { next: [...lines.slice(0, index), ...replacements, ...lines.slice(index + 1)], first: original.id };
 }

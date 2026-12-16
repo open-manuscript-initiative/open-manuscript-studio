@@ -7,6 +7,7 @@ import { lineView, orientedSize, toSource, toView, turn, withRotation } from '..
 import { lineKeys, linePositions, lineRegion, matchLine, MAX_LINE_KEYS } from '../src/modules/palaeography/lineMatching.ts';
 import { composeLine, conflict, propose, startDraft } from '../src/modules/palaeography/lineDraft.ts';
 import { applyRows, inkRows, lineBands, moveCut, planRows, suggestCuts } from '../src/modules/palaeography/lineGuides.ts';
+import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains, stripPolygon } from '../src/modules/palaeography/lineStraightening.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
 import { insertRows, lineReadings, mergeRows, sameTranscript, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
 import { pageInk, findSimilar, sampleInk } from '../src/modules/palaeography/matching.ts';
@@ -90,7 +91,7 @@ test('palaeography keeps hands and decisions separate, preserves provenance, and
 });
 test('project admission rejects detached boxes, duplicate ids, unreviewed keys and foreign fields', () => {
   const project = { ...emptyProject(), pages: [first], readings: [verified] };
-  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 6 }, { readings: [verified, verified] },
+  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 7 }, { readings: [verified, verified] },
     { readings: [{ ...verified, box: { ...sampleBox, x: 899 } }] }, { readings: [{ ...verified, sample: undefined }] },
     { readings: [{ ...verified, status: 'uncertain' }] }, { sourceBytes: 'omitted' }])
     assert.throws(() => parseProject(JSON.stringify({ ...project, ...bad })));
@@ -653,4 +654,93 @@ test('saved line state ignores property order but detects text, location, verifi
   const two = { ...line, id: 'L2' };
   assert.equal(sameTranscript([line, two], [two, line]), false);
   assert.equal(sameTranscript([line, two], [line]), false);
+});
+
+
+test('a curved column is flattened without changing the source mask, and line strips survive saved source coordinates', () => {
+  const size = { width: 640, height: 360 };
+  const area = { x: 0, y: 0, ...size };
+  const plan = stripPlan(area, { slant: 10, bend: 18 }, 0);
+  const mask = new Uint8Array(size.width * size.height);
+  for (const baseline of [22, 68, 114, 160, 206]) {
+    for (let x = 15; x < size.width - 15; x++) {
+      if (x % 41 > 33) continue;
+      const top = baseline + Math.round(stripTop(plan.tops, (x + .5) / size.width));
+      for (let y = top; y < top + 13; y++) if (x % 7 < 3 || y === top + 11) mask[y * size.width + x] = 1;
+    }
+  }
+  const original = mask.slice(), ink = { ...size, mask };
+  const estimate = estimateStraightening(ink, size, area);
+  assert.ok(Math.abs(estimate.slant - 10) <= 3, JSON.stringify(estimate));
+  assert.ok(Math.abs(estimate.bend - 18) <= 3, JSON.stringify(estimate));
+  const flat = flattenedInk(ink, size, area, stripPlan(area, estimate, 0));
+  const boxes = detectRows(flat, { x: 0, y: 0, width: flat.width, height: flat.height });
+  assert.equal(boxes.length, 5, JSON.stringify(boxes));
+  assert.deepEqual(mask, original);
+  const page = { ...first, ...size };
+  const cuts = [51, 97, 143, 189];
+  const before = { ...line, box: area };
+  let id = 0;
+  const applied = applyRows([before], area, cuts, before.id, 'B', 4, () => 'curve-' + (++id), plan)!;
+  assert.equal(applied.next.length, 5);
+  assert.equal(applied.next[0].text, before.text);
+  assert.ok(applied.next.every(row => !row.verified && row.strip && row.id));
+  const project = withTranscript({ ...emptyProject(), pages: [page] }, page, applied.next);
+  assert.equal(project.version, 6);
+  assert.deepEqual(parseProject(JSON.stringify(project)).pages[0].lines, applied.next);
+  assert.throws(() => parseProject(JSON.stringify({ ...project, version: 5 })));
+  assert.equal(withRotation(project, page, 90).version, 6);
+  assert.equal(applyRows([before], area, cuts, before.id, 'B', 3, () => 'no', plan), undefined);
+  // One line can be corrected too, without discarding its transcription.
+  const single = applyRows([before], area, [], before.id, 'B', 0, () => 'no', plan)!;
+  assert.equal(single.next.length, 1);
+  assert.equal(single.next[0].text, before.text);
+});
+
+test('strip membership and geometry remain aligned through quarter-turns', () => {
+  const area = { x: 15, y: 30, width: 100, height: 150 };
+  for (const angle of [0, 90, 180, 270] as const) {
+    const plan = stripPlan(area, { slant: -14, bend: 20 }, angle);
+    const corrected = applyRows([], area, [30, 60], undefined, 'A', 3, (() => { let n = 0; return () => 's' + ++n; })(), plan)!;
+    for (const row of corrected.next) {
+      const strip = row.strip!;
+      assert.equal(Math.max(...strip.tops) + strip.height, row.box.height);
+      const sourceBox = toSource(row.box, { width: 500, height: 500 }, angle);
+      assert.deepEqual(toView(sourceBox, { width: 500, height: 500 }, angle), row.box);
+      const h = row.box.height;
+      const v = (strip.tops[4] + strip.height / 2) / h;
+      for (const delta of [0, 90, 180, 270]) {
+        const view = (angle + delta) % 360 as 0 | 90 | 180 | 270;
+        const [u1, v1] = delta === 90 ? [1 - v, .5] : delta === 180 ? [.5, 1 - v] : delta === 270 ? [v, .5] : [.5, v];
+        assert.ok(stripContains(strip, u1, v1, view));
+        assert.ok(stripPolygon(strip, view).every(([x, y]) => x >= 0 && x <= 1 && y >= 0 && y <= 1));
+      }
+    }
+  }
+});
+
+test('curved strip matching masks adjacent ink, rejecting readings and hits outside the strip', () => {
+  const page = { ...first, width: 100, height: 100 };
+  const area = { x: 0, y: 0, width: 100, height: 100 };
+  const plan = stripPlan(area, { slant: 30, bend: 30 }, 0);
+  const corrected = applyRows([], area, [12], undefined, 'A', 2, (() => { let n = 0; return () => 'curve' + ++n; })(), plan)!.next[0];
+  const ink = { width: 100, height: 100, mask: new Uint8Array(10000).fill(1) };
+  const insideBox = { x: 45, y: Math.round(stripTop(plan.tops, .5)) + 2, width: 4, height: 4 };
+  const outsideBox = { x: 45, y: 1, width: 4, height: 4 };
+  const key = { ...verified, hand: 'A', box: insideBox };
+  const outside = { ...key, id: 'outside-curve', box: outsideBox };
+  const project = { ...emptyProject(), pages: [page], readings: [key, outside] };
+  assert.deepEqual(lineReadings(project, page, corrected).map(r => r.id), [key.id]);
+  const region = lineRegion(ink, page, corrected);
+  const mask = region.query(project, key).page.mask;
+  assert.equal(mask[insideBox.y * area.width + insideBox.x], 1);
+  assert.equal(mask[outsideBox.y * area.width + outsideBox.x], 0);
+  assert.deepEqual(region.onPage([{ box: insideBox, similarity: 95 }, { box: outsideBox, similarity: 95 }]).map(h => h.box), [insideBox]);
+
+  const stored = withTranscript(project, page, [corrected]);
+  for (const bad of [{ ...corrected.strip, height: 0 }, { ...corrected.strip, tops: [0] },
+    { ...corrected.strip, rotation: 90 }, { ...corrected.strip, tops: Array(9).fill(1) }]) {
+    const invalid = { ...stored, pages: [{ ...page, lines: [{ ...corrected, strip: bad }] }] };
+    assert.throws(() => parseProject(JSON.stringify(invalid)));
+  }
 });

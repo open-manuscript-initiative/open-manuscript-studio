@@ -98,7 +98,16 @@ Ha a szomszédos sorok betűszárai összeérnek, az automatikus keresés több 
 4. Új kijelölésnél a sraffozott, gondolatjellel jelölt sávok helyén már van keret. A Stúdió ezeket kihagyja. Ha meglévő keretet osztasz fel, az új sorok öröklik az írnoki kéz azonosítóját. A teljes korábbi szöveg az első sorban marad. Oszd el kézzel, majd külön ellenőrizd a sorokat.
 5. A **Keretek alkalmazása** átvezeti a módosítást a soronkénti átírásba. A **Mégse** változtatás nélkül visszatér. A projektbe a **Sorok mentése** gombbal menthetsz.
 
-A határok vízszintesek. Erősen ívelt soroknál jelölj ki kisebb szövegrészeket, vagy a felosztás után egyenként pontosítsd a kereteket.
+### Sorok kiegyenesítése
+
+Nyitott könyv fotóján a kötés felé hajló vagy ferdén futó sorokat a **Sorok kiegyenesítése** gombbal igazíthatod (közvetlenül a képkijelölés alatt). Válassz egy hasábot vagy egy meglévő összevont keretet; a két könyvoldalt külön kezeld.
+
+1. A Stúdió a helyben felismert tinta alapján becsli a közös dőlést és íveltséget. A **Dőlés** és **Íveltség** csúszkával korrigálhatod a becslést. A korrekció az oszlopok közös magasságát tartja meg, ezért hagyj a kijelölés tetején és alján margót.
+2. Ellenőrizd a sorok számát, szükség esetén írd át (egy sor is megadható), majd húzd a sorhatárokat a megfelelő helyre. Az **Eredeti keret megjelenítése** bármikor összehasonlítja az igazított nézetet a fotóval.
+3. A **Keretek alkalmazása** külön, kiegyenesített sorokat ad a soronkénti átíráshoz. A fotón a sávok eredeti, ívelt helyüket jelölik. A sor nagyított előnézete vízszintes; a jelölőnégyzettel visszaválthatsz az eredeti forráskeretre. A keresés és az ellenőrzött olvasatok az igazított sávra korlátozódnak.
+4. A **Sorok mentése** rögzíti az igazítást. Az eredeti képfájl, ellenőrzőösszeg és forráskoordináták nem változnak. Egy már átírt keret felosztásakor a teljes szöveg az első sornál marad, és új ellenőrzés szükséges. A keret koordinátáinak közvetlen módosítása, a hagyományos kettévágás vagy egyesítés eltávolítja a korrekciót; ezután újra kiegyenesítheted.
+
+Ez olvasási segéd, nem a teljes könyvlap perspektíva- vagy geometriai helyreállítása. Ha a sorok eltérő alakúak, kisebb területeken vagy soronként igazítsd őket.
 
 ### Olvasás és jóváhagyás
 
@@ -136,7 +145,7 @@ Az elemzés helyben fut. A modul a képeket és az olvasatokat nem küldi a Stú
 
 - A böngésző a felhasználóhoz és a munkatérhez rendelve tárolja az olvasatokat. Az **Új képek megőrzése ezen az eszközön** külön, választható helyi képmásolatot készít. A **Helyi képmásolat törlése** megőrzi az olvasatokat. A **Lap eltávolítása** a laphoz tartozó olvasatokat és a sorok átírását is törli a projektből.
 - A **Projekt exportálása** JSON-fájljában a jelzet, fájlnév, SHA-256-ellenőrzőösszeg, méret, koordináták, írnoki kéz, típus, alakváltozat, ellenőrzött mintajellemzők, mentett döntések és jegyzetek szerepelnek. Megosztás előtt ellenőrizd a kutatói jegyzeteket és a fájlneveket. Az előnézetek és a forrásképek kimaradnak az exportból. **Az eredeti felvételeket külön őrizd meg.** A böngészőadatok törlése a helyi projektet és az itt tárolt képmásolatokat is eltávolíthatja.
-- Képfájlok esetén a sorok első mentésekor a projekt a 3-as formátumverzióra vált. PDF-oldal felvételekor a Stúdió a 4-es verziót használja, amelyben a dokumentum ellenőrzőösszege, az oldalszám és az összes oldal száma is szerepel. Az elforgatás mentésekor a projekt az 5-ös verzióra vált. A JSON a sorok sorrendjét, kereteit, írnoki kezét, a szöveget és a jóváhagyás állapotát is tartalmazza. Megosztás előtt nézd át a vázlatokat is. Az 1–4. verziójú projektek továbbra is megnyithatók. A régi minták **Besorolatlan** jelölést kapnak, amíg meg nem adod a típusukat. A korábbi Stúdióval való használathoz tartsd meg az eredeti JSON-fájlt.
+- Képfájlok esetén a sorok első mentésekor a projekt a 3-as formátumverzióra vált. PDF-oldal felvételekor a Stúdió a 4-es verziót használja, amelyben a dokumentum ellenőrzőösszege, az oldalszám és az összes oldal száma is szerepel. Az elforgatás mentésekor a projekt az 5-ös verzióra vált. A JSON a sorok sorrendjét, kereteit, írnoki kezét, a szöveget és a jóváhagyás állapotát is tartalmazza. Megosztás előtt nézd át a vázlatokat is. A kiegyenesített sorok sávgeometriájának mentése a helyi paleográfiai projektet a 6-os verzióra emeli. Az 1–5. verziójú projektek továbbra is megnyithatók. A régi minták **Besorolatlan** jelölést kapnak, amíg meg nem adod a típusukat. A korábbi Stúdióval való használathoz tartsd meg az eredeti JSON-fájlt.
 - A **Projekt importálása** hozzáadja az új lapokat és olvasatokat. Ha ugyanannak a lapnak eltér a mentett tájolása vagy két különböző, nem üres átírása van, az importálás leáll, és a korábbi projekt érintetlen marad. Az **Eredeti kép társítása** a fájl ellenőrzőösszegét és a kép méreteit is összeveti. Az újratömörített vagy átméretezett fájl külön forrásnak számít.
 - Az **Ellenőrzött olvasatok · TXT** az ellenőrzött betűhű alakokat adja ki a forráshellyel, a rögzítés sorrendjében. A szerkesztőben külön jóváhagyással illeszthető be egy kiválasztott olvasat és a hozzá tartozó forrás. A feloldás, az alternatívák és a jegyzetek a projektben maradnak.
 

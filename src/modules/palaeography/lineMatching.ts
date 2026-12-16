@@ -1,6 +1,7 @@
 import type { Hit, InkPage, Query } from './matching';
 import { confirmedKeys, exclusions, inside, mapBox, searchExamples,
   type Box, type PageInfo, type Project, type Reading, type TranscriptLine } from './model';
+import { stripContains, stripCoverage } from './lineStraightening';
 import { lineReadings } from './transcription';
 
 export const MAX_LINE_KEYS = 12;
@@ -35,6 +36,12 @@ export function lineRegion(ink: InkPage, page: PageInfo, line: TranscriptLine) {
     const start = (y + row) * ink.width + x;
     mask.set(ink.mask.subarray(start, start + width), row * width);
   }
+  if (line.strip) {
+    for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
+      if (!stripContains(line.strip, (col + .5) / width, (row + .5) / height, page.rotation ?? 0))
+        mask[row * width + col] = 0;
+    }
+  }
   function query(project: Project, key: Reading): Query {
     if (key.status !== 'verified' || !key.sample || key.hand !== line.hand.trim())
       throw new RangeError('Invalid reading key');
@@ -47,7 +54,7 @@ export function lineRegion(ink: InkPage, page: PageInfo, line: TranscriptLine) {
   function onPage(hits: Hit[]): Hit[] {
     return hits.flatMap(hit => {
       const box = clip(mapBox({ ...hit.box, x: x + hit.box.x, y: y + hit.box.y }, ink, page), line.box);
-      return box ? [{ ...hit, box }] : [];
+      return box && (!line.strip || stripCoverage(box, line.box, line.strip, page.rotation ?? 0) >= .7) ? [{ ...hit, box }] : [];
     }).sort((a, b) => a.box.x - b.box.x);
   }
   return { query, onPage };
