@@ -1,6 +1,6 @@
 import { lineRegion } from './lineMatching';
-import { MIN_SIMILARITY, overlaps, specimenSampler, specimenScorer, type InkPage } from './matching';
-import { MAX_PARTS, type Box, type LineParts, type PageInfo, type Reading, type Sample, type TranscriptLine } from './model';
+import { specimenSampler, type InkPage } from './matching';
+import { MAX_PARTS, type Box, type LineParts, type PageInfo, type Sample, type TranscriptLine } from './model';
 
 export type Mode = LineParts['mode'];
 
@@ -70,21 +70,3 @@ export function partAnalysis(ink: InkPage, page: PageInfo, line: TranscriptLine)
 }
 
 export interface PartSample { box: Box; sample: Sample }
-export interface PartSuggestion { key: Reading; similarity: number }
-
-// Search only verified examples from this hand and class. Do not rank the
-// same location as independent evidence, or count duplicate exemplars twice.
-export function partSuggestions(readings: Reading[], page: string, hand: string, kind: Reading['kind'], current: PartSample) {
-  const choices = new Map<string, PartSuggestion>();
-  const score = specimenScorer(current.sample);
-  for (const key of readings) {
-    if (key.status !== 'verified' || !key.sample || key.kind !== kind || key.hand !== hand.trim() ||
-      (key.page === page && overlaps(key.box, current.box))) continue;
-    const similarity = score(key.sample);
-    if (similarity < MIN_SIMILARITY) continue;
-    const id = JSON.stringify([key.literal, key.variant]);
-    if (similarity > (choices.get(id)?.similarity ?? 0))
-      choices.set(id, { key, similarity });
-  }
-  return [...choices.values()].sort((a, b) => b.similarity - a.similarity).slice(0, 3);
-}

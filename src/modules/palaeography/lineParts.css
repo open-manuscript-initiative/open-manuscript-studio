@@ -39,3 +39,13 @@
   .paleo-part-detail canvas { height: 4rem; }
   .paleo-parts footer small { flex-basis: 100%; }
 }
+.paleo-evidence { font-size: .79rem; overflow-wrap: anywhere; }
+.paleo-evidence summary { color: #155e75; cursor: pointer; }
+.paleo-evidence small { display: block; margin-block: .25rem; }
+.paleo-adaptive { display: grid; gap: .55rem; min-width: 0; padding: .6rem; background: #fff; border: 1px solid #cbd5e1; }
+.paleo-adaptive button { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.paleo-adaptive bdi { max-width: 20ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.paleo-adaptive button.suggested { color: #155e75; background: #eef9fc; }
+.paleo-adaptive button[aria-pressed=true] { outline: 2px solid #6d2130; }
+.paleo-adaptive p { margin: 0; max-height: 7rem; overflow: auto; }
+.paleo-adaptive > .paleo-row { max-height: 24dvh; overflow: auto; padding: .2rem; }
