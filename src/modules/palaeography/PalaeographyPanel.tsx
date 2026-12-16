@@ -46,7 +46,8 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
   const [revision, setRevision] = useState(0);
   const page = project.pages.find(p => p.sha256 === pageId);
   const [scan, setScan] = useState<Scan>(), [cached, setCached] = useState(false);
-  const [remember, setRemember] = useState(false), [busy, setBusy] = useState(false);
+  // The initial restore replaces the desk. Keep file pickers disabled until it finishes.
+  const [remember, setRemember] = useState(false), [busy, setBusy] = useState(!!page);
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [hand, setHand] = useState(project.readings.at(-1)?.hand ?? c.firstHand);
   const dirty = useRef(false), job = useRef<AbortController | null>(null);

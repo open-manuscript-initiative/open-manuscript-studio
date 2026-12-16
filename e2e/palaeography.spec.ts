@@ -133,7 +133,7 @@ test('same hand searches another page, portable keys survive relinking and wrong
   await btn(d, 'Remove page').click();
   await expect(d.getByLabel('Source page')).toHaveCount(0);
   await d.locator('input[type=file][accept*=json]').setInputFiles({ name: 'keys.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
-  await expect(btn(d, 'Relink original')).toBeVisible();
+  await expect(btn(d, 'Relink original')).toBeEnabled();
   await d.locator('input[aria-label="Relink original"]').setInputFiles(next);
   await expect(d.getByRole('alert')).toContainText('does not match');
   await d.locator('input[aria-label="Relink original"]').setInputFiles(file);
@@ -615,11 +615,13 @@ test('PDF source supports page selection, distinct identical leaves, transcripti
   expect(json).not.toMatch(/data:image|%PDF-|base64/);
   await btn(d, 'Close').click();
   await page.getByRole('button', { name: 'Open reading workspace' }).click();
-  await expect(btn(d, 'Relink original PDF')).toBeVisible();
+  await expect(btn(d, 'Relink original PDF')).toBeEnabled();
   const relink = d.locator('input[aria-label="Relink original PDF"]');
+  await expect(relink).toBeEnabled();
   await relink.setInputFiles({ ...pdf, buffer: Buffer.concat([pdf.buffer, Buffer.from('\n')]) });
   await expect(d.getByRole('alert')).toContainText('does not match');
   await expect(d.locator('.paleo-sheet canvas')).toHaveCount(0);
+  await expect(relink).toBeEnabled();
   await relink.setInputFiles({ ...pdf, name: 'renamed.pdf' });
   await expect(d.locator('.paleo-mark.verified')).toHaveCount(1);
   await d.getByLabel('Source page').selectOption({ index: 1 });
@@ -661,9 +663,10 @@ test('PDF source rejects invalid input, cancels cleanly and remembers only a sel
   await expect(canvas).toBeVisible();
   await expect(btn(d, 'Browse PDF')).toHaveCount(0);
   await btn(d, 'Forget local copy').click();
+  await expect(btn(d, 'Forget local copy')).toHaveCount(0);
   await btn(d, 'Close').click();
   await page.getByRole('button', { name: 'Open reading workspace' }).click();
-  await expect(btn(d, 'Relink original PDF')).toBeVisible();
+  await expect(btn(d, 'Relink original PDF')).toBeEnabled();
 });
 
 test('PDF source renders CCITT Group 4 and JPEG 2000 scans with the bundled codecs', async ({ page }) => {
