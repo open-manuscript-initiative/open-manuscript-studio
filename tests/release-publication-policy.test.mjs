@@ -74,6 +74,49 @@ test('Android Release uses the approved Play action ref and checks the reviewed 
   assert.throws(() => verify('a'.repeat(40)), /Unexpected Play upload action tag/);
 });
 
+test('Android Play uploads defer review unless a manual run explicitly selects automatic', () => {
+  const workflow = readFileSync('.github/workflows/android-release.yml', 'utf8');
+  const input = workflow.split('      play_review:\n')[1].split('\n\n')[0];
+  assert.match(input, /type: choice\n +default: play_console\n +options:\n +- play_console\n +- automatic$/);
+  const upload = workflow.split('      - name: Upload AAB to Google Play\n')[1].split('\n\n')[0];
+  assert.ok(upload.includes("if: needs.select.outputs.track != ''"));
+  assert.ok(upload.includes('tracks: ${{ needs.select.outputs.track }}'));
+  assert.ok(upload.includes('status: completed'));
+  // workflow_run has no dispatch inputs. The empty value must also defer review.
+  assert.ok(upload.includes("changesNotSentForReview: ${{ inputs.play_review != 'automatic' }}"));
+  assert.doesNotMatch(upload, /continue-on-error/);
+});
+
+test('Android Play summary distinguishes a pending review from a failed commit', () => {
+  const workflow = readFileSync('.github/workflows/android-release.yml', 'utf8');
+  const step = workflow.split('      - name: Report Google Play handoff\n')[1].split('\n      - name:')[0];
+  assert.ok(step.includes("!cancelled() && (steps.play_upload.outcome == 'success' || steps.play_upload.outcome == 'failure')"));
+  assert.ok(step.includes('REVIEW_MODE: ${{ inputs.play_review }}'));
+  const script = step.split('        run: |\n')[1].replace(/^ {10}/gm, '');
+  const dir = mkdtempSync(join(tmpdir(), 'android-play-handoff-'));
+  try {
+    const summary = join(dir, 'summary');
+    const render = (outcome, mode) => {
+      writeFileSync(summary, '');
+      execFileSync('bash', ['-c', script], { env: {
+        GITHUB_STEP_SUMMARY: summary, TRACK: 'internal', VERSION_CODE: '6280',
+        ARTIFACT_URL: 'https://example.test/signed', UPLOAD_OUTCOME: outcome, REVIEW_MODE: mode,
+      } });
+      const report = readFileSync(summary, 'utf8');
+      assert.match(report, /internal · versionCode 6280/);
+      assert.ok(report.includes('[Signed AAB and APK](https://example.test/signed)'));
+      return report;
+    };
+    for (const mode of ['', 'play_console', 'automatic']) {
+      const success = render('success', mode);
+      assert.match(success, mode === 'automatic' ? /automatic review submission requested/ : /Publishing overview/);
+      const failure = render('failure', mode);
+      assert.match(failure, /did not confirm/);
+      assert.doesNotMatch(failure, /accepted the edit|send the intended changes/);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('RC and 1.0 main/tag builds remain evidence-only until explicit main dispatch', () => {
   for (const version of ['1.0.0-rc.1', '1.0.0-rc.12', '1.0.0']) {
     const context = { version, eventName: 'push', ref: 'refs/heads/main' };

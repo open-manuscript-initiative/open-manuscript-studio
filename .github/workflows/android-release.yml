@@ -21,6 +21,14 @@ on:
           - internal
           - alpha
           - beta
+      play_review:
+        description: Submit changes for review in Play Console or automatically if Google permits it
+        required: true
+        type: choice
+        default: play_console
+        options:
+          - play_console
+          - automatic
 
 permissions:
   contents: read
@@ -299,6 +307,7 @@ jobs:
         run: npm run android:build:direct
 
       - name: Upload signed Android artifacts
+        id: signed_artifacts
         uses: actions/upload-artifact@v7
         with:
           name: open-manuscript-studio-android-signed
@@ -360,6 +369,7 @@ jobs:
         run: python3 scripts/verify_android_assetlinks.py
 
       - name: Upload AAB to Google Play
+        id: play_upload
         if: needs.select.outputs.track != ''
         uses: r0adkll/upload-google-play@v1.1.5
         with:
@@ -368,3 +378,29 @@ jobs:
           releaseFiles: artifacts/play/*.aab
           tracks: ${{ needs.select.outputs.track }}
           status: completed
+          # A track release and a review request are separate operations.
+          # Automatic version builds have no dispatch inputs and defer review.
+          changesNotSentForReview: ${{ inputs.play_review != 'automatic' }}
+
+      - name: Report Google Play handoff
+        if: ${{ !cancelled() && (steps.play_upload.outcome == 'success' || steps.play_upload.outcome == 'failure') }}
+        shell: bash
+        env:
+          UPLOAD_OUTCOME: ${{ steps.play_upload.outcome }}
+          TRACK: ${{ needs.select.outputs.track }}
+          VERSION_CODE: ${{ steps.android_version.outputs.version_code }}
+          ARTIFACT_URL: ${{ steps.signed_artifacts.outputs.artifact-url }}
+          REVIEW_MODE: ${{ inputs.play_review }}
+        run: |
+          set -euo pipefail
+          {
+            printf '### Google Play · %s · versionCode %s\n\n' "$TRACK" "$VERSION_CODE"
+            printf '[Signed AAB and APK](%s)\n\n' "$ARTIFACT_URL"
+            if [[ "$UPLOAD_OUTCOME" == failure ]]; then
+              echo 'Play did not confirm the release. Check the track and version code in Play Console before starting a fresh Android Release run.'
+            elif [[ "$REVIEW_MODE" == automatic ]]; then
+              echo 'Play accepted the edit with automatic review submission requested. Check availability on the selected track.'
+            else
+              echo 'Play accepted the edit. Open Publishing overview in Play Console, check all pending changes and send the intended changes for review.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
