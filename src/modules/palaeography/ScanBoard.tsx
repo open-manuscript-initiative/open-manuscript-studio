@@ -5,6 +5,7 @@ import { rotationCopy } from './rotationCopy';
 import { mapBox, type Box, type PageInfo, type Reading, type Size, type TranscriptLine } from './model';
 import type { InkPage } from './matching';
 import type { Scan } from './recognition';
+import { stripPolygon } from './lineStraightening';
 import { lineCopy } from './lineCopy';
 import type { Copy } from './copy';
 
@@ -128,16 +129,23 @@ export function ScanBoard(props: Props & Marks) {
             if (!disabled && b.width > 1 && b.height > 1) onSelect(b);
           }}
           onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDraft(undefined); } }} />
-        {marks && props.lines?.map((line, i) => <button key={line.id} type="button"
-          className={'paleo-mark paleo-line-mark ' + (line.verified ? 'verified' : 'uncertain')}
+        {marks && props.lines?.map((line, i) => {
+          const points = line.strip && stripPolygon(line.strip, rotation);
+          return <button key={line.id} type="button"
+          className={'paleo-mark paleo-line-mark ' + (points ? 'paleo-strip-mark ' : '') + (line.verified ? 'verified' : 'uncertain')}
           aria-label={labels.line + ' ' + (i + 1)} aria-pressed={line.id === focusId} style={frame(line.box, page)}
-          disabled={disabled} onClick={() => props.onLine(line.id)}><span>{i + 1}</span></button>)}
+          disabled={disabled} onClick={() => props.onLine(line.id)}>
+          {points && <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <polygon points={points.map(([u, v]) => (u * 100) + ',' + (v * 100)).join(' ')} vectorEffect="non-scaling-stroke"/>
+          </svg>}
+          <span>{i + 1}</span></button>;
+        })}
         {marks && !props.lines && props.readings.filter(r => r.status !== 'rejected').map(r => <button key={r.id} type="button" className={'paleo-mark ' + r.status}
           title={r.literal || r.alternative} aria-label={c[r.status] + ' · ' + (r.literal || r.alternative)}
           disabled={disabled} style={frame(r.box, page)} onClick={() => props.onReading(r)} />)}
         {marks && !props.lines && props.hits.map((b, i) => <button key={i} type="button" className="paleo-mark hit" aria-label={c.review + ' ' + (i + 1)}
           disabled={disabled} style={frame(b, page)} onClick={() => props.onHit(i)} />)}
-        {current && <span ref={active} aria-label={c.active} className="paleo-mark active" style={frame(current, page)} />}
+        {current && <span ref={active} aria-label={c.active} className={'paleo-mark active' + (!draft && props.lines?.some(line => line.id === focusId && !!line.strip) ? ' paleo-strip-active' : '')} style={frame(current, page)} />}
       </div>
     </div>
     <div className="paleo-row paleo-caption"><span>{page.width} × {page.height} px</span>

@@ -19,10 +19,18 @@ const classification = {
 export const MAX_LINES = 250;
 export const MAX_PROJECT_LINES = 5000;
 export const MAX_LINE_LENGTH = 4000;
+const stripSchema = z.strictObject({
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+  tops: z.array(z.number().int().nonnegative().max(40_000_000)).length(9),
+  height: span,
+}).refine(strip => Math.min(...strip.tops) === 0);
+export type LineStrip = z.infer<typeof stripSchema>;
 const lineSchema = z.strictObject({
-  id, box: boxSchema, hand: z.string().trim().min(1).max(120),
+  id, box: boxSchema, strip: stripSchema.optional(), hand: z.string().trim().min(1).max(120),
   text: z.string().max(MAX_LINE_LENGTH).regex(/^[^\r\n\u2028\u2029]*$/), verified: z.boolean(),
-}).refine(line => !line.verified || !!line.text.trim());
+}).refine(line => (!line.verified || !!line.text.trim()) && (!line.strip ||
+  line.strip.height + Math.max(...line.strip.tops) ===
+    (line.strip.rotation === 90 || line.strip.rotation === 270 ? line.box.width : line.box.height)));
 export type TranscriptLine = z.infer<typeof lineSchema>;
 const pdfPageNumber = z.number().int().positive().max(PDF_MAX_PAGES);
 const pdfSchema = z.strictObject({ sha256: hash, number: pdfPageNumber, count: pdfPageNumber })
@@ -51,7 +59,7 @@ const readingSchema = z.strictObject({
 }).refine(r => (r.status === 'verified' ? !!r.literal && !!r.sample :
   !r.sample && (r.status === 'uncertain' ? !!(r.literal || r.alternative || r.note) : !!r.proposal && !r.literal)));
 const projectSchema = z.strictObject({
-  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
   pages: z.array(pageSchema).max(200), readings: z.array(readingSchema).max(3000),
 }).refine(project => {
   const pages = new Map(project.pages.map(page => [page.sha256, page]));
@@ -61,6 +69,7 @@ const projectSchema = z.strictObject({
     if (project.version < 4 || (documents.get(pdf.sha256) ?? pdf.count) !== pdf.count) return false;
     documents.set(pdf.sha256, pdf.count);
   }
+  if (project.version < 6 && project.pages.some(p => p.lines?.some(line => line.strip))) return false;
   if (project.version < 5 && project.pages.some(p => p.rotation !== undefined)) return false;
   if (project.version < 3 && project.pages.some(p => p.lines !== undefined)) return false;
   if (project.pages.reduce((total, p) => total + (p.lines?.length ?? 0), 0) > MAX_PROJECT_LINES) return false;

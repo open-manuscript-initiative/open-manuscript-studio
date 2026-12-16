@@ -6,16 +6,18 @@ import { newWorkspaceId } from '../disciplineWorkspace';
 import { singleLine } from './lineDraft';
 import { lineView, orientedSize, toSource, toView, viewScan, withRotation, type Rotation } from './orientation';
 import { rotationCopy } from './rotationCopy';
+import { StraightenedDetail } from './StraightenedDetail';
+import { straighteningCopy } from './straighteningCopy';
 import { GuidedLines } from './GuidedLines';
 import { applyRows } from './lineGuides';
 import { guidedCopy } from './guidedCopy';
 import { lineCopy } from './lineCopy';
 import type { Copy } from './copy';
 import type { InkPage } from './matching';
-import { mapBox, MAX_LINES, MAX_LINE_LENGTH, MAX_PROJECT_LINES, type Box, type PageInfo, type Project, type TranscriptLine } from './model';
+import { mapBox, MAX_LINES, MAX_LINE_LENGTH, MAX_PROJECT_LINES, type Box, type LineStrip, type PageInfo, type Project, type TranscriptLine } from './model';
 import { locateRows, prepareInk, type Scan } from './recognition';
 import { Coordinates, Detail, ScanBoard } from './ScanBoard';
-import { insertRows, mergeRows, sameTranscript, splitRow, withTranscript } from './transcription';
+import { insertRows, mergeRows, sameBox, sameTranscript, splitRow, withTranscript } from './transcription';
 import { TraceSelection } from './TraceSelection';
 import type { SourceFile } from './specimenImages';
 import { LineKeys } from './LineKeys';
@@ -30,7 +32,9 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
   const dialog = useRef<HTMLDialogElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const job = useRef<AbortController | null>(null);
   const rotate = rotationCopy(c.locale), guide = guidedCopy(c.locale);
-  const [guiding, setGuiding] = useState(false);
+  const [guiding, setGuiding] = useState<'divide' | 'straighten'>();
+  const st = straighteningCopy(c.locale);
+  const [originalDetail, setOriginalDetail] = useState(false);
   const [angle, setAngle] = useState<Rotation>(source.rotation ?? 0);
   const [stored, setStored] = useState<TranscriptLine[]>(source.lines ?? []);
   const lines = useMemo(() => angle ? stored.map(r => ({ ...r, box: toView(r.box, source, angle) })) : stored,
@@ -47,6 +51,10 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
   const [status, setStatus] = useState(''), [error, setError] = useState('');
   const index = lines.findIndex(row => row.id === id), line = lines[index];
   const merged = line && lines[index + 1] ? mergeRows(line, lines[index + 1]) : undefined;
+  const stripScan = useMemo(() => {
+    if (!line?.strip || !scan) return undefined;
+    return line.strip.rotation === angle ? scan : original ? viewScan(original, line.strip.rotation) : undefined;
+  }, [line?.strip, scan, angle, original]);
   const dirty = turned || !sameTranscript(stored, source.lines ?? []);
   const emptyFrames = lines.filter(r => !r.text && !r.verified).length;
   const full = lines.length >= MAX_LINES;
@@ -73,7 +81,7 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
   }, [scan, contrast, initialContrast, initialInk, turned, c]);
 
   function select(next: string) {
-    setId(next); setArea(undefined); setStatus(''); setError('');
+    setId(next); setArea(undefined); if (next !== id) setOriginalDetail(false); setStatus(''); setError('');
   }
   function change(next: TranscriptLine[], focus = id) {
     setStored(angle ? next.map(r => ({ ...r, box: toSource(r.box, source, angle) })) : next);
@@ -90,7 +98,7 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
     change(kept, kept.some(r => r.id === id) ? id : kept[0]?.id ?? '');
   }
   function edit(patch: Partial<TranscriptLine>) {
-    change(lines.map(r => r === line ? { ...r, verified: false, ...patch } : r));
+    change(lines.map(r => r === line ? { ...r, ...(patch.box && !sameBox(patch.box, r.box) ? { strip: undefined } : {}), verified: false, ...patch } : r));
   }
   function save() {
     if (lines.some(r => !r.hand.trim())) { setError(t.missingHand); return; }
@@ -114,13 +122,13 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
     } catch { if (!controller.signal.aborted) setError(c.failed); }
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
-  function divide(cuts: number[]) {
+  function divide(cuts: number[], plan?: LineStrip) {
     if (!target || busy) return;
-    const result = applyRows(lines, target, cuts, area ? undefined : line.id, defaultHand, capacity, newWorkspaceId);
+    const result = applyRows(lines, target, cuts, area ? undefined : line.id, defaultHand, capacity, newWorkspaceId, plan);
     if (!result) return;
-    setGuiding(false);
+    setGuiding(undefined); setOriginalDetail(false);
     change(result.next, result.first);
-    if (!area && line.text) setStatus(guide.existing);
+    if (!area && line.text && cuts.length) setStatus(guide.existing);
   }
   function add(box: Box) {
     const row = { id: newWorkspaceId(), box, text: '', hand: defaultHand, verified: false };
@@ -172,15 +180,24 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
       {error || (busy ? t.busy : status || t.limit)}
     </div>}
     {guiding && target && scan && <GuidedLines c={c} area={target} original={area ? undefined : line}
-      lines={lines} scan={scan} ink={ink} capacity={capacity} close={() => setGuiding(false)} apply={divide}/>}
+      lines={lines} scan={scan} ink={ink} capacity={capacity} straighten={guiding === 'straighten'} close={() => setGuiding(undefined)} apply={divide}/>}
     <div className="paleo-desk">
       <div className="paleo-line-main">
         {scan ? <ScanBoard c={c} onRotate={orient} scan={scan} ink={ink} box={area ?? line?.box} lines={lines} onLine={select}
           onSelect={box => { setArea(box); setStatus(''); setError(''); }} contrast={contrast}
           onContrast={n => { setContrast(n); setInk(undefined); setError(''); }} disabled={busy}
           reviewing={false} focusId={area ? '' : id} /> : <div className="paleo-empty">{c.noImage}</div>}
+        {scan && target && <div className="paleo-row paleo-straighten-action">
+          <button type="button" disabled={busy || (area ? capacity < 1 : false) || target.height < 2}
+            onClick={() => setGuiding('straighten')}><Rows3 size={15}/>{st.title}</button>
+          <small>{st.local}</small>
+        </div>}
         {line && !area && <div className="paleo-line-editor">
-          {scan && <Detail scan={scan} box={line.box} label={c.excerpt}/>}
+          {stripScan && line.strip && !originalDetail
+            ? <StraightenedDetail scan={stripScan} box={toView(stored[index].box, source, line.strip.rotation)} strip={line.strip} label={st.preview}/>
+            : scan && <Detail scan={scan} box={line.box} label={c.excerpt}/>}
+          {line.strip && <label className="paleo-row"><input type="checkbox" checked={originalDetail}
+            onChange={e => setOriginalDetail(e.target.checked)}/>{st.original}</label>}
           <div className="paleo-row">
             <strong>{t.line} {index + 1} · {line.verified ? t.done : t.draft}</strong>
             <label>{c.hand}<input value={line.hand} maxLength={120} disabled={busy} onChange={e => edit({ hand: e.target.value })}/></label>
@@ -209,7 +226,7 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
           {area ? <>
             <Coordinates c={c} box={area} page={page} change={setArea}/>
             <button type="button" className="paleo-primary" disabled={full || !ink} onClick={() => void detect(area)}>{t.region}</button>
-            <button type="button" disabled={full || area.height < 2} onClick={() => setGuiding(true)}>
+            <button type="button" disabled={full || area.height < 2} onClick={() => setGuiding('divide')}>
               <Rows3 size={15}/>{guide.title}</button>
             <button type="button" disabled={full} onClick={() => add(area)}>{t.add}</button>
             {line && <button type="button" onClick={() => edit({ box: area })}>{t.replace}</button>}
@@ -218,7 +235,7 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
             <button type="button" disabled={!ink || full} className="paleo-primary" onClick={() => void detect()}><ScanLine size={16}/>{t.detect}</button>
             {emptyFrames > 0 && <button type="button" onClick={clearEmpty}>
               <Trash2 size={15}/>{rotate.clear} · {emptyFrames}</button>}
-            {line && <button type="button" disabled={full || line.box.height < 2} onClick={() => setGuiding(true)}>
+            {line && <button type="button" disabled={full || line.box.height < 2} onClick={() => setGuiding('divide')}>
               <Rows3 size={15}/>{guide.title}</button>}
             <small>{emptyFrames && turned ? rotate.hint : line ? t.help : t.intro + ' ' + guide.split}</small>
           </>}

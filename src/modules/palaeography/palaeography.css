@@ -266,3 +266,14 @@
   .paleo-guide-controls .paleo-row { gap: .35rem; }
   .paleo-guided footer > strong { flex-basis: 100%; }
 }
+
+.paleo-straighten-action { padding: .5rem .9rem; border-top: 1px solid #cbd5e1; }
+.paleo-straighten-action small { flex: 1 1 12rem; }
+.paleo-straighten-tools bdi { min-width: 3rem; text-align: end; font-variant-numeric: tabular-nums; }
+.paleo-line-editor label input[type=checkbox] { width: auto; }
+.paleo-dialog .paleo-strip-mark { border: 0; pointer-events: none; }
+.paleo-strip-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.paleo-strip-mark polygon { pointer-events: auto; stroke: currentColor; stroke-width: 1.5; fill: currentColor; fill-opacity: .035; cursor: pointer; }
+.paleo-strip-mark[aria-pressed=true] polygon { stroke: #a4123a; stroke-width: 2; fill: #a4123a; fill-opacity: .12; }
+.paleo-strip-mark > span { pointer-events: auto; cursor: pointer; }
+.paleo-dialog .paleo-strip-active { border: 0; box-shadow: none; background: none; }
