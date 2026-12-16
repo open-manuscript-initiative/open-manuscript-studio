@@ -23,6 +23,23 @@ export class ImageEditingError extends Error {
   }
 }
 
+export interface RasterToneRecipe {
+  blackPoint: number;
+  whitePoint: number;
+  /** Values above 1 brighten midtones. */
+  gamma: number;
+  redGain: number;
+  greenGain: number;
+  blueGain: number;
+  /** Output values at fixed input points 64, 128 and 192. */
+  curve: readonly [number, number, number];
+}
+
+export const DEFAULT_RASTER_TONE: Readonly<RasterToneRecipe> = Object.freeze({
+  blackPoint: 0, whitePoint: 255, gamma: 1, redGain: 1, greenGain: 1, blueGain: 1,
+  curve: Object.freeze([64, 128, 192] as const),
+});
+
 /** Crop is relative to the EXIF-oriented original, before flips and rotation. */
 export interface ImageEditRecipe {
   crop: { x: number; y: number; width: number; height: number };
@@ -34,6 +51,8 @@ export interface ImageEditRecipe {
   contrast: number;
   saturation: number;
   grayscale: boolean;
+  /** Advanced raster-only tone controls; absent for identity. */
+  tone?: RasterToneRecipe;
   /** Width after rotation. Omitted means no intentional resampling. */
   outputWidth?: number;
 }
@@ -51,8 +70,8 @@ export function normalizeVectorArtboard(value: unknown): VectorArtboard {
 }
 
 export interface ImageEditingState {
-  version: 1 | 2;
-  /** Present only in v2. Crop and traced paths use the rectified page. */
+  version: 1 | 2 | 3;
+  /** Required in v2 and optional in v3. Crop and traced paths use the rectified page. */
   perspective?: ScanCorners;
   source: {
     assetId: string;
@@ -106,7 +125,7 @@ function flag(value: unknown, label: string): boolean {
 export function normalizeImageEdits(value: unknown): ImageEditRecipe {
   if (value === undefined) value = {};
   if (!record(value)) throw new ImageEditingError('invalid-recipe', 'Image edits must be an object.');
-  exactKeys(value, ['crop', 'rotation', 'flipX', 'flipY', 'brightness', 'contrast', 'saturation', 'grayscale', 'outputWidth'], 'invalid-recipe');
+  exactKeys(value, ['crop', 'rotation', 'flipX', 'flipY', 'brightness', 'contrast', 'saturation', 'grayscale', 'outputWidth', 'tone'], 'invalid-recipe');
   const rawCrop = value.crop === undefined ? DEFAULT_IMAGE_EDITS.crop : value.crop;
   if (!record(rawCrop)) throw new ImageEditingError('invalid-recipe', 'The crop rectangle is invalid.');
   exactKeys(rawCrop, ['x', 'y', 'width', 'height'], 'invalid-recipe');
@@ -135,12 +154,54 @@ export function normalizeImageEdits(value: unknown): ImageEditRecipe {
     saturation: boundedNumber(value.saturation === undefined ? 0 : value.saturation, -100, 100, 'Saturation'),
     grayscale: flag(value.grayscale === undefined ? false : value.grayscale, 'Grayscale'),
   };
+  if (value.tone !== undefined) {
+    const tone = normalizeRasterTone(value.tone);
+    if (tone) result.tone = tone;
+  }
   if (value.outputWidth !== undefined) {
     const width = boundedNumber(value.outputWidth, 1, IMAGE_EDIT_MAX_OUTPUT_EDGE, 'Output width');
     if (!Number.isSafeInteger(width)) throw new ImageEditingError('invalid-recipe', 'Output width must be a whole number of pixels.');
     result.outputWidth = width;
   }
   return result;
+}
+
+/** Validate the v3 controls without silently clipping or sorting an imported recipe.
+ * Identity has no persisted tone field and keeps legacy profile compatibility. */
+export function normalizeRasterTone(value: unknown): RasterToneRecipe | undefined {
+  if (!record(value)) throw new ImageEditingError('invalid-recipe', 'Raster tone controls must be an object.');
+  exactKeys(value, ['blackPoint', 'whitePoint', 'gamma', 'redGain', 'greenGain', 'blueGain', 'curve'], 'invalid-recipe');
+  const whole = (value: unknown, min: number, max: number, name: string) => {
+    const n = boundedNumber(value, min, max, name);
+    if (!Number.isInteger(n)) throw new ImageEditingError('invalid-recipe', name + ' must be a whole number.');
+    return n;
+  };
+  const blackPoint = whole(value.blackPoint, 0, 254, 'Black point');
+  const whitePoint = whole(value.whitePoint, 1, 255, 'White point');
+  if (blackPoint >= whitePoint) throw new ImageEditingError('invalid-recipe', 'Black point must be below white point.');
+  if (!Array.isArray(value.curve) || value.curve.length !== 3) throw new ImageEditingError('invalid-recipe', 'Expected three tone curve ordinates.');
+  const curve = [whole(value.curve[0], 0, 255, 'Curve shadows'), whole(value.curve[1], 0, 255, 'Curve midtones'),
+    whole(value.curve[2], 0, 255, 'Curve highlights')] as const;
+  if (curve[0] > curve[1] || curve[1] > curve[2]) throw new ImageEditingError('invalid-recipe', 'Tone curve must be nondecreasing.');
+  const tone = { blackPoint, whitePoint, gamma: boundedNumber(value.gamma, .1, 5, 'Midtone gamma'),
+    redGain: boundedNumber(value.redGain, .5, 2, 'Red gain'),
+    greenGain: boundedNumber(value.greenGain, .5, 2, 'Green gain'),
+    blueGain: boundedNumber(value.blueGain, .5, 2, 'Blue gain'), curve };
+  return JSON.stringify(tone) === JSON.stringify(DEFAULT_RASTER_TONE) ? undefined : tone;
+}
+
+/** Compose each advanced channel once into a floating-point lookup table.
+ * Gains precede input levels, gamma and the piecewise-linear curve; legacy
+ * brightness/contrast/saturation then run on the resulting display RGB. */
+function rasterToneLookup(tone: RasterToneRecipe): Float64Array[] {
+  const x = [0, 64, 128, 192, 255];
+  const y = [0, ...tone.curve, 255];
+  return [tone.redGain, tone.greenGain, tone.blueGain].map(gain => Float64Array.from({ length: 256 }, (_, sample) => {
+    const normalized = Math.max(0, Math.min(1, (sample * gain - tone.blackPoint) / (tone.whitePoint - tone.blackPoint)));
+    const input = 255 * Math.pow(normalized, 1 / tone.gamma);
+    const segment = Math.min(3, Math.floor(input / 64));
+    return y[segment]! + (input - x[segment]!) * (y[segment + 1]! - y[segment]!) / (x[segment + 1]! - x[segment]!);
+  }));
 }
 
 export function validateImageEditSourceDimensions(width: number, height: number, options: { vector?: boolean } = {}): void {
@@ -208,11 +269,11 @@ export function hasImageEdits(value: ImageEditRecipe): boolean {
 }
 
 export function hasImageEditTones(recipe: ImageEditRecipe): boolean {
-  return recipe.brightness !== 0 || recipe.contrast !== 0 || recipe.saturation !== 0 || recipe.grayscale;
+  return recipe.brightness !== 0 || recipe.contrast !== 0 || recipe.saturation !== 0 || recipe.grayscale || recipe.tone !== undefined;
 }
 
 /** Deterministic RGB adjustment shared by previews and committed PNGs.
- * Contrast is linear around 127.5, brightness adds ±255, then saturation uses
+ * Optional v3 corrections precede contrast (linear around 127.5), brightness (±255), then saturation uses
  * Rec.709 luma coefficients. Clamp/round once at the end; never change alpha.
  * Pixel values are display RGB, not an ICC-preserving print conversion. */
 export function applyImageEditTones(data: Uint8ClampedArray, edits: ImageEditRecipe): void {
@@ -223,10 +284,11 @@ export function applyImageEditTones(data: Uint8ClampedArray, edits: ImageEditRec
   const brightness = recipe.brightness / 100 * 255;
   const saturation = recipe.grayscale ? 0 : 1 + recipe.saturation / 100;
   const channel = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  const lookup = recipe.tone ? rasterToneLookup(recipe.tone) : undefined;
   for (let i = 0; i < data.length; i += 4) {
-    const r = (data[i]! - 127.5) * contrast + 127.5 + brightness;
-    const g = (data[i + 1]! - 127.5) * contrast + 127.5 + brightness;
-    const b = (data[i + 2]! - 127.5) * contrast + 127.5 + brightness;
+    const r = ((lookup?.[0]?.[data[i]!] ?? data[i]!) - 127.5) * contrast + 127.5 + brightness;
+    const g = ((lookup?.[1]?.[data[i + 1]!] ?? data[i + 1]!) - 127.5) * contrast + 127.5 + brightness;
+    const b = ((lookup?.[2]?.[data[i + 2]!] ?? data[i + 2]!) - 127.5) * contrast + 127.5 + brightness;
     const luma = r * 0.2126 + g * 0.7152 + b * 0.0722;
     data[i] = channel(luma + (r - luma) * saturation);
     data[i + 1] = channel(luma + (g - luma) * saturation);
@@ -283,11 +345,15 @@ function authoringDataUrl(value: unknown, mediaType: string): string {
 
 export function normalizeImageEditingState(value: unknown,
   inspectVector?: (svg: string, original: VectorArtboard) => VectorArtboard): ImageEditingState {
-  if (!record(value) || (value.version !== 1 && value.version !== 2) || !record(value.source) || !record(value.recipe)) {
+  if (!record(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3) || !record(value.source) || !record(value.recipe)) {
     throw new ImageEditingError('invalid-state', 'The image editing profile must have a supported version, a source and a recipe.');
   }
-  const keys = ['version', 'source', 'recipe', 'renderedAssetId', 'vector'];
-  if (value.version === 2) keys.push('perspective');
+  const keys = ['version', 'source', 'recipe', 'renderedAssetId'];
+  if (value.version !== 3) keys.push('vector');
+  if (value.version !== 1) keys.push('perspective');
+  if (value.version !== 3 && value.recipe.tone !== undefined) {
+    throw new ImageEditingError('invalid-state', 'Advanced tone requires image authoring v3.');
+  }
   exactKeys(value, keys, 'invalid-state');
   const source = value.source;
   exactKeys(source, ['assetId', 'mediaType', 'fileName', 'width', 'height', 'displayWidth', 'displayHeight', 'wordPicture', 'dataUrl'], 'invalid-state');
@@ -306,6 +372,9 @@ export function normalizeImageEditingState(value: unknown,
     recipe: normalizeImageEdits(value.recipe),
     renderedAssetId: assetId(value.renderedAssetId),
   };
+  if (value.version === 3 && (vectorSource || !normalized.recipe.tone)) {
+    throw new ImageEditingError('invalid-state', 'V3 requires a raster and nonidentity tone controls.');
+  }
   if (normalized.source.assetId === normalized.renderedAssetId) {
     throw new ImageEditingError('invalid-state', 'An edited image must retain its original as a separate asset.');
   }
@@ -348,7 +417,7 @@ export function normalizeImageEditingState(value: unknown,
     normalized.vector = { version: 1, svg: value.vector.svg };
   }
   let page: VectorArtboard = normalized.source;
-  if (value.version === 2) {
+  if (value.version === 2 || (value.version === 3 && value.perspective !== undefined)) {
     if (vectorSource || !validCorners(value.perspective)) {
       throw new ImageEditingError('invalid-state', 'A rectified scan requires a raster and four clockwise corners.');
     }

@@ -983,7 +983,9 @@ function colorMatrix(recipe: ImageEditRecipe): string {
 export function renderEditedSvg(bytes: Uint8Array, input: ImageEditRecipe,
   options: { previewMaxEdge?: number; signal?: AbortSignal } = {}) {
   cancelled(options.signal);
-  const parsed = parseSvg(bytes), recipe = normalizeImageEdits(input);
+  const recipe = normalizeImageEdits(input);
+  if (recipe.tone) throw new ImageEditingError('invalid-recipe', 'Advanced raster tone controls do not apply to SVG.');
+  const parsed = parseSvg(bytes);
   const plan = svgImageEditDimensions(parsed.width, parsed.height, recipe);
   let width = plan.width, height = plan.height;
   if (options.previewMaxEdge !== undefined) {

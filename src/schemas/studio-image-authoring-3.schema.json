@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:omi:studio:image-authoring:3",
+  "title": "Studio visual.imageEditing v3 for raster tonal correction (authoring only)",
+  "description": "Optional perspective precedes raster geometry. For each 8-bit display RGB channel c, calculate t = clamp((c * gain - blackPoint) / (whitePoint - blackPoint), 0, 1), then x = 255 * t^(1/gamma). Linearly interpolate at x through (0,0), (64,curve[0]), (128,curve[1]), (192,curve[2]), (255,255). Apply legacy contrast, brightness and saturation/grayscale next; round and clamp output channels, preserving alpha. Gamma above 1 brightens midtones. No SVG or editable vector is allowed. Check blackPoint < whitePoint and nondecreasing curve ordinates at the portable boundary, along with asset, geometry and pixel limits.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "source",
+    "recipe",
+    "renderedAssetId"
+  ],
+  "properties": {
+    "version": {
+      "const": 3
+    },
+    "source": {
+      "$ref": "urn:omi:studio:image-authoring:1#/$defs/source",
+      "type": "object",
+      "properties": {
+        "mediaType": {
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/webp"
+          ]
+        }
+      }
+    },
+    "recipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tone"
+      ],
+      "properties": {
+        "crop": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/crop"
+        },
+        "rotation": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/rotation"
+        },
+        "flipX": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/flipX"
+        },
+        "flipY": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/flipY"
+        },
+        "grayscale": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/grayscale"
+        },
+        "brightness": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/brightness"
+        },
+        "contrast": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/contrast"
+        },
+        "saturation": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/saturation"
+        },
+        "outputWidth": {
+          "$ref": "urn:omi:studio:image-authoring:1#/$defs/recipe/properties/outputWidth"
+        },
+        "tone": {
+          "$ref": "#/$defs/tone"
+        }
+      }
+    },
+    "renderedAssetId": {
+      "$ref": "urn:omi:studio:image-authoring:1#/$defs/assetId"
+    },
+    "perspective": {
+      "$ref": "urn:omi:studio:image-authoring:2#/properties/perspective"
+    }
+  },
+  "$defs": {
+    "tone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "blackPoint",
+        "whitePoint",
+        "gamma",
+        "redGain",
+        "greenGain",
+        "blueGain",
+        "curve"
+      ],
+      "properties": {
+        "blackPoint": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 254
+        },
+        "whitePoint": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        },
+        "gamma": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 5
+        },
+        "redGain": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2
+        },
+        "greenGain": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2
+        },
+        "blueGain": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2
+        },
+        "curve": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        }
+      },
+      "not": {
+        "const": {
+          "blackPoint": 0,
+          "whitePoint": 255,
+          "gamma": 1,
+          "redGain": 1,
+          "greenGain": 1,
+          "blueGain": 1,
+          "curve": [
+            64,
+            128,
+            192
+          ]
+        }
+      }
+    }
+  }
+}
