@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as Y from 'yjs';
 import { createHash } from 'node:crypto';
-import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode, renderRequestFailure } from '../scripts/lcc-collaborative/browser.mjs';
+import { captureRenderRequest, isProcessingPost, checkRenderBinding, observeRenderResponse, browserFailureCode, renderRequestFailure, sharedProjectionConverged } from '../scripts/lcc-collaborative/browser.mjs';
 import { canonicalJson, captureYjsState } from '../scripts/lcc-collaborative/browser-runtime.mjs';
 import { BLOCK_ID, INITIAL_TEXT, FINAL_TEXT, REMOVED_MARKER, SECTION_ID } from '../scripts/lcc-collaborative/fixture.mjs';
 
@@ -34,6 +34,31 @@ test('passive real Yjs capture detects a deletion that leaves its state vector u
   assert.notDeepEqual(after.update, before.update);
   after.update.fill(0);
   assert.notDeepEqual(captureYjsState(document).update, after.update);
+});
+
+test('committed-projection barrier requires the same full Yjs state, even for equal visible text', t => {
+  const { document, text } = fixture(t);
+  const peer = new Y.Doc(); t.after(() => peer.destroy());
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), INITIAL_TEXT), true);
+  text.delete(0, REMOVED_MARKER.length + 1);
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), false);
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), true);
+  text.insert(0, 'temporary');
+  text.delete(0, 'temporary'.length);
+  assert.equal(captureYjsState(document).text, captureYjsState(peer).text);
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), false);
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), true);
+  text.insert(0, 'temporary');
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  text.delete(0, 'temporary'.length);
+  // A deletion changes the update without advancing the state vector.
+  assert.deepEqual(captureYjsState(document).vector, captureYjsState(peer).vector);
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), false);
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(document));
+  assert.equal(sharedProjectionConverged(captureYjsState(document), captureYjsState(peer), FINAL_TEXT), true);
 });
 
 test('proof capture rejects unknown roots, identities and formatting without modifying the document', t => {

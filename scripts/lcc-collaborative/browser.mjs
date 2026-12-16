@@ -123,8 +123,8 @@ export function isProcessingPost(url, method, origin) {
     parsed.origin === LOCAL_ORIGIN;
 }
 
-async function captureSource(page) {
-  return page.evaluate(async runtime => {
+async function captureSource(page, allowPending = false) {
+  return page.evaluate(async ({ runtime, allowPending }) => {
     const [{ useStudioStore }, { extractManuscriptState }, { canonicalizeManuscriptState },
       { resolvePublicationProfile }, { canonicalJson }] = await Promise.all([
       import('/src/app/useStudioStore.ts'), import('/src/model/versioning.ts'),
@@ -132,12 +132,13 @@ async function captureSource(page) {
     ]);
     const state = useStudioStore.getState(), source = state.manuscript;
     const head = source.revisionHistory.revisions.find(item => item.id === source.headRevisionId);
+    if (allowPending && state.hasOpenDocument && state.pendingChangeSet) return null;
     if (!state.hasOpenDocument || state.pendingChangeSet || !head) throw new Error('Uncommitted source.');
     const canonicalState = canonicalizeManuscriptState(head.snapshot.state);
     if (canonicalState !== canonicalizeManuscriptState(extractManuscriptState(source))) throw new Error('Source mismatch.');
     return { manuscriptId: source.id, revisionId: source.headRevisionId, canonicalState,
       canonicalProfile: canonicalJson(resolvePublicationProfile(source)) };
-  }, RUNTIME);
+  }, { runtime: RUNTIME, allowPending });
 }
 
 async function readSharedState(page) {
@@ -157,6 +158,28 @@ async function storeText(page) {
       return (json.content[0].content ?? []).map(item => item.type === 'text' ? item.text : '').join('');
     } catch { return block.content; }
   }, BLOCK_ID);
+}
+
+/** Equal projected text (or equal clocks) alone does not establish that the
+ * two mounted documents have applied the same Yjs operations and deletions. */
+export function sharedProjectionConverged(owner, peer, expectedText) {
+  return owner.text === expectedText && peer.text === expectedText &&
+    Buffer.from(owner.update).equals(Buffer.from(peer.update)) &&
+    Buffer.from(owner.vector).equals(Buffer.from(peer.vector));
+}
+
+async function waitForCommittedProjection(owner, editor, documentId, expectedText) {
+  // Let the normal collaboration projection and idle checkpoint settle. Do
+  // not checkpoint on behalf of the UI, modify the source, or retry a render.
+  await expect.poll(async () => {
+    const [ownerState, peerState, ownerText, peerText, ownerSource, peerSource] = await Promise.all([
+      readSharedState(owner), readSharedState(editor), storeText(owner), storeText(editor),
+      captureSource(owner, true), captureSource(editor, true),
+    ]);
+    return sharedProjectionConverged(ownerState, peerState, expectedText) &&
+      ownerText === expectedText && peerText === expectedText &&
+      ownerSource?.manuscriptId === documentId && peerSource?.manuscriptId === documentId;
+  }, { timeout: 30000 }).toBe(true);
 }
 
 async function selectPeerText(page, remove) {
@@ -270,6 +293,11 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
       active();
     }
     const [owner, editor] = pages;
+    // A top-level reload or navigation loses the exact live editing session;
+    // distinguish it from a transport abort without logging page URLs.
+    for (const page of pages) page.on('domcontentloaded', () => {
+      observerFailure ??= new Error('LCC_BROWSER_SESSION_NAVIGATED');
+    });
     owner.on('download', item => { downloads.push(item.suggestedFilename()); });
     const byRequest = new Map(), seenJobs = new Set();
     owner.on('request', request => {
@@ -343,6 +371,8 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
       phase = index === 0 ? 'OWNER_PROJECTION' : 'PEER_PROJECTION';
       await expect.poll(() => storeText(page), { timeout: 20000 }).toBe(INITIAL_TEXT);
     }
+    phase = 'INITIAL_COMMITTED_PROJECTION';
+    await waitForCommittedProjection(owner, editor, documentId, INITIAL_TEXT);
     active();
     phase = mode === 'local' ? 'LOCAL_PROCESSOR_PAIRING' : 'SHARED_PROCESSOR_SELECTION';
     if (mode === 'local') await owner.context().grantPermissions(['local-network-access'], { origin });
@@ -436,6 +466,9 @@ export async function runBrowserScenario({ browser, origin, mode, accounts, docu
       staleDownloads = downloads.length - downloadsBeforeStale;
     } finally { await restorePdfReadGate(owner).catch(() => {}); }
 
+    phase = 'RECOVERY_COMMITTED_PROJECTION';
+    await waitForCommittedProjection(owner, editor, documentId, FINAL_TEXT);
+    active();
     phase = 'RECOVERY_EXPORT';
     await refresh.click();
     await expect(save).toBeEnabled({ timeout: 30000 });
