@@ -9,28 +9,37 @@ const sampleSchema = z.strictObject({
   cells: z.string().regex(/^[a-f0-9]{128}$/).refine(value => /[1-9a-f]/.test(value)),
 });
 const id = z.string().regex(/^[\w-]{1,100}$/);
+export const specimenKinds = ['letter', 'ligature', 'abbreviation', 'word', 'sign'] as const;
+export type SpecimenKind = typeof specimenKinds[number];
+const classification = {
+  kind: z.enum(specimenKinds).optional(),
+  variant: z.string().trim().min(1).max(80).optional(),
+};
 const pageSchema = z.strictObject({
   sha256: hash, name: z.string().trim().min(1).max(512), source: z.string().trim().min(1).max(1000),
   width: span, height: span,
 }).refine(p => p.width * p.height <= 40_000_000);
 const readingSchema = z.strictObject({
   id, page: hash, hand: z.string().trim().min(1).max(120), box: boxSchema,
+  ...classification,
   literal: z.string().trim().max(2000), expanded: z.string().trim().max(2000),
   modern: z.string().trim().max(2000), alternative: z.string().trim().max(2000), note: z.string().trim().max(4000),
   status: z.enum(['verified', 'uncertain', 'rejected']),
   sample: sampleSchema.optional(),
   // Snapshot the proposed reading. Changing a key later must not rewrite earlier decisions.
-  proposal: z.strictObject({ key: id, text: z.string().trim().min(1).max(2000), similarity: z.number().int().min(0).max(100) }).optional(),
+  proposal: z.strictObject({ key: id, text: z.string().trim().min(1).max(2000),
+    similarity: z.number().int().min(0).max(100), ...classification }).optional(),
   updated: z.iso.datetime(),
 }).refine(r => (r.status === 'verified' ? !!r.literal && !!r.sample :
   !r.sample && (r.status === 'uncertain' ? !!(r.literal || r.alternative || r.note) : !!r.proposal && !r.literal)));
 const projectSchema = z.strictObject({
-  format: z.literal('omi-palaeography'), version: z.literal(1),
+  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2)]),
   pages: z.array(pageSchema).max(200), readings: z.array(readingSchema).max(3000),
 }).refine(project => {
   const pages = new Map(project.pages.map(page => [page.sha256, page]));
   if (pages.size !== project.pages.length || new Set(project.readings.map(r => r.id)).size !== project.readings.length) return false;
   return project.readings.every(r => {
+    if (project.version === 1 && (r.kind || r.variant || r.proposal?.kind || r.proposal?.variant)) return false;
     const page = pages.get(r.page);
     return page && inside(r.box, page) && r.proposal?.key !== r.id;
   });
@@ -42,10 +51,12 @@ export type Project = z.infer<typeof projectSchema>;
 export type Box = z.infer<typeof boxSchema>;
 export type Sample = z.infer<typeof sampleSchema>;
 export type Size = { width: number; height: number };
-export function emptyProject(): Project { return { format: 'omi-palaeography', version: 1, pages: [], readings: [] }; }
+export function emptyProject(): Project { return { format: 'omi-palaeography', version: 2, pages: [], readings: [] }; }
 export function parseProject(json: string): Project {
   if (json.length > PROJECT_LIMIT || new TextEncoder().encode(json).length > PROJECT_LIMIT) throw new RangeError('Project too large.');
-  return projectSchema.parse(JSON.parse(json));
+  // An old reading can be a word, a letter or a sign. Leave its kind unset
+  // until a researcher classifies it. Opening a project never writes storage.
+  return { ...projectSchema.parse(JSON.parse(json)), version: 2 };
 }
 export function inside(b: Box, size: Size) {
   return [b.x, b.y, b.width, b.height].every(Number.isSafeInteger) && b.x >= 0 && b.y >= 0 &&
@@ -73,11 +84,15 @@ export function confirmedKeys(project: Project, hand: string) {
 export function searchExamples(project: Project, key: Reading) {
   if (key.status !== 'verified' || !key.sample) return [];
   return [key.sample, ...confirmedKeys(project, key.hand)
-    .filter(r => r.id !== key.id && r.literal === key.literal).slice(-2).map(r => r.sample!)];
+    .filter(r => r.id !== key.id && r.literal === key.literal && r.kind === key.kind && r.variant === key.variant)
+    .slice(-2).map(r => r.sample!)];
 }
 export function exclusions(project: Project, page: PageInfo, key: Reading) {
-  return project.readings.filter(r => r.page === page.sha256 && (r.status !== 'rejected' ||
-    r.hand === key.hand && r.proposal?.text === key.literal)).map(r => r.box);
+  // A verified word may contain a letter or ligature that still needs study.
+  return project.readings.filter(r => r.page === page.sha256 && (r.status !== 'rejected'
+    ? r.kind === key.kind
+    : r.hand === key.hand && r.proposal?.text === key.literal && r.proposal.kind === key.kind &&
+      r.proposal.variant === key.variant)).map(r => r.box);
 }
 
 /** Imports add sources and decisions. Never silently replace a different

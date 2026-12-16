@@ -7,7 +7,7 @@ import { inside, type PageInfo, type Size } from './model';
 import type { Job } from './recognition.worker';
 
 export interface Scan extends Size { page: PageInfo; file: File; canvas: HTMLCanvasElement }
-export async function openScan(file: File, signal: AbortSignal): Promise<Scan> {
+export async function openScan(file: File, signal: AbortSignal, fromStorage = false): Promise<Scan> {
   if (file.size > IMAGE_EDIT_MAX_SOURCE_BYTES || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type))
     throw new Error('Unsupported file');
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -24,8 +24,11 @@ export async function openScan(file: File, signal: AbortSignal): Promise<Scan> {
     if (!context) throw new Error('Canvas unavailable');
     context.drawImage(bitmap, 0, 0);
   } finally { URL.revokeObjectURL(url); }
+  // Firefox may invalidate an IndexedDB-backed File when its record is deleted.
+  // Keep the open scan usable for detail views after forgetting the persistent copy.
+  const activeFile = fromStorage ? new File([bytes], file.name, { type: file.type, lastModified: file.lastModified }) : file;
   return { page: { sha256, name: file.name, source: file.name, width: image.sourceWidth, height: image.sourceHeight },
-    file, canvas, width: canvas.width, height: canvas.height };
+    file: activeFile, canvas, width: canvas.width, height: canvas.height };
 }
 async function run<T>(job: Job, decode: (value: unknown) => T | undefined, signal: AbortSignal) {
   const result = await runBoundedLocalWorker(() => new Worker(new URL('./recognition.worker.ts', import.meta.url),
