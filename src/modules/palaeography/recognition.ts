@@ -3,7 +3,7 @@ import { renderEditedImage } from '../../services/imageEditing';
 import { DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_SOURCE_BYTES } from '../../model/imageEditing';
 import { sha256Hex } from '../../model/assets';
 import { EDGE, type Hit, type InkPage, type Query } from './matching';
-import { inside, MAX_LINES, type Box, type PageInfo, type Size } from './model';
+import { exclusions, inside, mapBox, MAX_LINES, type Box, type PageInfo, type Project, type Reading, type Sample, type Size } from './model';
 import type { Job } from './recognition.worker';
 
 export interface Scan extends Size { page: PageInfo; file: File; canvas: HTMLCanvasElement }
@@ -36,7 +36,8 @@ async function run<T>(job: Job, decode: (value: unknown) => T | undefined, signa
   if (result.status !== 'completed') throw new Error(result.reason);
   return result.value;
 }
-export async function prepareInk({ canvas, width, height }: Scan, contrast: number, signal: AbortSignal): Promise<InkPage> {
+export async function prepareInk({ canvas, width, height }: Pick<Scan, 'canvas' | 'width' | 'height'>,
+  contrast: number, signal: AbortSignal): Promise<InkPage> {
   const rgba = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
   const mask = await run({ action: 'detect', input: { width, height, rgba, contrast } },
     value => value instanceof Uint8Array && value.length === width * height && value.every(n => n <= 1) ? value : undefined, signal);
@@ -46,6 +47,13 @@ export function searchPage(input: Query, signal: AbortSignal) {
   return run<Hit[]>({ action: 'match', input }, value => Array.isArray(value) && value.length <= 30 &&
     value.every(h => h?.box && inside(h.box, input.page) && Number.isInteger(h.similarity) && h.similarity >= 0 && h.similarity <= 100)
     ? value : undefined, signal);
+}
+
+export async function searchReading(project: Project, page: PageInfo, ink: InkPage, key: Reading,
+  samples: Sample[], signal: AbortSignal) {
+  const exclude = exclusions(project, page, key).map(box => mapBox(box, page, ink));
+  const hits = await searchPage({ page: ink, samples, exclude }, signal);
+  return hits.map(h => ({ ...h, box: mapBox(h.box, ink, page) }));
 }
 
 export function locateRows(page: InkPage, area: Box, signal: AbortSignal) {

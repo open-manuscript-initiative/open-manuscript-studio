@@ -531,7 +531,7 @@ test('line transcription allows hand-drawn frames, split, merge, reorder, discar
 
 // An image-only archival PDF. The first two leaves intentionally contain
 // identical scans and the last uses the PDF rotation flag.
-async function archivePdf(page: Page) {
+async function archivePdf(page: Page, count = 3, a4 = false) {
   const file = await scan(page);
   const jpeg = Buffer.from(await page.evaluate(async png => {
     const image = new Image();
@@ -542,17 +542,19 @@ async function archivePdf(page: Page) {
     canvas.getContext('2d')!.drawImage(image, 0, 0);
     return canvas.toDataURL('image/jpeg', .98).split(',')[1];
   }, file.buffer.toString('base64')), 'base64');
-  return makeScanPdf(jpeg, '/Width 820 /Height 540 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode');
+  return makeScanPdf(jpeg, '/Width 820 /Height 540 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', count, a4);
 }
 
-function makeScanPdf(bytes: Buffer, image: string) {
-  const paint = 'q 196.8 0 0 129.6 0 0 cm /Leaf Do Q';
-  const pageObject = (rotation: number) => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 196.8 129.6] /Rotate ' + rotation +
-    ' /Resources << /XObject << /Leaf 6 0 R >> >> /Contents 7 0 R >>';
+function makeScanPdf(bytes: Buffer, image: string, count = 3, a4 = false) {
+  const [width, height] = a4 ? [841.89, 595.28] : [196.8, 129.6];
+  const paint = 'q ' + width + ' 0 0 ' + height + ' 0 0 cm /Leaf Do Q';
+  const pageObject = (rotation: number) => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + width + ' ' + height + '] /Rotate ' + rotation +
+    ' /Resources << /XObject << /Leaf ' + (count + 3) + ' 0 R >> >> /Contents ' + (count + 4) + ' 0 R >>';
+  const kids = Array.from({ length: count }, (_, i) => (i + 3) + ' 0 R');
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>',
-    pageObject(0), pageObject(0), pageObject(90),
+    '<< /Type /Pages /Count ' + count + ' /Kids [' + kids.join(' ') + '] >>',
+    ...kids.map((_, i) => pageObject(i === count - 1 ? 90 : 0)),
     '<< /Type /XObject /Subtype /Image ' + image + ' /Length ' + bytes.length +
       ' >>\nstream\n' + bytes.toString('latin1') + '\nendstream',
     '<< /Length ' + paint.length + ' >>\nstream\n' + paint + '\nendstream',
@@ -564,8 +566,8 @@ function makeScanPdf(bytes: Buffer, image: string) {
     return offset.toString().padStart(10, '0') + ' 00000 n \n';
   });
   const start = pdf.length;
-  pdf += 'xref\n0 8\n0000000000 65535 f \n' + offsets.join('') +
-    'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n';
+  pdf += 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n' + offsets.join('') +
+    'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n';
   return { name: 'MS-1623.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf, 'latin1') };
 }
 
@@ -692,4 +694,133 @@ test('PDF source renders CCITT Group 4 and JPEG 2000 scans with the bundled code
     expect(tones[0]).toBeGreaterThan(240);
     expect(tones[1]).toBeLessThan(15);
   }
+});
+
+test('PDF range search reviews one result at a time and leaves unvisited pages out of the project', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const pdf = await archivePdf(page, 3, true);
+  await d.locator('input[aria-label="Open scan"]').setInputFiles(pdf);
+  const chooser = page.getByRole('dialog', { name: 'Choose PDF page', exact: true });
+  await btn(chooser, 'Open selected page').click();
+  await select(page, d);
+  await expect(btn(d, 'Search PDF pages')).toHaveCount(0);
+  await d.getByLabel('Shelfmark and folio').fill('MS 12 · f. 7r');
+  await d.getByLabel('Diplomatic reading').fill('Kglmed');
+  await btn(d, 'Verify reading').click();
+  await btn(d, 'Search PDF pages').click();
+  const view = page.getByRole('dialog', { name: 'Search PDF pages', exact: true });
+  const first = view.getByLabel('First page'), last = view.getByLabel('Last page');
+  await expect(first).toHaveValue('1');
+  await expect(last).toHaveValue('3');
+  await first.fill('3');
+  await last.fill('2');
+  await expect(btn(view, 'Search range')).toBeDisabled();
+  await first.fill('1');
+  await btn(view, 'Search range').click();
+  await expect(view.getByRole('status')).toContainText('Complete');
+  const cards = view.locator('.paleo-range-list button');
+  const second = view.getByRole('button', { name: /Review match · PDF 2\/3/ });
+  await expect(cards).toHaveCount(7);
+  await expect(second).toHaveCount(4);
+  await expect(view.getByRole('img', { name: 'Reference' })).toBeVisible();
+  await expect(cards.getByText('MS 12 · f. 7r')).toHaveCount(3);
+  await view.getByLabel('Sort by').selectOption('page');
+  await expect(cards.first()).toContainText('PDF 1/3');
+  await expect(cards.last()).toContainText('PDF 2/3');
+  await view.getByRole('slider').press('End');
+  await expect(view.getByRole('slider')).toHaveValue('100');
+  await view.getByRole('slider').press('Home');
+  await expect(cards).toHaveCount(7);
+  await expect.poll(() => cards.locator('img').evaluateAll(images => images.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await view.screenshot({ path: testInfo.outputPath('pdf-range.png') });
+  await btn(view, 'Close').click();
+  const untouched = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(untouched.pages).toHaveLength(1);
+  expect(untouched.pages[0].width * untouched.pages[0].height).toBeGreaterThan(7_900_000);
+  expect(untouched.readings).toHaveLength(1);
+  await btn(d, 'PDF matches').click();
+  await expect(view.getByLabel('Sort by')).toHaveValue('page');
+  await second.first().click();
+  await expect(d.getByLabel('Source page')).toHaveValue(/^[0-9a-f]{64}$/);
+  await expect(d.getByLabel('Diplomatic reading')).toHaveValue('Kglmed');
+  await expect(d.getByLabel('Shelfmark and folio')).toHaveValue(pdf.name);
+  await expect(d.locator('.paleo-mark.active')).toHaveCount(1);
+  // Map the review frame back to the original 820 × 540 drawing. The
+  // matcher saw only the 1600 px preview of this ~8 MP PDF page.
+  const coords = await Promise.all(['X', 'Y', 'Width', 'Height'].map(name => d.getByLabel(name, { exact: true }).inputValue()));
+  const leaf = untouched.pages[0];
+  const [x, y, w, h] = coords.map((value, i) => Number(value) * (i % 2 ? 540 / leaf.height : 820 / leaf.width));
+  expect(Math.abs(x - 69)).toBeLessThan(3);
+  expect(Math.abs(y - 126)).toBeLessThan(4);
+  expect(Math.abs(w - 107)).toBeLessThan(4);
+  expect(Math.abs(h - 36)).toBeLessThan(4);
+  await d.getByLabel('Diplomatic reading').fill('Kglmes');
+  await btn(d, 'Correct and verify').click();
+  await expect(d.locator('.paleo-mark.verified')).toHaveCount(1);
+  await btn(d, 'PDF matches').click();
+  await expect(second).toHaveCount(3);
+  await second.first().click();
+  await btn(d, 'Reject match').click();
+  await btn(d, 'PDF matches').click();
+  await expect(second).toHaveCount(2);
+  await btn(view, 'Search range').click();
+  await expect(view.getByRole('status')).toContainText('Complete');
+  await expect(second).toHaveCount(2);
+  await btn(view, 'Close').click();
+  const json = await download(page, btn(d, 'Export project'));
+  expect(json).not.toMatch(/data:image|%PDF-|base64|preview/);
+  const project = JSON.parse(json);
+  expect(project.pages.map((p: { pdf: { number: number } }) => p.pdf.number)).toEqual([1, 2]);
+  expect(project.readings).toHaveLength(3);
+  expect(project.readings[1]).toMatchObject({ literal: 'Kglmes', status: 'verified', page: project.pages[1].sha256,
+    proposal: { key: project.readings[0].id, text: 'Kglmed' } });
+  expect(project.readings[2].status).toBe('rejected');
+  await btn(d, 'Close').click();
+  await page.getByRole('button', { name: 'Open reading workspace' }).click();
+  await expect(btn(d, 'Relink original PDF')).toBeEnabled();
+  await expect(btn(d, 'PDF matches')).toHaveCount(0);
+});
+
+test('PDF range search pauses, resumes and pages through matches without importing a whole volume', async ({ page }) => {
+  const d = await start(page);
+  const open = d.locator('input[aria-label="Open scan"]');
+  await open.setInputFiles(await scan(page));
+  await select(page, d);
+  await d.getByLabel('Diplomatic reading').fill('Kglmed');
+  await btn(d, 'Verify reading').click();
+  await open.setInputFiles(await archivePdf(page, 26));
+  await btn(page.getByRole('dialog', { name: 'Choose PDF page', exact: true }), 'Open selected page').click();
+  await btn(d, 'Search PDF pages').click();
+  const view = page.getByRole('dialog', { name: 'Search PDF pages', exact: true });
+  const first = view.getByLabel('First page'), last = view.getByLabel('Last page');
+  await expect(last).toHaveValue('25');
+  await last.fill('26');
+  await expect(btn(view, 'Search range')).toBeDisabled();
+  await last.fill('25');
+  await btn(view, 'Next page range').click();
+  await expect(first).toHaveValue('26');
+  await expect(last).toHaveValue('26');
+  await first.fill('1');
+  await last.fill('8');
+  await btn(view, 'Search range').click();
+  await btn(view, 'Pause').click();
+  await expect(view.getByRole('status')).toContainText('Paused');
+  await btn(view, 'Close').click();
+  await btn(d, 'PDF matches').click();
+  await btn(view, 'Resume search').click();
+  await expect(view.getByRole('status')).toContainText('Complete', { timeout: 15_000 });
+  await expect(view.getByRole('status')).toContainText('8/8');
+  await view.getByLabel('Sort by').selectOption('page');
+  const cards = view.locator('.paleo-range-list button');
+  await expect(cards).toHaveCount(12);
+  await btn(view, 'Next matches').click();
+  await expect(cards.first()).toContainText('PDF 4/26');
+  await btn(view, 'Next matches').click();
+  await expect(cards).toHaveCount(8);
+  await expect(cards.last()).toContainText('PDF 8/26');
+  await expect(btn(view, 'Next matches')).toBeDisabled();
+  await btn(view, 'Previous matches').click();
+  await btn(view, 'Close').click();
+  await expect(d.getByLabel('Source page').locator('option')).toHaveCount(2);
+  await btn(d, 'Close').click();
 });

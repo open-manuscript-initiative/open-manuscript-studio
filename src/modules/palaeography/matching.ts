@@ -82,12 +82,14 @@ export function sampleInk(page: InkPage, box: Box): Sample | undefined {
   if (/[1-9a-f]/.test(cells)) return { width: b.width, height: b.height, cells };
 }
 
-function overlaps(a: Box, b: Box) {
+export function overlaps(a: Box, b: Box) {
   const x = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   const y = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
   return x > 0 && y > 0 && x * y > .48 * Math.min(a.width * a.height, b.width * b.height);
 }
 const ranked = (a: Hit, b: Hit) => b.similarity - a.similarity || a.box.y - b.box.y || a.box.x - b.box.x;
+
+export const MIN_SIMILARITY = 74;
 
 /** Query by example. Local density similarity is a ranking score, not a
  * recognition probability. No proposed text is written during this operation. */
@@ -133,7 +135,7 @@ export function findSimilar({ page, samples, exclude }: Query): Hit[] {
         const ratio = tight.width * sample.height / (tight.height * sample.width);
         if (ratio < .69 || ratio > 1.45) continue;
         const similarity = Math.round(score(tight.x, tight.y, tight.width, tight.height) * Math.min(ratio, 1 / ratio) ** .3);
-        if (similarity >= 74) candidates.push({ box: tight, similarity });
+        if (similarity >= MIN_SIMILARITY) candidates.push({ box: tight, similarity });
       }
     }
   }

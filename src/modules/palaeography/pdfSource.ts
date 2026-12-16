@@ -62,7 +62,8 @@ export async function openPdf(file: File, parent: AbortSignal, expected?: PdfRef
     throw new PdfFailure(e instanceof Error && e.name === 'PasswordException' ? 'pdfLocked' : 'pdfInvalid');
   } finally { loading.removeEventListener('abort', dispose); }
 
-  async function render(number: number, preview: boolean, parent: AbortSignal) {
+  async function rasterize<T>(number: number, preview: boolean, parent: AbortSignal,
+    consume: (canvas: HTMLCanvasElement) => Promise<T>) {
     const signal = AbortSignal.any([parent, lifetime.signal, AbortSignal.timeout(45_000)]);
     signal.throwIfAborted();
     if (!Number.isInteger(number) || number < 1 || number > doc.numPages) throw new PdfFailure('pdfRender');
@@ -81,10 +82,9 @@ export async function openPdf(file: File, parent: AbortSignal, expected?: PdfRef
       painting = page.render({ canvas, viewport, background: '#fff', annotationMode: pdfjs.AnnotationMode.DISABLE });
       await painting.promise;
       signal.throwIfAborted();
-      const blob = await new Promise<Blob | null>(resolve => { canvas.toBlob(resolve, 'image/png'); });
+      const result = await consume(canvas);
       signal.throwIfAborted();
-      if (!blob || blob.size > IMAGE_EDIT_MAX_SOURCE_BYTES) throw new PdfFailure('pdfRender');
-      return new File([blob], 'pdf-page-' + number + '.png', { type: 'image/png' });
+      return result;
     } catch {
       throw new PdfFailure(signal.aborted ? 'pdfTimeout' : 'pdfRender');
     } finally {
@@ -93,5 +93,12 @@ export async function openPdf(file: File, parent: AbortSignal, expected?: PdfRef
       page?.cleanup();
     }
   }
-  return { name: file.name.trim().slice(0, 512) || 'archive.pdf', count: doc.numPages, sha256, render, dispose };
+  function render(number: number, preview: boolean, parent: AbortSignal) {
+    return rasterize(number, preview, parent, async canvas => {
+      const blob = await new Promise<Blob | null>(resolve => { canvas.toBlob(resolve, 'image/png'); });
+      if (!blob || blob.size > IMAGE_EDIT_MAX_SOURCE_BYTES) throw new PdfFailure('pdfRender');
+      return new File([blob], 'pdf-page-' + number + '.png', { type: 'image/png' });
+    });
+  }
+  return { name: file.name.trim().slice(0, 512) || 'archive.pdf', count: doc.numPages, sha256, render, rasterize, dispose };
 }

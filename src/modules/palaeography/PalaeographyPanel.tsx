@@ -2,6 +2,8 @@ import { PdfFailure, pdfCandidate, pdfPageId, sourceLabel, type PdfRef } from '.
 import { pdfCopy } from './pdfCopy';
 import type { PdfSource } from './pdfSource';
 import { PdfPagePicker } from './PdfPagePicker';
+import type { PdfSearchState } from './PdfSearchDialog';
+import { reviewFits, type PdfMatch, type PdfReview } from './pdfMatches';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, Download, FileText, FileImage, FolderOpen, Trash2, X } from 'lucide-react';
@@ -37,6 +39,8 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
   const t = pdfCopy(c.locale);
   const pdf = useRef<PdfSource | undefined>(undefined);
   const [picker, setPicker] = useState<PdfSource>();
+  const [results, setResults] = useState<PdfSearchState>();
+  const [review, setReview] = useState<PdfReview>();
   useEffect(() => () => {
     if (picker && picker !== pdf.current) picker.dispose();
   }, [picker]);
@@ -88,7 +92,9 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     catch (e) { if (!controller.signal.aborted) setError(e instanceof PdfFailure ? t[e.code] : failure); }
     finally { if (job.current === controller) { job.current = null; setBusy(false); } }
   }
-  function showPage(id: string, value: Scan | undefined, kept: boolean, focus = '') {
+  function showPage(id: string, value: Scan | undefined, kept: boolean, focus = '', candidate?: PdfReview) {
+    setReview(candidate);
+    if (candidate) { setHand(candidate.key.hand); setKeyId(candidate.key.id); }
     setFocusId(focus); setPageId(id); setScan(value); setCached(kept); dirty.current = false;
     setRevision(n => n + 1);
   }
@@ -129,10 +135,11 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
     if (initial) void run(signal => restore(initial, signal));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  async function receive(file: File, signal: AbortSignal, expected?: Relink, ref?: PdfRef) {
+  async function receive(file: File, signal: AbortSignal, expected?: Relink, ref?: PdfRef, candidate?: PdfReview) {
     const value = await openScan(file, signal);
     signal.throwIfAborted();
     if (ref) {
+      if (candidate && !reviewFits(candidate, value.page, ref, project)) throw new PdfFailure('mismatch');
       const name = pdf.current!.name;
       value.page = { ...value.page, sha256: pdfPageId(ref), pdf: ref, name, source: name };
     }
@@ -153,14 +160,22 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
       else if (known) kept = !!await localScan(storageKey, id, undefined, !!ref);
     } catch { if (remember && !signal.aborted) setError(c.storage); }
     signal.throwIfAborted();
-    showPage(id, value, kept, expected?.focus);
+    showPage(id, value, kept, expected?.focus, candidate);
   }
-  async function receivePdf(source: PdfSource, number: number, signal: AbortSignal, expected?: Relink) {
-    if (pdf.current !== source) { pdf.current?.dispose(); pdf.current = source; }
+  async function receivePdf(source: PdfSource, number: number, signal: AbortSignal, expected?: Relink, candidate?: PdfReview) {
+    if (pdf.current !== source) { pdf.current?.dispose(); pdf.current = source; setResults(undefined); }
     const ref = { sha256: source.sha256, number, count: source.count };
     const file = await source.render(number, false, signal);
     signal.throwIfAborted();
-    await receive(file, signal, expected, ref);
+    await receive(file, signal, expected, ref, candidate);
+  }
+  function reviewMatch(state: PdfSearchState, match: PdfMatch) {
+    const source = pdf.current;
+    if (!source || source.sha256 !== match.ref.sha256 || !proceed()) return false;
+    setResults(state);
+    const { key, contrast } = state.report;
+    void run(signal => receivePdf(source, match.ref.number, signal, undefined, { match, key, contrast }), t.pdfRender);
+    return true;
   }
   function chooseFile(file: File, expected?: Relink) {
     const linked = expected ? page?.pdf : undefined;
@@ -202,7 +217,7 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
       if (!commit(next)) return;
       files.current.delete(p.sha256);
       if (p.pdf && pdf.current?.sha256 === p.pdf.sha256 && !next.pages.some(other => other.pdf?.sha256 === p.pdf?.sha256)) {
-        pdf.current.dispose(); pdf.current = undefined;
+        pdf.current.dispose(); pdf.current = undefined; setResults(undefined);
       }
       const first = next.pages[0];
       showPage(first?.sha256 ?? '', undefined, false);
@@ -283,6 +298,7 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
       {(busy || error || notice) && <div className="paleo-notice" role={error ? 'alert' : 'status'}>{error || (busy ? c.busy : notice)}</div>}
       <ReadingDesk key={pageId + '-' + revision} page={page} scan={scan} c={c} project={project} hand={hand} onHand={setHand}
         sourceFile={sourceFile} jumpTo={jumpTo} keyId={keyId} setKeyId={setKeyId}
+        volume={pdf.current} results={results} setResults={setResults} reviewMatch={reviewMatch} initialReview={review}
         initialReading={project.readings.find(r => r.id === focusId && r.page === pageId)}
         commit={commit} disabled={busy} dirty={dirty}
         attach={focus => <Picker label={page?.pdf ? t.relink : c.attach}
