@@ -65,7 +65,7 @@ A program a környező papírhoz képest sötétebb tintát keresi, majd 16 × 8
 
 **A 90/100 értékből nem következik, hogy az olvasat 90% valószínűséggel helyes.** Egy folt, egy áthúzás vagy egy másik szó is hasonlíthat a mintára. A kereső a lap legfeljebb 1600 képpontos hosszabbik oldalú munkaképét használja. Nagyon eltérő méret, elfordulás, egymásba érő sorok vagy apró betűk esetén előfordulhat, hogy egy azonos szó kimarad.
 
-A modul az ismert írásképek keresését segíti. A teljes lap folyó szövegének automatikus átírása és az önálló írnokazonosítás további fejlesztést igényel. A mesterséges próbákból történeti kéziratokra vonatkozó pontosság nem számítható.
+A modul az ismert írásképek alapján egy teljes lapról is készít átírási vázlatot. Az írnoki kezet a kutató adja meg. Ismeretlen szavak önálló kiolvasására a mintakereső nem alkalmas. A mesterséges próbákból történeti kéziratokra vonatkozó pontosság nem számítható.
 
 ## Soronkénti átírás
 
@@ -111,6 +111,17 @@ Nyitott könyv fotóján a kötés felé hajló vagy ferdén futó sorokat a **S
 4. A **Sorok mentése** rögzíti az igazítást. Az eredeti képfájl, ellenőrzőösszeg és forráskoordináták nem változnak. Egy már átírt keret felosztásakor a teljes szöveg az első sornál marad, és új ellenőrzés szükséges. A keret koordinátáinak közvetlen módosítása, a hagyományos kettévágás vagy egyesítés eltávolítja a korrekciót; ezután újra kiegyenesítheted.
 
 Ez olvasási segéd, nem a teljes könyvlap perspektíva- vagy geometriai helyreállítása. Ha a sorok eltérő alakúak, kisebb területeken vagy soronként igazítsd őket.
+
+### A teljes oldal előzetes átírása
+
+A **Soronkénti átírás** ablakban nyisd meg a **Teljes oldal átírása** lehetőséget. Ha éppen kijelöltél egy területet, előbb fejezd be a kijelöléssel végzett munkát. A Stúdió helyben dolgozza fel a megnyitott képet vagy a PDF kiválasztott lapját. A projekt más lapjain jóváhagyott mintákat is felhasználja.
+
+1. Ellenőrizd a tájolást. Ha még nincsenek sorkeretek, a Stúdió megkeresi a sorokat. Meglévő kereteknél a **Hiányzó sorok keresése** külön kapcsolható be. Több hasábnál vagy oldalpárnál előbb külön jelöld ki az egyes hasábok sorait, és hagyd kikapcsolva az újabb keresést.
+2. Add meg az új sorok írnoki kezét, válaszd ki a szavak vagy betűcsoportok szerinti felosztást, majd kattints az **Oldalvázlat készítése** gombra. A Stúdió megtartja a korábbi sorrendet, a soronként beállított kezet, a kiegyenesítést és a mentett szóhatárokat. Csak az üres sorokhoz készít új javaslatot. A **Leállítás** érintetlenül hagyja a sorokat.
+3. Vesd össze a nagyítható képet a szöveggel. Ha például az „Anno” felismerhető, de a következő szó bizonytalan, az előnézetben `Anno […]` látható. A színezés a gépi javaslatból hiányzó részeket mutatja a képen, a kézi javítás után is. Ha egyetlen részlethez sincs megfelelő minta, a mező üres marad. Ilyenkor beírhatod a sort kézzel, vagy visszatérhetsz a **Szavak és betűcsoportok** ablakhoz olvasási kulcsokat felvenni.
+4. Javítsd a szöveget. A **Jóváhagyás és továbblépés** gomb vagy a **Ctrl+Enter** (macOS alatt **⌘+Enter**) a következő ellenőrizendő sorra visz. A **Következő hiányos sor** az üres vagy hiányjelet tartalmazó vázlatokat keresi. A **Következő ellenőrizetlen sor** jóváhagyás nélkül lép tovább. A korábban jóváhagyott sorokat a soronkénti átírás ablakában nyithatod meg újra.
+5. A **Sor kihagyása** az újonnan felismert téves keretet kihagyja az átvételből. Korábbi sornál megmarad a sor eredeti állapota. A **Sor visszavétele** visszahozza a félretett javítást, a **Sor visszaállítása** pedig az ellenőrzés elején látott szöveget adja vissza.
+6. Válaszd az **Átvétel a sorokhoz**, majd a **Sorok mentése** gombot. Félbehagyott munkánál a mentett vázlatok a következő megnyitáskor tovább javíthatók. A szövegexportba és a kéziratba csak az egyenként jóváhagyott sorok kerülhetnek. A **Mégse** az oldal ellenőrzésekor végzett módosításokat elveti.
 
 ### Olvasás és jóváhagyás
 

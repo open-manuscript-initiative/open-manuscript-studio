@@ -1,7 +1,7 @@
 import { sourceLabel } from './pdfPage';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Rows3, Save, ScanLine, Scissors, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, FileText, ListOrdered, Rows3, Save, ScanLine, Scissors, Trash2, X } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
 import { singleLine } from './lineDraft';
 import { lineView, orientedSize, toSource, toView, viewScan, withRotation, type Rotation } from './orientation';
@@ -23,6 +23,8 @@ import type { SourceFile } from './specimenImages';
 import { LineKeys } from './LineKeys';
 import { LinePartsDialog } from './LinePartsDialog';
 import { partsCopy } from './partsCopy';
+import { pageCopy } from './pageCopy';
+import { PageTranscriptDialog } from './PageTranscriptDialog';
 
 interface Props {
   project: Project; page: PageInfo; c: Copy; scan?: Scan; initialScan?: Scan; initialInk?: InkPage; initialContrast: number;
@@ -47,6 +49,7 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
   const page = { ...source, ...orientedSize(source, angle), rotation: angle || undefined, lines };
   const parts = partsCopy(c.locale);
   const [dividing, setDividing] = useState(false);
+  const [wholePage, setWholePage] = useState(false);
   const [pending, setPending] = useState<Reading[]>([]);
   // New specimens are anchored to the source as soon as the preview is accepted.
   // Keep them in the same unsaved transaction as the transcript.
@@ -189,6 +192,10 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
     {(busy || status || error || full) && <div className="paleo-notice" role={error ? 'alert' : 'status'}>
       {error || (busy ? t.busy : status || t.limit)}
     </div>}
+    {wholePage && scan && ink && <PageTranscriptDialog c={c} project={lookup} page={page} scan={scan} ink={ink}
+      hand={defaultHand} close={() => setWholePage(false)} apply={(next, focus) => {
+        setWholePage(false); setOriginalDetail(false); change(next, focus);
+      }}/>}
     {dividing && line && ink && scan && <LinePartsDialog c={c} page={page} scan={scan} ink={ink} project={lookup} line={line}
       close={() => setDividing(false)} apply={(parts, readings, text) => {
         setDividing(false);
@@ -248,6 +255,8 @@ export function LineDesk({ sourceFile, page: source, project, c, scan: original,
             {line && <button type="button" onClick={() => edit({ box: area })}>{t.replace}</button>}
             <button type="button" onClick={() => setArea(undefined)}>{t.cancel}</button>
           </> : <>
+            <button type="button" disabled={!ink} onClick={() => setWholePage(true)}>
+              <FileText size={15}/>{pageCopy(c.locale).title}</button>
             <button type="button" disabled={!ink || full} className="paleo-primary" onClick={() => void detect()}><ScanLine size={16}/>{t.detect}</button>
             {emptyFrames > 0 && <button type="button" onClick={clearEmpty}>
               <Trash2 size={15}/>{rotate.clear} · {emptyFrames}</button>}
