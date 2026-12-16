@@ -1,6 +1,20 @@
 import { z } from 'zod';
-import latin from './medievalLatin.meta.json' with { type: 'json' };
+import medieval from './medievalLatin.meta.json' with { type: 'json' };
+import bullinger from './bullingerLatin.meta.json' with { type: 'json' };
+import hanse from './hanseGerman.meta.json' with { type: 'json' };
+import mikes from './hungarianSynthetic.meta.json' with { type: 'json' };
 import type { PageInfo, TranscriptLine } from './model';
+
+// Only small identities, labels and credits are needed outside the worker.
+export const catalog = { medieval, bullinger, hanse, mikes };
+export type HtrProfile = keyof typeof catalog;
+export const profiles = Object.keys(catalog) as HtrProfile[];
+export function profileOf(model?: HtrModel) {
+  if (model?.version !== 2) return;
+  const key = profiles.find(k => catalog[k].encoder === model.encoder);
+  if (!key) throw new RangeError('Unknown HTR encoder');
+  return key;
+}
 
 // Version 1 fixes the raster scaling, window, filter order and CTC blank (class 0).
 export const HEIGHT = 12, WINDOW = 7, FILTERS = 48, MAX_SYMBOLS = 160;
@@ -9,9 +23,9 @@ export const MAX_TRAINING_LINES = 96, MAX_FRAMES = 640, MAX_BATCH_FRAMES = 32_76
 export const MODEL_LIMIT = 512 * 1024;
 // Version 2 saves only the trainable projection. Its encoder is immutable,
 // identified by the digest of the local asset, never a user-provided URL.
-export const LATIN_UNITS = 96;
+export const ENCODER_UNITS = 96;
 export const weightCount = (symbols: number, version: 1 | 2 = 1) => version === 2
-  ? (symbols + 1) * (LATIN_UNITS + 1) : FILTERS * INPUTS + (symbols + 1) * (FILTERS + 1);
+  ? (symbols + 1) * (ENCODER_UNITS + 1) : FILTERS * INPUTS + (symbols + 1) * (FILTERS + 1);
 const maxWeights = Math.max(weightCount(MAX_SYMBOLS), weightCount(MAX_SYMBOLS, 2));
 // U+F1AC is the MUFI abbreviation sign used in HTRomance.
 const symbol = /^(?:[^\p{C}\p{Zl}\p{Zp}\p{M}]\p{M}*|\uf1ac)$/u;
@@ -24,11 +38,15 @@ const schema = z.discriminatedUnion('version', [
   z.strictObject({ ...common, version: z.literal(1), rtl: z.boolean(),
     rounds: z.number().int().positive().max(1_000_000) }),
   z.strictObject({ ...common, version: z.literal(2), rtl: z.literal(false),
-    encoder: z.literal(latin.encoder), credit: z.literal(latin.credit),
+    encoder: z.string().max(128), credit: z.string().max(2048),
     rounds: z.number().int().nonnegative().max(1_000_000) }),
 ]).refine(m => m.hand.trim() === m.hand && new Set(m.alphabet).size === m.alphabet.length &&
   m.weights.length === weightCount(m.alphabet.length, m.version) &&
-  (m.version === 1 || latin.alphabet.every((s, i) => m.alphabet[i] === s)));
+  (m.version === 1 || profiles.some(key => {
+    const base = catalog[key];
+    return base.encoder === m.encoder && base.credit === m.credit &&
+      base.alphabet.every((s, i) => m.alphabet[i] === s);
+  })));
 export type HtrModel = z.infer<typeof schema>;
 
 export function validateModel(value: unknown, hand: string, rtl: boolean) {

@@ -1,9 +1,9 @@
 import type { InkPage } from './matching';
-import { encodeLatin, LATIN_HEIGHT } from './medievalLatin';
-import { FILTERS, HEIGHT, LATIN_UNITS, INPUTS, MAX_FRAMES, WINDOW, weightCount, type HtrModel } from './htrModel';
+import { encodeLine, ENCODER_HEIGHT } from './pretrainedHtr';
+import { FILTERS, HEIGHT, ENCODER_UNITS, INPUTS, MAX_FRAMES, WINDOW, profileOf, weightCount, type HtrModel, type HtrProfile } from './htrModel';
 
 // Both encoders consume whole lines, without letter cuts or label positions.
-export function features({ width, height, mask }: InkPage, rtl: boolean, latin = false) {
+export function features({ width, height, mask }: InkPage, rtl: boolean, profile?: HtrProfile) {
   let left = width, right = -1, top = height, bottom = -1, count = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     if (!mask[y * width + x]) continue;
@@ -14,8 +14,8 @@ export function features({ width, height, mask }: InkPage, rtl: boolean, latin =
   if (count < 8 || h < 4 || w < 2 || count > .95 * w * h) return;
   const steps = Math.max(3, Math.round(8 * w / h));
   if (steps > MAX_FRAMES) return;
-  const cols = latin ? 2 * steps : steps, rows = latin ? LATIN_HEIGHT : HEIGHT;
-  const pad = latin ? 0 : WINDOW >> 1;
+  const cols = profile ? 2 * steps : steps, rows = profile ? ENCODER_HEIGHT : HEIGHT;
+  const pad = profile ? 0 : WINDOW >> 1;
   const pixels = new Float32Array((cols + 2 * pad) * rows);
   // Integrate fractional coverage so a thin pen stroke survives resampling.
   for (let t = 0; t < cols; t++) {
@@ -31,20 +31,20 @@ export function features({ width, height, mask }: InkPage, rtl: boolean, latin =
       pixels[(t + pad) * rows + j] = ink / ((x1 - x0) * (y1 - y0));
     }
   }
-  return { steps, latin, pixels: latin ? encodeLatin(pixels, steps) : pixels };
+  return { steps, profile, pixels: profile ? encodeLine(pixels, steps, profile) : pixels };
 }
 
 type Frames = NonNullable<ReturnType<typeof features>>;
 export interface Example extends Frames { labels: number[] }
 
 const HEAD = INPUTS * FILTERS;
-function forward({ steps, pixels, latin }: Frames, weights: ArrayLike<number>, classes: number) {
-  const units = latin ? LATIN_UNITS : FILTERS, head = latin ? 0 : HEAD;
-  const hidden = latin ? pixels : new Float32Array(steps * units);
+function forward({ steps, pixels, profile }: Frames, weights: ArrayLike<number>, classes: number) {
+  const units = profile ? ENCODER_UNITS : FILTERS, head = profile ? 0 : HEAD;
+  const hidden = profile ? pixels : new Float32Array(steps * units);
   const scores = new Float64Array(steps * classes);
   for (let t = 0; t < steps; t++) {
     const offset = t * units;
-    if (!latin) for (let i = 0; i < FILTERS; i++) {
+    if (!profile) for (let i = 0; i < FILTERS; i++) {
       const base = i * INPUTS;
       let sum = weights[base + INPUTS - 1];
       for (let j = 0; j < INPUTS - 1; j++) sum += weights[base + j] * pixels[t * HEIGHT + j];
@@ -114,11 +114,11 @@ function backward(line: Example, weights: Float64Array, classes: number, grad: F
       const base = head + k * (units + 1), d = gradient[t * classes + k] / line.steps;
       for (let i = 0; i < units; i++) {
         grad[base + i] += d * hidden[t * units + i];
-        if (!line.latin) delta[i] += d * weights[base + i];
+        if (!line.profile) delta[i] += d * weights[base + i];
       }
       grad[base + units] += d;
     }
-    if (line.latin) continue;
+    if (line.profile) continue;
     for (let i = 0; i < FILTERS; i++) {
       const d = delta[i] * (1 - hidden[t * FILTERS + i] ** 2), base = i * INPUTS;
       for (let j = 0; j < INPUTS - 1; j++) grad[base + j] += d * line.pixels[t * HEIGHT + j];
@@ -132,15 +132,16 @@ function backward(line: Example, weights: Float64Array, classes: number, grad: F
 export function fit(lines: Example[], alphabet: string[], hand: string, rtl: boolean, previous?: HtrModel): HtrModel {
   let seed = 913;
   const random = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296;
-  const latin = previous?.version === 2;
+  const profile = profileOf(previous);
+  if (lines.some(line => line.profile !== profile)) throw new RangeError('Wrong HTR encoder');
   const weights = new Float64Array(weightCount(alphabet.length, previous?.version));
-  for (let i = 0; i < weights.length; i++) weights[i] = (random() - .5) * (latin ? .02 : i < HEAD ? .42 : .24);
+  for (let i = 0; i < weights.length; i++) weights[i] = (random() - .5) * (profile ? .02 : i < HEAD ? .42 : .24);
   if (previous) weights.set(previous.weights);
   const grad = new Float64Array(weights.length), m = grad.slice(), v = grad.slice();
   const frames = lines.reduce((n, l) => n + l.steps, 0);
   // Many passes on a single page can quickly erase a pretrained head’s
   // generalization. Limit adaptation by update count as well as total work.
-  const passes = latin ? Math.ceil(24 / Math.ceil(lines.length / 4)) : previous ? 65 : 100;
+  const passes = profile ? Math.ceil(24 / Math.ceil(lines.length / 4)) : previous ? 65 : 100;
   const epochs = Math.min(passes, Math.floor(100_000 / frames));
   const order = lines.slice();
   let step = 0;
@@ -153,22 +154,22 @@ export function fit(lines: Example[], alphabet: string[], hand: string, rtl: boo
       grad.fill(0);
       for (const line of order.slice(start, start + 4)) backward(line, weights, alphabet.length + 1, grad);
       step++;
-      const rate = (latin ? .0015 : previous ? .004 : .009) * Math.sqrt(1 - .999 ** step) / (1 - .9 ** step);
+      const rate = (profile ? .0015 : previous ? .004 : .009) * Math.sqrt(1 - .999 ** step) / (1 - .9 ** step);
       for (let i = 0; i < weights.length; i++) {
         m[i] = .9 * m[i] + .1 * grad[i];
         v[i] = .999 * v[i] + .001 * grad[i] ** 2;
-        const scale = latin && i >= previous.weights.length ? 4 : 1;
+        const scale = previous?.version === 2 && i >= previous.weights.length ? 4 : 1;
         weights[i] = Math.max(-32, Math.min(32, weights[i] - scale * rate * m[i] / (Math.sqrt(v[i]) + 1e-8)));
       }
     }
   }
-  if (latin) return { ...previous, rounds: previous.rounds + 1, alphabet, weights: Array.from(weights) };
+  if (previous?.version === 2) return { ...previous, rounds: previous.rounds + 1, alphabet, weights: Array.from(weights) };
   return { format: 'omi-line-htr', version: 1, hand, rtl, rounds: (previous?.rounds ?? 0) + 1,
     alphabet, weights: Array.from(weights) };
 }
 
 export function predict(frames: Frames, model: HtrModel) {
-  if (frames.latin !== (model.version === 2)) throw new RangeError('Wrong HTR encoder');
+  if (frames.profile !== profileOf(model)) throw new RangeError('Wrong HTR encoder');
   const classes = model.alphabet.length + 1;
   const { scores } = forward(frames, model.weights, classes);
   const tokens: string[] = [];

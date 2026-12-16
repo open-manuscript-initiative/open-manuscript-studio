@@ -1,0 +1,110 @@
+{
+  "hanse-kurrent-xvi-lines-28.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1518-06-19_Rezess_(HAStK-RBA_Best__82_A10_e)/20260311_104758-0000.parquet",
+    "sha256": "6aa4e81f7f015ae5217bdb1b96084d9757984c3242e42ff325bc59880143a42d"
+  },
+  "hanse-kurrent-xvi-lines-29.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1521-05-29_Rezess_(HAStK-RBA_Best__82_A10_H)/20260311_104758-0000.parquet",
+    "sha256": "59f6813df45bbeadd4a81c20107979345e7dbef8c3633365c8d3c217717a0695"
+  },
+  "hanse-kurrent-xvi-lines-32.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1534-06-29_Hanserezess,_Lübeck_Peter_u__Paul_1534_(SAHST_Rep__2,_I_082)/20260311_104758-0000.parquet",
+    "sha256": "57a293183cfe52ef88a86e38361877cd918956e94b3c623c8c8ac75fc0466f95"
+  },
+  "hanse-kurrent-xvi-lines-37.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1554-10-01_Rezess_(HAStK_RBA_Best__82_A213)/20260311_104758-0000.parquet",
+    "sha256": "b9e097b68819abd0a1119c133154096e5ab8d98ec04e5df1fb098e72659b2701"
+  },
+  "hanse-kurrent-xvi-lines-39.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1562_Rezess_Hansetag_(StA_Hannover_-_1_AA_2_01__N_20)/20260311_104758-0000.parquet",
+    "sha256": "51d238fea0335f565507021e6b8f2f860332b83bceb2853d1704d35277851211"
+  },
+  "hanse-kurrent-xvi-lines-40.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1563-05-23_Rezess_Versammlung_wendische_Städte_(AHL_-_Hanseatica_171)/20260311_104758-0000.parquet",
+    "sha256": "cc8fe178ea3d064bbfd88da8e846a1791a190047cf5bcb499aa1868431a3adbe"
+  },
+  "hanse-kurrent-xvi-lines-41.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1575-09-16_Rezess_Versammlung_wendische_Städte_(AHL_Hanseatica_-_174)/20260311_104758-0000.parquet",
+    "sha256": "421dbcb04b090d4982a3034cbfbe2631b31d89bee4d09480043f079bae0aa49e"
+  },
+  "hanse-kurrent-xvi-lines-42.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1577-04-03_Hanserezess,_Lübeck_Montag_nach_Palmarum_1577_(SAHST_Rep__2,_I_118)/20260311_104758-0000.parquet",
+    "sha256": "c8df0b2c6068220945d4922aa6eba8892596d3357ca3351434e36e3ef8eb8bd0"
+  },
+  "hanse-kurrent-xvi-lines-46.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1588-09-09_Hanserezess,_Lübeck_Tag_nach_Mariä_Geburt_1588_(SAHST_Rep__2,_I_127)/20260311_104758-0000.parquet",
+    "sha256": "79445dd8371aaeeace202b07e679943fb01c61773e1cefa8a4a2e76e9fec3dc1"
+  },
+  "hanse-kurrent-xvi-lines-47.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines/resolve/e2a94dc75aafd8d9d1e760cc1ecd9ecb6b32da54/data/train/1595-04-28_Hanserezess,_Lübeck_Montag_nach_Quasimodo_geniti_1595_(SAHST_Rep__2,_I_131)/20260311_104758-0000.parquet",
+    "sha256": "67bb1f264ef946db06b008671d3aa60366eb99596789826e891fbdfa2e5d69c8"
+  },
+  "hanse-kurrent-xvii-rawxml-7.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvii-rawxml/resolve/11af9d1ab41481baaffd442920d58d1d3fce5ecd/data/train/1612-05-04_Rezess_Deputationstag_der_Hansestädte_zu_Lübeck_(AHL_Hanseatica_210)/20260709_165657-0000.parquet",
+    "sha256": "63bba41b2f55afdb9d17c2e3ba29e2f4bd41b588a0ce6fa551d24ab096813db1"
+  },
+  "hanse-kurrent-xvii-rawxml-21.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvii-rawxml/resolve/11af9d1ab41481baaffd442920d58d1d3fce5ecd/data/train/1618-06-26_Rezess_Versammlung_der_sechs_korrespondierenden_Hansestädte_zu_Lüneburg_(AHL_Hanseatica_225)/20260709_165657-0000.parquet",
+    "sha256": "096c346c0f976d8983fe1eab1c6c4ba2bb862c24e4f4375b77cf46680cbe43d7"
+  },
+  "hanse-kurrent-xvii-rawxml-30.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvii-rawxml/resolve/11af9d1ab41481baaffd442920d58d1d3fce5ecd/data/train/1662-05-28_Rezess_&_Anmerkungen_Geplante_allgemeine_Versammlung_der_Hansestädte_zu_Lübeck_(AHL_Hanseatica_244)/20260709_165657-0000.parquet",
+    "sha256": "ccd9d1fa748ee2d53744b81796552afbc64596a467a21231ac16a8cca2a6c0c2"
+  },
+  "hanse-kurrent-xvii-rawxml-33.pq": {
+    "url": "https://huggingface.co/datasets/fgho/hanse-kurrent-xvii-rawxml/resolve/11af9d1ab41481baaffd442920d58d1d3fce5ecd/data/train/1669-06-11_Rezess_Allgemeine_Versammlung_der_Hansestädte_zu_Lübeck_(NLA_OS_-_Dep_3b_I,_Nr__630)/20260709_165657-0000.parquet",
+    "sha256": "070c8ac0767a81bc3c890d239a517c29be41310f0e39e3e86c62536d6ede38c5"
+  },
+  "hu-fonts/alexbrush.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/alexbrush/AlexBrush-Regular.ttf",
+    "sha256": "df702038d8e27797230c77959c139eeea38cac0caf53e19ea5b513d3b0d3362d"
+  },
+  "hu-fonts/allura.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/allura/Allura-Regular.ttf",
+    "sha256": "9c142b2e515832c0dfc4ff8b8ea18f40314943bf937b72e2b23c4661bac14cc6"
+  },
+  "hu-fonts/badscript.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/badscript/BadScript-Regular.ttf",
+    "sha256": "40ec737eee65ec4efbc24ae636fa31d7d84d1ccca83ab54cd555edb72cb3eaf0"
+  },
+  "hu-fonts/caveat.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/caveat/Caveat[wght].ttf",
+    "sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988"
+  },
+  "hu-fonts/courgette.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/courgette/Courgette-Regular.ttf",
+    "sha256": "099739d22e66ee2b80656bba63847f9ed419ad7e3969ba2c1d3c437c0d08f3e3"
+  },
+  "hu-fonts/dancingscript.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/dancingscript/DancingScript[wght].ttf",
+    "sha256": "21808625578fe8d8cd10cb684be546dca077b27cd03a53a2f1ec11dc743c924c"
+  },
+  "hu-fonts/greatvibes.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/greatvibes/GreatVibes-Regular.ttf",
+    "sha256": "8d509802186f1b51572531ecf313e8098f9a5bfdfaca93f0c9b34467f9982d15"
+  },
+  "hu-fonts/italianno.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/italianno/Italianno-Regular.ttf",
+    "sha256": "f6ae96dea0da46c73370eb0575848ab0eda190315bdfda3f5b252bba3dc9173c"
+  },
+  "hu-fonts/marckscript.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/marckscript/MarckScript-Regular.ttf",
+    "sha256": "504de8cc6f919163bc9afb67b9bc208d258230c5e8d00cb82ec52474f9fafc3b"
+  },
+  "hu-fonts/petitformalscript.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/petitformalscript/PetitFormalScript-Regular.ttf",
+    "sha256": "9b80a05170bac7f372b7e00bc762fe14bafd4abdeb013747b189f66525cffe89"
+  },
+  "hu-fonts/pinyonscript.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/pinyonscript/PinyonScript-Regular.ttf",
+    "sha256": "4aab130a6ed27f8b8117738c84a5602edf9300cdcc0651a9a65bf96f451ac29a"
+  },
+  "hu-fonts/parisienne.ttf": {
+    "url": "https://raw.githubusercontent.com/google/fonts/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/parisienne/Parisienne-Regular.ttf",
+    "sha256": "bc9ee17f022e20bc700797e5f557d14bfa43af0c98d9e6c9c5c1ca4ec7aacd57"
+  },
+  "mikes.html": {
+    "url": "https://mek.oszk.hu/06100/06150/html/mikeskem0010001.html",
+    "sha256": "7a5db56e2ca74abccc123f8565ed1096ffdaeb0bf6fbc9e79c5143f8cc969303"
+  }
+}

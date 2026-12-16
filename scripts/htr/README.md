@@ -1,5 +1,7 @@
 # OMI Medieval Latin
 
+See also the [early modern reader models](MODERN.md) for Latin correspondence, German Kurrent and the synthetic Hungarian starter.
+
 This experimental reader supplies a first diplomatic draft for left-to-right
 medieval Latin manuscript lines, even before a researcher has transcribed a line.
 The worker uses a bundled model and runs on the user's device. It makes no

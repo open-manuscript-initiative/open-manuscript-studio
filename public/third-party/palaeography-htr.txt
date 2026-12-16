@@ -19,3 +19,51 @@ https://github.com/HTRomance-Project/medieval-latin/tree/fe25eb9ffaa37a32333fe0e
 Transcriptions by Anthony Glaise. Source images from the Bibliothèque
 nationale de France (Gallica). No dataset images or transcriptions are bundled.
 The original contributors have not been asked to endorse this model.
+
+Additional readers in Open Manuscript Studio
+
+Each additional reader starts with OMI Medieval Latin, updates the full
+network on the material below and is quantized for the local worker.
+When sharing a modified projection, keep the credit and identify changes.
+
+OMI Bullinger Latin
+Weights under Creative Commons Attribution-ShareAlike 4.0 International.
+https://creativecommons.org/licenses/by-sa/4.0/
+Bullinger HTR Dataset by Phillip Benjamin Ströbel, Tobias Hodel, Christian
+Sieber, Patricia Scheurer, David Selim Schoch, Anna Janka, Raphael Schwitter,
+Beat Wolf, Jonas Widmer, Peter Rechsteiner and Raphael Müller. CC BY-SA 4.0.
+https://github.com/pstroe/bullinger-htr/tree/060647418e9103d18a677ec8923175c1cca7065d
+Source letters from the Zurich State Archives and Zurich Central Library.
+Transcriptions from Heinrich Bullinger Briefwechsel and provisional editions.
+
+OMI Hungarian Synthetic
+Weights under CC BY 4.0. Text from Kelemen Mikes, Törökországi levelek,
+Hungarian Electronic Library, https://mek.oszk.hu/06100/06150/html/mikeskem0010001.html
+Training and evaluation use synthetic images rendered with SIL Open Font
+License fonts from https://github.com/google/fonts (see scripts/htr/sources.json).
+No font files or transcriptions are bundled with the model.
+
+OMI Hanse German
+Weights under CC BY 4.0. Hanse.Quellen.Lesen!, Forschungsstelle für die
+Geschichte der Hanse und des Ostseeraums (FGHO), MIT license.
+https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines
+https://huggingface.co/datasets/fgho/hanse-kurrent-xvii-rawxml
+
+MIT License
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

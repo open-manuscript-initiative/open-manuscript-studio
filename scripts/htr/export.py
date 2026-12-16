@@ -22,7 +22,7 @@ def pack(weight, bias):
 
 
 @torch.no_grad()
-def export(checkpoint, out):
+def export(checkpoint, out, profile="medieval"):
     epoch, alphabet, state = torch.load(checkpoint, weights_only=True, map_location="cpu")
     reader = Reader(len(alphabet) + 1)
     reader.load_state_dict(state)
@@ -42,9 +42,24 @@ def export(checkpoint, out):
                            "Trained on HTRomance Medieval Latin by Anthony Glaise, Thibault Clérice, "
                            "Federico Boschetti, Franz Fischer and Alix Chagué (CC BY 4.0, "
                            "https://doi.org/10.5281/zenodo.8288817). Images from BnF.")
+    if profile != "medieval":
+        name, terms, source = {
+            "de": ("hanse-kurrent", "by", "FGHO, Hanse.Quellen.Lesen!, MIT. "
+                   "https://huggingface.co/datasets/fgho/hanse-kurrent-xvi-lines and "
+                   "https://huggingface.co/datasets/fgho/hanse-kurrent-xvii-rawxml"),
+            "la": ("bullinger", "by-sa", "Bullinger HTR, P. B. Ströbel et al., CC BY-SA 4.0. "
+                   "https://github.com/pstroe/bullinger-htr"),
+            "hu": ("hungarian-synthetic", "by", "Synthetic OFL handwriting font renderings of "
+                   "Kelemen Mikes, Törökországi levelek. https://mek.oszk.hu/06100/06150/html/mikeskem0010001.html"),
+        }[profile]
+        metadata["encoder"] = "omi-" + name + "-" + digest
+        metadata["credit"] = (f"OMI {name}, CC {terms.upper()} 4.0 "
+                              f"(https://creativecommons.org/licenses/{terms}/4.0/). "
+                              f"Fine-tuned and quantized from OMI Medieval Latin using {source}. "
+                              + metadata["credit"])
     out.with_suffix(".meta.json").write_bytes((json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode())
     print(epoch, len(raw), digest)
 
 
 if __name__ == "__main__":
-    export(Path(sys.argv[1]), Path(sys.argv[2]))
+    export(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])

@@ -1282,10 +1282,11 @@ async function teachingPdf(page: Page) {
   await btn(view, 'Verify and advance').click();
   await btn(view, 'Save lines').click();
   await btn(view, 'Close').click();
-  const initial = JSON.parse(await download(page, btn(d, 'Export project')));
   await btn(d, 'Browse PDF').click();
   await btn(chooser, 'Next PDF page').click();
   await btn(chooser, 'Open selected page').click();
+  // The PDF has two open leaves by the time the HTR dialog starts.
+  const initial = JSON.parse(await download(page, btn(d, 'Export project')));
   await btn(d, 'Line transcription').click();
   await btn(view, 'Transcribe full page').click();
   const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
@@ -1888,6 +1889,7 @@ test('local neural HTR learns joined lines, saves weights separately and trains 
   const prepare = btn(batch, 'Prepare page draft');
   await expect(prepare).toBeDisabled();
   await expect(batch.getByText('Eligible verified lines · 6')).toBeVisible();
+  await batch.getByLabel('Handwriting model').selectOption('own');
   await btn(batch, 'Train local model').click();
   await expect(batch.getByText('Exact matches on training lines · 6/6', { exact: false })).toBeVisible({ timeout: 15000 });
   const saved = await download(page, btn(batch, 'Save HTR model'));
@@ -1926,6 +1928,10 @@ test('local neural HTR learns joined lines, saves weights separately and trains 
   await btn(batch, 'Continue training').click();
   await expect(batch.getByRole('status')).toContainText('Training rounds · 2 · Symbols · 4', { timeout: 15000 });
   await expect(batch.getByRole('status')).toContainText('Exact matches on training lines · 7/7');
+  await btn(batch, 'Test on current page · 7').click();
+  const changes = batch.locator('p[role=status]');
+  await expect(changes).toContainText(/Before last training .*1\/22/);
+  await expect(changes).toContainText(/After last training .*0\/22/);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await batch.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
   await batch.screenshot({ path: testInfo.outputPath('neural-mobile.png') });
@@ -1937,6 +1943,7 @@ test('local neural HTR learns joined lines, saves weights separately and trains 
 test('neural HTR trains from a selected local PDF leaf and keeps the model when continuing is stopped', async ({ page }) => {
   const { d, view, batch, initial } = await teachingPdf(page);
   await batch.getByLabel(/Local neural handwriting/).check();
+  await batch.getByLabel('Handwriting model').selectOption('own');
   await expect(btn(batch, 'Train local model')).toBeDisabled();
   await batch.getByLabel('Additional page with verified lines').selectOption({ label: 'MS-1623.pdf · PDF 1/3' });
   await btn(batch, 'Train local model').click();
@@ -1976,7 +1983,7 @@ test('medieval Latin starts without examples, keeps hands separate and can undo 
   await rtl.check();
   await expect(startLatin).toHaveCount(0);
   await rtl.uncheck();
-  await expect(btn(batch, 'Train local model')).toBeDisabled();
+  await expect(prepare).toBeDisabled();
   await expect(batch.getByText(/48% character error rate/)).toBeVisible();
   await startLatin.click();
   await expect(batch.getByLabel('Adjust ink contrast automatically for each page')).toBeChecked();
@@ -1997,11 +2004,22 @@ test('medieval Latin starts without examples, keeps hands separate and can undo 
   await btn(view, 'Save lines').click();
   await open();
   await expect(batch.getByText('Eligible verified lines · 1')).toBeVisible();
+  await btn(batch, 'Compare unadapted models · 1').click();
+  const comparison = batch.locator('p[role=status]');
+  await expect(comparison).toContainText('Character error rate (CER)', { timeout: 20000 });
+  for (const name of ['Medieval Latin', 'Latin letters', 'German Kurrent', 'Hungarian'])
+    await expect(comparison).toContainText(name);
+  expect((await comparison.textContent())?.match(/Unread lines/g)).toHaveLength(4);
   expect(await download(page, save)).toBe(base);
   await btn(batch, 'Continue training').click();
   await expect(batch.getByRole('status')).toContainText('Training rounds · 1', { timeout: 15000 });
   const adapted = await download(page, save);
   expect(JSON.parse(adapted).alphabet).toContain('Á');
+  await btn(batch, 'Test on current page · 1').click();
+  await expect(comparison).toContainText('Before last training');
+  await expect(comparison).toContainText('After last training');
+  expect((await comparison.textContent())?.match(/Unread lines/g)).toHaveLength(2);
+  expect(await download(page, save)).toBe(adapted);
   expect(JSON.parse(adapted).weights).not.toEqual(JSON.parse(base).weights);
   await btn(batch, 'Undo last training').click();
   expect(await download(page, save)).toBe(base);
@@ -2011,4 +2029,39 @@ test('medieval Latin starts without examples, keeps hands separate and can undo 
   });
   await expect(batch.getByRole('status')).toContainText('Training rounds · 1');
   expect(await download(page, save)).toBe(adapted);
+});
+
+test('historical HTR keeps all models and undo copies separate while switching within a hand', async ({ page }) => {
+  const { d, view, batch, initial } = await teachingPdf(page);
+  await batch.getByLabel(/Local neural handwriting/).check();
+  const selectModel = batch.getByLabel('Handwriting model');
+  const save = btn(batch, 'Save HTR model');
+  await selectModel.selectOption('mikes');
+  await expect(batch.getByText(/Untested on authentic Hungarian manuscripts/)).toBeVisible();
+  await btn(batch, 'Start with synthetic Hungarian').click();
+  const original = await download(page, save);
+  expect(JSON.parse(original).encoder).toMatch(/^omi-hungarian-synthetic-/);
+  await batch.getByLabel('Additional page with verified lines').selectOption({ label: 'MS-1623.pdf · PDF 1/3' });
+  await btn(batch, 'Continue training').click();
+  await expect(batch.getByRole('status')).toContainText('Training rounds · 1', { timeout: 15000 });
+  const adapted = await download(page, save);
+  await selectModel.selectOption('bullinger');
+  await expect(btn(batch, 'Prepare page draft')).toBeDisabled();
+  await btn(batch, 'Start with Latin letters').click();
+  expect(JSON.parse(await download(page, save)).encoder).toMatch(/^omi-bullinger-/);
+  await selectModel.selectOption('hanse');
+  await btn(batch, 'Start with German Kurrent').click();
+  const german = await download(page, save);
+  expect(JSON.parse(german).encoder).toMatch(/^omi-hanse-kurrent-/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await batch.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+  await selectModel.selectOption('mikes');
+  expect(await download(page, save)).toBe(adapted);
+  await btn(batch, 'Undo last training').click();
+  expect(await download(page, save)).toBe(original);
+  await selectModel.selectOption('hanse');
+  expect(await download(page, save)).toBe(german);
+  await btn(batch, 'Cancel').click();
+  await btn(view, 'Close').click();
+  expect(JSON.parse(await download(page, btn(d, 'Export project')))).toEqual(initial);
 });

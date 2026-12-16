@@ -1,5 +1,6 @@
 """Build offline line tensors from a checkout of HTRomance-Project/medieval-latin.
 Only the resulting model weights are distributed. See the accompanying model card.
+The other readers also use the line raster, symbol splitting and tensor writer.
 """
 from pathlib import Path
 import json
@@ -97,15 +98,13 @@ def raster(mask):
     return resample(resample(mask, 24).T, steps * 2).astype(np.float32)
 
 
-if __name__ == "__main__":
-    root, output = map(Path, sys.argv[1:])
+def write_samples(records, output, modern=False):
     output.mkdir(exist_ok=True, parents=True)
-    records = []
-    with ThreadPoolExecutor(5) as pool:
-        for group in pool.map(prepare, partitions(root)):
-            records.extend(group)
     counts = Counter(c for s, _, _, chars, _ in records if s == "train" for c in chars)
     vocab = [c for c, n in counts.most_common(110) if n >= 12] + ["�"]
+    if modern:
+        vocab = [c for c, n in counts.most_common(125) if n >= 5 and c != "�" and
+                 all(not unicodedata.category(x).startswith("C") for x in c)] + ["�"]
     print(len(vocab), vocab, flush=True)
     labels = {c: i + 1 for i, c in enumerate(vocab)}
     manifest, matrices, masks = [], [], []
@@ -123,3 +122,12 @@ if __name__ == "__main__":
     (output / "data.json").write_text(json.dumps([vocab, manifest], ensure_ascii=False), encoding="utf-8")
     np.save(output / "lines.npy", np.concatenate(matrices))
     np.savez_compressed(output / "heldout.npz", *masks)
+
+
+if __name__ == "__main__":
+    root, output = map(Path, sys.argv[1:])
+    records = []
+    with ThreadPoolExecutor(5) as pool:
+        for group in pool.map(prepare, partitions(root)):
+            records.extend(group)
+    write_samples(records, output)
