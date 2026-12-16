@@ -99,6 +99,24 @@ az SVG elemszintű módosításai betöltődnek. A teljes képre vonatkozó műv
 ismételt alkalmazása nem okoz egymásra halmozott átméretezést vagy újabb
 veszteséges tömörítést.
 
+### Tónushisztogram (IMG-05)
+
+A raszterkép **Színállítás** részén nyisd meg a **Tónushisztogram** gombot.
+Válthatsz a világosság és a vörös, zöld, kék csatorna között. A két ábra
+azonos függőleges skálán mutatja a korrekció előtti és utáni eloszlást.
+Mindkettő ugyanazon kivágás, perspektíva, forgatás, tükrözés és kimeneti
+méret legfeljebb 1200 képpontos élhosszúságú előnézetéből készül.
+Az előnézet frissül a beállítások módosításával; a teljesen átlátszó
+képpontok (például a forgatás sarkai) nem számítanak bele.
+
+A tiszta fekete és fehér, valamint a legalább egy RGB-csatornában
+0 vagy 255 értékű képpontok százalékos aránya segít észrevenni a
+lehetséges tónusvesztést. A természetesen fekete vagy fehér részletek
+is beleszámítanak, ezért az előtte/utána különbséget és a nagyított
+képrészletet együtt ellenőrizd. Az előnézeti mérés nem helyettesíti a
+teljes felbontás ellenőrzését. A hisztogram csak helyi diagnosztika,
+nem módosítja a képet, az eredeti fájlt vagy az OMI szerkesztési profilt.
+
 ### Nyomtatási méret és felbontás
 
 A **Kimeneti méret** részen a képpontok száma mellett a nyomtatáskor

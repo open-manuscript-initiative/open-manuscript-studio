@@ -53,3 +53,14 @@ already been traced in that space and must never be projected twice.
 The two-point guide and border detection only set the usual rotation and
 crop. Removing perspective writes v1 for the current edit, or restores the
 original if no changes remain. V2 uses the same public projection as v1.
+
+## IMG-05a — Tonal measurement
+
+The optional editor histogram measures the local raster previews before and
+after tone adjustments, using the same oriented, rectified, cropped and
+resampled geometry. Its 8-bit RGB/luma distributions and endpoint counts
+exclude fully transparent pixels. The bounded preview is diagnostic; endpoint
+counts alone do not prove source detail loss and cannot certify a full-size
+publication rendition. No measurement, cache or histogram UI preference enters
+the committed image recipe, the container or the public projection. The pinned
+v1/v2 profiles and their validators are unchanged.

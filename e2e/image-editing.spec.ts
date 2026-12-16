@@ -80,6 +80,30 @@ async function openImageEditor(page: Page) {
   return dialog;
 }
 
+test('tone histogram compares the same raster crop and refreshes after tone changes without saving', async ({ page }) => {
+  const fixture = await openImageDocument(page);
+  const dialog = await openImageEditor(page);
+  await dialog.getByRole('button', { name: 'Tone histogram' }).click();
+  const table = dialog.getByRole('table', { name: 'Tone histogram' });
+  const samples = table.getByRole('row', { name: /Sampled pixels/ });
+  const white = table.getByRole('row', { name: /Pure white/ });
+  await expect(samples.getByRole('cell')).toHaveText(['51,200', '51,200']);
+  await expect(white.getByRole('cell')).toHaveText(['0%', '0%']);
+
+  await dialog.getByRole('spinbutton', { name: 'Crop width (px)' }).fill('160');
+  await dialog.getByRole('spinbutton', { name: 'Crop width (px)' }).press('Tab');
+  await expect(samples.getByRole('cell')).toHaveText(['25,600', '25,600']);
+  await dialog.getByRole('combobox', { name: 'Histogram channel' }).selectOption('red');
+  await dialog.getByRole('slider', { name: 'Brightness' }).fill('100');
+  await expect(white.getByRole('cell')).toHaveText(['0%', '100%']);
+  await dialog.getByRole('slider', { name: 'Brightness' }).fill('0');
+  await expect(white.getByRole('cell')).toHaveText(['0%', '0%']);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const image = await readImage(page);
+  expect(image.digest).toBe(fixture.sourceDigest);
+  expect(image.assetIds).toEqual([fixture.asset.id]);
+});
+
 function storedZipEntries(values: number[]) {
   const bytes = Uint8Array.from(values), view = new DataView(bytes.buffer);
   const entries = new Map<string, Uint8Array>();
