@@ -136,13 +136,14 @@ async function connect() {
 
 const browser = await connect();
 try {
-  const context = browser.contexts()[0];
-  assert.ok(context, 'Missing installed WebView2 context');
   let page;
   await expect.poll(() => {
-    page = context.pages().find(candidate => candidate.url().startsWith(origin + '/'));
-    return Boolean(page);
-  }, { timeout: 20000 }).toBe(true);
+    const contexts = browser.contexts();
+    const pages = contexts.flatMap(context => context.pages());
+    page = pages.find(candidate => candidate.url().startsWith(origin + '/'));
+    return page ? 'ready' : `No Studio page in ${contexts.length} contexts (${pages.length} pages)`;
+  }, { timeout: 20000 }).toBe('ready');
+  const context = page.context();
   assert.equal(new URL(page.url()).origin, origin);
   assert.ok(await page.evaluate(() => Boolean(globalThis.__TAURI_INTERNALS__)), 'Not a native Tauri WebView');
 
