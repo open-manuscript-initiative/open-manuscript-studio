@@ -1,0 +1,40 @@
+import { runBoundedLocalWorker, type LocalWorkerPort } from '../../services/boundedLocalWorker';
+import type { EvaluationJob, evaluateHtr, HtrJob, InferenceJob, Predictions, TrainingJob, trainHtr } from './htrJobs';
+import { MAX_TRAINING_LINES, validateModel } from './htrModel';
+import { MAX_LINES, MAX_LINE_LENGTH } from './model';
+
+async function run<T>(job: HtrJob, signal: AbortSignal, decode: (data: unknown) => T | undefined) {
+  const result = await runBoundedLocalWorker(() => new Worker(new URL('./htr.worker.ts', import.meta.url),
+    { type: 'module', name: 'omi-local-htr' }) as unknown as LocalWorkerPort<HtrJob>, job, decode, 60_000, signal);
+  if (result.status !== 'completed') throw new Error(result.reason);
+  return result.value;
+}
+
+export function trainLocal(job: TrainingJob, signal: AbortSignal) {
+  return run(job, signal, data => {
+    const { used, exact, skipped, model } = data as ReturnType<typeof trainHtr>;
+    if (![used, exact, skipped].every(n => Number.isInteger(n) && n >= 0) ||
+        exact > used || used > MAX_TRAINING_LINES || used + skipped > MAX_LINES * 2) return;
+    if (!used) return { used, exact, skipped };
+    const next = validateModel(model, job.hand, job.rtl);
+    if (next.rounds !== (job.previous?.rounds ?? 0) + 1) return;
+    return { used, exact, skipped, model: next };
+  });
+}
+export function readLocal(job: InferenceJob, signal: AbortSignal) {
+  return run(job, signal, data => {
+    const { suggestions, limited } = data as Predictions;
+    if (typeof limited === 'boolean' && Array.isArray(suggestions) && suggestions.length === job.lines.length &&
+      suggestions.every(s => typeof s === 'string' && s.length <= MAX_LINE_LENGTH && !/[\r\n\u2028\u2029]/.test(s)))
+      return { suggestions, limited };
+  });
+}
+
+export function evaluateLocal(job: EvaluationJob, signal: AbortSignal) {
+  return run(job, signal, data => {
+    const { errors, characters, lines, unread } = data as ReturnType<typeof evaluateHtr>;
+    if ([errors, characters, lines, unread].every(n => Number.isSafeInteger(n) && n >= 0) &&
+      lines > 0 && lines <= MAX_LINES && unread <= lines && characters >= lines && characters <= 128 * lines)
+      return { errors, characters, lines, unread };
+  });
+}

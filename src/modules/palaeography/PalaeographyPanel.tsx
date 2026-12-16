@@ -17,6 +17,7 @@ import { openScan, type Scan } from './recognition';
 import { palaeographyCopy, type Copy } from './copy';
 import { transcriptText } from './transcription';
 import { lineCopy } from './lineCopy';
+import { HtrSession } from './HtrControls';
 import { ReadingDesk } from './ReadingDesk';
 import './palaeography.css';
 
@@ -28,7 +29,7 @@ export function PalaeographyPanel({ storageKey, locale }: Props) {
   return <section className="paleo-launch">
     <button type="button" onClick={() => setOpen(true)}><BookOpen size={16} />{c.open}</button>
     <p>{c.privacy}</p>
-    {open && createPortal(<Workspace key={storageKey} storageKey={storageKey} c={c} close={() => setOpen(false)} />, document.body)}
+    {open && createPortal(<HtrSession key={storageKey}><Workspace storageKey={storageKey} c={c} close={() => setOpen(false)} /></HtrSession>, document.body)}
   </section>;
 }
 

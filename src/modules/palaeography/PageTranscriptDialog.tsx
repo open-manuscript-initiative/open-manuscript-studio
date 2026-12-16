@@ -3,6 +3,11 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronLeft, ChevronRight, FileText, X } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
 import type { Copy } from './copy';
+import { saveExportBlob } from '../../services/exportFileDelivery';
+import { HtrControls, useHtr } from './HtrControls';
+import { evaluateLocal, trainLocal } from './htrClient';
+import { MODEL_LIMIT, teachingText, validateModel } from './htrModel';
+import { htrCopy } from './htrCopy';
 import { draftCopy } from './draftCopy';
 import { lineCopy } from './lineCopy';
 import { letterKey, type LetterMatch } from './letterRecognition';
@@ -38,10 +43,17 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
     return { detect: !count, hand, rtl: false, mode: has('group') && !has('word') ? 'group' : 'word' };
   });
   const [progress, setProgress] = useState<{ done: number; total: number }>();
+  const [neural, setNeural] = useState(false);
+  const h = htrCopy(c.locale), selectedHand = settings.hand.trim();
+  const session = useHtr(selectedHand, settings.rtl);
+  const model = session.entry?.model;
+  const [training, setTraining] = useState(false);
   const [teacher, setTeacher] = useState('');
   const references = useMemo(() => project.pages.filter(p => p.sha256 !== page.sha256 &&
     p.lines?.some(r => r.verified)), [project.pages, page.sha256]);
-  const reference = settings.spell ? references.find(p => p.sha256 === teacher) : undefined;
+  const reference = neural || settings.spell ? references.find(p => p.sha256 === teacher) : undefined;
+  const eligible = (source?: PageInfo) => source?.lines?.filter(r => teachingText(r, source, selectedHand)).length ?? 0;
+  const currentCount = neural ? eligible(page) : 0;
   const [selected, setSelected] = useState<LetterMatch>();
   const [notice, setNotice] = useState('');
   const [review, setReview] = useState<PageReview>();
@@ -91,15 +103,34 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
   }
   function discard() { return !Object.keys(edits).length || window.confirm(t.discard); }
   function exit() { if (discard()) { task.current?.abort(); close(); } }
-  async function run() {
+  async function run(action: 'draft' | 'train' | 'save' | 'evaluate' | File = 'draft') {
     if (task.current) return;
     const controller = new AbortController();
-    task.current = controller;
+    task.current = controller; setTraining(action === 'train');
     setNotice(''); setProgress({ done: 0, total: 0 });
     try {
+      const { signal } = controller;
+      if (action instanceof File) {
+        if (action.size > MODEL_LIMIT) throw new RangeError('Oversized model');
+        const imported = validateModel(JSON.parse(await action.text()), selectedHand, settings.rtl);
+        signal.throwIfAborted();
+        session.update({ model: imported });
+        return;
+      }
+      if (action === 'evaluate' && model) {
+        const { errors, characters, lines, unread } = await evaluateLocal({ action, model, page, ink }, signal);
+        signal.throwIfAborted();
+        const rate = (errors / characters).toLocaleString(c.locale, { style: 'percent', maximumFractionDigits: 2 });
+        setNotice(h.errorRate + ' (CER) · ' + rate + ' (' + errors + '/' + characters + ') · ' + h.unread + ' · ' + unread + '/' + lines);
+        return;
+      }
+      if (action === 'save' && model) {
+        await saveExportBlob(new Blob([JSON.stringify(model)], { type: 'application/json' }),
+          'omi-htr-' + model.rounds + '.json', () => signal.throwIfAborted());
+        return;
+      }
       const options = { ...settings };
-      if (reference) {
-        const { signal } = controller;
+      if (reference && (!neural || action === 'train')) {
         try {
           const file = await sourceFile(reference, signal);
           signal.throwIfAborted();
@@ -114,12 +145,27 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
           options.reference = { page: reference, ink: await prepareInk(image, contrast, signal) };
         } catch { if (!signal.aborted) setNotice(t.missing); return; }
       }
+      if (action === 'train') {
+        const { model: next, ...result } = await trainLocal({ action: 'train', hand: selectedHand,
+          page, ink, reference: options.reference, rtl: settings.rtl, previous: model }, signal);
+        signal.throwIfAborted();
+        if (next) session.update({ model: next, prior: model, result });
+        else setNotice(h.empty);
+        return;
+      }
+      if (neural) {
+        if (!model) return;
+        options.neural = model;
+      }
       const result = await transcribePage(project, page, ink, options, controller.signal, locateRows, newWorkspaceId,
         (done, total) => { if (!controller.signal.aborted) setProgress({ done, total }); });
       if (controller.signal.aborted) return;
       if (!result.rows.length) { setNotice(result.limited ? t.limit : l.noRows); return; }
       setActive(Math.max(0, nextReview(result.rows, {}, -1))); setReview(result);
-    } catch { if (!controller.signal.aborted) setNotice(c.failed); }
+    } catch {
+      if (!controller.signal.aborted) setNotice(action instanceof File ? h.invalid :
+        action === 'save' ? c.storage : neural ? h.failed : c.failed);
+    }
     finally { if (task.current === controller) { task.current = null; setProgress(undefined); } }
   }
   function edit(patch: Partial<ReviewEdit>) {
@@ -146,8 +192,8 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
       <button type="button" className="paleo-push" aria-label={c.close} onClick={exit}><X size={16}/></button>
     </header>
     {progress ? <div className="paleo-page-setup">
-      <strong role="status">{t.running} · {progress.done}/{progress.total || '…'}</strong>
-      <progress aria-label={t.running} value={progress.total ? progress.done : undefined} max={progress.total || 1}/>
+      <strong role="status">{training ? h.running : progress.total ? t.running + ' · ' + progress.done + '/' + progress.total : c.busy}</strong>
+      <progress aria-label={training ? h.running : t.running} value={progress.total ? progress.done : undefined} max={progress.total || 1}/>
       <button type="button" onClick={stop}>{t.stop}</button>
     </div> : !review ? <div className="paleo-page-setup">
       <p>{t.intro}</p>
@@ -155,32 +201,41 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
         <label><input type="checkbox" checked={settings.detect} disabled={!count}
           onChange={e => setSettings({ ...settings, detect: e.target.checked })}/>{t.detect}</label>
       </div>
-      {settings.detect && <label>{t.hand}<input list={list} maxLength={120} value={settings.hand}
-        onChange={e => setSettings({ ...settings, hand: e.target.value })}/></label>}
-      <datalist id={list}>{[...new Set(keys.map(r => r.hand))].map(h => <option key={h} value={h}/>)}</datalist>
+      <label className="paleo-page-option"><input type="checkbox" checked={neural}
+        onChange={e => { setNeural(e.target.checked); setNotice(''); }}/>{h.option}</label>
+      {(settings.detect || neural) && <label>{neural ? h.hand : t.hand}<input list={list} maxLength={120} value={settings.hand}
+        onChange={e => { setSettings({ ...settings, hand: e.target.value }); setNotice(''); }}/></label>}
+      <datalist id={list}>{[...new Set([...keys.map(r => r.hand), ...session.hands,
+        ...project.pages.flatMap(p => p.lines?.map(r => r.hand.trim()) ?? [])])].map(name => <option key={name} value={name}/>)}</datalist>
       <div className="paleo-row">
-        <label>{t.mode}<select value={settings.mode} onChange={e => setSettings({ ...settings,
+        {!neural && <label>{t.mode}<select value={settings.mode} onChange={e => setSettings({ ...settings,
           mode: e.target.value === 'word' ? 'word' : 'group' })}>
           <option value="word">{c.word}</option><option value="group">{c.group}</option>
-        </select></label>
-        <label><input type="checkbox" checked={settings.rtl} onChange={e => setSettings({ ...settings, rtl: e.target.checked })}/>
+        </select></label>}
+        <label><input type="checkbox" checked={settings.rtl} onChange={e => {
+          setSettings({ ...settings, rtl: e.target.checked }); setNotice('');
+        }}/>
           {draftCopy(c.locale).rtl}</label>
       </div>
-      <strong>{t.keys} · {examples.length}</strong>
-      <label className="paleo-page-option"><input type="checkbox" checked={!!settings.spell}
-        onChange={e => { setSettings({ ...settings, spell: e.target.checked }); setNotice(''); }}/>{t.spell}</label>
-      {settings.spell && !!references.length && <label>{t.teacher}
+      {!neural && <>
+        <strong>{t.keys} · {examples.length}</strong>
+        <label className="paleo-page-option"><input type="checkbox" checked={!!settings.spell}
+          onChange={e => { setSettings({ ...settings, spell: e.target.checked }); setNotice(''); }}/>{t.spell}</label>
+      </>}
+      {(neural || settings.spell) && !!references.length && <label>{t.teacher}
         <select value={teacher} onChange={e => { setTeacher(e.target.value); setNotice(''); }}>
           <option value="">{t.none}</option>
           {references.map(p => <option key={p.sha256} value={p.sha256}>{sourceLabel(p)}</option>)}
         </select>
       </label>}
-      {settings.spell && <small>{t.method} <strong>{t.training} · {teaching}</strong></small>}
-      {!examples.length && !(settings.spell && teaching) && (settings.detect || page.lines?.some(line => !line.text)) && <small className="uncertain">{t.teach}</small>}
+      {neural && <HtrControls locale={c.locale} hand={selectedHand} current={currentCount} count={currentCount + eligible(reference)}
+        session={{ ...session, update: value => { session.update(value); setNotice(''); } }} run={action => void run(action)}/>}
+      {!neural && settings.spell && <small>{t.method} <strong>{t.training} · {teaching}</strong></small>}
+      {!neural && !examples.length && !(settings.spell && teaching) && (settings.detect || page.lines?.some(line => !line.text)) && <small className="uncertain">{t.teach}</small>}
       <small>{t.guide}</small>
       {notice && <p role="status">{notice}</p>}
       <div className="paleo-row"><button type="button" onClick={exit}>{c.cancel}</button>
-        <button type="button" className="paleo-primary" disabled={settings.detect && !settings.hand.trim()}
+        <button type="button" className="paleo-primary" disabled={neural ? !model : settings.detect && !selectedHand}
           onClick={() => void run()}>{t.start}</button></div>
     </div> : <>
       <div className="paleo-row paleo-tools"><strong role="status">{t.remaining} · {pending}/{rows.length}</strong>
@@ -190,6 +245,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
           if (discard()) { setReview(undefined); setEdits({}); setZoom(1); }
         }}>{t.back}</button>
       </div>
+      {review.neuralLimit && <small role="alert" className="paleo-notice">{h.limit}</small>}
       {review.letterLimit && <small role="alert" className="paleo-notice">{t.bounded}</small>}
       {review.limited && <small role="alert" className="paleo-notice">{t.limit}</small>}
       <div className="paleo-page-work">
@@ -209,7 +265,8 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
                 style={{ left: 100 * left / line.box.width + '%', width: 100 * (right - left) / line.box.width + '%' }}/>)}
             </div>
           </div>
-          <small>{current.state === 'draft' ? (current.gaps.length && current.spellings?.length
+          <small>{current.state === 'neural' ? h.draft : current.state === 'otherHand' ? h.other :
+            current.state === 'draft' ? (current.gaps.length && current.spellings?.length
             ? t.partial : t.draft + ' · ' + current.matched + '/' + current.total) :
             current.state === 'tooLong' ? l.tooLong : current.state === 'hand' ? l.missingHand : t[current.state]}
             {!!current.gaps.length && ' · ' + t.highlight}</small>
