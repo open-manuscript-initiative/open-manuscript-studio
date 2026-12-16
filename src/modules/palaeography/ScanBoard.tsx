@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import { mapBox, type Box, type PageInfo, type Reading, type Size } from './model';
+import { mapBox, type Box, type PageInfo, type Reading, type Size, type TranscriptLine } from './model';
 import type { InkPage } from './matching';
 import type { Scan } from './recognition';
+import { lineCopy } from './lineCopy';
 import type { Copy } from './copy';
 
 function frame(box: Box, size: Size) {
@@ -37,12 +38,17 @@ export function Coordinates({ c, page, box, change }: { c: Copy; page: PageInfo;
 }
 
 interface Props {
-  c: Copy; scan: Scan; ink?: InkPage; box?: Box; readings: Reading[]; hits: Box[];
-  contrast: number; onContrast(n: number): void; onSelect(box: Box): void; onReading(r: Reading): void; onHit(i: number): void;
+  c: Copy; scan: Scan; ink?: InkPage; box?: Box;
+  contrast: number; onContrast(n: number): void; onSelect(box: Box): void;
   disabled: boolean; reviewing: boolean; focusId: string;
 }
 
-export function ScanBoard({ c, scan, ink, box, readings, hits, contrast, onContrast, onSelect, onReading, onHit, disabled, reviewing, focusId }: Props) {
+type Marks = { lines: TranscriptLine[]; onLine(id: string): void } |
+  { lines?: undefined; readings: Reading[]; hits: Box[]; onReading(r: Reading): void; onHit(i: number): void };
+
+export function ScanBoard(props: Props & Marks) {
+  const { c, scan, ink, box, contrast, onContrast, onSelect, disabled, reviewing, focusId } = props;
+  const labels = lineCopy(c.locale);
   const [zoom, setZoom] = useState(1), [show, setShow] = useState(false);
   const [marks, setMarks] = useState(true);
   const ref = useRef<HTMLCanvasElement>(null), active = useRef<HTMLSpanElement>(null);
@@ -80,14 +86,14 @@ export function ScanBoard({ c, scan, ink, box, readings, hits, contrast, onContr
         {[1, 1.5, 2, 4, 8].map(n => <option key={n} value={n}>{n === 1 ? c.fit : n * 100 + '%'}</option>)}
       </select></label>
       <label><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} />{c.viewInk}</label>
-      <label title={c.marksHint}><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />{c.marks}</label>
+      <label title={props.lines ? labels.help : c.marksHint}><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />{c.marks}</label>
       <label>{c.contrast}<input type="range" min={2} max={100} disabled={disabled || reviewing} value={contrast}
         onChange={e => onContrast(+e.target.value)} />{contrast}</label>
     </div>
     <div className="paleo-stage">
       <div className="paleo-sheet" style={{ width: 'min(' + 100 * zoom + '%, ' + 100 * zoom * page.width / page.height + 'cqh)',
         aspectRatio: page.width / page.height }}>
-        <canvas aria-label={c.select} ref={ref} width={scan.width} height={scan.height} tabIndex={0}
+        <canvas aria-label={props.lines ? labels.selection : c.select} ref={ref} width={scan.width} height={scan.height} tabIndex={0}
           onKeyDown={e => {
             if (disabled) return;
             if (e.key === 'Enter') {
@@ -109,16 +115,21 @@ export function ScanBoard({ c, scan, ink, box, readings, hits, contrast, onContr
             if (!disabled && b.width > 1 && b.height > 1) onSelect(b);
           }}
           onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) { drag.current = null; setDraft(undefined); } }} />
-        {marks && readings.filter(r => r.status !== 'rejected').map(r => <button key={r.id} type="button" className={'paleo-mark ' + r.status}
+        {marks && props.lines?.map((line, i) => <button key={line.id} type="button"
+          className={'paleo-mark paleo-line-mark ' + (line.verified ? 'verified' : 'uncertain')}
+          aria-label={labels.line + ' ' + (i + 1)} aria-pressed={line.id === focusId} style={frame(line.box, page)}
+          disabled={disabled} onClick={() => props.onLine(line.id)}><span>{i + 1}</span></button>)}
+        {marks && !props.lines && props.readings.filter(r => r.status !== 'rejected').map(r => <button key={r.id} type="button" className={'paleo-mark ' + r.status}
           title={r.literal || r.alternative} aria-label={c[r.status] + ' · ' + (r.literal || r.alternative)}
-          disabled={disabled} style={frame(r.box, page)} onClick={() => onReading(r)} />)}
-        {marks && hits.map((b, i) => <button key={i} type="button" className="paleo-mark hit" aria-label={c.review + ' ' + (i + 1)}
-          disabled={disabled} style={frame(b, page)} onClick={() => onHit(i)} />)}
+          disabled={disabled} style={frame(r.box, page)} onClick={() => props.onReading(r)} />)}
+        {marks && !props.lines && props.hits.map((b, i) => <button key={i} type="button" className="paleo-mark hit" aria-label={c.review + ' ' + (i + 1)}
+          disabled={disabled} style={frame(b, page)} onClick={() => props.onHit(i)} />)}
         {current && <span ref={active} aria-label={c.active} className="paleo-mark active" style={frame(current, page)} />}
       </div>
     </div>
     <div className="paleo-row paleo-caption"><span>{page.width} × {page.height} px</span>
-      <span className="verified">{c.verified}</span><span className="uncertain">{c.uncertain}</span><span className="hit">{c.results}</span>
+      <span className="verified">{c.verified}</span><span className="uncertain">{props.lines ? labels.draft : c.uncertain}</span>
+      {!props.lines && <span className="hit">{c.results}</span>}
     </div>
   </section>;
 }
