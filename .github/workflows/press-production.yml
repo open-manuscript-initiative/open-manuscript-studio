@@ -10,7 +10,7 @@ jobs:
   press-production:
     runs-on: ubuntu-latest
     # Trixie supplies Ghostscript 10.05+; Ubuntu 24.04's 10.02 is too old for this target.
-    container: debian:trixie-slim
+    container: public.ecr.aws/docker/library/debian:trixie-slim
     timeout-minutes: 15
     steps:
       - name: Install isolated print test tools
@@ -87,7 +87,7 @@ jobs:
   long-issue-preview:
     name: Long issue preview and delivery
     runs-on: ubuntu-latest
-    container: debian:trixie
+    container: public.ecr.aws/docker/library/debian:trixie
     timeout-minutes: 20
     steps:
       - name: Install print and text verification tools
