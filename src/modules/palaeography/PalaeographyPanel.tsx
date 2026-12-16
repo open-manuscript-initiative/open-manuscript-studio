@@ -9,6 +9,8 @@ import { combineProject, parseProject, PROJECT_LIMIT, reviewedExcerpts, type Pag
 import { loadProject, localScan, storeProject } from './storage';
 import { openScan, type Scan } from './recognition';
 import { palaeographyCopy, type Copy } from './copy';
+import { transcriptText } from './transcription';
+import { lineCopy } from './lineCopy';
 import { ReadingDesk } from './ReadingDesk';
 import './palaeography.css';
 
@@ -178,6 +180,10 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
   const exportProject = () => run(async signal => {
     await saveExportBlob(new Blob([JSON.stringify(project)], { type: 'application/json' }), 'palaeography.json', () => signal.throwIfAborted());
   }, c.storage);
+  const exportLines = () => run(async signal => {
+    await saveExportBlob(new Blob([transcriptText(project)], { type: 'text/plain;charset=utf-8' }), 'transcript.txt',
+      () => signal.throwIfAborted());
+  }, c.storage);
   const exportReadings = () => run(async signal => {
     const text = excerpts.map(item => item.source + '\n' + item.text).join('\n\n');
     await saveExportBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), 'readings.txt', () => signal.throwIfAborted());
@@ -191,6 +197,9 @@ function Workspace({ storageKey, c, close }: { storageKey: string; c: Copy; clos
         <Picker label={c.load} accept=".json,application/json" disabled={busy || state.failed} onFile={importProject} />
         <button type="button" disabled={busy || !project.pages.length} onClick={() => void exportProject()}><Download size={15} />{c.saveFile}</button>
         <button type="button" disabled={busy || !excerpts.length} onClick={() => void exportReadings()}>{c.export} · TXT</button>
+        {project.pages.some(p => p.lines?.length) && <button type="button"
+          disabled={busy || !project.pages.some(p => p.lines?.some(line => line.verified))} onClick={() => void exportLines()}>
+          {lineCopy(c.locale).export} · TXT</button>}
         <button type="button" aria-label={c.close} onClick={exit}><X size={18}/></button>
       </div>
     </header>

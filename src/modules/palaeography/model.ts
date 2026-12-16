@@ -15,10 +15,18 @@ const classification = {
   kind: z.enum(specimenKinds).optional(),
   variant: z.string().trim().min(1).max(80).optional(),
 };
+export const MAX_LINES = 250;
+export const MAX_LINE_LENGTH = 4000;
+const lineSchema = z.strictObject({
+  id, box: boxSchema, hand: z.string().trim().min(1).max(120),
+  text: z.string().max(MAX_LINE_LENGTH).regex(/^[^\r\n\u2028\u2029]*$/), verified: z.boolean(),
+}).refine(line => !line.verified || !!line.text.trim());
+export type TranscriptLine = z.infer<typeof lineSchema>;
 const pageSchema = z.strictObject({
   sha256: hash, name: z.string().trim().min(1).max(512), source: z.string().trim().min(1).max(1000),
-  width: span, height: span,
-}).refine(p => p.width * p.height <= 40_000_000);
+  width: span, height: span, lines: z.array(lineSchema).max(MAX_LINES).optional(),
+}).refine(p => p.width * p.height <= 40_000_000 &&
+  (!p.lines || (new Set(p.lines.map(line => line.id)).size === p.lines.length && p.lines.every(line => inside(line.box, p)))));
 const readingSchema = z.strictObject({
   id, page: hash, hand: z.string().trim().min(1).max(120), box: boxSchema,
   ...classification,
@@ -33,11 +41,13 @@ const readingSchema = z.strictObject({
 }).refine(r => (r.status === 'verified' ? !!r.literal && !!r.sample :
   !r.sample && (r.status === 'uncertain' ? !!(r.literal || r.alternative || r.note) : !!r.proposal && !r.literal)));
 const projectSchema = z.strictObject({
-  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2)]),
+  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   pages: z.array(pageSchema).max(200), readings: z.array(readingSchema).max(3000),
 }).refine(project => {
   const pages = new Map(project.pages.map(page => [page.sha256, page]));
   if (pages.size !== project.pages.length || new Set(project.readings.map(r => r.id)).size !== project.readings.length) return false;
+  if (project.version < 3 && project.pages.some(p => p.lines !== undefined)) return false;
+  if (project.pages.reduce((total, p) => total + (p.lines?.length ?? 0), 0) > 5000) return false;
   return project.readings.every(r => {
     if (project.version === 1 && (r.kind || r.variant || r.proposal?.kind || r.proposal?.variant)) return false;
     const page = pages.get(r.page);
@@ -56,7 +66,8 @@ export function parseProject(json: string): Project {
   if (json.length > PROJECT_LIMIT || new TextEncoder().encode(json).length > PROJECT_LIMIT) throw new RangeError('Project too large.');
   // An old reading can be a word, a letter or a sign. Leave its kind unset
   // until a researcher classifies it. Opening a project never writes storage.
-  return { ...projectSchema.parse(JSON.parse(json)), version: 2 };
+  const project = projectSchema.parse(JSON.parse(json));
+  return project.version === 1 ? { ...project, version: 2 } : project;
 }
 export function inside(b: Box, size: Size) {
   return [b.x, b.y, b.width, b.height].every(Number.isSafeInteger) && b.x >= 0 && b.y >= 0 &&
@@ -104,12 +115,16 @@ export function combineProject(current: Project, incoming: Project): Project {
     const known = pages.get(page.sha256);
     if (known && (known.width !== page.width || known.height !== page.height || known.source !== page.source))
       throw new Error('Different source metadata');
-    if (!known) pages.set(page.sha256, page);
+    // A folio owns an ordered transcript. Never concatenate two orderings or
+    // silently replace a corrected draft when importing a second copy.
+    if (known?.lines?.length && page.lines?.length && JSON.stringify(known.lines) !== JSON.stringify(page.lines))
+      throw new Error('Conflicting transcripts');
+    if (!known || (!known.lines?.length && page.lines?.length)) pages.set(page.sha256, page);
   }
   for (const reading of incoming.readings) {
     const known = readings.get(reading.id);
     if (known && JSON.stringify(known) !== JSON.stringify(reading)) throw new Error('Conflicting reading');
     readings.set(reading.id, reading);
   }
-  return parseProject(JSON.stringify({ ...current, pages: [...pages.values()], readings: [...readings.values()] }));
+  return parseProject(JSON.stringify({ ...current, version: Math.max(current.version, incoming.version), pages: [...pages.values()], readings: [...readings.values()] }));
 }

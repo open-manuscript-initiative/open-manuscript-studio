@@ -3,7 +3,7 @@ import { renderEditedImage } from '../../services/imageEditing';
 import { DEFAULT_IMAGE_EDITS, IMAGE_EDIT_MAX_SOURCE_BYTES } from '../../model/imageEditing';
 import { sha256Hex } from '../../model/assets';
 import { EDGE, type Hit, type InkPage, type Query } from './matching';
-import { inside, type PageInfo, type Size } from './model';
+import { inside, MAX_LINES, type Box, type PageInfo, type Size } from './model';
 import type { Job } from './recognition.worker';
 
 export interface Scan extends Size { page: PageInfo; file: File; canvas: HTMLCanvasElement }
@@ -45,5 +45,11 @@ export async function prepareInk({ canvas, width, height }: Scan, contrast: numb
 export function searchPage(input: Query, signal: AbortSignal) {
   return run<Hit[]>({ action: 'match', input }, value => Array.isArray(value) && value.length <= 30 &&
     value.every(h => h?.box && inside(h.box, input.page) && Number.isInteger(h.similarity) && h.similarity >= 0 && h.similarity <= 100)
+    ? value : undefined, signal);
+}
+
+export function locateRows(page: InkPage, area: Box, signal: AbortSignal) {
+  return run<Box[]>({ action: 'rows', page, area }, value => Array.isArray(value) && value.length <= MAX_LINES &&
+    value.every(b => b && inside(b, page) && inside({ ...b, x: b.x - area.x, y: b.y - area.y }, area))
     ? value : undefined, signal);
 }

@@ -1,4 +1,5 @@
 import { parseProject, reviewedExcerpts } from './palaeography/model';
+import { transcriptExcerpts } from './palaeography/transcription';
 import { projectHealthSummary } from './health-research/model';
 import { getDisciplineWorkspaceStorageKey } from './disciplineWorkspace';
 
@@ -47,7 +48,8 @@ export function readResearchExcerpts(moduleId: string, userId: string): Research
   try {
     const json = window.localStorage.getItem(key);
     if (json && moduleId === 'org.omi.palaeography') {
-      return reviewedExcerpts(parseProject(json)).map(item => ({ ...item, moduleId }));
+      const data = parseProject(json);
+      return [...reviewedExcerpts(data), ...transcriptExcerpts(data)].map(item => ({ ...item, moduleId }));
     }
     project = json ? record(JSON.parse(json) as unknown) : null;
   } catch {

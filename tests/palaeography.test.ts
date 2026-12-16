@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
+import { insertRows, lineReadings, mergeRows, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
 import { pageInk, findSimilar, sampleInk } from '../src/modules/palaeography/matching.ts';
 import { combineProject, emptyProject, parseProject, confirmedKeys, exclusions, mapBox, reviewedExcerpts, searchExamples,
-  type PageInfo, type Reading } from '../src/modules/palaeography/model.ts';
+  type PageInfo, type Reading, type TranscriptLine } from '../src/modules/palaeography/model.ts';
 import { loadProject, storeProject } from '../src/modules/palaeography/storage.ts';
 import { specimenGroups } from '../src/modules/palaeography/specimens.ts';
 import { readResearchExcerpts } from '../src/modules/researchModuleProjection.ts';
@@ -81,7 +83,7 @@ test('palaeography keeps hands and decisions separate, preserves provenance, and
 });
 test('project admission rejects detached boxes, duplicate ids, unreviewed keys and foreign fields', () => {
   const project = { ...emptyProject(), pages: [first], readings: [verified] };
-  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 3 }, { readings: [verified, verified] },
+  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 4 }, { readings: [verified, verified] },
     { readings: [{ ...verified, box: { ...sampleBox, x: 899 } }] }, { readings: [{ ...verified, sample: undefined }] },
     { readings: [{ ...verified, status: 'uncertain' }] }, { sourceBytes: 'omitted' }])
     assert.throws(() => parseProject(JSON.stringify({ ...project, ...bad })));
@@ -166,4 +168,138 @@ test('letter searches can look inside a verified word and rejected variants stay
   assert.deepEqual(exclusions(project, second, short), []);
   assert.deepEqual(exclusions(project, second, other), []);
   assert.deepEqual(exclusions(project, second, word), [word.box]);
+});
+
+test('line detection follows mild slant through touching strokes, ignores rules and can isolate a single column', () => {
+  const width = 780, height = 260;
+  const mask = new Uint8Array(width * height);
+  const page = { width, height, mask };
+  const full = { x: 0, y: 0, width, height };
+  assert.deepEqual(detectRows(page, full), []);
+  mask.fill(1, width * 9, width * 10);
+  for (let y = 0; y < height; y++) mask[y * width + 2] = 1;
+  mask[width * 130 + 301] = 1;
+  assert.deepEqual(detectRows(page, full), []);
+  for (const baseline of [30, 65, 100, 145]) {
+    for (let x = 25; x < 355; x++) {
+      if (x % 41 > 33) continue;
+      const top = baseline + Math.round(.06 * x);
+      for (let y = top; y <= top + 16; y++) if (x % 9 < 3 || y === top + 15) mask[y * width + x] = 1;
+    }
+  }
+  for (let y = 53; y <= 74; y++) mask[y * width + 106] = 1;
+  for (let x = 430; x < 690; x += 3) for (let y = 47; y < 72; y++) mask[y * width + x] = 1;
+  const left = detectRows(page, { ...full, width: 400 });
+  assert.equal(left.length, 4, JSON.stringify(left));
+  for (const [i, b] of left.entries()) {
+    assert.ok(b.x <= 26 && b.x + b.width >= 351 && b.x + b.width <= 400);
+    assert.ok(Math.abs(b.y - [30, 65, 100, 145][i]) <= 4);
+    assert.ok(b.height >= 35 && b.height < 50);
+  }
+  const right = detectRows(page, { x: 401, y: 20, width: 379, height: 85 });
+  assert.equal(right.length, 1);
+  assert.ok(right[0].x >= 420 && right[0].y <= 47 && right[0].y + right[0].height >= 72);
+  assert.throws(() => detectRows(page, { ...full, width: width + 1 }));
+  assert.throws(() => detectRows({ ...page, mask: mask.subarray(8) }, full));
+});
+
+const line: TranscriptLine = { id: 'L1', box: sampleBox, hand: 'A', verified: true, text: 'Anno Domini' };
+test('rediscovery preserves corrected rows, manual order and drafts, including across columns', () => {
+  const secondColumn = { ...line, id: 'B', box: { ...sampleBox, x: 400 } };
+  const lower = { ...line, id: 'A2', verified: false, box: { ...line.box, y: 172 } };
+  const original = [secondColumn, line, lower];
+  const boxes = [{ ...line.box, y: 24 }, { ...line.box, y: 99 }];
+  const { next, first } = insertRows(original, boxes, 'A', () => 'new');
+  assert.equal(first, 'new');
+  assert.deepEqual(next.map(r => r.id), ['B', 'L1', 'new', 'A2']);
+  assert.equal(next[2].verified, false);
+  assert.equal(next[2].text, '');
+  assert.deepEqual(insertRows(next, boxes, 'A', () => 'more').next, next);
+  assert.deepEqual(original, [secondColumn, line, lower]);
+  const indented = [12, 240, 12].map((x, i) => ({ x, y: 20 + i * 40, width: 76, height: 22 }));
+  let counter = 0;
+  assert.deepEqual(insertRows([], indented, 'A', () => String(++counter)).next.map(row => row.box), indented);
+  const [a, b] = splitRow(line, 'split');
+  assert.equal(a.text, line.text);
+  assert.equal(b.text, '');
+  assert.equal(a.box.height + b.box.height, line.box.height);
+  assert.equal(mergeRows(a, b)?.verified, false);
+  assert.deepEqual(mergeRows(a, b)?.box, sampleBox);
+  assert.equal(mergeRows(a, { ...b, hand: 'B' }), undefined);
+  assert.equal(mergeRows(a, { ...b, text: 'x'.repeat(4000) }), undefined);
+});
+
+test('portable transcripts preserve order and gaps while excluding unreviewed and unrelated text', () => {
+  const draft = { ...line, id: 'L2', text: 'private draft', verified: false };
+  const last = { ...line, id: 'L3', text: 'ſzolgája' };
+  const base = { ...emptyProject(), pages: [first, second], readings: [verified,
+    { ...verified, id: 'wrong-hand', hand: 'B' }, { ...verified, id: 'wrong-place', box: { ...sampleBox, x: 507 } },
+    { ...verified, id: 'other-leaf', page: second.sha256 }, { ...verified, id: 'unverified', status: 'uncertain' as const, sample: undefined }] };
+  const saved = withTranscript(base, first, [line, draft, last]);
+  const restored = parseProject(JSON.stringify(saved));
+  assert.equal(restored.version, 3);
+  assert.deepEqual(restored.pages[0].lines, [line, draft, last]);
+  assert.equal(transcriptText(restored), first.source + '\nAnno Domini\n\nſzolgája');
+  assert.equal(transcriptText(withTranscript(base, first, [draft])), '');
+  assert.deepEqual(lineReadings(restored, first, line), [verified]);
+  assert.deepEqual(reviewedExcerpts(restored), reviewedExcerpts(base));
+  assert.deepEqual(combineProject(parseProject(JSON.stringify(base)), restored), restored);
+  assert.deepEqual(combineProject(restored, parseProject(JSON.stringify(base))), restored);
+  assert.deepEqual(combineProject(restored, restored), restored);
+  assert.throws(() => combineProject(restored, withTranscript(restored, first, [last, draft, line])));
+  for (const patch of [{ hand: '' }, { text: ' ' }, { text: 'a\nb' }, { text: 'x'.repeat(4001) },
+    { box: { ...line.box, y: first.height } }, { payload: true }, { verified: 1 }]) {
+    assert.throws(() => parseProject(JSON.stringify(withTranscript(base, first, [{ ...line, ...patch } as TranscriptLine]))));
+  }
+  assert.throws(() => parseProject(JSON.stringify({ ...saved, version: 2 })));
+  assert.throws(() => parseProject(JSON.stringify(withTranscript(base, first, [line, line]))));
+  assert.throws(() => parseProject(JSON.stringify(withTranscript(base, first,
+    Array.from({ length: 251 }, (_, i) => ({ ...line, id: String(i) }))))));
+});
+
+test('manuscript insertion offers only verified lines with stable location and no private draft', () => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const id = 'org.omi.palaeography';
+  const key = getDisciplineWorkspaceStorageKey('test', 'default', id);
+  const local = withTranscript({ ...emptyProject(), pages: [first, second] }, first, [
+    { ...line, id: 'skipped', verified: false, text: 'private' }, line,
+  ]);
+  const project = withTranscript(local, second, [line]);
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    localStorage: { getItem: (s: string) => s === key ? JSON.stringify(project) : null },
+  } });
+  try {
+    const excerpts = readResearchExcerpts(id, 'test');
+    assert.equal(excerpts.length, 2);
+    assert.notEqual(excerpts[0].id, excerpts[1].id);
+    assert.equal(excerpts[0].source, 'MS 10 · f. 1r · 2 · A · xywh=16,25,68,33');
+    assert.equal(excerpts[0].text, line.text);
+    assert.doesNotMatch(JSON.stringify(excerpts), /private/);
+    assert.deepEqual(readResearchExcerpts(id, 'someone-else'), []);
+  } finally { if (prior) Object.defineProperty(globalThis, 'window', prior); else Reflect.deleteProperty(globalThis, 'window'); }
+});
+
+test('detached strokes between lines do not create extra rows at different slopes and spacings', () => {
+  const width = 960, height = 820;
+  for (let angle = -4; angle <= 4; angle++) for (const spacing of [30, 45, 65]) {
+    const mask = new Uint8Array(width * height);
+    let seed = 123459;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 11; i++) {
+      for (let x = 45 + (i % 3) * 36; x < 890 - (i % 4) * 27; x++) {
+        if (x % 71 >= 52) continue;
+        const base = 64 + i * spacing + Math.floor((x - width / 2) * Math.tan(angle * Math.PI / 180) + Math.sin(x * .027 + i) * 1.5);
+        for (let y = base - (x % 31 < 3 ? 22 : 14); y <= base + (x % 41 <= 3 ? 9 : 0); y++) {
+          if (((x + y) % 11 <= 3 || y === base - 2) && random() > .09) mask[y * width + x] = 1;
+        }
+      }
+    }
+    for (let i = 0; i < 700; i++) mask[Math.floor(random() * mask.length)] = 1;
+    const boxes = detectRows({ width, height, mask }, { x: 0, y: 0, width, height });
+    assert.equal(boxes.length, 11, JSON.stringify({ angle, spacing, boxes }));
+    assert.ok(boxes.every((b, i) => Math.abs(b.y + b.height / 2 - (64 + i * spacing - 6)) < 16));
+  }
 });

@@ -1,10 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Check, ScanText, Search, X, BookOpen, Library } from 'lucide-react';
+import { Check, ScanText, Search, X, BookOpen, Library, ListOrdered } from 'lucide-react';
 import { newWorkspaceId } from '../disciplineWorkspace';
 import { confirmedKeys, exclusions, mapBox, searchExamples, specimenKinds, type SpecimenKind, type Box, type PageInfo, type Project, type Reading } from './model';
 import { sampleInk, type Hit, type InkPage } from './matching';
 import { prepareInk, searchPage, type Scan } from './recognition';
 import { Coordinates, Detail, ScanBoard } from './ScanBoard';
+import { LineDesk } from './LineDesk';
+import { lineCopy } from './lineCopy';
 import { SpecimenLibrary } from './SpecimenLibrary';
 import type { SourceFile } from './specimenImages';
 import { TraceSelection } from './TraceSelection';
@@ -41,6 +43,7 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
   const [ink, setInk] = useState<InkPage>();
   const [error, setError] = useState('');
   const [hits, setHits] = useState<Hit[]>();
+  const [transcribing, setTranscribing] = useState(false);
   const [library, setLibrary] = useState(false);
   const variants = useId();
   const [working, setWorking] = useState(false);
@@ -134,6 +137,8 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
   const s = selected;
   const variantNames = new Set(keys.filter(r => r.kind === s?.fields.kind && r.variant).map(r => r.variant));
   return <div className="paleo-desk">
+    {transcribing && page && <LineDesk project={project} page={page} scan={scan} c={c} hand={hand} preferred={key?.id}
+      initialInk={ink} initialContrast={contrast} close={() => setTranscribing(false)} commit={commit} />}
     {library && page && <SpecimenLibrary project={project} page={page} c={c} hand={hand.trim()} keyReading={key}
       canSearch={!!ink && !blocked} sourceFile={sourceFile} close={() => setLibrary(false)}
       jump={r => { if (r.page === page.sha256 ? edit(r) : jumpTo(r)) setLibrary(false); }} search={r => void find(r)} />}
@@ -151,6 +156,8 @@ export function ReadingDesk({ c, page, scan, project, commit, hand, onHand, disa
     <aside ref={inspector} className="paleo-inspector">
       {page && <fieldset disabled={blocked}>
         <legend>{c.pageLabel}</legend>
+        <button type="button" disabled={!scan && !page.lines?.length} onClick={() => setTranscribing(true)}>
+          <ListOrdered size={16}/>{lineCopy(c.locale).title}</button>
         <button type="button" onClick={() => setLibrary(true)} disabled={!project.readings.some(r => r.status === 'verified')}>
           <Library size={16}/>{c.library}</button>
         <div className="paleo-row"><label style={{ flex: 1 }}>{c.source}<input value={source} maxLength={1000}

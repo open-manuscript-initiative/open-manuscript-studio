@@ -3,6 +3,16 @@ import { expect, test, type Locator } from '@playwright/test';
 import { fillStudioField } from './support/fillStudioField';
 import { advancedVectorBlock, advancedVectorSource, openAdvancedVectorEditor, reopenPortableVector, vectorCanvasPoint, vectorDraft, vectorDraftAttribute, vectorDraftPixel } from './support/advancedVectorFixture';
 
+// The SVG, fonts and worker code are local. Keep the fixture independent of
+// the release feed and footer badge. In CI capture video on the same retry
+// as the trace so the two canvas workers do not encode every passing test.
+test.use({ serviceWorkers: 'block', ...(process.env.CI ? { video: 'on-first-retry' as const } : {}) });
+test.beforeEach(async ({ context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin,
+    route => route.abort('blockedbyclient'));
+});
+
 test('layers preserve placement, enforce inherited locks, undo and reopen their editable metadata', async ({ page }) => {
   const dialog = await openAdvancedVectorEditor(page);
   await dialog.getByText('Manage layers', { exact: true }).click();

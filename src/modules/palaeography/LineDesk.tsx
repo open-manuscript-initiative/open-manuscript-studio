@@ -1,0 +1,200 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ListOrdered, Save, ScanLine, Trash2, X } from 'lucide-react';
+import { newWorkspaceId } from '../disciplineWorkspace';
+import { lineCopy } from './lineCopy';
+import type { Copy } from './copy';
+import type { InkPage } from './matching';
+import { mapBox, MAX_LINES, MAX_LINE_LENGTH, type Box, type PageInfo, type Project, type TranscriptLine } from './model';
+import { locateRows, prepareInk, type Scan } from './recognition';
+import { Coordinates, Detail, ScanBoard } from './ScanBoard';
+import { insertRows, mergeRows, splitRow, withTranscript } from './transcription';
+import { TraceSelection } from './TraceSelection';
+import { LineKeys } from './LineKeys';
+
+interface Props {
+  project: Project; page: PageInfo; c: Copy; scan?: Scan; initialInk?: InkPage; initialContrast: number;
+  hand: string; preferred?: string; commit(next: Project): boolean; close(): void;
+}
+
+export function LineDesk({ page, project, c, scan, initialInk, initialContrast, hand, preferred, commit, close }: Props) {
+  const t = lineCopy(c.locale), title = useId();
+  const dialog = useRef<HTMLDialogElement>(null), input = useRef<HTMLTextAreaElement>(null);
+  const job = useRef<AbortController | null>(null);
+  const [lines, setLines] = useState<TranscriptLine[]>(page.lines ?? []);
+  const [id, setId] = useState(lines[0]?.id);
+  const [area, setArea] = useState<Box>();
+  const [contrast, setContrast] = useState(initialContrast);
+  const [ink, setInk] = useState(initialInk), [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(''), [error, setError] = useState('');
+  const index = lines.findIndex(row => row.id === id), line = lines[index];
+  const merged = line && lines[index + 1] ? mergeRows(line, lines[index + 1]) : undefined;
+  const dirty = JSON.stringify(lines) !== JSON.stringify(page.lines ?? []);
+  const full = lines.length >= MAX_LINES;
+  const defaultHand = hand.trim() || c.firstHand;
+
+  useLayoutEffect(() => {
+    const target = dialog.current!;
+    target.showModal();
+    return () => { target.close(); job.current?.abort(); };
+  }, []);
+  useEffect(() => {
+    if (!scan) return;
+    if (contrast === initialContrast && initialInk) { setInk(initialInk); return; }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void prepareInk(scan, contrast, controller.signal).then(result => {
+        if (!controller.signal.aborted) setInk(result);
+      }).catch(() => { if (!controller.signal.aborted) setError(c.failed); });
+    }, 140);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [scan, contrast, initialContrast, initialInk, c]);
+
+  function select(next: string) {
+    setId(next); setArea(undefined); setStatus(''); setError('');
+  }
+  function change(next: TranscriptLine[], focus = id) {
+    setLines(next); select(focus);
+  }
+  function edit(patch: Partial<TranscriptLine>) {
+    change(lines.map(r => r === line ? { ...r, verified: false, ...patch } : r));
+  }
+  function save() {
+    if (lines.some(r => !r.hand.trim())) { setError(t.missingHand); return; }
+    const clean = lines.map(r => ({ ...r, hand: r.hand.trim() }));
+    if (!commit(withTranscript(project, page, clean))) { setError(c.storage); return; }
+    setLines(clean); setStatus(t.saved); setError('');
+  }
+  function exit() { if (!dirty || window.confirm(t.discard)) close(); }
+
+  async function detect(region?: Box) {
+    if (!ink || busy || full) return;
+    const controller = new AbortController();
+    job.current = controller; setBusy(true); setError(''); setStatus('');
+    try {
+      const bounds = region ? mapBox(region, page, ink) : { x: 0, y: 0, width: ink.width, height: ink.height };
+      const boxes = await locateRows(ink, bounds, controller.signal);
+      if (controller.signal.aborted) return;
+      const { next, first } = insertRows(lines, boxes.map(b => mapBox(b, ink, page)), defaultHand, newWorkspaceId);
+      if (first) change(next, first);
+      else setStatus(t.noRows);
+    } catch { if (!controller.signal.aborted) setError(c.failed); }
+    finally { if (!controller.signal.aborted) setBusy(false); }
+  }
+  function add(box: Box) {
+    const row = { id: newWorkspaceId(), box, text: '', hand: defaultHand, verified: false };
+    const next = [...lines];
+    next.splice(index + 1, 0, row);
+    change(next, row.id);
+  }
+  function move(delta: number) {
+    const next = [...lines];
+    next.splice(index, 1); next.splice(index + delta, 0, line);
+    change(next);
+  }
+  function remove() {
+    if (line.text && !window.confirm(t.removePrompt)) return;
+    const next = lines.filter(r => r !== line);
+    change(next, (next[index] ?? next.at(-1))?.id ?? '');
+  }
+  function verify() {
+    if (!scan || !line.text.trim() || !line.hand.trim()) return;
+    edit({ verified: true });
+    if (lines[index + 1]) setId(lines[index + 1].id);
+    input.current?.focus();
+  }
+  function insert(text: string) {
+    const field = input.current;
+    if (!field) return;
+    const { selectionStart: start, selectionEnd: end } = field;
+    const next = line.text.slice(0, start) + text + line.text.slice(end);
+    if (next.length > MAX_LINE_LENGTH) { setError(t.tooLong); return; }
+    edit({ text: next });
+    field.focus();
+    requestAnimationFrame(() => field.setSelectionRange(start + text.length, start + text.length));
+  }
+
+  return createPortal(<dialog className="paleo-dialog paleo-transcript" ref={dialog} aria-labelledby={title}
+    onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); e.stopPropagation(); exit(); }}>
+    <header className="paleo-row"><h2 id={title}><ListOrdered size={20}/>{t.title}</h2>
+      <span title={page.source}>{page.source}</span>
+      <strong>{t.done} · {lines.filter(r => r.verified).length}/{lines.length}</strong>
+      <button className="paleo-push paleo-primary" type="button" disabled={!dirty || busy} onClick={save}><Save size={15}/>{t.save}</button>
+      <button type="button" aria-label={c.close} onClick={exit}><X size={17}/></button>
+    </header>
+    {(busy || status || error || full) && <div className="paleo-notice" role={error ? 'alert' : 'status'}>
+      {error || (busy ? t.busy : status || t.limit)}
+    </div>}
+    <div className="paleo-desk">
+      <div className="paleo-line-main">
+        {scan ? <ScanBoard c={c} scan={scan} ink={ink} box={area ?? line?.box} lines={lines} onLine={select}
+          onSelect={box => { setArea(box); setStatus(''); setError(''); }} contrast={contrast}
+          onContrast={n => { setContrast(n); setInk(undefined); setError(''); }} disabled={busy}
+          reviewing={false} focusId={area ? '' : id} /> : <div className="paleo-empty">{c.noImage}</div>}
+        {line && !area && <div className="paleo-line-editor">
+          {scan && <Detail scan={scan} box={line.box} label={c.excerpt}/>}
+          <div className="paleo-row">
+            <strong>{t.line} {index + 1} · {line.verified ? t.done : t.draft}</strong>
+            <label>{c.hand}<input value={line.hand} maxLength={120} disabled={busy} onChange={e => edit({ hand: e.target.value })}/></label>
+            <div className="paleo-row paleo-push">
+              <button type="button" aria-label={t.previous} disabled={busy || index === 0} onClick={() => select(lines[index - 1].id)}><ChevronLeft size={16}/></button>
+              <button type="button" aria-label={t.next} disabled={busy || !lines[index + 1]} onClick={() => select(lines[index + 1].id)}><ChevronRight size={16}/></button>
+              {line.verified ? <button type="button" disabled={busy} onClick={() => edit({})}>{t.reopen}</button> :
+                <button className="paleo-primary" type="button" disabled={busy || !scan || !line.text.trim() || !line.hand.trim()}
+                  onClick={verify}><Check size={16}/>{t.verify}</button>}
+            </div>
+          </div>
+          <textarea ref={input} rows={2} aria-label={t.text} placeholder={t.text} dir="auto" spellCheck={false}
+            disabled={busy} value={line.text} maxLength={MAX_LINE_LENGTH}
+            onChange={e => edit({ text: e.target.value.replace(/[\r\n\u2028\u2029]+/g, ' ') })}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (e.ctrlKey || e.metaKey) verify();
+              }
+            }}/>
+        </div>}
+      </div>
+      <aside className="paleo-inspector">
+        {scan && <fieldset disabled={busy}>
+          <legend>{area ? t.selection : t.title}</legend>
+          {area ? <>
+            <Coordinates c={c} box={area} page={page} change={setArea}/>
+            <button type="button" className="paleo-primary" disabled={full || !ink} onClick={() => void detect(area)}>{t.region}</button>
+            <button type="button" disabled={full} onClick={() => add(area)}>{t.add}</button>
+            {line && <button type="button" onClick={() => edit({ box: area })}>{t.replace}</button>}
+            <button type="button" onClick={() => setArea(undefined)}>{t.cancel}</button>
+          </> : <>
+            <button type="button" disabled={!ink || full} className="paleo-primary" onClick={() => void detect()}><ScanLine size={16}/>{t.detect}</button>
+            <small>{line ? t.help : t.intro}</small>
+          </>}
+        </fieldset>}
+        {line && !area && scan && <fieldset disabled={busy}>
+          <legend>{t.line} {index + 1}</legend>
+          <Coordinates key={id} c={c} page={page} box={line.box} change={box => edit({ box })}/>
+          <TraceSelection key={line.id + JSON.stringify(line.box)} c={c} scan={scan} box={line.box} contrast={contrast}/>
+          <div className="paleo-row">
+            <button type="button" disabled={index === 0} aria-label={t.up} title={t.up} onClick={() => move(-1)}><ArrowUp size={15}/></button>
+            <button type="button" disabled={!lines[index + 1]} aria-label={t.down} title={t.down} onClick={() => move(1)}><ArrowDown size={15}/></button>
+            <button type="button" disabled={full || line.box.height < 2} onClick={() => {
+              change([...lines.slice(0, index), ...splitRow(line, newWorkspaceId()), ...lines.slice(index + 1)]);
+              setStatus(t.splitHint);
+            }}>{t.split}</button>
+            <button type="button" aria-label={t.remove} title={t.remove} onClick={remove}><Trash2 size={15}/></button>
+            <button type="button" disabled={!merged} onClick={() => {
+              if (merged) change([...lines.slice(0, index), merged, ...lines.slice(index + 2)]);
+            }}>{t.merge}</button>
+          </div>
+        </fieldset>}
+        {line && !area && scan && !busy && <LineKeys key={[line.id, line.hand, JSON.stringify(line.box), contrast].join('|')}
+          page={page} project={project} scan={scan} ink={ink} c={c} line={line} preferred={preferred} insert={insert}/>}
+        {lines.length > 0 && <fieldset disabled={busy}>
+          <legend>{t.lines} · {lines.length}</legend>
+          <div className="paleo-order">{lines.map((r, i) => <button key={r.id} type="button" aria-pressed={id === r.id}
+            onClick={() => select(r.id)}><b>{i + 1}</b><span dir="auto">{r.text || t.empty}</span>
+            <small className={r.verified ? 'verified' : 'uncertain'}>{r.verified ? t.done : t.draft}</small></button>)}</div>
+        </fieldset>}
+      </aside>
+    </div>
+  </dialog>, document.body);
+}

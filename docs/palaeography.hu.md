@@ -43,6 +43,29 @@ A program a környező papírhoz képest sötétebb tintát keresi, majd 16 × 8
 
 A modul az ismert írásképek keresését segíti. A teljes lap folyó szövegének automatikus átírása és az önálló írnokazonosítás további fejlesztést igényel. A mesterséges próbákból történeti kéziratokra vonatkozó pontosság nem számítható.
 
+## Soronkénti átírás
+
+Nyisd meg a forráslapot, állítsd be a jelzetet és az írnoki kezet, majd válaszd a **Soronkénti átírás** gombot. A sorok kijelölését olvasási kulcs nélkül is elkezdheted. Az új sorok az átírás megnyitásakor kiválasztott kézhez tartoznak. Vegyes kézírás esetén soronként módosíthatod a besorolást.
+
+### Sorhatárok és olvasási sorrend
+
+1. Egyhasábos lapon válaszd a **Sorok keresése** gombot. Többhasábos szövegnél húzz keretet az első hasábra, majd válaszd a **Sorok keresése a kijelölésben** gombot. Ismételd meg a többi hasábbal a kívánt sorrendben. A margón lévő megjegyzéseket külön is kijelölheted.
+2. Ellenőrizd a sorszámokat és a kereteket az eredeti lapon. A kereső a tinta sűrűsége alapján becsüli meg az enyhe dőlést és a sorok határait. Hullámos soroknál, összefüggő betűszáraknál vagy halvány tintánál szükség lehet kézi javításra. A kontrasztküszöb módosítása után az újrakeresés megtartja a korábbi kereteket és átírásokat, és megpróbálja kiegészíteni a hiányzó sorokat.
+3. A kihagyott sor köré húzz keretet, majd válaszd a **Hozzáadás sorként** gombot. Az új sor az aktuális után jelenik meg. Pontosításhoz írd át a koordinátákat, vagy rejtsd el a kereteket, rajzold újra a kijelölést, és válaszd **Az aktuális sor új kerete** gombot.
+4. Ha két sor egy keretbe került, a **Sor kettévágása** két egyenlő magasságú keretet készít. A szöveg az első résznél marad. Igazítsd meg a kereteket, majd oszd el a szöveget. Az **Egyesítés a következővel** azonos írnoki kéz esetén összevonja a két keretet, és a két szöveget szóközzel kapcsolja össze.
+5. A fel és le nyilakkal állítsd be az olvasási sorrendet. A lista és az export ezt a sorrendet követi.
+
+### Olvasás és jóváhagyás
+
+Kattints egy számozott keretre vagy az **Olvasási sorrend** egyik sorára. A nagyított sor alatt írd be a betűhű átírást. Az eredeti képrészlet tintavonásait a **Részlet vizsgálata és vektorizálása** gombbal külön is megvizsgálhatod.
+
+- A sorhoz tartozó, azonos kéztől származó ellenőrzött olvasatokra kattintva beszúrhatod a betűhű alakot a kurzor helyére.
+- A **Keresés a sorban** csak a kiválasztott soron belül keres az adott írnoki kéz választott mintájával. Ellenőrizd a találat képét, majd kattints a megfelelő javaslatra a beszúráshoz. A keresés önmagában üresen hagyja az átírást. A rövidítés feloldása nem kerül a betűhű szövegbe.
+- A **Jóváhagyás és továbblépés** gomb vagy a **Ctrl+Enter** billentyűkombináció (macOS alatt **⌘+Enter**) jóváhagyja az aktuális átírást és a következő sorra lép. Ha módosítod a szöveget, az írnoki kezet vagy a keretet, a sor ismét vázlat lesz. Jóváhagyáshoz a forrásképre is szükség van.
+- A **Sorok mentése** a vázlatokat és a jóváhagyott sorokat együtt menti a helyi projektbe. A jóváhagyás önmagában nem ment. Bezáráskor a Stúdió figyelmeztet, ha maradt mentetlen módosítás.
+
+A munkatérben az **Ellenőrzött sorok · TXT** laponként a jelzetet és a jóváhagyott sorokat adja ki. A vázlatok helyén üres sor marad, a teljesen ellenőrizetlen lapok kimaradnak. A szerkesztő kutatási részletei közül egy jóváhagyott sor külön is beilleszthető a jelzettel, a sorszámmal, az írnoki kézzel és a keret koordinátáival. A beillesztéshez külön megerősítés kell.
+
 ## Írásminta vizsgálata és mentése
 
 A **Részlet vizsgálata és vektorizálása** gomb újra az eredeti képből vágja ki a kijelölt részletet. Nagyítás után az ecsettel pótolhatod a hiányos vonásokat, a radírral eltávolíthatod a tévesen észlelt tintát. Az **Írásminta mentése SVG-ként** átlátszó hátterű, szerkeszthető körvonalakat ment a kivágás méretében. A kézi tintajavítás csak az SVG-re vonatkozik. A forráskép, a keresési minta és az OMI-kézirat változatlan marad.
@@ -53,14 +76,14 @@ A javítóeszközöket a [képszerkesztő útmutatója](image-editing.hu.md#kéz
 
 Az elemzés helyben fut. A modul a képeket és az olvasatokat nem küldi a Stúdió szerverére vagy külső felismerő szolgáltatásnak. A [Transkribus-kapcsolat](transkribus.md) a kritikai kiadás külön eszköze.
 
-- A böngésző a felhasználóhoz és a munkatérhez rendelve tárolja az olvasatokat. Az **Új képek megőrzése ezen az eszközön** külön, választható helyi képmásolatot készít. A **Helyi képmásolat törlése** megőrzi az olvasatokat. A **Lap eltávolítása** a laphoz tartozó olvasatokat is törli a projektből.
+- A böngésző a felhasználóhoz és a munkatérhez rendelve tárolja az olvasatokat. Az **Új képek megőrzése ezen az eszközön** külön, választható helyi képmásolatot készít. A **Helyi képmásolat törlése** megőrzi az olvasatokat. A **Lap eltávolítása** a laphoz tartozó olvasatokat és a sorok átírását is törli a projektből.
 - A **Projekt exportálása** JSON-fájljában a jelzet, fájlnév, SHA-256-ellenőrzőösszeg, méret, koordináták, írnoki kéz, típus, alakváltozat, ellenőrzött mintajellemzők, mentett döntések és jegyzetek szerepelnek. Megosztás előtt ellenőrizd a kutatói jegyzeteket és a fájlneveket. Az előnézetek és a forrásképek kimaradnak az exportból. **Az eredeti felvételeket külön őrizd meg.** A böngészőadatok törlése a helyi projektet és az itt tárolt képmásolatokat is eltávolíthatja.
-- A Stúdió a projektet a 2-es formátumverzióban menti. Az 1-es verziójú projektek is megnyithatók. A régi minták **Besorolatlan** jelölést kapnak, amíg meg nem adod a típusukat. A korábbi Stúdióval való használathoz tartsd meg az eredeti JSON-fájlt.
-- A **Projekt importálása** hozzáadja az új lapokat és olvasatokat. Ütközéskor a korábbi projekt érintetlen marad. Az **Eredeti kép társítása** a fájl ellenőrzőösszegét és a kép méreteit is összeveti. Az újratömörített vagy átméretezett fájl külön forrásnak számít.
+- A sorok első mentésekor a projekt a 3-as formátumverzióra vált. A JSON a sorok sorrendjét, kereteit, írnoki kezét, a szöveget és a jóváhagyás állapotát is tartalmazza. Megosztás előtt nézd át a vázlatokat is. Az 1-es és a 2-es verziójú projektek megnyithatók, a sorok mentéséig a Stúdió továbbra is a 2-es verziót exportálja. A régi minták **Besorolatlan** jelölést kapnak, amíg meg nem adod a típusukat. A korábbi Stúdióval való használathoz tartsd meg az eredeti JSON-fájlt.
+- A **Projekt importálása** hozzáadja az új lapokat és olvasatokat. Ha ugyanannak a lapnak két különböző, nem üres átírása van, az importálás leáll, és a korábbi projekt érintetlen marad. Az **Eredeti kép társítása** a fájl ellenőrzőösszegét és a kép méreteit is összeveti. Az újratömörített vagy átméretezett fájl külön forrásnak számít.
 - Az **Ellenőrzött olvasatok · TXT** az ellenőrzött betűhű alakokat adja ki a forráshellyel, a rögzítés sorrendjében. A szerkesztőben külön jóváhagyással illeszthető be egy kiválasztott olvasat és a hozzá tartozó forrás. A feloldás, az alternatívák és a jegyzetek a projektben maradnak.
 
 ## Telepítés és korlátok
 
 A modul azonosítója `org.omi.palaeography`. Ha a telepítés saját `STUDIO_ENABLED_MODULES` listát használ, az azonosítót add hozzá a meglévő értékekhez. Az alapértelmezett listán már szerepel. A kutató ezután a munkaterében aktiválhatja. Az elemzéshez külön szerveroldali felismerőmotor vagy API-kulcs nem szükséges.
 
-Egy forráskép legfeljebb 32 MiB és 40 millió képpont lehet. Egy projekt legfeljebb 200 lapot és 3000 döntést tartalmazhat, a JSON mérethatára 3 MiB. A böngésző szabad tárhelye korábban is elfogyhat.
+Egy forráskép legfeljebb 32 MiB és 40 millió képpont lehet. Egy projekt legfeljebb 200 lapot, 3000 olvasati döntést és 5000 sort tartalmazhat. Egy lapon legfeljebb 250 sor, soronként legfeljebb 4000 karakter tárolható. A JSON mérethatára 3 MiB. A böngésző szabad tárhelye korábban is elfogyhat.
