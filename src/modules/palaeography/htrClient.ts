@@ -1,6 +1,6 @@
 import { runBoundedLocalWorker, type LocalWorkerPort } from '../../services/boundedLocalWorker';
 import type { BenchmarkJob, EvaluationJob, evaluateHtr, HtrJob, InferenceJob, Predictions, TrainingJob, trainHtr } from './htrJobs';
-import { MAX_TRAINING_LINES, validateModel, profileOf, type HtrProfile } from './htrModel';
+import { checkSchema, MAX_TRAINING_LINES, validateModel, profileOf, type HtrProfile } from './htrModel';
 import { MAX_LINES, MAX_LINE_LENGTH } from './model';
 
 async function run<T>(job: HtrJob, signal: AbortSignal, decode: (data: unknown) => T | undefined) {
@@ -19,13 +19,16 @@ export function startPretrained(hand: string, profile: HtrProfile, signal: Abort
 
 export function trainLocal(job: TrainingJob, signal: AbortSignal) {
   return run(job, signal, data => {
-    const { used, exact, skipped, model } = data as ReturnType<typeof trainHtr>;
+    const { used, exact, skipped, model, check: raw } = data as ReturnType<typeof trainHtr>;
     if (![used, exact, skipped].every(n => Number.isInteger(n) && n >= 0) ||
         exact > used || used > MAX_TRAINING_LINES || used + skipped > MAX_LINES * 2) return;
     if (!used) return { used, exact, skipped };
     const next = validateModel(model, job.hand, job.rtl);
     if (profileOf(next) !== profileOf(job.previous) || next.rounds !== (job.previous?.rounds ?? 0) + 1) return;
-    return { used, exact, skipped, model: next };
+    const check = checkSchema.parse(raw);
+    if ((check.before !== undefined) !== !!job.previous ||
+        (check.source === 'held-out' ? check.pageId !== job.validation?.page.sha256 : check.lines !== used)) return;
+    return { used, exact, skipped, model: next, check };
   });
 }
 export function readLocal(job: InferenceJob, signal: AbortSignal) {
