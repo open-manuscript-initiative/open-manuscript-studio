@@ -132,3 +132,70 @@ class AndroidPickerTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, picker.passed):
             self.replay([HOME, HOME, STUDIO, FILES, FILES, CONFIRM])
         self.assertEqual(self.taps.count(('900', '150')), 4)
+
+    def test_drawer_overlay_does_not_trigger_obscured_file(self):
+        closed = window('com.google.android.documentsui',
+                        {'content-desc': 'Show roots', 'bounds': '[0,66][154,198]'})
+        drawer = ET.fromstring(window('com.google.android.documentsui',
+                                      {'text': picker.fixture.name, 'bounds': '[198,863][699,922]'},
+                                      {'content-desc': 'Hide roots', 'bounds': '[0,66][154,198]'}))
+        roots = ET.SubElement(drawer, 'node', {'package': 'com.google.android.documentsui',
+                                              'resource-id': 'com.google.android.documentsui:id/roots_list',
+                                              'bounds': '[0,200][800,1800]'})
+        root_row = ET.SubElement(roots, 'node', {'package': 'com.google.android.documentsui',
+                                                'clickable': 'true', 'bounds': '[0,400][800,520]'})
+        ET.SubElement(root_row, 'node', {'package': 'com.google.android.documentsui',
+                                        'text': 'Downloads', 'bounds': '[100,420][330,490]'})
+        drawer = ET.tostring(drawer, encoding='unicode')
+        self.replay([HOME, HOME, STUDIO, closed, closed, drawer, FILES, DONE])
+        self.assertEqual(self.taps, [('193', '970'), ('77', '132'), ('400', '460'), ('50', '250')])
+
+    def test_multiple_file_selection_waits_for_title_case_open(self):
+        selected = window('com.google.android.documentsui',
+                          {'text': picker.fixture.name, 'selected': 'true', 'bounds': '[0,200][100,300]'},
+                          {'text': '1 selected', 'bounds': '[0,0][300,100]'})
+        opened = window('com.google.android.documentsui',
+                        {'text': picker.fixture.name, 'selected': 'true', 'bounds': '[0,200][100,300]'},
+                        {'text': 'Open', 'clickable': 'true', 'bounds': '[800,100][1000,200]'})
+        self.replay([HOME, HOME, STUDIO, FILES, FILES, selected, selected, opened, DONE])
+        self.assertEqual(self.taps, [('193', '970'), ('50', '250'), ('900', '150')])
+
+    def test_multiple_file_selection_uses_accessible_action_id(self):
+        opened = window('com.google.android.documentsui',
+                        {'resource-id': 'com.google.android.documentsui:id/action_menu_select',
+                         'content-desc': 'Open selected files', 'clickable': 'true', 'bounds': '[800,100][1000,200]'})
+        self.replay([HOME, HOME, STUDIO, FILES, FILES, opened, DONE])
+        self.assertEqual(self.taps, [('193', '970'), ('50', '250'), ('900', '150')])
+
+    def test_selected_file_without_confirmation_is_not_toggled_or_accepted(self):
+        selected = window('com.google.android.documentsui',
+                          {'text': picker.fixture.name, 'selected': 'true', 'bounds': '[0,200][100,300]'})
+        with self.assertRaisesRegex(RuntimeError, picker.passed):
+            self.replay([HOME, HOME, STUDIO, FILES, FILES, selected])
+        self.assertEqual(self.taps, [('193', '970'), ('50', '250')])
+
+    def test_file_text_uses_clickable_document_row(self):
+        tree = ET.Element('hierarchy')
+        row = ET.SubElement(tree, 'node', {'package': 'com.google.android.documentsui',
+                                          'clickable': 'true', 'bounds': '[0,200][800,400]'})
+        ET.SubElement(row, 'node', {'package': 'com.google.android.documentsui',
+                                    'text': picker.fixture.name, 'bounds': '[10,210][100,230]'})
+        document = ET.tostring(tree, encoding='unicode')
+        self.replay([HOME, HOME, STUDIO, document, document, DONE])
+        self.assertEqual(self.taps, [('193', '970'), ('400', '300')])
+
+    def test_drawer_without_downloads_enters_known_internal_storage_root(self):
+        closed = window('com.google.android.documentsui',
+                        {'content-desc': 'Show roots', 'bounds': '[0,66][154,198]'})
+        drawer = window('com.google.android.documentsui',
+                        {'text': picker.fixture.name, 'bounds': '[198,863][699,922]'},
+                        {'text': 'sdk_gphone64_x86_64', 'bounds': '[0,400][800,520]', 'clickable': 'true'})
+        self.replay([HOME, HOME, STUDIO, closed, closed, drawer, DEVICE_ROOT, FILES, DONE])
+        self.assertEqual(self.taps, [('193', '970'), ('77', '132'), ('400', '460'), ('767', '1014'), ('50', '250')])
+
+    def test_pending_drawer_never_taps_background_fixture(self):
+        closed = window('com.google.android.documentsui',
+                        {'content-desc': 'Show roots', 'bounds': '[0,66][154,198]'})
+        with self.assertRaisesRegex(RuntimeError, picker.passed):
+            self.replay([HOME, HOME, STUDIO, closed, closed, FILES])
+        self.assertEqual(self.taps, [('193', '970'), ('77', '132')])
