@@ -10,6 +10,7 @@ import { applyRows, inkRows, insertCut, lineBands, moveCut, planRows, suggestCut
 import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains, stripPolygon } from '../src/modules/palaeography/lineStraightening.ts';
 import { partAnalysis, partGaps, partSpans } from '../src/modules/palaeography/lineParts.ts';
 import { predict, previewDraft, readPart, visualEvidence, wordPairs, type Fragment } from '../src/modules/palaeography/adaptiveReadings.ts';
+import { nextReview, reviewedLines, transcribePage, type PageOptions } from '../src/modules/palaeography/pageTranscription.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
 import { estimateLineCuts } from '../src/modules/palaeography/lineEstimate.ts';
 import { insertRows, lineReadings, mergeRows, sameTranscript, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
@@ -980,4 +981,104 @@ test('dense ink can reveal a common slope despite filled gaps, while uniform noi
   assert.equal(estimateLineCuts(flat.height, flat.width, profile)?.length, 18);
   assert.deepEqual(estimateStraightening(noise, size, area), { slant: 0, bend: 0 });
   assert.equal(estimateLineCuts(size.height, size.width, inkRows(noise, size, area)), undefined);
+});
+
+function pageFixture(lines: TranscriptLine[] = []) {
+  const width = 240, height = 100, mask = new Uint8Array(width * height);
+  for (const top of [8, 58]) for (let y = top; y < top + 24; y++) {
+    mask.fill(1, y * width + 10, y * width + 50);
+    mask.fill(1, y * width + 130, y * width + 220);
+  }
+  const image = { width, height, mask };
+  const page = { ...first, width, height, lines };
+  const box = { x: 8, y: 5, width: 45, height: 30 };
+  const key = { ...word, literal: 'Anno', box, sample: sampleInk(image, box)! };
+  const project = { ...emptyProject(), pages: [page, second], readings: [key] };
+  const frames = [0, 50].map(y => ({ x: 0, y, width, height: 45 }));
+  const options: PageOptions = { mode: 'word', detect: true, hand: 'A', rtl: false };
+  const controller = new AbortController();
+  const steps: number[] = [];
+  let i = 0;
+  const run = (progress = (done: number) => { steps.push(done); }) =>
+    transcribePage(project, page, image, options, controller.signal, async () => frames, () => 'new' + ++i, progress);
+  return { key, project, page, options, frames, controller, steps, run };
+}
+
+test('page draft uses the framed example itself, marks unknown ink, follows reading direction and never self-verifies', async () => {
+  const { run, project, page, options, steps } = pageFixture();
+  const { rows, limited } = await run();
+  assert.equal(limited, false);
+  assert.deepEqual(steps, [0, 1, 2]);
+  assert.deepEqual(rows.map(r => [r.state, r.line.text, r.matched, r.total]), Array(2).fill(['draft', 'Anno […]', 1, 2]));
+  assert.equal(rows[0].gaps[0].left, 90);
+  assert.deepEqual(page.lines, []);
+  assert.equal(project.readings.length, 1);
+  const draft = withTranscript(project, page, reviewedLines(rows, {}));
+  assert.equal(draft.version, 7);
+  assert.equal(transcriptText(draft), '');
+  assert.deepEqual(parseProject(JSON.stringify(draft)), draft);
+  options.rtl = true;
+  const reversed = await run();
+  assert.equal(reversed.rows[0].line.text, '[…] Anno');
+  assert.deepEqual(reversed.rows[0].gaps, rows[0].gaps);
+});
+
+test('page draft abstains on conflicting readings and does not mix hands or infer unknown words', async () => {
+  const { run, options, project, key } = pageFixture();
+  project.readings.push({ ...key, id: 'conflict', literal: 'Anni' });
+  assert.deepEqual((await run()).rows.map(r => r.state), ['unread', 'unread']);
+  options.hand = 'B';
+  assert.deepEqual((await run()).rows.map(r => [r.state, r.line.text]), [['noKeys', ''], ['noKeys', '']]);
+  options.hand = 'A';
+  options.mode = 'group';
+  project.readings = [{ ...key, kind: 'group', literal: 'An' }];
+  assert.deepEqual((await run()).rows.map(r => r.line.text), ['An[…]', 'An[…]']);
+});
+
+test('page review resumes drafts without replacing them, protects verified text and skips excluded frames', async () => {
+  const { frames } = pageFixture();
+  const saved = { ...line, box: frames[0] };
+  const pending = { ...line, id: 'pending', box: frames[1], text: 'Manual', verified: false };
+  const { run } = pageFixture([pending, saved]);
+  const { rows } = await run();
+  assert.deepEqual(rows.map(r => r.state), ['existing', 'protected']);
+  assert.deepEqual(reviewedLines(rows, {}), [pending, saved]);
+  assert.deepEqual(reviewedLines(rows, { L1: { text: 'overwrite', verified: false },
+    pending: { text: 'discarded', verified: true, excluded: true } }), [pending, saved]);
+  assert.equal(nextReview(rows, {}, -1), 0);
+  assert.equal(nextReview(rows, {}, 0, true), -1);
+  assert.equal(nextReview(rows, { pending: { text: 'Manual', verified: true } }, 0), -1);
+  const next = await pageFixture([saved]).run();
+  assert.deepEqual(next.rows.map(r => r.state), ['protected', 'draft']);
+  assert.equal(nextReview(next.rows, {}, 1, true), 1);
+  assert.deepEqual(reviewedLines(next.rows, { new1: { text: '', verified: false, excluded: true } }), [saved]);
+  assert.equal(reviewedLines(next.rows, { new1: { text: '[…] […]', verified: true } })[1].verified, false);
+  assert.throws(() => reviewedLines(next.rows, { new1: { text: 'a\nb', verified: true } }), RangeError);
+});
+
+test('page review keeps line-specific divisions and strips, locks incompatible orientations and respects project capacity', async () => {
+  const { frames } = pageFixture();
+  const frame: TranscriptLine = { ...line, box: frames[0], text: '', verified: false,
+    parts: { mode: 'word', rotation: 0, cuts: [84] }, strip: { rotation: 0, tops: Array(9).fill(0), height: 45 } };
+  const { run, project, options } = pageFixture([frame]);
+  options.mode = 'group';
+  options.detect = false;
+  const { rows } = await run();
+  assert.deepEqual(rows.map(r => r.line), [{ ...frame, text: 'Anno […]' }]);
+  assert.deepEqual(reviewedLines(rows, { L1: { text: '', verified: false, excluded: true } }), [frame]);
+  const rotated = pageFixture([{ ...frame, strip: undefined, parts: { mode: 'word', rotation: 90, cuts: [20] } }]);
+  assert.equal((await rotated.run()).rows[0].state, 'orientation');
+  options.detect = true;
+  for (let i = 0; i < 20; i++) project.pages.push({ ...second, sha256: String(i), lines: Array(i ? 250 : 249).fill(line) });
+  const result = await run();
+  assert.equal(result.limited, true);
+  assert.equal(result.rows.length, 1);
+});
+
+test('aborting page preparation halfway or before detection never changes the source', async () => {
+  const { run, controller, project } = pageFixture();
+  const before = JSON.stringify(project);
+  await assert.rejects(run(n => { if (n === 1) controller.abort(); }), { name: 'AbortError' });
+  await assert.rejects(run(), { name: 'AbortError' });
+  assert.equal(JSON.stringify(project), before);
 });

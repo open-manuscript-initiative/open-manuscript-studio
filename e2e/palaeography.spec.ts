@@ -1180,6 +1180,121 @@ test('word and letter group dividers on a rotated scan teach only reviewed speci
   await expect(dialog.getByLabel('Diplomatic reading')).toHaveValue('');
 });
 
+test('full page drafts a PDF leaf from another leaf, reviews only selected lines and preserves text on repeat', async ({ page }, testInfo) => {
+  const d = await start(page);
+  const bytes = Buffer.alloc(820 * 540, 255);
+  for (const top of [125, 235, 345]) for (let y = top; y < top + 38; y++) {
+    for (let k = 0; k < 100; k += 10) bytes.fill(20, y * 820 + 70 + k, y * 820 + 75 + k);
+    for (let k = 0; k < (top === 235 ? 100 : 220); k += 10) bytes.fill(20, y * 820 + 270 + k, y * 820 + 275 + k);
+  }
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles(makeScanPdf(bytes,
+    '/Width 820 /Height 540 /ColorSpace /DeviceGray /BitsPerComponent 8'));
+  const chooser = page.getByRole('dialog', { name: 'Choose PDF page' });
+  await btn(chooser, 'Open selected page').click();
+  await select(page, d);
+  await d.getByLabel('Diplomatic reading').fill('Anno');
+  await btn(d, 'Verify reading').click();
+  await btn(d, 'Browse PDF').click();
+  await btn(chooser, 'Next PDF page').click();
+  await btn(chooser, 'Open selected page').click();
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
+  const field = batch.getByLabel('Review line', { exact: true });
+  const run = btn(batch, 'Prepare page draft');
+  const open = btn(view, 'Transcribe full page');
+  await open.click();
+  await expect(batch.getByLabel('Look for missing lines')).toBeChecked();
+  await run.click();
+  await expect(batch.locator('nav button')).toHaveCount(3);
+  await expect(field).toHaveValue('Anno […]');
+  await expect(batch.locator('.paleo-page-image i')).toHaveCount(1);
+  await batch.screenshot({ path: testInfo.outputPath('page-review.png') });
+  await field.fill('Anno Domini');
+  await field.press('Control+Enter');
+  await expect(field).toHaveValue('Anno Anno');
+  await btn(batch, 'Next incomplete line').click();
+  await expect(batch.locator('nav button').last()).toHaveAttribute('aria-current', 'true');
+  await field.fill('Anno incerto');
+  await btn(batch, 'Exclude this line').click();
+  await btn(batch, 'Include again').click();
+  await expect(field).toHaveValue('Anno incerto');
+  await btn(batch, 'Apply page to lines').click();
+  const rows = view.locator('.paleo-order button');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText('Verified');
+  await expect(rows.nth(1)).toContainText('Draft');
+  await open.click();
+  await expect(batch.getByLabel('Look for missing lines')).not.toBeChecked();
+  await batch.getByLabel('Look for missing lines').check();
+  await run.click();
+  await expect(batch.locator('nav button')).toHaveCount(3);
+  await expect(field).toHaveValue('Anno Anno');
+  await expect(field).toBeEditable();
+  await btn(batch, 'Previous line').click();
+  await expect(field).toHaveValue('Anno Domini');
+  await expect(field).not.toBeEditable();
+  await btn(batch, 'Next unverified line').click();
+  await expect(field).toHaveValue('Anno Anno');
+  await btn(batch, 'Cancel').click();
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const saved = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(saved.readings).toHaveLength(1);
+  expect(saved.pages[0].lines).toBeUndefined();
+  expect(saved.pages[1].lines.map((l: { text: string; verified: boolean }) => [l.text, l.verified])).toEqual([
+    ['Anno Domini', true], ['Anno Anno', false], ['Anno incerto', false],
+  ]);
+  expect(saved.pages[1].lines[1].parts.mode).toBe('word');
+  expect(await download(page, btn(d, 'Verified lines · TXT'))).toBe('MS-1623.pdf · PDF 2/3\nAnno Domini\n\n');
+});
+
+test('full page handles an untrained rotated photo on mobile without committing a cancelled review', async ({ page }, testInfo) => {
+  const d = await start(page);
+  await d.getByLabel('Open scan', { exact: true }).setInputFiles(await sidewaysScan(page));
+  await btn(d, 'Line transcription').click();
+  const view = page.getByRole('dialog', { name: 'Line transcription', exact: true });
+  await btn(view, 'Rotate left 90°').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const batch = page.getByRole('dialog', { name: 'Transcribe full page', exact: true });
+  const field = batch.getByLabel('Review line');
+  const rows = view.locator('.paleo-order button');
+  for (const cancel of [true, false]) {
+    await btn(view, 'Transcribe full page').click();
+    await expect(batch.getByText(/No matching specimens yet/)).toBeVisible();
+    await batch.getByLabel('Hand for new lines').fill('B');
+    await btn(batch, 'Prepare page draft').click();
+    await expect(batch.locator('nav button')).toHaveCount(5);
+    await expect(field).toHaveValue('');
+    await expect(btn(batch, 'Verify and advance')).toBeDisabled();
+    await field.fill('[…] […]');
+    await expect(btn(batch, 'Verify and advance')).toBeDisabled();
+    await field.fill('Prima');
+    await btn(batch, 'Verify and advance').click();
+    await expect(field).toHaveValue('');
+    await btn(batch, 'Exclude this line').click();
+    await btn(batch, 'Next unverified line').click();
+    await expect(batch.locator('nav button').nth(2)).toHaveAttribute('aria-current', 'true');
+    await field.fill('Tertia');
+    expect(await batch.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(3);
+    await page.screenshot({ path: testInfo.outputPath('page-review-mobile.png') });
+    if (cancel) {
+      page.once('dialog', prompt => prompt.accept());
+      await btn(batch, 'Cancel').click();
+      await expect(rows).toHaveCount(0);
+    } else await btn(batch, 'Apply page to lines').click();
+  }
+  await expect(rows).toHaveCount(4);
+  await btn(view, 'Save lines').click();
+  await btn(view, 'Close').click();
+  const saved = JSON.parse(await download(page, btn(d, 'Export project')));
+  expect(saved.pages[0].rotation).toBe(270);
+  expect(saved.pages[0].lines[0]).toMatchObject({ hand: 'B', text: 'Prima', verified: true });
+  expect(saved.pages[0].lines[1]).toMatchObject({ hand: 'B', text: 'Tertia', verified: false });
+  expect(saved.pages[0].lines[1].box.height).toBeGreaterThan(saved.pages[0].lines[1].box.width);
+  expect(saved.readings).toHaveLength(0);
+});
+
 test('adaptive line preview uses verified neighbours and corrections but never learns from its own draft', async ({ page }, testInfo) => {
   const d = await start(page);
   const bytes = await page.evaluate(() => {
