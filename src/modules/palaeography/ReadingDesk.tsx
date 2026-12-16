@@ -130,7 +130,7 @@ export function ReadingDesk({ c, page, scan: original, project, commit, hand, on
         { ...selected.fields, variant: selected.fields.variant?.trim() || undefined }),
       sample, proposal, updated: new Date().toISOString() };
     const readings = saved ? project.readings.map(r => r.id === saved.id ? record : r) : [...project.readings, record];
-    if (!commit(updateSource({ ...project, readings }))) return;
+    if (!commit(updateSource({ ...project, version: record.kind === 'group' ? 7 : project.version, readings }))) return;
     setSource(source.trim());
     if (hit && key && proposal?.key === key.id) {
       setKeyId(key.id); setHits(hits?.filter(h => h !== hit));
@@ -145,6 +145,7 @@ export function ReadingDesk({ c, page, scan: original, project, commit, hand, on
   }
   function commitView(next: Project) {
     if (!commit(next)) return false;
+    if (next.readings !== project.readings) { setHits(undefined); setResults(undefined); }
     if (page && next.pages.find(p => p.sha256 === page.sha256)?.rotation !== page.rotation) {
       setInk(undefined); setHits(undefined); setResults(undefined);
     }

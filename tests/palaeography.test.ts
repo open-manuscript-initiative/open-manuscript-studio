@@ -8,6 +8,7 @@ import { lineKeys, linePositions, lineRegion, matchLine, MAX_LINE_KEYS } from '.
 import { composeLine, conflict, propose, startDraft } from '../src/modules/palaeography/lineDraft.ts';
 import { applyRows, inkRows, insertCut, lineBands, moveCut, planRows, suggestCuts } from '../src/modules/palaeography/lineGuides.ts';
 import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains, stripPolygon } from '../src/modules/palaeography/lineStraightening.ts';
+import { partAnalysis, partGaps, partSpans, partSuggestions } from '../src/modules/palaeography/lineParts.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
 import { estimateLineCuts } from '../src/modules/palaeography/lineEstimate.ts';
 import { insertRows, lineReadings, mergeRows, sameTranscript, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
@@ -92,7 +93,7 @@ test('palaeography keeps hands and decisions separate, preserves provenance, and
 });
 test('project admission rejects detached boxes, duplicate ids, unreviewed keys and foreign fields', () => {
   const project = { ...emptyProject(), pages: [first], readings: [verified] };
-  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 7 }, { readings: [verified, verified] },
+  for (const bad of [{ pages: [] }, { pages: [first, first] }, { version: 8 }, { readings: [verified, verified] },
     { readings: [{ ...verified, box: { ...sampleBox, x: 899 } }] }, { readings: [{ ...verified, sample: undefined }] },
     { readings: [{ ...verified, status: 'uncertain' }] }, { sourceBytes: 'omitted' }])
     assert.throws(() => parseProject(JSON.stringify({ ...project, ...bad })));
@@ -558,6 +559,80 @@ test('rotation is saved per leaf without changing transcript anchors, keys or ot
   }
   const reset = withRotation(reopened, reopened.pages[0], 0);
   assert.deepEqual(parseProject(JSON.stringify(reset)).pages, project.pages);
+});
+
+test('word and group detection separate large and small gaps and preserve original pixel offsets', () => {
+  const width = 240, height = 50;
+  const mask = new Uint8Array(width * height);
+  for (const x of [12, 38, 112, 138]) for (let y = 5; y < 45; y++)
+    mask.fill(1, y * width + x, y * width + x + 20);
+  mask.fill(1, 25 * width, 26 * width);
+  const a = partGaps({ width, height, mask }, 480);
+  assert.deepEqual(a.cuts(a.minimum('word')), [170]);
+  assert.deepEqual(a.cuts(a.minimum('group')), [70, 170, 270]);
+  assert.deepEqual(a.cuts(60), []);
+  const blank = partGaps({ width, height, mask: new Uint8Array(width * height) }, 480);
+  assert.deepEqual(blank.cuts(1), []);
+  const noisy = partGaps({ width: 1600, height: 1, mask: Uint8Array.from({ length: 1600 }, (_, i) => i % 2) }, 1600);
+  assert.equal(noisy.cuts(1).length, 127);
+  assert.throws(() => partSpans(100, [12, 12]));
+  assert.throws(() => partSpans(100, [100]));
+});
+
+test('segment descriptors ignore adjacent curved strips and blank parts, with tight source anchors', () => {
+  const width = 200, height = 80;
+  const box = { width, height, x: 0, y: 0 }, page = { ...first, width, height };
+  const strip = stripPlan(box, { slant: -5, bend: 24 }, 0);
+  const frame = { ...line, box, strip };
+  const mask = new Uint8Array(width * height);
+  for (let y = 28; y < 42; y++) mask.fill(1, y * width + 60, y * width + 82);
+  const original = partAnalysis({ width, height, mask }, page, frame);
+  const [left, right] = partSpans(width, [100]);
+  const clean = original.at(left)!;
+  assert.deepEqual(clean.box, { x: 60, y: 28, width: 22, height: 14 });
+  for (let y = 1; y < 9; y++) mask.fill(1, y * width + 54, y * width + 132);
+  const noisy = partAnalysis({ width, height, mask }, page, frame);
+  assert.deepEqual(noisy.at(left), clean);
+  assert.equal(noisy.at(right), undefined);
+  assert.equal(noisy.at({ left: 60, right: 61 }), undefined);
+});
+
+test('part suggestions isolate the hand, class and reviewed forms and exclude the current position', () => {
+  const key = { ...verified, kind: 'group' as const, literal: 'ſt', variant: 'Long' };
+  const readings: Reading[] = [key, { ...key, id: 'b', hand: 'B' }, { ...key, id: 'c', kind: 'word' },
+    { ...key, id: 'd', status: 'uncertain', sample: undefined }, { ...key, id: 'e', page: second.sha256 },
+    { ...key, id: 'f', page: second.sha256, variant: 'Short' }, { ...key, id: 'g', page: second.sha256 }];
+  const current = { box: sampleBox, sample };
+  const matches = partSuggestions(readings, first.sha256, ' A ', 'group', current);
+  assert.deepEqual(matches.map(m => [m.key.id, m.similarity]), [['e', 100], ['f', 100]]);
+  assert.deepEqual(partSuggestions(readings, first.sha256, 'C', 'group', current), []);
+  assert.deepEqual(partSuggestions([key], first.sha256, 'A', 'group', current), []);
+  const shifted = { ...current, box: { ...sampleBox, x: sampleBox.x + 2 } };
+  assert.deepEqual(partSuggestions([key], first.sha256, 'A', 'group', shifted), []);
+});
+
+test('portable partitions keep version and orientation through rotation and reject stale or invalid geometry', () => {
+  const parts = { mode: 'group' as const, rotation: 270 as const, cuts: [11, 22] };
+  const row = { ...line, parts };
+  const saved = withTranscript({ ...emptyProject(), pages: [first] }, first, [row]);
+  assert.equal(saved.version, 7);
+  const next = parseProject(JSON.stringify(withRotation(saved, first, 90)));
+  assert.equal(next.version, 7);
+  assert.equal(sameTranscript([row], next.pages[0].lines!), true);
+  assert.equal(sameTranscript([line], [row]), false);
+  assert.equal(sameTranscript([row], [{ ...row, parts: { ...parts, cuts: [10, 22] } }]), false);
+  assert.equal(withTranscript(next, first, [line]).version, 7);
+  const halves = splitRow(row, 'L2');
+  assert.ok(halves.every(h => !h.parts));
+  assert.equal(mergeRows(row, { ...row, id: 'L2' })?.parts, undefined);
+  for (const cuts of [[1, 1], [1, 0], [1, 2.5], [2, 1], [-1], [33], [999]]) {
+    assert.throws(() => parseProject(JSON.stringify(withTranscript(saved, first, [{ ...row, parts: { ...parts, cuts } }]))));
+  }
+  assert.throws(() => parseProject(JSON.stringify({ ...saved, version: 6 })));
+  const group = { ...verified, kind: 'group' as const };
+  assert.throws(() => parseProject(JSON.stringify({ ...emptyProject(), version: 6, pages: [first], readings: [group] })));
+  const project = parseProject(JSON.stringify({ ...saved, readings: [group] }));
+  assert.equal(specimenGroups(project, 'A', 'group', '', 'hu')[0].examples.length, 1);
 });
 
 test('guided lines use low-ink seams inside the selection even with connected ascenders', () => {

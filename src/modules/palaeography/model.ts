@@ -10,7 +10,7 @@ const sampleSchema = z.strictObject({
   cells: z.string().regex(/^[a-f0-9]{128}$/).refine(value => /[1-9a-f]/.test(value)),
 });
 const id = z.string().regex(/^[\w-]{1,100}$/);
-export const specimenKinds = ['letter', 'ligature', 'abbreviation', 'word', 'sign'] as const;
+export const specimenKinds = ['letter', 'ligature', 'abbreviation', 'word', 'group', 'sign'] as const;
 export type SpecimenKind = typeof specimenKinds[number];
 const classification = {
   kind: z.enum(specimenKinds).optional(),
@@ -19,16 +19,25 @@ const classification = {
 export const MAX_LINES = 250;
 export const MAX_PROJECT_LINES = 5000;
 export const MAX_LINE_LENGTH = 4000;
+export const MAX_PARTS = 128;
+export const MAX_READINGS = 3000;
+const rotationSchema = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]);
+const partsSchema = z.strictObject({
+  rotation: rotationSchema, mode: z.enum(['word', 'group']), cuts: z.array(span).max(MAX_PARTS - 1),
+});
+export type LineParts = z.infer<typeof partsSchema>;
 const stripSchema = z.strictObject({
-  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+  rotation: rotationSchema,
   tops: z.array(z.number().int().nonnegative().max(40_000_000)).length(9),
   height: span,
 }).refine(strip => Math.min(...strip.tops) === 0);
 export type LineStrip = z.infer<typeof stripSchema>;
 const lineSchema = z.strictObject({
-  id, box: boxSchema, strip: stripSchema.optional(), hand: z.string().trim().min(1).max(120),
+  id, box: boxSchema, strip: stripSchema.optional(), parts: partsSchema.optional(), hand: z.string().trim().min(1).max(120),
   text: z.string().max(MAX_LINE_LENGTH).regex(/^[^\r\n\u2028\u2029]*$/), verified: z.boolean(),
-}).refine(line => (!line.verified || !!line.text.trim()) && (!line.strip ||
+}).refine(({ parts, strip, box }) => !parts || ((!strip || parts.rotation === strip.rotation) &&
+  parts.cuts.every((x, i) => x > (parts.cuts[i - 1] ?? 0) && x < (parts.rotation % 180 ? box.height : box.width))))
+  .refine(line => (!line.verified || !!line.text.trim()) && (!line.strip ||
   line.strip.height + Math.max(...line.strip.tops) ===
     (line.strip.rotation === 90 || line.strip.rotation === 270 ? line.box.width : line.box.height)));
 export type TranscriptLine = z.infer<typeof lineSchema>;
@@ -59,8 +68,8 @@ const readingSchema = z.strictObject({
 }).refine(r => (r.status === 'verified' ? !!r.literal && !!r.sample :
   !r.sample && (r.status === 'uncertain' ? !!(r.literal || r.alternative || r.note) : !!r.proposal && !r.literal)));
 const projectSchema = z.strictObject({
-  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
-  pages: z.array(pageSchema).max(200), readings: z.array(readingSchema).max(3000),
+  format: z.literal('omi-palaeography'), version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7)]),
+  pages: z.array(pageSchema).max(200), readings: z.array(readingSchema).max(MAX_READINGS),
 }).refine(project => {
   const pages = new Map(project.pages.map(page => [page.sha256, page]));
   if (pages.size !== project.pages.length || new Set(project.readings.map(r => r.id)).size !== project.readings.length) return false;
@@ -69,6 +78,8 @@ const projectSchema = z.strictObject({
     if (project.version < 4 || (documents.get(pdf.sha256) ?? pdf.count) !== pdf.count) return false;
     documents.set(pdf.sha256, pdf.count);
   }
+  if (project.version < 7 && (project.pages.some(p => p.lines?.some(line => line.parts)) ||
+    project.readings.some(r => r.kind === 'group' || r.proposal?.kind === 'group'))) return false;
   if (project.version < 6 && project.pages.some(p => p.lines?.some(line => line.strip))) return false;
   if (project.version < 5 && project.pages.some(p => p.rotation !== undefined)) return false;
   if (project.version < 3 && project.pages.some(p => p.lines !== undefined)) return false;

@@ -74,12 +74,46 @@ function features({ width, height, mask }: InkPage) {
   return { trim, describe, ink };
 }
 
+// Build the summed-area table only once when reviewing many parts of one line.
+export function specimenSampler(page: InkPage) {
+  const f = features(page);
+  return (box: Box) => {
+    if (!inside(box, page)) throw new RangeError('Selection outside the page.');
+    const b = f.trim(box);
+    if (!b) return;
+    const cells = Array.from(f.describe(b.x, b.y, b.width, b.height), n => n.toString(16)).join('');
+    if (/[1-9a-f]/.test(cells)) return { box: b, sample: { width: b.width, height: b.height, cells } };
+  };
+}
+
 export function sampleInk(page: InkPage, box: Box): Sample | undefined {
-  if (!inside(box, page)) throw new RangeError('Selection outside the page.');
-  const f = features(page), b = f.trim(box);
-  if (!b) return;
-  const cells = Array.from(f.describe(b.x, b.y, b.width, b.height), n => n.toString(16)).join('');
-  if (/[1-9a-f]/.test(cells)) return { width: b.width, height: b.height, cells };
+  return specimenSampler(page)(box)?.sample;
+}
+
+function densityScore(values: Uint8Array, ref: Uint8Array, energy: number) {
+  let dot = 0, total = energy;
+  for (let i = 0; i < count; i++) { dot += values[i] * ref[i]; total += values[i] * values[i]; }
+  return total ? 200 * dot / total : 0;
+}
+
+function decode(sample: Sample, values = new Uint8Array(count)) {
+  // Both imported samples and the ink sampler use lowercase hexadecimal.
+  for (let i = 0; i < count; i++) {
+    const code = sample.cells.charCodeAt(i);
+    values[i] = code <= 57 ? code - 48 : code - 87;
+  }
+  return values;
+}
+
+export function specimenScorer(a: Sample) {
+  const ref = decode(a), energy = ref.reduce((sum, n) => sum + n * n, 0);
+  const values = new Uint8Array(count);
+  return (b: Sample) => {
+    const ratio = a.width * b.height / (a.height * b.width);
+    if (ratio < .69 || ratio > 1.45) return 0;
+    const score = densityScore(decode(b, values), ref, energy);
+    return Math.round(score * Math.min(ratio, 1 / ratio) ** .3);
+  };
 }
 
 export function overlaps(a: Box, b: Box) {
@@ -100,14 +134,11 @@ export function findSimilar({ page, samples, exclude }: Query): Hit[] {
   for (const sample of samples) {
     if (!/^[0-9a-f]{128}$/.test(sample.cells) ||
       ![sample.width, sample.height].every(n => Number.isSafeInteger(n) && n >= 2 && n <= EDGE)) throw new RangeError('Invalid sample.');
-    const ref = Uint8Array.from(sample.cells.split(''), n => parseInt(n, 16));
+    const ref = decode(sample);
     const energy = ref.reduce((sum, n) => sum + n * n, 0);
     if (!energy) continue;
     function score(x: number, y: number, w: number, h: number) {
-      const values = f.describe(x, y, w, h);
-      let dot = 0, total = energy;
-      for (let i = 0; i < count; i++) { dot += values[i] * ref[i]; total += values[i] * values[i]; }
-      return 200 * dot / total;
+      return densityScore(f.describe(x, y, w, h), ref, energy);
     }
     // Bound the sliding pass even for a two-pixel abbreviation. Refine the
     // best windows locally and suppress duplicates across scales and keys.
