@@ -66,7 +66,19 @@ def evaluate(model, records, alphabet):
     return errors / size
 
 
-def main(root):
+def transfer(model, alphabet, source):
+    _, old, state = torch.load(source, weights_only=True, map_location="cpu")
+    model.blocks.load_state_dict({k.removeprefix('blocks.'): v for k, v in state.items() if k.startswith('blocks.')})
+    with torch.no_grad():
+        for i, c in enumerate([None] + alphabet):
+            if c is not None and c not in old:
+                continue
+            j = 0 if c is None else old.index(c) + 1
+            model.head.weight[i].copy_(state['head.weight'][j])
+            model.head.bias[i].copy_(state['head.bias'][j])
+
+
+def main(root, source=None, epochs=50):
     torch.set_num_threads(4)
     torch.manual_seed(1551)
     random.seed(1551)
@@ -79,13 +91,17 @@ def main(root):
             sets[split].append((matrix[index:index+steps*2], torch.tensor(labels), chars))
         index += steps*2
     model = Reader(len(alphabet)+1)
+    if source:
+        transfer(model, alphabet, source)
     opt = torch.optim.AdamW(model.parameters(), lr=.003)
     best = float("inf")
-    for epoch in range(1, 51):
+    for epoch in range(1, epochs + 1):
         start = time.monotonic()
         model.train()
         for group in opt.param_groups:
             group["lr"] = .003 if epoch < 23 else .001 if epoch < 39 else .0004
+            if source:
+                group["lr"] = .0015 if epoch <= epochs * .6 else .0005 if epoch <= epochs * .85 else .0002
         losses = []
         for data, lengths, targets, _ in batches(sets["train"], True):
             scores = model(data, lengths).log_softmax(-1).transpose(0, 1)
@@ -103,4 +119,9 @@ def main(root):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    if len(sys.argv) == 2:
+        main(Path(sys.argv[1]))
+    elif len(sys.argv) == 4:
+        main(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]))
+    else:
+        sys.exit("Usage: train.py TENSORS [SOURCE_CHECKPOINT EPOCHS]")

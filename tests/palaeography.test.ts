@@ -12,9 +12,9 @@ import { applyRows, inkRows, insertCut, lineBands, moveCut, planRows, suggestCut
 import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains, stripPolygon } from '../src/modules/palaeography/lineStraightening.ts';
 import { partAnalysis, partGaps, partSpans } from '../src/modules/palaeography/lineParts.ts';
 import { predict, previewDraft, readPart, visualEvidence, wordPairs, type Fragment } from '../src/modules/palaeography/adaptiveReadings.ts';
-import { ctc, features } from '../src/modules/palaeography/htrNetwork.ts';
-import { latinModel } from '../src/modules/palaeography/medievalLatin.ts';
-import { teachingText, validateModel, weightCount } from '../src/modules/palaeography/htrModel.ts';
+import { ctc, features, predict as decodeHtr } from '../src/modules/palaeography/htrNetwork.ts';
+import { pretrainedModel } from '../src/modules/palaeography/pretrainedHtr.ts';
+import { catalog, profiles, profileOf, teachingText, validateModel, weightCount } from '../src/modules/palaeography/htrModel.ts';
 import { characterErrors, evaluateHtr, readHtr, trainHtr, type TrainingJob } from '../src/modules/palaeography/htrJobs.ts';
 import { learnLetters, letterBudget, spellWord } from '../src/modules/palaeography/letterRecognition.ts';
 import { nextReview, reviewedLines, transcribePage, type PageOptions } from '../src/modules/palaeography/pageTranscription.ts';
@@ -1398,7 +1398,7 @@ test('automatic page contrast removes faint show-through on both sides of a tile
 
 test('medieval Latin binds the head to the bundled encoder and isolates verified corrections by hand', () => {
   const job = joinedRows(), { ink, page } = job, source = page.lines![6];
-  const base = latinModel('A');
+  const base = pretrainedModel('A', 'medieval');
   assert.equal(base.version, 2);
   const bytes = readFileSync(new URL('../src/modules/palaeography/medievalLatin.json', import.meta.url));
   assert.equal(base.encoder, 'omi-medieval-latin-' + createHash('sha256').update(bytes).digest('hex'));
@@ -1423,13 +1423,43 @@ test('medieval Latin binds the head to the bundled encoder and isolates verified
   const read = (model: typeof adapted) => readHtr({ action: 'read', page, ink, model, lines: [source] }).suggestions[0];
   assert.notEqual(read(base), correction.text);
   assert.equal(read(adapted), correction.text);
-  assert.deepEqual(base, latinModel('A'));
+  assert.deepEqual(base, pretrainedModel('A', 'medieval'));
   assert.deepEqual(teachingText({ ...correction, text: 'b\uf1ac' }, page, 'A'), ['b', '\uf1ac']);
   assert.equal(teachingText({ ...correction, text: '\ue001' }, page, 'A'), undefined);
   // A predicted out-of-vocabulary symbol becomes an explicit, unteachable gap.
-  const unknown = latinModel('A');
+  const unknown = pretrainedModel('A', 'medieval');
   unknown.weights.fill(0);
   unknown.weights[unknown.weights.length - 1] = 1;
   assert.deepEqual(readHtr({ action: 'read', page, ink, model: unknown,
     lines: [source, correction, { ...source, hand: 'B' }] }).suggestions, ['[…]', '', '']);
+});
+
+test('historical HTR readers reject swapped encoders, labels and credits and keep local heads independent', () => {
+  const job = joinedRows();
+  const filenames = { medieval: 'medievalLatin', bullinger: 'bullingerLatin', hanse: 'hanseGerman', mikes: 'hungarianSynthetic' };
+  const encoders = new Set<string>();
+  for (const profile of profiles) {
+    const model = pretrainedModel('A', profile);
+    const bytes = readFileSync(new URL('../src/modules/palaeography/' + filenames[profile] + '.json', import.meta.url));
+    assert.ok(model.encoder.endsWith('-' + createHash('sha256').update(bytes).digest('hex')));
+    encoders.add(model.encoder);
+    const copy = validateModel(JSON.parse(JSON.stringify(model)), 'A', false);
+    assert.equal(profileOf(copy), profile);
+    const other = pretrainedModel('A', profile === 'medieval' ? 'mikes' : 'medieval');
+    assert.throws(() => validateModel({ ...copy, credit: other.credit }, 'A', false));
+    assert.throws(() => validateModel({ ...copy, encoder: other.encoder }, 'A', false));
+    assert.throws(() => validateModel({ ...copy, alphabet: [...copy.alphabet].reverse() }, 'A', false));
+    assert.throws(() => validateModel(copy, 'B', false));
+    assert.throws(() => validateModel(copy, 'A', true));
+    const frames = features(job.ink, false, profile)!;
+    assert.throws(() => decodeHtr(frames, other));
+    const adapted = trainHtr({ ...job, previous: copy });
+    assert.equal(adapted.used, 6);
+    assert.equal(profileOf(validateModel(adapted.model, 'A', false)), profile);
+    assert.notDeepEqual(adapted.model!.weights, copy.weights);
+    assert.deepEqual(copy, model);
+    assert.deepEqual(pretrainedModel('A', profile), model);
+  }
+  assert.equal(encoders.size, 4);
+  for (const c of 'áéíóöőúüűÁÉÍÓÖŐÚÜŰ') assert.ok(catalog.mikes.alphabet.includes(c));
 });

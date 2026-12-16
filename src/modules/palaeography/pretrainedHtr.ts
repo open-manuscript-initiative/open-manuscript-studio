@@ -1,10 +1,13 @@
-import packed from './medievalLatin.json' with { type: 'json' };
-import meta from './medievalLatin.meta.json' with { type: 'json' };
-import { LATIN_UNITS, type HtrModel } from './htrModel';
+import medieval from './medievalLatin.json' with { type: 'json' };
+import bullinger from './bullingerLatin.json' with { type: 'json' };
+import hanse from './hanseGerman.json' with { type: 'json' };
+import mikes from './hungarianSynthetic.json' with { type: 'json' };
+import { catalog, ENCODER_UNITS, type HtrModel, type HtrProfile } from './htrModel';
 
+const assets = { medieval, bullinger, hanse, mikes };
 // Worker only. Each row has its own int8 scale. The head includes an extra
 // bias coefficient per row to match the local CTC trainer's weight layout.
-function unpack({ values, scales, bias }: typeof packed.head, includeBias = false) {
+function unpack({ values, scales, bias }: typeof medieval.head, includeBias = false) {
   const raw = atob(values), width = raw.length / scales.length;
   const stride = width + Number(includeBias);
   const weights = new Float32Array(stride * scales.length);
@@ -18,18 +21,26 @@ function unpack({ values, scales, bias }: typeof packed.head, includeBias = fals
   return weights;
 }
 
-export function latinModel(hand: string): HtrModel {
+export function pretrainedModel(hand: string, profile: HtrProfile): Extract<HtrModel, { version: 2 }> {
+  if (!Object.hasOwn(assets, profile)) throw new RangeError('Unknown HTR model');
+  const meta = catalog[profile], packed = assets[profile];
   return { format: 'omi-line-htr', version: 2, hand, rtl: false, rounds: 0,
     ...meta, alphabet: meta.alphabet.slice(), weights: Array.from(unpack(packed.head, true)) };
 }
 
-export const LATIN_HEIGHT = 24;
-const layers = packed.layers.map(layer => ({ ...layer, weights: unpack(layer) }));
+export const ENCODER_HEIGHT = 24;
+// A worker handles one job. Expand only its selected encoder and reuse it across lines.
+function expand(profile: HtrProfile) {
+  return { profile, layers: assets[profile].layers.map(layer => ({ ...layer, weights: unpack(layer) })) };
+}
+let active: ReturnType<typeof expand> | undefined;
 
 // The 2× raster is reduced to one vector per CTC frame by the first stride.
 // Each layer uses zero padding, fused batch normalization and SiLU activation.
-export function encodeLatin(pixels: Float32Array, steps: number) {
-  let channels = LATIN_HEIGHT;
+export function encodeLine(pixels: Float32Array, steps: number, profile: HtrProfile) {
+  if (active?.profile !== profile) active = expand(profile);
+  const { layers } = active;
+  let channels = ENCODER_HEIGHT;
   for (const { weights, size, stride, dilation, bias } of layers) {
     const outputs = bias.length, width = size * channels;
     const next = new Float32Array(steps * outputs);
@@ -50,6 +61,6 @@ export function encodeLatin(pixels: Float32Array, steps: number) {
     pixels = next;
     channels = outputs;
   }
-  if (channels !== LATIN_UNITS) throw new RangeError('Incorrect HTR encoder width');
+  if (channels !== ENCODER_UNITS) throw new RangeError('Incorrect HTR encoder width');
   return pixels;
 }

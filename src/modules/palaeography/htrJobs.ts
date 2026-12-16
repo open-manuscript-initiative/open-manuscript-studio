@@ -1,4 +1,4 @@
-import { aligned, MAX_BATCH_FRAMES, MAX_FRAMES, MAX_SYMBOLS, MAX_TRAINING_LINES, teachingText, type HtrModel } from './htrModel';
+import { aligned, profileOf, type HtrProfile, MAX_BATCH_FRAMES, MAX_FRAMES, MAX_SYMBOLS, MAX_TRAINING_LINES, teachingText, type HtrModel } from './htrModel';
 import { features, fit, predict, type Example } from './htrNetwork';
 import type { TeachingPage } from './letterRecognition';
 import { lineRegion } from './lineMatching';
@@ -13,17 +13,20 @@ export interface InferenceJob extends TeachingPage {
   action: 'read'; model: HtrModel; lines: TranscriptLine[];
 }
 export interface EvaluationJob extends TeachingPage { action: 'evaluate'; model: HtrModel }
-export type HtrJob = TrainingJob | InferenceJob | EvaluationJob | { action: 'latin'; hand: string };
+export interface BenchmarkJob extends TeachingPage { action: 'benchmark'; profile: HtrProfile; hand: string }
+export type HtrJob = TrainingJob | InferenceJob | EvaluationJob | BenchmarkJob |
+  { action: 'start'; profile: HtrProfile; hand: string };
 export interface Predictions { suggestions: string[]; limited: boolean }
 
 function extractor(model?: HtrModel) {
+  const profile = profileOf(model);
   let pixels = 48_000_000;
   return ({ ink, page }: TeachingPage, line: TranscriptLine, rtl: boolean) => {
     const box = mapBox(line.box, page, ink);
     if (box.width * box.height > pixels) return;
     pixels -= box.width * box.height;
     const crop = line.strip ? flattenedInk(ink, page, line.box, line.strip) : lineRegion(ink, page, line).crop;
-    return features(crop, rtl, model?.version === 2);
+    return features(crop, rtl, profile);
   };
 }
 

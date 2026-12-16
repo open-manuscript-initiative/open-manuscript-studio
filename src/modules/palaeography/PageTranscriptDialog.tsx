@@ -5,8 +5,8 @@ import { newWorkspaceId } from '../disciplineWorkspace';
 import type { Copy } from './copy';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { HtrControls, useHtr } from './HtrControls';
-import { evaluateLocal, startLatin, trainLocal } from './htrClient';
-import { MODEL_LIMIT, teachingText, validateModel } from './htrModel';
+import { evaluateLocal, startPretrained, trainLocal } from './htrClient';
+import { MODEL_LIMIT, profiles, profileOf, teachingText, validateModel } from './htrModel';
 import { htrCopy } from './htrCopy';
 import { draftCopy } from './draftCopy';
 import { lineCopy } from './lineCopy';
@@ -48,7 +48,7 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
   const session = useHtr(selectedHand, settings.rtl);
   const model = session.entry?.model;
   const [autoInk, setAutoInk] = useState(true);
-  const [training, setTraining] = useState(false);
+  const [operation, setOperation] = useState('');
   const [teacher, setTeacher] = useState('');
   const references = useMemo(() => project.pages.filter(p => p.sha256 !== page.sha256 &&
     p.lines?.some(r => r.verified)), [project.pages, page.sha256]);
@@ -104,10 +104,11 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
   }
   function discard() { return !Object.keys(edits).length || window.confirm(t.discard); }
   function exit() { if (discard()) { task.current?.abort(); close(); } }
-  async function run(action: 'draft' | 'latin' | 'train' | 'save' | 'evaluate' | File = 'draft') {
+  async function run(action: 'draft' | 'compare' | 'start' | 'train' | 'save' | 'evaluate' | File = 'draft') {
     if (task.current) return;
     const controller = new AbortController();
-    task.current = controller; setTraining(action === 'train');
+    task.current = controller;
+    setOperation(action === 'train' ? h.running : action === 'compare' ? h.compare : '');
     setNotice(''); setProgress({ done: 0, total: 0 });
     try {
       const { signal } = controller;
@@ -115,29 +116,51 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
         if (action.size > MODEL_LIMIT) throw new RangeError('Oversized model');
         const imported = validateModel(JSON.parse(await action.text()), selectedHand, settings.rtl);
         signal.throwIfAborted();
-        session.update({ model: imported });
+        if (!session.slots.has(profileOf(imported) ?? 'own') || window.confirm(h.replace))
+          session.update({ model: imported });
         return;
       }
-      if (action === 'latin') {
-        if (settings.rtl || model || !selectedHand) return;
-        const base = await startLatin(selectedHand, signal);
+      if (action === 'start') {
+        if (settings.rtl || model || !selectedHand || session.selected === 'own') return;
+        const base = await startPretrained(selectedHand, session.selected, signal);
         signal.throwIfAborted();
         session.update({ model: base });
         return;
       }
       if (action === 'save' && model) {
         await saveExportBlob(new Blob([JSON.stringify(model)], { type: 'application/json' }),
-          (model.version === 2 ? 'omi-htr-latin-' : 'omi-htr-') + model.rounds + '.json', () => signal.throwIfAborted());
+          (model.version === 2 ? 'omi-htr-' + session.selected + '-' : 'omi-htr-') + model.rounds + '.json', () => signal.throwIfAborted());
         return;
       }
-      const automatic = neural && model?.version === 2 && autoInk;
+      const automatic = neural && (model?.version === 2 || action === 'compare') && autoInk;
       const workingInk = automatic ? await prepareInk(scan, 'auto', signal) : ink;
       signal.throwIfAborted();
-      if (action === 'evaluate' && model) {
-        const { errors, characters, lines, unread } = await evaluateLocal({ action, model, page, ink: workingInk }, signal);
-        signal.throwIfAborted();
+      const score = ({ errors, characters, lines, unread }: Awaited<ReturnType<typeof evaluateLocal>>) => {
         const rate = (errors / characters).toLocaleString(c.locale, { style: 'percent', maximumFractionDigits: 2 });
-        setNotice(h.errorRate + ' (CER) · ' + rate + ' (' + errors + '/' + characters + ') · ' + h.unread + ' · ' + unread + '/' + lines);
+        return rate + ' (' + errors + '/' + characters + ') · ' + h.unread + ' · ' + unread + '/' + lines;
+      };
+      if (action === 'compare') {
+        // Use exactly the same verified lines, contrast and direction for every
+        // unmodified base. No imported or adapted head participates or changes.
+        const results: string[] = [];
+        for (const profile of profiles) {
+          setProgress({ done: results.length, total: profiles.length });
+          const measured = await evaluateLocal({ action: 'benchmark', hand: selectedHand, profile, page, ink: workingInk }, signal);
+          signal.throwIfAborted();
+          results.push(h.names[profile] + ' · ' + score(measured));
+        }
+        setNotice([h.compare + ' · ' + h.errorRate + ' (CER)', ...results].join('\n'));
+        return;
+      }
+      if (action === 'evaluate' && model) {
+        const measured = await evaluateLocal({ action, model, page, ink: workingInk }, signal);
+        signal.throwIfAborted();
+        const prior = session.entry?.prior;
+        if (prior) {
+          const previous = await evaluateLocal({ action, model: prior, page, ink: workingInk }, signal);
+          signal.throwIfAborted();
+          setNotice([h.errorRate + ' (CER)', h.before + ' · ' + score(previous), h.after + ' · ' + score(measured)].join('\n'));
+        } else setNotice(h.errorRate + ' (CER) · ' + score(measured));
         return;
       }
       const options = { ...settings };
@@ -203,8 +226,8 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
       <button type="button" className="paleo-push" aria-label={c.close} onClick={exit}><X size={16}/></button>
     </header>
     {progress ? <div className="paleo-page-setup">
-      <strong role="status">{training ? h.running : progress.total ? t.running + ' · ' + progress.done + '/' + progress.total : c.busy}</strong>
-      <progress aria-label={training ? h.running : t.running} value={progress.total ? progress.done : undefined} max={progress.total || 1}/>
+      <strong role="status">{progress.total ? (operation || t.running) + ' · ' + progress.done + '/' + progress.total : operation || c.busy}</strong>
+      <progress aria-label={operation || t.running} value={progress.total ? progress.done : undefined} max={progress.total || 1}/>
       <button type="button" onClick={stop}>{t.stop}</button>
     </div> : !review ? <div className="paleo-page-setup">
       <p>{t.intro}</p>
@@ -239,8 +262,8 @@ export function PageTranscriptDialog({ project, page, scan, ink, hand, c, source
           {references.map(p => <option key={p.sha256} value={p.sha256}>{sourceLabel(p)}</option>)}
         </select>
       </label>}
-      {neural && <HtrControls locale={c.locale} autoInk={autoInk} setAutoInk={setAutoInk} hand={selectedHand} current={currentCount} count={currentCount + eligible(reference)}
-        session={{ ...session, update: value => { session.update(value); setNotice(''); } }} run={action => void run(action)}/>}
+      {neural && <HtrControls locale={c.locale} autoInk={autoInk} setAutoInk={value => { setAutoInk(value); setNotice(''); }} hand={selectedHand} current={currentCount} count={currentCount + eligible(reference)}
+        session={{ ...session, select: value => { session.select(value); setNotice(''); }, update: value => { session.update(value); setNotice(''); } }} run={action => void run(action)}/>}
       {!neural && settings.spell && <small>{t.method} <strong>{t.training} · {teaching}</strong></small>}
       {!neural && !examples.length && !(settings.spell && teaching) && (settings.detect || page.lines?.some(line => !line.text)) && <small className="uncertain">{t.teach}</small>}
       <small>{t.guide}</small>

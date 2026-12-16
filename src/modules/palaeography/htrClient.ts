@@ -1,6 +1,6 @@
 import { runBoundedLocalWorker, type LocalWorkerPort } from '../../services/boundedLocalWorker';
-import type { EvaluationJob, evaluateHtr, HtrJob, InferenceJob, Predictions, TrainingJob, trainHtr } from './htrJobs';
-import { MAX_TRAINING_LINES, validateModel } from './htrModel';
+import type { BenchmarkJob, EvaluationJob, evaluateHtr, HtrJob, InferenceJob, Predictions, TrainingJob, trainHtr } from './htrJobs';
+import { MAX_TRAINING_LINES, validateModel, profileOf, type HtrProfile } from './htrModel';
 import { MAX_LINES, MAX_LINE_LENGTH } from './model';
 
 async function run<T>(job: HtrJob, signal: AbortSignal, decode: (data: unknown) => T | undefined) {
@@ -10,10 +10,10 @@ async function run<T>(job: HtrJob, signal: AbortSignal, decode: (data: unknown) 
   return result.value;
 }
 
-export function startLatin(hand: string, signal: AbortSignal) {
-  return run({ action: 'latin', hand }, signal, data => {
+export function startPretrained(hand: string, profile: HtrProfile, signal: AbortSignal) {
+  return run({ action: 'start', profile, hand }, signal, data => {
     const model = validateModel(data, hand, false);
-    if (model.version === 2 && model.rounds === 0) return model;
+    if (profileOf(model) === profile && model.rounds === 0) return model;
   });
 }
 
@@ -24,7 +24,7 @@ export function trainLocal(job: TrainingJob, signal: AbortSignal) {
         exact > used || used > MAX_TRAINING_LINES || used + skipped > MAX_LINES * 2) return;
     if (!used) return { used, exact, skipped };
     const next = validateModel(model, job.hand, job.rtl);
-    if (next.version !== (job.previous?.version ?? 1) || next.rounds !== (job.previous?.rounds ?? 0) + 1) return;
+    if (profileOf(next) !== profileOf(job.previous) || next.rounds !== (job.previous?.rounds ?? 0) + 1) return;
     return { used, exact, skipped, model: next };
   });
 }
@@ -37,7 +37,7 @@ export function readLocal(job: InferenceJob, signal: AbortSignal) {
   });
 }
 
-export function evaluateLocal(job: EvaluationJob, signal: AbortSignal) {
+export function evaluateLocal(job: EvaluationJob | BenchmarkJob, signal: AbortSignal) {
   return run(job, signal, data => {
     const { errors, characters, lines, unread } = data as ReturnType<typeof evaluateHtr>;
     if ([errors, characters, lines, unread].every(n => Number.isSafeInteger(n) && n >= 0) &&
