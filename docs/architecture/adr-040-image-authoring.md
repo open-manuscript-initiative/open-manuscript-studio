@@ -36,7 +36,8 @@ fixtures and review of unknown-field handling. No database migration.
 
 Keep the pinned v1 contract unchanged. A manual perspective correction opts
 the image into the [Studio v2 profile](../../src/schemas/studio-image-authoring-2.schema.json).
-This local profile references the v1 source, asset, vector and recipe definitions
+[OMI #383](https://github.com/open-manuscript-initiative/omi/pull/383) registers v2 alongside unchanged v1; its canonical bytes are pinned through `omi-schema-source.json`.
+It references the v1 source, asset, vector and recipe definitions
 and requires a raster original plus four normalized pixel-edge points. The
 points start at the upper left and run clockwise in the EXIF-oriented original.
 Only strictly convex selections with resolvable edges are admitted. Readers

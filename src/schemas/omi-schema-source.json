@@ -1,6 +1,6 @@
 {
   "repository": "open-manuscript-initiative/omi",
-  "revision": "498df100d128d8979cefb8f2628b0bbce115caa6",
+  "revision": "c93edcf9d47a4391a6542d7673c16d3ecfaa6509",
   "schemas": [
     {
       "path": "src/schemas/omi-manuscript-0.3.schema.json",
@@ -31,6 +31,11 @@
       "path": "src/schemas/studio-image-authoring-1.schema.json",
       "sourcePath": "static/schemas/studio-image-authoring-1.schema.json",
       "sha256": "c25ed1212002fcb775848d0b2949442b8d85428fe217cb4a44538ab9000f65c2"
+    },
+    {
+      "path": "src/schemas/studio-image-authoring-2.schema.json",
+      "sourcePath": "static/schemas/studio-image-authoring-2.schema.json",
+      "sha256": "b9507621ca4c7a130b8c96714325474931f2a969219e4a9373d6713e575ae6f9"
     },
     {
       "path": "server/src/contracts/omi-jats-images-1.schema.json",

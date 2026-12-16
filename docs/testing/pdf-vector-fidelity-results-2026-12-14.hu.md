@@ -124,6 +124,8 @@ npm run test:pdf-vector:browser
 
 A renderelő futás előtt a Chromium, a Vivliostyle és a Ghostscript elérési útját, valamint az ICC-fájlt és annak ellenőrzött SHA-256-értékét a dokumentált környezeti változókkal kell megadni. A futtató nem helyettesít hiányzó motort távoli kiszolgálóval vagy korábbi PDF-fel. A `test:pdf-vector` alapértelmezésben szigorú: a kért vektor/geometriai `fail` és `unverified` egyaránt hibás kilépést okoz.
 
+**2026-12-16-i pontosítás:** a szigorú diagnosztika most a külön `press-vector-fidelity.yml` kézi workflow-ban fut; a lent rögzített korábbi eljárás történeti állapot.
+
 A CI-be bekerült az új kontrolltesztcsomag és a fixture-újragenerálás. A `Press PDF and ink production` workflow kézi `vector_fidelity` kapcsolója bekapcsolja a teljes renderelést és az eredménycsomag feltöltését. Az ismert veszteségek ott is hibát okoznak. Távoli GitHub Actions-futást ebben a munkamenetben nem indítottunk.
 
 ## Nyitott korlátok és nem igazolt eredmények

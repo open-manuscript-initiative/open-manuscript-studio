@@ -1,0 +1,43 @@
+name: PDF vector fidelity diagnostic
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vector-fidelity:
+    name: Real SVG vector fidelity diagnostic
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 20
+    steps:
+      - name: Install independent PDF inspection tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates ghostscript poppler-data poppler-utils python3-pypdf python3-pil fonts-urw-base35
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install the pinned renderer and browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --global @vivliostyle/cli@11.0.4
+          npx --no-install playwright install --with-deps chromium
+      - name: Render and inspect actual browser, workstation and press PDFs
+        shell: bash
+        env:
+          PRINT_PYTHON_BIN: /usr/bin/python3
+          PRINT_ICC_PRINTER_CMYK: /usr/share/color/icc/ghostscript/default_cmyk.icc
+        run: |
+          export PDF_VECTOR_BROWSER_EXECUTABLE="$(node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log(chromium.executablePath())')"
+          export VIVLIOSTYLE_EXECUTABLE_BROWSER="$PDF_VECTOR_BROWSER_EXECUTABLE"
+          export PRINT_ICC_PRINTER_CMYK_SHA256="$(sha256sum "$PRINT_ICC_PRINTER_CMYK" | cut -d' ' -f1)"
+          npm run test:pdf-vector -- --include-pdfx1a
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: svg-pdf-vector-fidelity-${{ github.run_attempt }}
+          path: test-results/pdf-vector-fidelity/
+          if-no-files-found: error
+          retention-days: 14
