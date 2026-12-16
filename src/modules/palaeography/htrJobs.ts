@@ -1,4 +1,4 @@
-import { aligned, profileOf, type HtrProfile, MAX_BATCH_FRAMES, MAX_FRAMES, MAX_SYMBOLS, MAX_TRAINING_LINES, teachingText, type HtrModel } from './htrModel';
+import { aligned, profileOf, type HtrProfile, type HtrCheck, MAX_BATCH_FRAMES, MAX_FRAMES, MAX_SYMBOLS, MAX_TRAINING_LINES, teachingText, type HtrModel } from './htrModel';
 import { features, fit, predict, type Example } from './htrNetwork';
 import type { TeachingPage } from './letterRecognition';
 import { lineRegion } from './lineMatching';
@@ -7,6 +7,7 @@ import { mapBox, MAX_LINE_LENGTH, type TranscriptLine } from './model';
 import { orientedSize, toView } from './orientation';
 
 export interface TrainingJob extends TeachingPage {
+  validation?: TeachingPage;
   action: 'train'; hand: string; rtl: boolean; previous?: HtrModel; reference?: TeachingPage;
 }
 export interface InferenceJob extends TeachingPage {
@@ -30,19 +31,23 @@ function extractor(model?: HtrModel) {
   };
 }
 
+// The active line desk is already oriented. Stored page boxes are not.
+function oriented({ page, ink }: TeachingPage): TeachingPage {
+  const angle = page.rotation ?? 0;
+  return { ink, page: { ...page, ...orientedSize(page, angle),
+    lines: page.lines?.map(line => ({ ...line, box: toView(line.box, page, angle) })) } };
+}
+
 export function trainHtr(job: TrainingJob) {
-  const { previous, hand, rtl, reference } = job;
+  const { previous, hand, rtl, reference, validation } = job;
   if (!hand || previous && (previous.hand !== hand || previous.rtl !== rtl)) throw new RangeError('Wrong HTR model');
   const alphabet = previous?.alphabet.slice() ?? [];
   const examples: Example[] = [];
   const extract = extractor(previous);
   const sources: TeachingPage[] = [job];
-  if (reference && reference.page.sha256 !== job.page.sha256) {
-    // The active line desk is already oriented. Stored reference boxes are not.
-    const { page, ink } = reference, angle = page.rotation ?? 0;
-    sources.push({ ink, page: { ...page, ...orientedSize(page, angle),
-      lines: page.lines?.map(line => ({ ...line, box: toView(line.box, page, angle) })) } });
-  }
+  if (reference && reference.page.sha256 !== job.page.sha256) sources.push(oriented(reference));
+  if (validation && sources.some(source => source.page.sha256 === validation.page.sha256))
+    throw new RangeError('Validation page used for training');
   const eligible = sources.flatMap(source => (source.page.lines ?? []).flatMap(line => {
     const text = teachingText(line, source.page, hand);
     return text ? [{ source, line, text }] : [];
@@ -67,8 +72,36 @@ export function trainHtr(job: TrainingJob) {
   const skipped = eligible.length - examples.length;
   if (!examples.length) return { used: 0, exact: 0, skipped };
   const model = fit(examples, alphabet, hand, rtl, previous);
-  const exact = examples.filter(line => predict(line, model) === line.labels.map(n => alphabet[n - 1]).join('')).length;
-  return { model, used: examples.length, exact, skipped };
+  const check: HtrCheck = { source: 'training', lines: 0, characters: 0, before: previous ? 0 : undefined,
+    after: 0, unread: 0 };
+  // Reuse the same input features and reference for both heads, including
+  // unread lines. Nothing from the validation page may enter the alphabet.
+  function score(target: string[], input: ReturnType<typeof features>, decoded: string) {
+    check.lines++;
+    check.characters += target.length;
+    check.after += characterErrors(target, decoded);
+    if (!decoded) check.unread++;
+    if (previous) check.before = (check.before ?? 0) + characterErrors(target, input ? predict(input, previous) : '');
+  }
+  if (validation) {
+    const source = oriented(validation), extractTest = extractor(model);
+    for (const line of source.page.lines ?? []) {
+      const target = teachingText(line, source.page, hand);
+      if (!target) continue;
+      const input = extractTest(source, line, rtl);
+      score(target, input, input ? predict(input, model) : '');
+    }
+    check.source = check.lines ? 'held-out' : 'unavailable';
+    if (check.lines) check.pageId = source.page.sha256;
+  }
+  let exact = 0;
+  for (const line of examples) {
+    const target = line.labels.map(n => alphabet[n - 1]);
+    const decoded = predict(line, model);
+    if (decoded === target.join('')) exact++;
+    if (check.source !== 'held-out') score(target, line, decoded);
+  }
+  return { model, used: examples.length, exact, skipped, check };
 }
 
 export function readHtr(job: InferenceJob): Predictions {

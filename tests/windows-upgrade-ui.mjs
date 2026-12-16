@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
+import { researchUpgrade } from './research-upgrade.mjs';
 import { parseOmiJson } from '../src/services/omiPortableFormat.ts';
 
 const [, , port, phase, started, fixture, checkpoint, ...documents] = process.argv;
@@ -166,6 +167,7 @@ try {
   if (phase === 'seed') {
     await expect(picker(page)).toBeVisible({ timeout: 20000 });
     assert.equal(await page.evaluate(key => globalThis.localStorage.getItem(key), profileKey), null);
+    await researchUpgrade(page, true);
     // Set the historical storage format once on the historical installed app.
     // This models customized settings without needing a live account.
     await page.evaluate(values => {
@@ -219,7 +221,8 @@ try {
       assert.deepEqual(projection(reopened), projection(parseOmiJson(source)));
     }
   }
-  console.log('Verified native version-upgrade phase:', phase);
+  await researchUpgrade(page);
+  console.log('Verified research projects, archive preferences and native version-upgrade phase:', phase);
 } finally {
   await browser.close();
 }

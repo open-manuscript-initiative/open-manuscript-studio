@@ -14,7 +14,8 @@ import { partAnalysis, partGaps, partSpans } from '../src/modules/palaeography/l
 import { predict, previewDraft, readPart, visualEvidence, wordPairs, type Fragment } from '../src/modules/palaeography/adaptiveReadings.ts';
 import { ctc, features, predict as decodeHtr } from '../src/modules/palaeography/htrNetwork.ts';
 import { pretrainedModel } from '../src/modules/palaeography/pretrainedHtr.ts';
-import { catalog, profiles, profileOf, teachingText, validateModel, weightCount } from '../src/modules/palaeography/htrModel.ts';
+import { handKey, snapshot, restoreModels, type Models } from '../src/modules/palaeography/htrStorage.ts';
+import { regressed, catalog, profiles, profileOf, teachingText, validateModel, weightCount } from '../src/modules/palaeography/htrModel.ts';
 import { characterErrors, evaluateHtr, readHtr, trainHtr, type TrainingJob } from '../src/modules/palaeography/htrJobs.ts';
 import { learnLetters, letterBudget, spellWord } from '../src/modules/palaeography/letterRecognition.ts';
 import { nextReview, reviewedLines, transcribePage, type PageOptions } from '../src/modules/palaeography/pageTranscription.ts';
@@ -1462,4 +1463,50 @@ test('historical HTR readers reject swapped encoders, labels and credits and kee
   }
   assert.equal(encoders.size, 4);
   for (const c of 'áéíóöőúüűÁÉÍÓÖŐÚÜŰ') assert.ok(catalog.mikes.alphabet.includes(c));
+});
+
+test('automatic HTR checks compare identical held-out lines, flag a real regression and exclude test symbols', () => {
+  const job = joinedRows();
+  const firstRound = trainHtr(job);
+  assert.deepEqual(firstRound.check, { source: 'training', lines: 6, characters: 18, before: undefined, after: 0, unread: 0 });
+  const previous = firstRound.model!;
+  const line = job.page.lines![6];
+  const page = { ...job.page, lines: [...job.page.lines!.slice(0, 6), { ...line, verified: true, text: 'TÍLT' }] };
+  // Deliberately conflicting annotations on two pages with the same letter forms.
+  const validation = { ink: job.ink, page: { ...page, sha256: second.sha256, lines: [
+    { ...line, verified: true, text: 'TILT' }, { ...line, id: 'foreign', hand: 'B', verified: true, text: 'Z' },
+    { ...line, id: 'draft', text: 'Z' }, { ...line, id: 'unread', box: { ...line.box, width: 1 }, verified: true, text: 'Z' },
+  ] } };
+  const adapted = trainHtr({ ...job, previous, page, validation });
+  assert.equal(adapted.model!.alphabet.includes('Z'), false);
+  assert.deepEqual(adapted.check, { source: 'held-out', pageId: second.sha256, lines: 2, characters: 5, before: 1, after: 2, unread: 1 });
+  assert.ok(regressed(adapted.check!));
+  assert.equal(regressed({ ...adapted.check!, after: 1 }), false);
+  assert.equal(regressed(firstRound.check!), false);
+  assert.throws(() => trainHtr({ ...job, validation: job }), /Validation page/);
+  assert.throws(() => trainHtr({ ...job, reference: validation, validation }), /Validation page/);
+  assert.equal(trainHtr({ ...job, validation: { ...validation, page: second } }).check!.source, 'unavailable');
+});
+
+test('local HTR snapshots bind hand, direction, reader and undo round without retaining training data', () => {
+  const previous = pretrainedModel('Kéz A', 'mikes');
+  const model = { ...previous, rounds: 1 };
+  const check = { source: 'held-out' as const, pageId: second.sha256, lines: 1, characters: 20, before: 2, after: 4, unread: 0 };
+  const entries: Models = new Map([[handKey(model.hand, false), { selected: 'mikes', slots: new Map([
+    ['mikes', { model, prior: previous, check }], ['hanse', { model: pretrainedModel(model.hand, 'hanse') }],
+  ]) }]]);
+  const rows = snapshot(entries);
+  const loaded = restoreModels(structuredClone(rows));
+  const saved = loaded.get(handKey(model.hand, false))!;
+  assert.equal(saved.selected, 'mikes');
+  assert.equal(loaded.has(handKey(model.hand, true)), false);
+  assert.equal(saved.slots.size, 2);
+  assert.deepEqual(saved.slots.get('mikes'), { model, prior: previous, check });
+  assert.equal(saved.slots.get('hanse')!.prior, undefined);
+  assert.equal(restoreModels([]).size, 0);
+  assert.throws(() => restoreModels([rows[0], rows[0]]));
+  for (const patch of [{ hand: 'B' }, { rtl: true }, { choice: 'own' }, { prior: model }, { prior: undefined },
+    { prior: pretrainedModel(model.hand, 'hanse') }, { model: { ...model, weights: [NaN] } },
+    { check: { ...check, after: -1 } }, { check: { ...check, characters: 0 } }])
+    assert.throws(() => restoreModels([{ ...rows[0], ...patch }]));
 });
