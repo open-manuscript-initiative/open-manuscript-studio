@@ -277,3 +277,6 @@
 .paleo-strip-mark[aria-pressed=true] polygon { stroke: #a4123a; stroke-width: 2; fill: #a4123a; fill-opacity: .12; }
 .paleo-strip-mark > span { pointer-events: auto; cursor: pointer; }
 .paleo-dialog .paleo-strip-active { border: 0; box-shadow: none; background: none; }
+.paleo-guided .paleo-estimate:disabled { opacity: 1; background: #e9f5ef; color: #166149; border-color: transparent; }
+.paleo-place-divider { position: absolute; inset: 0; z-index: 2; cursor: crosshair; }
+.paleo-guide-controls button[aria-pressed=true] { color: white; background: #6d2130; }

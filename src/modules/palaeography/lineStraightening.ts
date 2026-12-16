@@ -109,7 +109,13 @@ export function estimateStraightening(ink: InkPage, page: Size, area: Box): Stra
   const coarse = result;
   for (let slant = coarse.slant - 4; slant <= coarse.slant + 4; slant++)
     for (let bend = coarse.bend - 4; bend <= coarse.bend + 4; bend++) tryValue(slant, bend);
-  return best > original * 1.08 ? result : FLAT;
+  if (best > original * 1.08) return result;
+  // On dense pages even the gaps can contain many ascenders. The constant
+  // component then dominates the sum of squares. Require a clear increase
+  // in the varying part as well as a minimum gain over the entire profile.
+  const variation = original - useful.length ** 2 / h;
+  const dense = useful.length >= w * h / 4;
+  return dense && best > original * 1.01 && best - original > variation * .2 ? result : FLAT;
 }
 
 // Normalized polygon in the current page orientation. Keeping the geometry

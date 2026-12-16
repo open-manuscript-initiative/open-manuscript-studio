@@ -6,9 +6,10 @@ import { knownLeaf, remainingMatches, reviewFits, sameSearch, scanRange, startRe
 import { lineView, orientedSize, toSource, toView, turn, withRotation } from '../src/modules/palaeography/orientation.ts';
 import { lineKeys, linePositions, lineRegion, matchLine, MAX_LINE_KEYS } from '../src/modules/palaeography/lineMatching.ts';
 import { composeLine, conflict, propose, startDraft } from '../src/modules/palaeography/lineDraft.ts';
-import { applyRows, inkRows, lineBands, moveCut, planRows, suggestCuts } from '../src/modules/palaeography/lineGuides.ts';
+import { applyRows, inkRows, insertCut, lineBands, moveCut, planRows, suggestCuts } from '../src/modules/palaeography/lineGuides.ts';
 import { estimateStraightening, flattenedInk, stripPlan, stripTop, stripContains, stripPolygon } from '../src/modules/palaeography/lineStraightening.ts';
 import { detectRows } from '../src/modules/palaeography/lineDetection.ts';
+import { estimateLineCuts } from '../src/modules/palaeography/lineEstimate.ts';
 import { insertRows, lineReadings, mergeRows, sameTranscript, splitRow, transcriptText, withTranscript } from '../src/modules/palaeography/transcription.ts';
 import { pageInk, findSimilar, sampleInk } from '../src/modules/palaeography/matching.ts';
 import { combineProject, emptyProject, parseProject, confirmedKeys, exclusions, mapBox, reviewedExcerpts, searchExamples,
@@ -743,4 +744,73 @@ test('curved strip matching masks adjacent ink, rejecting readings and hits outs
     const invalid = { ...stored, pages: [{ ...page, lines: [{ ...corrected, strip: bad }] }] };
     assert.throws(() => parseProject(JSON.stringify(invalid)));
   }
+});
+
+test('estimate periodic dense handwriting without empty gaps and map cuts into the original resolution', () => {
+  for (const n of [3, 5, 9, 20, 45]) {
+    const rows = Uint16Array.from({ length: 24 * n }, (_, y) =>
+      Math.round(30 + 13 * Math.cos((y - 11) * 2 * Math.PI / 24) + 2 * Math.cos(y * 7)));
+    const copy = rows.slice();
+    const cuts = estimateLineCuts(rows.length * 3, 135, rows)!;
+    assert.equal(cuts.length, n - 1);
+    cuts.forEach((cut, i) => assert.ok(Math.abs(cut - 72 * (i + 1)) <= 6));
+    assert.deepEqual(rows, copy);
+  }
+});
+
+test('estimated gaps follow uneven lines and a short final line, ignoring margins and rules', () => {
+  const profile = new Uint16Array(200);
+  profile.fill(42, 15, 27); profile.fill(56, 45, 65);
+  profile.fill(38, 88, 105); profile.fill(18, 117, 131);
+  profile.fill(100, 146, 151);
+  profile[180] = 4;
+  const cuts = estimateLineCuts(2000, 100, profile)!;
+  assert.equal(cuts.length, 3);
+  assert.ok(cuts[0] > 270 && cuts[0] < 450);
+  assert.ok(cuts[1] > 650 && cuts[1] < 880);
+  assert.ok(cuts[2] > 1050 && cuts[2] < 1170);
+});
+
+test('no estimated split for blank, sparse, solid, single, low-resolution or over-limit passages', () => {
+  for (const rows of [new Uint16Array(90), new Uint16Array(90).fill(60),
+    new Uint16Array(90).fill(50, 25, 50), Uint16Array.from({ length: 90 }, (_, i) => i % 4),
+    new Uint16Array(90).fill(80, 5, 6).fill(80, 28, 29), new Uint16Array(1601),
+    Uint16Array.from({ length: 1512 }, (_, i) => i % 6 < 3 ? 70 : 0)])
+    assert.equal(estimateLineCuts(rows.length, 100, rows), undefined);
+  const two = new Uint16Array(60).fill(60, 10, 23).fill(45, 39, 50);
+  assert.equal(estimateLineCuts(60, 100, two)?.length, 1);
+  assert.equal(estimateLineCuts(60, 8, two), undefined);
+  assert.equal(estimateLineCuts(5, 100, two), undefined);
+});
+
+test('adding one divider preserves each neighbour and cannot create empty or excess lines', () => {
+  const before = [10, 15, 60];
+  assert.deepEqual(insertCut(100, before, 35.6), [10, 15, 36, 60]);
+  assert.deepEqual(before, [10, 15, 60]);
+  for (const bad of [0, -1, 15, 59.9, 100, NaN, Infinity]) assert.equal(insertCut(100, before, bad), before);
+  const full = suggestCuts(1000, 250);
+  assert.equal(insertCut(1000, full, 2), full);
+});
+
+test('dense ink can reveal a common slope despite filled gaps, while uniform noise stays flat', () => {
+  const size = { width: 168, height: 280 }, area = { ...size, x: 0, y: 0 };
+  const plan = stripPlan(area, { slant: 5, bend: -2 }, 0);
+  function sample(amplitude: number) {
+    let seed = 123456;
+    const mask = Uint8Array.from({ length: size.width * size.height }, (_, i) => {
+      const t = (i % size.width + .5) / size.width;
+      const y = Math.floor(i / size.width) - Math.round(stripTop(plan.tops, t));
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Number(seed / 2 ** 32 < .5 - amplitude * Math.cos(2 * Math.PI * y / 14));
+    });
+    return { ...size, mask };
+  }
+  const dense = sample(.2), noise = sample(0);
+  const correction = estimateStraightening(dense, size, area);
+  assert.ok(Math.abs(correction.slant - 5) <= 1 && Math.abs(correction.bend + 2) <= 1, JSON.stringify(correction));
+  const flat = flattenedInk(dense, size, area, stripPlan(area, correction, 0));
+  const profile = inkRows(flat, flat, { x: 0, y: 0, width: flat.width, height: flat.height });
+  assert.equal(estimateLineCuts(flat.height, flat.width, profile)?.length, 18);
+  assert.deepEqual(estimateStraightening(noise, size, area), { slant: 0, bend: 0 });
+  assert.equal(estimateLineCuts(size.height, size.width, inkRows(noise, size, area)), undefined);
 });
