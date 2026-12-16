@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { stageInsertBlocks, stageRemoveBlock } from '../src/app/visualBlockActions.ts';
+import { stageContinuousDocumentChange } from '../src/app/continuousDocumentActions.ts';
+import { buildResearchExcerptContribution } from '../src/modules/researchExcerptContribution.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 import { parseOmiJson, toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
@@ -52,4 +54,34 @@ test('HTML/JATS explicitly report unsupported source relationships without fabri
     const clean = { ...manuscript, sourceAttributions: [] };
     assert.equal(renderer(clean).diagnostics.some(d => d.code === 'source-attribution-not-preserved'), false);
   }
+});
+
+test('reviewed research contribution survives canonical insertion, continuous edit, checkpoint and portable reopening', () => {
+  const previous = useStudioStore.getState();
+  try {
+    useStudioStore.setState({ manuscript: createVersionedTestManuscript(), pendingChangeSet: null });
+    const m = useStudioStore.getState().manuscript;
+    const contribution = buildResearchExcerptContribution({
+      id: 'local-excerpt', moduleId: 'org.omi.palaeography', label: 'Synthetic excerpt',
+      text: 'First paragraph.\nSecond paragraph.', source: 'Unconfirmed',
+    }, 'Reviewed source, p. 12', 'Source', '2026-12-16T08:00:00.000Z');
+    assert.ok(stageInsertBlocks(m.sections[0].id, m.sections[0].blocks.length,
+      contribution.blocks, 'Import reviewed excerpt', [], contribution.sourceAttributions, contribution.bibliographicRecords));
+    useStudioStore.getState().checkpoint();
+    const inserted = useStudioStore.getState().manuscript;
+    const removedId = contribution.blocks[1]!.id;
+    const editedSections = inserted.sections.map(section => ({
+      ...section, blocks: section.blocks.filter(block => block.id !== removedId),
+    }));
+    assert.ok(stageContinuousDocumentChange(editedSections));
+    assert.ok(useStudioStore.getState().pendingChangeSet?.events.some(event => event.path === '/sourceAttributions'));
+    useStudioStore.getState().checkpoint();
+    const reopened = parseOmiJson(JSON.stringify(toPortableOmiManuscript(useStudioStore.getState().manuscript)));
+    assert.deepEqual(reopened.sourceAttributions?.map(relation => relation.id),
+      contribution.sourceAttributions.filter(relation => relation.sourceObjectId !== removedId).map(relation => relation.id));
+    assert.equal(reopened.bibliographicRecords?.find(record => record.id === contribution.bibliographicRecords[0]!.id)?.title, 'Reviewed source, p. 12');
+    assert.ok(reopened.sections[0].blocks.some(block => block.content.includes('Source: Reviewed source, p. 12')));
+    assert.ok(reopened.revisionHistory.revisions.find(revision => revision.id === inserted.headRevisionId)
+      ?.snapshot.state.sourceAttributions?.some(relation => relation.sourceObjectId === removedId));
+  } finally { useStudioStore.setState(previous); }
 });
