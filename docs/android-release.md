@@ -60,9 +60,10 @@ Merge the Studio version bump and the higher Android `versionCode` together.
 After **OMI Studio CI/CD** succeeds for that push to `main`, **Android Release**
 checks the version against the first parent on `main`. Only the tested commit
 at the head of `main` is eligible. The workflow signs the APK and AAB, verifies
-the bundle, credentials and live App Links, then submits the AAB as a completed
-release to Google Play **internal** testing. This does not publish to production
-or promote an RC to the public updater.
+the bundle, credentials and live App Links, then commits the AAB to Google
+Play **internal** testing with `status: completed`. Review submission is a
+separate step. Automatic version builds leave it to the release manager in
+Play Console. The production track and the public updater stay unchanged.
 
 PR builds, ordinary pushes and replays of a previously successful CI run do
 not upload. A successful retry after failed CI is eligible. If another merge
@@ -95,8 +96,29 @@ the old revision. A workflow-only merge does not count as a version bump.
 
 - To build the signed AAB and APK only, leave **Upload the signed AAB to Google Play after building** disabled.
 - To recover a missed internal release, check the last uploaded version code in
-  Play Console, enable that option and select **internal**. Confirm that
-  **Upload AAB to Google Play** succeeds before announcing the update.
+  Play Console, enable that option, select **internal** and keep **play_console**
+  as the review mode. Check the **Google Play** section of the run summary.
+
+### Confirm the release in Play Console
+
+The default **play_console** mode sets
+[`changesNotSentForReview`](https://developers.google.com/android-publisher/api-ref/rest/v3/edits/commit)
+to `true`. After a successful commit, open **Publishing overview** in Play
+Console. Check the track and version code, set aside unrelated pending changes
+and [send the intended changes for review](https://support.google.com/googleplay/android-developer/answer/9859654).
+Confirm tester availability before announcing the update.
+
+Only select **automatic** in a manual run if Play allows automatic review
+submission and the pending changes are ready to be sent together. Selecting
+a review mode alone never enables uploads.
+
+If the log shows a successful file transfer followed by a failed **Committing
+the Edit** step, the track update is unconfirmed. The signed artifact is still
+available in the run summary. Check the version code in Play Console before
+creating another release. If the bundle is already listed, use the existing
+bundle where possible. If it is absent, the signed AAB can be uploaded through
+Play Console or a fresh workflow run can build a new version code. The APK
+is for direct installation only.
 
 If GitHub reports **Startup failure** with no jobs, check the run annotations.
 The repository allows `r0adkll/upload-google-play@v1.1.5` by tag. GitHub checks
