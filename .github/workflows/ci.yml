@@ -273,9 +273,6 @@ jobs:
       - name: Test direct publishing submissions
         run: npm run test:direct-submission
 
-      - name: Test production WebSocket transport probe
-        run: node --test tests/collaboration-websocket-smoke.test.mjs
-
       - name: Test invitation-backed collaboration access
         run: npm run test:collaboration-invitations
 
@@ -559,7 +556,7 @@ jobs:
     # Preserve the existing required status context in the main branch ruleset.
     name: Build
     if: always()
-    needs: [build, browser-smoke, browser-report, browser-regressions, pagination-performance, collaboration-demo, integration-state-postgres, supported-browser]
+    needs: [build, browser-smoke, browser-report, browser-regressions, pagination-performance, collaboration-proxy, integration-state-postgres, supported-browser]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -609,38 +606,20 @@ jobs:
           path: playwright-report/
           retention-days: 14
 
-  collaboration-demo:
-    name: Collaboration demo checks
+  collaboration-proxy:
+    name: Collaboration proxy checks
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: demos/collaboration
+    permissions:
+      contents: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: demos/collaboration/package-lock.json
-      - name: Test Plesk provisioning block handling
-        run: node --test ../../tests/provision-collaboration-demo.test.mjs
-      - name: Install demo dependencies
-        run: npm ci
-      - name: Run demo unit and integration tests
-        run: npm test
-      - name: Build production-base demo
-        run: npm run build
-        env:
-          DEMO_BASE_PATH: /collaboration-demo/
-      - name: Install Playwright browser
-        # Use the runner's runtime libraries and Playwright's matching browser.
-        run: npx playwright install --only-shell chromium
-      - name: Run two-browser collaboration tests
-        run: npm run test:e2e
-        env:
-          CI: true
+      - name: Test production WebSocket transport probe
+        run: node --test tests/collaboration-websocket-smoke.test.mjs
+      - name: Check Plesk migration and rollback without touching host services
+        run: python3 tests/provision-collaboration.test.py
 
   container-build:
     name: Container build (${{ matrix.image }}, ${{ matrix.arch }})
@@ -907,43 +886,9 @@ jobs:
               echo 'WARNING: standalone PDF worker directory not visible to deploy account.' >&2
             fi
 
-            DEMO_ENABLED=false
-            if systemctl is-enabled --quiet omi-studio-collaboration-demo.service 2>/dev/null; then
-              if ! sudo -n -l /usr/bin/systemctl restart omi-studio-collaboration-demo.service >/dev/null 2>&1; then
-                echo 'The collaboration demo unit is enabled, but the deploy user lacks its narrow restart permission.' >&2
-                exit 1
-              fi
-              DEMO_ENABLED=true
-              npm ci --prefix demos/collaboration --include=dev
-              DEMO_BASE_PATH=/collaboration-demo/ npm run build --prefix demos/collaboration
-              mkdir -p dist/collaboration-demo
-              rsync -a --delete demos/collaboration/dist/ dist/collaboration-demo/
-              npm ci --prefix demos/collaboration --omit=dev
-            else
-              echo 'Collaboration demo is not provisioned; skipping its production files.'
-            fi
-
             rsync -a --delete \
               dist/ \
               /var/www/vhosts/openmanuscript.org/studio/httpdocs/
-
-            if [[ "$DEMO_ENABLED" == true ]]; then
-              sudo -n systemctl restart omi-studio-collaboration-demo.service
-              demo_ready=false
-              for attempt in $(seq 1 20); do
-                if curl --fail --silent http://127.0.0.1:3020/healthz >/dev/null; then
-                  demo_ready=true
-                  break
-                fi
-                sleep 1
-              done
-              if [[ "$demo_ready" != true ]]; then
-                sudo -n systemctl status omi-studio-collaboration-demo.service --no-pager -l || true
-                echo 'Collaboration demo service did not become ready.' >&2
-                exit 1
-              fi
-              curl --fail --silent --show-error https://studio.openmanuscript.org/collaboration-demo/ >/dev/null
-            fi
 
             APP_LINK_ROOT=''
             for candidate in \
