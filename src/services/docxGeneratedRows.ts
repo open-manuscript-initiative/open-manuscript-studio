@@ -1,0 +1,58 @@
+/**
+ * A cached row and its real heading/caption often have identical text. Use
+ * only closed Word field boundaries to identify standalone result paragraphs.
+ * Do not build a second DOM for book-size documents. Mixed paragraphs and
+ * malformed fields are kept rather than risking loss of manuscript content.
+ */
+export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set<T> {
+  const rows = new Set<T>();
+  if (!/<w:fld(?:Char|Simple)\b/i.test(xml)) return rows;
+  const stack: { start: number; instruction: string; result: boolean }[] = [];
+  const ranges: { start: number; end: number }[] = [];
+  for (const match of xml.matchAll(/<w:fldChar\b[^>]*>|<w:instrText\b[^>]*>[\s\S]*?<\/w:instrText>/gi)) {
+    const token = match[0];
+    const current = stack.at(-1);
+    if (/^<w:instrText\b/i.test(token)) {
+      if (current && !current.result) current.instruction += token.slice(token.indexOf('>') + 1, token.lastIndexOf('<'));
+      continue;
+    }
+    const type = /\bw:fldCharType\s*=\s*["']([^"']+)["']/i.exec(token)?.[1];
+    if (type === 'begin') stack.push({ start: match.index, instruction: '', result: false });
+    if (type === 'separate' && current) current.result = true;
+    if (type === 'end' && current) {
+      stack.pop();
+      if (!stack.length && current.result && /^\s*(?:TOC|INDEX)\b/i.test(current.instruction)) {
+        ranges.push({ start: current.start, end: match.index + token.length });
+      }
+    }
+  }
+
+  if (!ranges.length && !/<w:fldSimple\b[^>]*\bw:instr=["']\s*(?:TOC|INDEX)\b/i.test(xml)) return rows;
+  let cursor = 0;
+  let count = 0;
+  for (const match of xml.matchAll(/<w:p\b[^>]*>/gi)) {
+    const paragraph = paragraphs[count++];
+    if (!paragraph || match[0].endsWith('/>')) continue;
+    const offset = match.index;
+    const end = xml.indexOf('</w:p>', offset);
+    if (end < 0) return new Set();
+    while (cursor < ranges.length && ranges[cursor]!.end <= offset) cursor++;
+    const source = xml.slice(offset + match[0].length, end);
+    if (/<w:(?:p|drawing|pict|object|sectPr|footnoteReference|endnoteReference)\b/i.test(source)
+      || /(?:<w:instrText\b[^>]*>|w:instr\s*=\s*["'])\s*XE\b/i.test(source)) continue;
+    const content = source.replace(/^\s*<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '').trim();
+    if (/^<w:fldSimple\b[^>]*\bw:instr=["']\s*(?:TOC|INDEX)\b/i.test(content)
+      && content.endsWith('</w:fldSimple>') && content.indexOf('</w:fldSimple>') === content.length - '</w:fldSimple>'.length) {
+      rows.add(paragraph);
+      continue;
+    }
+    const field = ranges[cursor];
+    if (!field || field.start >= end) continue;
+    const prefix = xml.slice(offset, field.start).replace(/<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '');
+    const suffix = xml.slice(field.end, end);
+    if (!/<w:(?:t|tab|br|fldChar|fldSimple|instrText)\b/i.test(prefix + suffix)) rows.add(paragraph);
+  }
+  // An unmatched tag or a paragraph-like string in a comment must not shift
+  // correspondence between source positions and parser nodes.
+  return count === paragraphs.length ? rows : new Set();
+}

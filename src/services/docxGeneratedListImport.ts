@@ -1,5 +1,4 @@
 import type { OmiGeneratedListDefinition, OmiGeneratedListKind } from '../model/generatedLists';
-import type { OmiBlock } from '../types/omi';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 
 interface ZipEntry {
@@ -98,18 +97,6 @@ export function attachWordGeneratedLists(
   const existing = plan.generatedListDefinitions ?? [];
   plan.generatedListDefinitions = deduplicateDefinitions([...existing, ...preflight.definitions]);
 
-  for (const section of plan.sections) {
-    section.blocks = section.blocks.filter((block) => {
-      const normalized = normalizeGeneratedDisplayText(blockPlainText(block));
-      return !normalized || !preflight.renderedLines.has(normalized);
-    });
-  }
-
-  plan.sections = plan.sections.filter((section) => {
-    const title = normalizeGeneratedDisplayText(section.title);
-    if (!preflight.headings.has(title)) return true;
-    return section.blocks.some((block) => blockPlainText(block).trim().length > 0);
-  });
   return plan;
 }
 
@@ -180,19 +167,6 @@ function extractWordParagraphDisplayText(paragraph: string): string {
     if (/^<w:(?:br|cr)\b/i.test(token)) return '\n';
     return decodeXml(/>([\s\S]*?)<\/w:t>/i.exec(token)?.[1] ?? '');
   }).join('');
-}
-
-function blockPlainText(block: OmiBlock): string {
-  if (typeof block.content !== 'string') return '';
-  try { return collectJsonText(JSON.parse(block.content) as unknown); }
-  catch { return block.content; }
-}
-
-function collectJsonText(value: unknown): string {
-  if (!value || typeof value !== 'object') return '';
-  const node = value as { text?: unknown; content?: unknown[] };
-  if (typeof node.text === 'string') return node.text;
-  return (node.content ?? []).map(collectJsonText).join('');
 }
 
 function decodeXml(value: string): string {

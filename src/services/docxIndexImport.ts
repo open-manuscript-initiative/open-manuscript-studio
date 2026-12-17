@@ -1,4 +1,5 @@
 import { type OmiIndexDefinition, type OmiGeneratedIndex, type OmiIndexEntry } from '../model/indexing';
+import type { WordNoteIndexField } from './docxNoteImport';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 
 interface ZipEntry {
@@ -13,14 +14,15 @@ export async function attachWordIndexData(
   file: File,
   plan: DocxManuscriptImportPlan,
 ): Promise<DocxManuscriptImportPlan> {
-  const { entries, generatedIndexes, indexDefinitions } = await extractWordIndexData(file);
+  const { entries, generatedIndexes, indexDefinitions } = await extractWordIndexData(file, plan.noteIndexFields);
+  delete plan.noteIndexFields;
   if(indexDefinitions.length)plan.indexDefinitions=indexDefinitions;
   plan.indexEntries = entries;
   plan.generatedIndexes = generatedIndexes;
   return plan;
 }
 
-export async function extractWordIndexData(file: File): Promise<{
+export async function extractWordIndexData(file: File, noteFields: readonly WordNoteIndexField[] = []): Promise<{
   entries: OmiIndexEntry[];
   generatedIndexes: OmiGeneratedIndex[];
   indexDefinitions: OmiIndexDefinition[];
@@ -44,7 +46,11 @@ export async function extractWordIndexData(file: File): Promise<{
     if(!definitions.has(id))definitions.set(id,{id,title:'Index '+letter,kind:'index',wordType:letter});
     return id;
   };
-  for (const {instruction,fieldForm} of instructions) {
+  // Keep the main-part ordinal sequence intact for paragraph binding. Notes
+  // already know their owning annotation, even when Word reuses numeric ids.
+  const fields: Array<(typeof instructions)[number] | WordNoteIndexField> = [...instructions, ...noteFields];
+  for (const field of fields) {
+    const { instruction, fieldForm } = field;
     const normalized = instruction.trim();
     if(!/^(?:XE|INDEX)\b/i.test(normalized))continue;
     const indexId=identify(normalized);
@@ -55,6 +61,11 @@ export async function extractWordIndexData(file: File): Promise<{
         id: crypto.randomUUID(),
         kind: indexId?'index':'name',
         ...(indexId?{indexId}:{}),
+        ...('noteId' in field ? {
+          targetBlockId: field.blockId,
+          noteTarget: { noteId: field.noteId, paragraphIndex: field.paragraphIndex },
+          anchorId: crypto.randomUUID(),
+        } : {}),
         terms: parsed.terms,
         sortKey: parsed.sortKey,
         source: {

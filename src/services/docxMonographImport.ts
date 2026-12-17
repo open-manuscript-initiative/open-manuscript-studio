@@ -1,9 +1,10 @@
+import { generatedWordRows } from './docxGeneratedRows';
 import {
   readWordComments, WordCommentImporter, parseWordReviewXml, wordReviewParagraph,
   importWordParagraphRevision, serializeWordReviewElement, acceptedWordParagraphXml,
 } from './docxReviewImport';
 import { createSectionHeadingBlock } from '../model/atomicTextBlocks';
-import { readDocxNotes, type ImportedNoteBody } from './docxNoteImport';
+import { readDocxNotes, type ImportedNoteBody, type WordNoteIndexField } from './docxNoteImport';
 import { prepareWordDrawings, type WordDrawingImage } from './docxDrawingImport';
 import {
   createEmptyDocxImportStats,
@@ -125,6 +126,7 @@ export async function parseDocxMonograph(
 
   const sections: OmiSection[] = [];
   const annotations: OmiAnnotation[] = [];
+  const noteIndexFields: WordNoteIndexField[] = [];
   const headingStack: Array<{ id: string; level: number }> = [];
   const authorGroups: DocxDetectedAuthor[][] = [];
   if (core.creator) authorGroups.push(parseDetectedAuthors(core.creator, 'core-properties'));
@@ -140,6 +142,7 @@ export async function parseDocxMonograph(
   // first, so large-document mode preserves the content in reading order.
   const flattenedDocumentXml = flattenWordTextBoxes(documentXml);
   const paragraphMatches = Array.from(flattenedDocumentXml.matchAll(/<w:p\b[^>]*?(?:\/>|>[\s\S]*?<\/w:p>)/gi));
+  const generated = generatedWordRows(flattenedDocumentXml, paragraphMatches);
   const totalParagraphs = paragraphMatches.length;
 
   for (let index = 0; index < paragraphMatches.length; index += 1) {
@@ -152,6 +155,11 @@ export async function parseDocxMonograph(
     const reviewParagraph = hasRevision || commentImporter.hasActiveRanges || /<w:comment(?:RangeStart|RangeEnd|Reference)\b/i.test(sourceParagraphXml)
       ? wordReviewParagraph(sourceParagraphXml, documentXml) : undefined;
 
+    if (generated.has(paragraphMatches[index]!)) {
+      if (reviewParagraph) reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, crypto.randomUUID(), importedAt));
+      await maybeYield(index, totalParagraphs, options);
+      continue;
+    }
     const styleId = firstAttribute(paragraphXml, 'w:pStyle', 'w:val');
     const style = styleId ? styles.get(styleId) : undefined;
     const plainText = extractVisibleText(paragraphXml).trim();
@@ -187,7 +195,7 @@ export async function parseDocxMonograph(
       if (reviewParagraph) {
         const heading = createSectionHeadingBlock(plainText, headingLevel);
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel },
-          content: parseInline(paragraphXml, heading.id, footnotes, endnotes, annotations, relationships, stats) }] });
+          content: parseInline(paragraphXml, heading.id, footnotes, endnotes, annotations, relationships, stats, noteIndexFields) }] });
         section.blocks.push(heading);
         reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, heading.id, importedAt));
       }
@@ -235,6 +243,7 @@ export async function parseDocxMonograph(
       annotations,
       relationships,
       stats,
+      noteIndexFields,
     );
     const hasInlineContent = hasMeaningfulInlineContent(inline);
     if (!hasInlineContent && !hasRevision && !reviewParagraph && visuals.length === 0) {
@@ -311,6 +320,7 @@ export async function parseDocxMonograph(
     authors,
     sections,
     annotations,
+    ...(noteIndexFields.length ? { noteIndexFields } : {}),
     bibliographicRecords: [],
     citations: [],
     citationClusters: [],
@@ -327,6 +337,7 @@ function parseInline(
   annotations: OmiAnnotation[],
   relationships: ReadonlyMap<string, Relationship>,
   stats: ReturnType<typeof createEmptyDocxImportStats>,
+  noteIndexFields?: WordNoteIndexField[],
 ): TiptapNode[] {
   const output: TiptapNode[] = [];
   const tokenPattern = /<w:hyperlink\b[\s\S]*?<\/w:hyperlink>|<w:r\b[\s\S]*?<\/w:r>/gi;
@@ -360,6 +371,9 @@ function parseInline(
         const noteBody = (noteKind === 'endnote' ? endnotes : footnotes).get(sourceId);
         const annotationId = `note-${crypto.randomUUID()}`;
         const anchorId = `anchor-${crypto.randomUUID()}`;
+        for (const field of noteBody?.indexMarkers ?? []) {
+          noteIndexFields?.push({ ...field, noteId: annotationId, blockId });
+        }
         annotations.push({
           id: annotationId,
           type: 'note',

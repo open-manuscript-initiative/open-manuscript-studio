@@ -5,7 +5,19 @@ import { parseWordHyperlinkInstruction, wordCharacterStyleSemantics } from '../m
 import { noteBodyPlainText, type NoteJsonNode } from '../model/noteRichText';
 import { normalizeExternalHref, normalizeInlineLanguageTag } from '../model/richText';
 
+interface NoteIndexMarker {
+  instruction: string;
+  fieldForm: 'simple' | 'complex';
+  paragraphIndex: number;
+}
+
+export interface WordNoteIndexField extends NoteIndexMarker {
+  noteId: string;
+  blockId: string;
+}
+
 export interface ImportedNoteBody {
+  indexMarkers?: NoteIndexMarker[];
   body: string;
   bodyContent: string;
 }
@@ -67,7 +79,11 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
     for (const note of descendants(parseXml(await archive.text(part)), kind)) {
       const id = attr(note, 'id');
       if (!id || Number(id) < 1) continue;
-      const content = descendants(note, 'p').map((paragraph): NoteJsonNode => {
+      const indexMarkers: NoteIndexMarker[] = [];
+      const content = descendants(note, 'p').map((paragraph, paragraphIndex): NoteJsonNode => {
+        const captureIndex = (instruction: string, fieldForm: NoteIndexMarker['fieldForm']) => {
+          if (/^\s*XE\b/i.test(instruction)) indexMarkers.push({ instruction, fieldForm, paragraphIndex });
+        };
         const base = styleMarks(attr(child(child(paragraph, 'pPr'), 'pStyle'), 'val'),
           applyProperties(child(defaults, 'rPr'), []));
         const inline: NoteJsonNode[] = [];
@@ -80,11 +96,15 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
             const kind = attr(element, 'fldCharType');
             if (kind === 'begin') fields.push({ instruction: '', result: false });
             else if (kind === 'separate' && fields.length) fields.at(-1)!.result = true;
-            else if (kind === 'end') fields.pop();
+            else if (kind === 'end') {
+              const field = fields.pop();
+              if (field) captureIndex(field.instruction, 'complex');
+            }
             return;
           }
+          if (element.localName === 'fldSimple') captureIndex(attr(element, 'instr') ?? '', 'simple');
           if (element.localName === 'instrText') {
-            if (fields.length) fields.at(-1)!.instruction += element.textContent ?? '';
+            if (fields.length && !fields.at(-1)!.result) fields.at(-1)!.instruction += element.textContent ?? '';
             return;
           }
           let marks = inherited;
@@ -122,7 +142,7 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
         return { type: 'paragraph', ...(Object.keys(attrs).length?{attrs}:{}), content: inline };
       });
       const document: NoteJsonNode = { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] };
-      result.set(id, { body: noteBodyPlainText(document), bodyContent: JSON.stringify(document) });
+      result.set(id, { ...(indexMarkers.length ? { indexMarkers } : {}), body: noteBodyPlainText(document), bodyContent: JSON.stringify(document) });
     }
     return result;
   }

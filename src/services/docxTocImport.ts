@@ -1,5 +1,4 @@
 import type { OmiTableOfContents } from '../model/tableOfContents';
-import type { OmiBlock } from '../types/omi';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 
 interface ZipEntry {
@@ -48,7 +47,6 @@ export async function attachWordTableOfContents(
   if (!detected.tableOfContents) return plan;
 
   plan.tableOfContents = detected.tableOfContents;
-  removeRenderedWordTocLines(plan, detected.renderedLines);
   return plan;
 }
 
@@ -188,27 +186,6 @@ function extractWordParagraphDisplayText(paragraph: string): string {
   }).join('');
 }
 
-function removeRenderedWordTocLines(
-  plan: DocxManuscriptImportPlan,
-  renderedLines: Set<string>,
-): void {
-  // A single matching paragraph is too weak a signal for destructive cleanup.
-  // A real generated Word TOC normally contains several cached result rows.
-  if (renderedLines.size < 2) return;
-
-  for (const section of plan.sections) {
-    section.blocks = section.blocks.filter((block) => {
-      const text = normalizeWordTocDisplayText(blockPlainText(block));
-      return !text || !renderedLines.has(text);
-    });
-  }
-
-  plan.sections = plan.sections.filter((section) => {
-    if (!isTocHeading(section.title)) return true;
-    return section.blocks.some((block) => blockPlainText(block).trim().length > 0);
-  });
-}
-
 export function normalizeWordTocDisplayText(value: string): string {
   return value
     .replace(/\u00a0/g, ' ')
@@ -219,26 +196,6 @@ export function normalizeWordTocDisplayText(value: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .toLocaleLowerCase();
-}
-
-function blockPlainText(block: OmiBlock): string {
-  if (typeof block.content !== 'string') return '';
-  try {
-    return collectJsonText(JSON.parse(block.content) as unknown);
-  } catch {
-    return block.content;
-  }
-}
-
-function collectJsonText(value: unknown): string {
-  if (!value || typeof value !== 'object') return '';
-  const node = value as { text?: unknown; content?: unknown[] };
-  if (typeof node.text === 'string') return node.text;
-  return (node.content ?? []).map(collectJsonText).join('');
-}
-
-function isTocHeading(value: string): boolean {
-  return /^(contents|table of contents|tartalomjegyz[eé]k|inhaltsverzeichnis)$/i.test(value.trim());
 }
 
 function clampHeadingLevel(level: number): number {

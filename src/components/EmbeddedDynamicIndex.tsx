@@ -1,3 +1,4 @@
+import { findRenderedBlockElement, findRenderedNoteElement } from '../editor/renderedManuscriptNavigation';
 import { translateCatalog } from '../i18n/translate';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -50,7 +51,7 @@ export function EmbeddedDynamicIndex() {
                   className="omi-embedded-dynamic-index-link"
                   aria-label={`${group.label} — ${occurrenceLabel(locale, index + 1)}`}
                   title={goToLabel(locale)}
-                  onClick={() => navigateToIndexTarget(entry.targetBlockId)}
+                  onClick={() => navigateToIndexTarget(entry.targetBlockId, entry.noteTarget?.noteId)}
                 >
                   ↗
                 </button>
@@ -64,12 +65,11 @@ export function EmbeddedDynamicIndex() {
   );
 }
 
-function navigateToIndexTarget(blockId: string | undefined): void {
+function navigateToIndexTarget(blockId: string | undefined, noteId?: string): void {
   if (!blockId) return;
   const reveal = (attempt: number) => {
     window.setTimeout(() => {
-      const target = document.getElementById(`omi-target-${blockId}`)
-        ?? document.querySelector<HTMLElement>(`[data-block-id="${cssEscape(blockId)}"]`);
+      const target = (noteId ? findRenderedNoteElement(noteId) : null) ?? findRenderedBlockElement(blockId);
       if (!target) {
         if (attempt < 12) reveal(attempt + 1);
         return;
@@ -80,11 +80,6 @@ function navigateToIndexTarget(blockId: string | undefined): void {
     }, 80);
   };
   reveal(0);
-}
-
-function cssEscape(value: string): string {
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
-  return value.replace(/["\\]/g, '\\$&');
 }
 
 function defaultIndexTitle(locale: string): string {

@@ -5,10 +5,6 @@ import {
   attachWordGeneratedLists,
   preflightWordGeneratedLists,
 } from './docxGeneratedListImport';
-import {
-  normalizeWordGeneratedIndexSpacing,
-  removeWordGeneratedIndexCache,
-} from './docxGeneratedIndexCleanup';
 import { attachWordIndexData } from './docxIndexImport';
 import { attachWordIndexLocations } from './docxIndexLocationImport';
 import { parseDocxManuscriptWithInlineSemantics } from './docxInlineSemanticsImport';
@@ -91,15 +87,12 @@ export async function parseDocxForStudio(
   const reviewBlockLocations = plan.sections.flatMap(section => section.blocks.map(block => ({ id: block.id, sectionId: section.id })));
   options.onProgress?.({ stage: 'finalizing', largeDocumentMode, monographMode });
 
-  // First normalize only the generated name-index section. Word-import paths
-  // can flatten the boundary between a name and its cached Arabic page number
-  // ("Ignác376" -> "Ignác 376"). Do this before importing XE/index semantics.
-  const spacedPlan = normalizeWordGeneratedIndexSpacing(plan);
-  const indexedPlan = await attachWordIndexData(bufferedFile, spacedPlan);
+  // Generated rows were excluded at their Word field boundaries. Never
+  // discard a real block by comparing its text with a cached result.
+  const indexedPlan = await attachWordIndexData(bufferedFile, plan);
   const locatedIndexPlan = await attachWordIndexLocations(bufferedFile, indexedPlan);
   const tocPlan = await attachWordTableOfContents(bufferedFile, locatedIndexPlan, tocPreflight);
-  const semanticPlan = attachWordGeneratedLists(tocPlan, generatedListPreflight);
-  const cleanPlan = removeWordGeneratedIndexCache(semanticPlan);
+  const cleanPlan = attachWordGeneratedLists(tocPlan, generatedListPreflight);
   reconcileWordReviewTargets(cleanPlan, reviewBlockLocations);
   await yieldToBrowser();
   return cleanPlan;

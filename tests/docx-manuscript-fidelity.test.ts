@@ -2129,3 +2129,102 @@ for (const large of [false, true]) {
     assert.equal(reopened.annotations.filter(a => a.type === 'comment').length, 1);
   });
 }
+
+const indexRun = (text: string) => '<w:r><w:t>' + text + '</w:t></w:r>';
+const fieldBoundary = (kind: string) => '<w:r><w:fldChar w:fldCharType="' + kind + '"/></w:r>';
+const fieldCode = (code: string) => '<w:r><w:instrText>' + code + '</w:instrText></w:r>';
+const complexXe = (term: string) => fieldBoundary('begin') + fieldCode(' XE "') + fieldCode(term + '" ') + fieldBoundary('end');
+const generatedField = (code: string, rows: string) => fieldBoundary('begin') + fieldCode(code)
+  + fieldBoundary('separate') + rows + fieldBoundary('end');
+
+for (const large of [false, true]) {
+  const route = large ? 'monograph' : 'regular';
+  test('Word cached rows sharing real XE headings and captions only remove field results · ' + route, async () => {
+    const page = '<w:r><w:tab/></w:r>' + generatedField('PAGEREF _Toc1', indexRun('9'));
+    const toc = generatedField(' TOC \\o "1-2" ', indexRun('First heading') + page
+      + '</w:p><w:p>' + indexRun('Second heading') + page);
+    const figures = generatedField(' TOC \\c "Figure" ', indexRun('Figure one') + page);
+    const index = generatedField(' INDEX ', indexRun('Subject') + page);
+    const body = '<w:p>' + toc + '</w:p><w:p>' + figures + '</w:p>'
+      + '<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/></w:pPr>'
+      + indexRun('First heading') + complexXe('Heading') + '</w:p>'
+      + '<w:p>' + indexRun('Second heading') + '</w:p>'
+      + '<w:p>' + indexRun('Figure one') + complexXe('Caption') + '</w:p>'
+      + '<w:p>' + indexRun('Subject') + complexXe('Subject') + '</w:p><w:p>' + index + '</w:p>';
+    const file = makeDocx(body);
+    if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+    const check = (plan: DocxManuscriptImportPlan) => {
+      const blocks = plan.sections.flatMap(section => section.blocks);
+      const labels = plan.indexEntries?.map(e => blockText(blocks.find(b => b.id === e.targetBlockId)));
+      assert.deepEqual(labels, ['First heading', 'Figure one', 'Subject']);
+      assert.ok(blocks.some(b => blockText(b) === 'Second heading'));
+      assert.ok(blocks.every(b => !blockText(b).includes('9')));
+    };
+    const plan = await parseDocxForStudio(file);
+    check(plan);
+    assert.ok(plan.tableOfContents);
+    assert.equal(plan.generatedListDefinitions?.length, 1);
+    const manuscript = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Row test' }),
+      sections: plan.sections, indexEntries: plan.indexEntries };
+    const exported = buildDocxExport(manuscript);
+    check(await parseDocxForStudio(new File([new Uint8Array(exported.bytes)], 'rows.docx')));
+  });
+
+  test('Word XE belongs to its own note and paragraph through OMI save and DOCX renumbering · ' + route, async () => {
+    const ns = ' xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const simple = '<w:fldSimple w:instr=" XE &quot;Topic:Detail&quot; \\f &quot;S&quot; "/>';
+    const footnotes = '<w:footnotes' + ns + '><w:footnote w:id="7"><w:p>' + indexRun('First paragraph')
+      + '</w:p><w:p>' + indexRun('Second paragraph') + simple + complexXe('Second') + '</w:p></w:footnote>'
+      + '<w:footnote w:id="8"><w:p>' + complexXe('Unreferenced') + '</w:p></w:footnote></w:footnotes>';
+    const endnotes = '<w:endnotes' + ns + '><w:endnote w:id="7"><w:p>' + indexRun('End text')
+      + '<w:del>' + complexXe('Removed') + '</w:del>' + complexXe('End term') + '</w:p></w:endnote></w:endnotes>';
+    const body = '<w:p>' + indexRun('Main paragraph') + complexXe('Main')
+      + '<w:r><w:footnoteReference w:id="7"/></w:r><w:r><w:endnoteReference w:id="7"/></w:r></w:p>'
+      + '<w:p><w:fldSimple w:instr=" INDEX \\f &quot;S&quot; "/></w:p>';
+    const file = makeDocx(body, { footnotes, entries: [textZipEntry('word/endnotes.xml', endnotes)] });
+    if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+    const check = (plan: DocxManuscriptImportPlan) => {
+      const owner = (id?: string) => plan.annotations.find(n => n.id === id);
+      assert.deepEqual(plan.indexEntries?.map(entry => [
+        entry.terms.join('/'), owner(entry.noteTarget?.noteId)?.noteKind, entry.noteTarget?.paragraphIndex,
+      ]), [['Main', undefined, undefined], ['Topic/Detail', 'footnote', 1], ['Second', 'footnote', 1], ['End term', 'endnote', 0]]);
+      for (const entry of plan.indexEntries!.slice(1)) {
+        assert.equal(entry.targetBlockId, owner(entry.noteTarget!.noteId)!.targetBlockId);
+      }
+      assert.equal(plan.indexDefinitions?.find(item => item.id === plan.indexEntries![1]!.indexId)?.wordType, 'S');
+    };
+    const plan = await parseDocxForStudio(file);
+    check(plan);
+    const source = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Note index' }),
+      sections: plan.sections, annotations: plan.annotations, indexEntries: plan.indexEntries,
+      indexDefinitions: plan.indexDefinitions, generatedIndexes: plan.generatedIndexes };
+    const container = await buildOmiContainer(source);
+    const saved = (await inspectOmiContainer(container.bytes)).manuscript!;
+    assert.deepEqual(saved.indexEntries, JSON.parse(JSON.stringify(source.indexEntries)));
+    const exported = buildDocxExport(saved);
+    const parts = readZipParts(exported.bytes);
+    const main = parts.get('word/document.xml')!.toString('utf8');
+    assert.doesNotMatch(main, /Topic:Detail|End term|Unreferenced|Removed/);
+    assert.ok(main.includes(' INDEX \\f &quot;S&quot; '));
+    assert.match(parts.get('word/footnotes.xml')!.toString('utf8'), /w:footnote w:id="1"[\s\S]*Second paragraph[\s\S]*Topic:Detail/);
+    check(await parseDocxForStudio(new File([new Uint8Array(exported.bytes)], 'notes.docx')));
+
+    const footnote = saved.annotations.find(n => n.noteKind === 'footnote')!;
+    const hidden = { ...saved, annotations: saved.annotations.map(n => n.id === footnote.id ? { ...n, renderingHint: 'hidden' as const } : n) };
+    assert.deepEqual(publicPublicationManuscript(hidden).indexEntries?.map(e => e.terms[0]), ['Main', 'End term']);
+    const { removeNoteFromState, reconcileNoteState } = await import('../src/model/notes.ts');
+    const moved = { ...saved, indexEntries: saved.indexEntries!.map(e => e.noteTarget ? { ...e, targetBlockId: 'stale' } : e) };
+    assert.equal(reconcileNoteState(moved).state.indexEntries![1]!.targetBlockId, footnote.targetBlockId);
+    assert.deepEqual(removeNoteFromState(saved, footnote.id).state.indexEntries?.map(e => e.terms[0]), ['Main', 'End term']);
+  });
+}
+
+test('Incomplete Word TOC fields and mixed paragraphs never consume manuscript text', async () => {
+  const contents = '<w:p>' + indexRun('Before') + generatedField('TOC', indexRun('Results')) + indexRun('After') + '</w:p>'
+    + '<w:p>' + fieldBoundary('begin') + fieldCode('TOC') + fieldBoundary('separate') + indexRun('Unclosed')
+    + '</w:p><w:p>' + indexRun('Survivor') + complexXe('Survivor') + '</w:p>';
+  const plan = await parseDocxForStudio(makeDocx(contents));
+  const text = plan.sections.flatMap(s => s.blocks).map(blockText).join(' ');
+  assert.match(text, /Before.*After.*Survivor/);
+  assert.ok(plan.indexEntries?.[0]?.targetBlockId);
+});

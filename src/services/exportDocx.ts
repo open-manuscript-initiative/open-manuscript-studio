@@ -83,7 +83,7 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
     ? getManuscriptFundingStatement(manuscript)
     : '';
   const localNoteLayout = profile.rules.notes.localNotePlacement ?? 'inline';
-  const indexEntriesByBlock = collectIndexEntriesByBlock(manuscript.indexEntries ?? []);
+  const { byBlock: indexEntriesByBlock, byNote: indexEntriesByNote } = groupIndexEntries(manuscript.indexEntries ?? []);
   const indexTypes=wordIndexTypes(manuscript,warnings);
   const annotationsById = new Map(
     manuscript.annotations.filter(isNoteAnnotation).map((annotation) => [annotation.id, annotation]),
@@ -157,7 +157,8 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
           },
         );
         const target = kind === 'footnote' ? footnotes : endnotes;
-        target.push({ id, body: noteDocument, customMark:getNoteCustomMark(note) });
+        target.push({ id, body: noteDocument, customMark:getNoteCustomMark(note),
+          indexEntries: indexEntriesByNote.get(noteId) });
       }
       return { kind, id, customMark:getNoteCustomMark(note) };
     };
@@ -238,11 +239,18 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
     });
   }
 
+  const usedIndexes = new Set<string>();
+  for (const entries of indexEntriesByBlock.values()) {
+    for (const entry of entries) usedIndexes.add(entry.indexId ?? DEFAULT_INDEX_ID);
+  }
+  for (const note of [...footnotes, ...endnotes]) {
+    for (const entry of note.indexEntries ?? []) usedIndexes.add(entry.indexId ?? DEFAULT_INDEX_ID);
+  }
   for(const index of manuscript.generatedIndexes??[]){
     // Legacy generated indexes were keyed by kind, before explicit indexId was introduced.
     const candidates=(manuscript.indexDefinitions??[]).filter(definition=>definition.kind===index.kind);
     const key=index.indexId??(candidates.length===1?candidates[0]!.id:DEFAULT_INDEX_ID);
-    if(![...indexEntriesByBlock.values()].some(entries=>entries.some(entry=>(entry.indexId??DEFAULT_INDEX_ID)===key)))continue;
+    if (!usedIndexes.has(key)) continue;
     if(key!==DEFAULT_INDEX_ID&&!indexTypes.has(key))continue;
     const title=index.title?.trim()||manuscript.indexDefinitions?.find(d=>d.id===key)?.title||localizedIndexLabel(context.locale);
     body.push(paragraph(title,index.source?.fieldForm==='simple'?'OMIIndexTitle':'Heading1'));
@@ -277,8 +285,8 @@ ${characterStylesXml()}${sourceStyles.xml()}
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xml(context.title)}</dc:title><dc:language>${xml(context.locale)}</dc:language><cp:lastModifiedBy>Open Manuscript Studio</cp:lastModifiedBy><dcterms:modified xsi:type="dcterms:W3CDTF">${new Date().toISOString()}</dcterms:modified></cp:coreProperties>`;
 
   // Render note parts first so their own relationship registries are complete.
-  const footnoteXml=footnotes.length?renderWordNotes('footnote',footnotes,continueFootnotes,footnoteLinks):undefined;
-  const endnoteXml=endnotes.length?renderWordNotes('endnote',endnotes,true,endnoteLinks):undefined;
+  const footnoteXml=footnotes.length?renderWordNotes('footnote',footnotes,continueFootnotes,footnoteLinks,indexTypes,warnings):undefined;
+  const endnoteXml=endnotes.length?renderWordNotes('endnote',endnotes,true,endnoteLinks,indexTypes,warnings):undefined;
   const entries = [
     textZipEntry('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>${numbering.size ? '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${footnotes.length ? '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>' : ''}${endnotes.length ? '<Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>' : ''}${runningParts.contentTypes()}${images.contentTypes()}</Types>`),
     textZipEntry('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`),
@@ -683,7 +691,13 @@ function renderBookmarkRanges(runs:readonly WordInlinePart[], ranges:readonly {i
 }
 
 type WordNoteKind = 'footnote' | 'endnote';
-type WordNoteBody={id:number;body:NoteJsonNode;customMark?:'*';funding?:boolean};
+type WordNoteBody = {
+  id: number;
+  body: NoteJsonNode;
+  customMark?: '*';
+  funding?: boolean;
+  indexEntries?: OmiIndexEntry[];
+};
 type NativeWordNoteReference={kind:WordNoteKind;id:number;customMark?:'*'};
 type NativeWordField=WordCrossReferenceField&{name:string};
 type ResolveWordCrossReference=(id:string)=>NativeWordField|undefined;
@@ -759,7 +773,10 @@ function renderJsonNode(
   return children;
 }
 
-function renderWordNotes(kind: WordNoteKind, notes: readonly WordNoteBody[], allowContinuation = true,links?:WordHyperlinkRegistry): string {
+function renderWordNotes(
+  kind: WordNoteKind, notes: readonly WordNoteBody[], allowContinuation: boolean,
+  links: WordHyperlinkRegistry, indexTypes: ReadonlyMap<string, string>, warnings: string[],
+): string {
   const root = kind === 'footnote' ? 'footnotes' : 'endnotes';
   const item = kind === 'footnote' ? 'footnote' : 'endnote';
   const reference = kind === 'footnote' ? 'footnoteRef' : 'endnoteRef';
@@ -775,13 +792,22 @@ function renderWordNotes(kind: WordNoteKind, notes: readonly WordNoteBody[], all
     collect(note.body);
     if(!paragraphs.length)paragraphs.push({type:'paragraph'});
     const marker=`<w:r><w:rPr><w:rStyle w:val="${kind==='footnote'?'FootnoteReference':'EndnoteReference'}"/></w:rPr>${note.customMark?'<w:t>*</w:t>':`<w:${reference}/>`}</w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>`;
+    const fields = new Map<number, string>();
+    for (const entry of note.indexEntries ?? []) {
+      let position = entry.noteTarget!.paragraphIndex;
+      if (!Number.isInteger(position) || position < 0 || position >= paragraphs.length) {
+        warnings.push('An indexed note paragraph is missing. Its XE field was retained at the end of the same note.');
+        position = paragraphs.length - 1;
+      }
+      fields.set(position, (fields.get(position) ?? '') + renderWordIndexEntryFields([entry], indexTypes));
+    }
     const content=paragraphs.map((p,index)=>{
       const attrs={...p.attrs};
       if(kind==='footnote'){
         if(attrs.omiKeepLines===undefined)attrs.omiKeepLines=!allowContinuation;
         if(!allowContinuation&&index<paragraphs.length-1&&attrs.omiKeepNext===undefined)attrs.omiKeepNext=true;
       }
-      return `<w:p><w:pPr><w:pStyle w:val="${note.funding?'FundingNote':kind==='footnote'?'FootnoteText':'EndnoteText'}"/>${paragraphFormattingWordXml(attrs)}</w:pPr>${index===0?marker:''}${renderJsonContent(p,links)}</w:p>`;
+      return `<w:p><w:pPr><w:pStyle w:val="${note.funding?'FundingNote':kind==='footnote'?'FootnoteText':'EndnoteText'}"/>${paragraphFormattingWordXml(attrs)}</w:pPr>${index===0?marker:''}${renderJsonContent(p,links)}${fields.get(index) ?? ''}</w:p>`;
     }).join('');
     return `<w:${item} w:id="${note.id}">${content}</w:${item}>`;
   }).join('');
@@ -846,15 +872,21 @@ function wordRun(run: WordTextRun, sourceStyles?: SourceWordStyleRegistry, sourc
   return links?.wrap(run.link,run.linkTitle,content)??content;
 }
 
-function collectIndexEntriesByBlock(entries: readonly OmiIndexEntry[]): Map<string, OmiIndexEntry[]> {
-  const result = new Map<string, OmiIndexEntry[]>();
+function groupIndexEntries(entries: readonly OmiIndexEntry[]) {
+  const byBlock = new Map<string, OmiIndexEntry[]>();
+  const byNote = new Map<string, OmiIndexEntry[]>();
   for (const entry of entries) {
-    if (!entry.targetBlockId || (entry.relation && entry.relation !== 'location')) continue;
-    const bucket = result.get(entry.targetBlockId) ?? [];
+    if (entry.relation && entry.relation !== 'location') continue;
+    // A note's main-text reference is for navigation only. Never fall back to
+    // publishing its fields in the body if the note is absent or private.
+    const target = entry.noteTarget ? entry.noteTarget.noteId : entry.targetBlockId;
+    if (!target) continue;
+    const group = entry.noteTarget ? byNote : byBlock;
+    const bucket = group.get(target) ?? [];
     bucket.push(entry);
-    result.set(entry.targetBlockId, bucket);
+    group.set(target, bucket);
   }
-  return result;
+  return { byBlock, byNote };
 }
 
 /** Word has one-character index type selectors; reserve I for the default. */

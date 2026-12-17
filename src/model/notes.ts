@@ -293,11 +293,25 @@ export function reconcileNoteState(
     return { ...block, content: nextContent, ...(visual?{visual}:{}) };
   });
 
+  // A note's reference may move to another block or be deleted. Its XE
+  // occurrences must follow the stable annotation, never the old paragraph.
+  const indexEntries = state.indexEntries?.some(entry => entry.noteTarget)
+    ? state.indexEntries.flatMap(entry => {
+        if (!entry.noteTarget) return [entry];
+        const id = entry.noteTarget.noteId;
+        const occurrence = firstOccurrenceByNoteId.get(id);
+        if (!annotationById.has(id) || (!occurrence && options.removeOrphanAnnotations)) return [];
+        return [occurrence && occurrence.blockId !== entry.targetBlockId
+          ? { ...entry, targetBlockId: occurrence.blockId } : entry];
+      })
+    : state.indexEntries;
+
   return {
     state: {
       ...state,
       sections: nextSections,
       annotations: nextAnnotations,
+      ...(indexEntries ? { indexEntries } : {}),
     },
     blockChanges,
     removedAnnotations,
