@@ -23,7 +23,13 @@ The example units enforce PrivateNetwork=yes, IPAddressDeny=any and IPAddressAll
 
 ## 2. Install on a test instance or maintenance window
 
-Build from the **merged and reviewed** Studio code. Commands below are a starting example and must be adapted to the actual repository path and Unix identities.
+For an existing worker, follow the [coordinated upgrade and rollback procedure](pdf-worker-module-deployment.md).
+The following example covers **first installation** from a reviewed build.
+Place a reviewed, administrator-owned copy of `scripts/pdf-worker-deployment.sh`
+at `/root/pdf-worker-deployment.sh` before using its fixed module list. Review
+the compiled files independently and adapt the repository path and identities
+to the host. For press tasks, provision the [isolated Zod dependency](../print-production.md)
+in the worker prefix before enabling those tasks.
 
 ~~~bash
 # Run as root in a maintenance window with no active PDF jobs.
@@ -62,10 +68,10 @@ runuser -u "$omi_api_user" -- env \
   "$omi_node_bin/npm" --prefix server run build
 
 # Do not copy a stale or partial dist after a failed build.
-for file in workers/pdfWorkerServer.js services/epubCheckExecutor.js services/vivliostylePdfRenderer.js services/issuePdfSlice.js \
-  services/pressPdf.js services/pressPdfPython.js \
-  security/pdfWorkerEnvironment.js security/pdfWorkerTransport.js \
-  security/pdfSubprocess.js; do
+module_list="$(bash /root/pdf-worker-deployment.sh --list-modules)"
+mapfile -t worker_modules <<< "$module_list"
+test "${#worker_modules[@]}" -eq 12
+for file in "${worker_modules[@]}"; do
   test -s "server/dist/$file"
 done
 
@@ -83,10 +89,7 @@ if ! test -s /opt/omi-pdf-worker/package.json; then
   printf '{"type":"module"}\n' > /opt/omi-pdf-worker/package.json
 fi
 chmod 0644 /opt/omi-pdf-worker/package.json
-for file in workers/pdfWorkerServer.js services/epubCheckExecutor.js services/vivliostylePdfRenderer.js services/issuePdfSlice.js \
-  services/pressPdf.js services/pressPdfPython.js \
-  security/pdfWorkerEnvironment.js security/pdfWorkerTransport.js \
-  security/pdfSubprocess.js; do
+for file in "${worker_modules[@]}"; do
   install -o root -g root -m 0644 \
     "server/dist/$file" "/opt/omi-pdf-worker/$file"
 done
