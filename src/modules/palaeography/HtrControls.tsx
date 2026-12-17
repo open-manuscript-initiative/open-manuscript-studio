@@ -108,6 +108,7 @@ export function HtrControls({ locale, testedPage, count, current, hand, session:
     { style: 'percent', maximumFractionDigits: 2 }) + ' (' + errors + '/' + characters + ')';
   return <section className="paleo-htr">
     <small>{t.guide}</small>
+    <small>{t.dataBoundary}</small>
     {!rtl && <label>{t.reader}
       <select value={selected} disabled={!hand} onChange={event => select(event.target.value as Choice)}>
         {([...profiles, 'own'] as const).map(key => {
