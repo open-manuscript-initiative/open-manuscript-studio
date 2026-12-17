@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const RELEASE_ASSETS = Object.freeze([
@@ -51,12 +51,29 @@ export function checksumManifest(hashes) {
   return Object.keys(hashes).sort().map(name => hashes[name] + '  ' + name + '\n').join('');
 }
 
+// Older Tauri archives include the whole bundle tree, including linuxdeploy
+// AppImages under appimage/tools. Installer-only uploads start at bundle/.
+function linuxInstaller(files, root, suffix, product) {
+  const format = suffix === '.AppImage' ? 'appimage' : 'deb';
+  const directories = [join(root, 'release', 'bundle', format), join(root, format)];
+  const matches = files.filter(path => directories.includes(dirname(path)) && path.endsWith(suffix));
+  if (matches.length !== 1 || basename(matches[0]) !== product + suffix) {
+    throw new Error(`RC_ASSET_MISSING_OR_AMBIGUOUS: expected ${product}${suffix} in ${format}/, found ${matches.length} direct candidate(s).`);
+  }
+  return matches[0];
+}
+
 export async function prepareReleaseAssets(inputDirectory, outputDirectory) {
+  const { productName, version } = JSON.parse(await readFile(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
   const inputs = new Map();
   const selected = [];
   for (const [platform, suffix, name] of RELEASE_ASSETS) {
-    if (!inputs.has(platform)) inputs.set(platform,
-      await regularFiles(join(inputDirectory, 'open-manuscript-studio-' + platform)));
+    const root = join(inputDirectory, 'open-manuscript-studio-' + platform);
+    if (!inputs.has(platform)) inputs.set(platform, await regularFiles(root));
+    if (platform === 'linux-x86_64') {
+      selected.push([linuxInstaller(inputs.get(platform), root, suffix, productName + '_' + version + '_amd64'), name]);
+      continue;
+    }
     const matches = inputs.get(platform).filter(path => suffix.startsWith('.')
       ? path.endsWith(suffix) : basename(path) === suffix);
     if (matches.length !== 1) throw new Error('RC_ASSET_MISSING_OR_AMBIGUOUS: ' + name);

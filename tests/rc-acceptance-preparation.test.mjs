@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { glob, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { REQUIRED_WORKFLOWS } from '../scripts/aggregate-rc-evidence.mjs';
 import { RC_MANUAL_GATES, validateRcEvidence } from '../scripts/rc-evidence.mjs';
@@ -16,15 +16,20 @@ const report = () => ({ schemaVersion: 1, kind: 'studio-1.0-rc-evidence-inventor
   workflows: REQUIRED_WORKFLOWS.map((spec, index) => ({ workflow: spec.id, status: 'pass', sha, runId: spec.id === 'tauri-desktop.yml' ? 105 : 200 + index })),
 });
 
-async function fixture(t) {
+const tauri = JSON.parse(await readFile(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+const linuxName = tauri.productName + '_' + tauri.version + '_amd64';
+
+async function fixture(t, linuxBase = 'release/bundle') {
   const root = await mkdtemp(join(tmpdir(), 'synthetic-rc-acceptance-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const input = join(root, 'input'), output = join(root, 'assets');
   const paths = [], hashes = {};
   for (const [index, [platform, suffix, name]] of RELEASE_ASSETS.entries()) {
-    const directory = join(input, 'open-manuscript-studio-' + platform, 'bundle');
-    await mkdir(directory, { recursive: true });
-    const path = join(directory, suffix.startsWith('.') ? 'synthetic-installer' + suffix : suffix);
+    const root = join(input, 'open-manuscript-studio-' + platform);
+    const path = platform === 'linux-x86_64'
+      ? join(root, linuxBase, suffix === '.deb' ? 'deb' : 'appimage', linuxName + suffix)
+      : join(root, 'bundle', suffix.startsWith('.') ? 'synthetic-installer' + suffix : suffix);
+    await mkdir(dirname(path), { recursive: true });
     const content = Buffer.from('synthetic installer bytes ' + index);
     await writeFile(path, content); paths.push(path);
     hashes[name] = createHash('sha256').update(content).digest('hex');
@@ -40,6 +45,52 @@ test('one shared preparation hashes all seven exact bytes with platform-specific
   const manifest = await readFile(join(f.output, 'SHA256SUMS.txt'), 'utf8');
   for (const [name, hash] of Object.entries(f.hashes)) assert.ok(manifest.includes(hash + '  ' + name + '\n'));
 });
+
+test('full Tauri tree selects the Studio installer even when linuxdeploy tools are AppImages', async t => {
+  const f = await fixture(t);
+  const tools = join(dirname(f.paths[0]), 'tools');
+  await mkdir(tools);
+  for (const helper of ['linuxdeploy-07333c6-x86_64.AppImage', 'linuxdeploy-plugin-appimage.AppImage']) {
+    await writeFile(join(tools, helper), 'bundler only');
+  }
+  assert.deepEqual(await prepareReleaseAssets(f.input, f.output), f.hashes);
+
+  // Exercise the actual upload patterns against the same bundle tree.
+  const workflow = await readFile('.github/workflows/tauri-desktop.yml', 'utf8');
+  const patterns = workflow.match(/artifact: linux-x86_64.*?installers: \|\n((?: +src-tauri\/target\/[^\n]*\n)+)/s);
+  assert.ok(patterns && workflow.includes('matrix.installers || env.DEFAULT_BUNDLES'));
+  const root = join(f.input, 'open-manuscript-studio-linux-x86_64');
+  const paths = patterns[1].trim().split(/\s+/).map(pattern => pattern.slice('src-tauri/target/'.length));
+  const uploaded = await Array.fromAsync(glob(paths, { cwd: root }));
+  assert.deepEqual(uploaded.map(path => join(root, path)).sort(), f.paths.slice(0, 2).sort());
+});
+
+test('installer-only Linux archive preserves the same seven hashes', async t => {
+  const f = await fixture(t, '');
+  assert.deepEqual(await prepareReleaseAssets(f.input, f.output), f.hashes);
+});
+
+test('a bundled tool cannot stand in for Studio even with the expected name', async t => {
+  const f = await fixture(t);
+  const tools = join(dirname(f.paths[0]), 'tools');
+  await mkdir(tools);
+  await rm(f.paths[0]);
+  await writeFile(join(tools, linuxName + '.AppImage'), 'wrong directory');
+  await assert.rejects(prepareReleaseAssets(f.input, f.output), /MISSING_OR_AMBIGUOUS/);
+  await assert.rejects(readdir(f.output), { code: 'ENOENT' });
+});
+
+for (const [index, suffix] of [[0, '.AppImage'], [1, '.deb']]) {
+  test('duplicate and wrong-version Linux ' + suffix + ' fail before staging', async t => {
+    const f = await fixture(t);
+    const wrong = join(dirname(f.paths[index]), tauri.productName + '_0.0.0_amd64' + suffix);
+    await writeFile(wrong, 'other version');
+    await assert.rejects(prepareReleaseAssets(f.input, f.output), /MISSING_OR_AMBIGUOUS/);
+    await rm(f.paths[index]);
+    await assert.rejects(prepareReleaseAssets(f.input, f.output), /MISSING_OR_AMBIGUOUS/);
+    await assert.rejects(readdir(f.output), { code: 'ENOENT' });
+  });
+}
 
 test('ambiguous or missing native assets fail before any review output is created', async t => {
   const f = await fixture(t);
