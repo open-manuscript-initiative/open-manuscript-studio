@@ -190,6 +190,10 @@ jobs:
           - platform: ubuntu-22.04
             args: '--bundles appimage,deb'
             artifact: linux-x86_64
+            # Keep bundler tools and the unpacked AppDir out of the installer archive.
+            installers: |
+              src-tauri/target/release/bundle/appimage/*.AppImage
+              src-tauri/target/release/bundle/deb/*.deb
           - platform: windows-latest
             args: '--bundles msi,nsis'
             artifact: windows-x86_64
@@ -330,10 +334,17 @@ jobs:
         run: |
           set -euo pipefail
 
-          deb="$(find "$GITHUB_WORKSPACE/src-tauri/target" -type f -path '*/release/bundle/deb/*.deb' -print -quit)"
-          appimage="$(find "$GITHUB_WORKSPACE/src-tauri/target" -type f -path '*/release/bundle/appimage/*.AppImage' -print -quit)"
-          test -n "$deb"
-          test -n "$appimage"
+          shopt -s nullglob
+          bundle="$GITHUB_WORKSPACE/src-tauri/target/release/bundle"
+          debs=("$bundle"/deb/*.deb)
+          appimages=("$bundle"/appimage/*.AppImage)
+          if (( ${#debs[@]} != 1 || ${#appimages[@]} != 1 )); then
+            echo 'Expected exactly one Linux DEB and one Studio AppImage.' >&2
+            exit 1
+          fi
+          deb="${debs[0]}"
+          appimage="${appimages[0]}"
+          [[ -f "$deb" && ! -L "$deb" && -f "$appimage" && ! -L "$appimage" ]]
 
           package="$(dpkg-deb -f "$deb" Package)"
           test -n "$package"
@@ -491,11 +502,13 @@ jobs:
       - name: Upload desktop installers
         id: installers
         uses: actions/upload-artifact@v7
-        with:
-          name: open-manuscript-studio-${{ matrix.artifact }}
-          path: |
+        env:
+          DEFAULT_BUNDLES: |
             src-tauri/target/**/release/bundle/**
             src-tauri/target/release/bundle/**
+        with:
+          name: open-manuscript-studio-${{ matrix.artifact }}
+          path: ${{ matrix.installers || env.DEFAULT_BUNDLES }}
           if-no-files-found: error
 
       - name: Link this platform's tested build
