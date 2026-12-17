@@ -230,6 +230,13 @@ jobs:
           rustc --edition=2021 --test src-tauri/src/atomic_manuscript_write.rs -o "$RUNNER_TEMP/omi-atomic-stage-tests.exe"
           "$RUNNER_TEMP/omi-atomic-stage-tests.exe"
 
+      - name: Test Windows startup document admission
+        if: matrix.artifact == 'windows-x86_64'
+        shell: bash
+        run: |
+          rustc --edition=2021 --test src-tauri/src/windows_opened_document.rs -o "$RUNNER_TEMP/omi-windows-activation-tests.exe"
+          "$RUNNER_TEMP/omi-windows-activation-tests.exe"
+
       - name: Cache Rust build
         uses: swatinem/rust-cache@v2
         with:
