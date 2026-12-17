@@ -255,3 +255,18 @@ test('the report contains only content-neutral run identifiers and archive check
   assert.match(serialized, /sha256:[a-f0-9]{64}/);
   assert.equal(report.workflows.find(w => w.workflow === 'pkp-integration-environment.yml').artifacts.length, 8);
 });
+
+test('production collaboration proxy coverage gates both Build and candidate evidence', () => {
+  const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
+  assert.match(ci, /needs: \[[^\]\n]*\bcollaboration-proxy\b/);
+  assert.match(ci, /\n {2}collaboration-proxy:\n {4}name: Collaboration proxy checks\n/);
+  assert.ok(ci.includes('node --test tests/collaboration-websocket-smoke.test.mjs'));
+  assert.ok(ci.includes('python3 tests/provision-collaboration.test.py'));
+  assert.ok(ci.includes('npm run test:collaboration-invitations'));
+  assert.ok(ci.includes('node --test tests/collaboration-workspace.postgres.browser.mjs'));
+  assert.ok(ci.includes('check-collaboration-websocket.mjs http://127.0.0.1:3022/collaboration/ws'));
+  assert.ok(ci.includes('check-collaboration-websocket.mjs https://studio.openmanuscript.org/collaboration/ws'));
+  const workflows = complete();
+  workflows['ci.yml'].jobs.find(job => job.name === 'Collaboration proxy checks').conclusion = 'skipped';
+  assert.ok(failureCodes(assess(workflows)).includes('MISSING_OR_SKIPPED_JOB'));
+});
