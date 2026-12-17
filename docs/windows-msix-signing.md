@@ -131,3 +131,29 @@ The Studio checks Windows package identity before checking or installing a deskt
 - MSIX certificate requirements: https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview
 - Windows SDK MakeAppx: https://learn.microsoft.com/en-us/windows/uwp/packaging/create-app-package-with-makeappx-tool
 - Tauri build without bundling: https://v2.tauri.app/distribute/
+
+
+## Windows Explorer OMI activation
+
+The MSIX manifest registers **only `.omi`** with Windows. General `.json`
+files are intentionally not registered, including multi-extension
+`.omi.json` files (open those through Studio's file picker). The existing
+`openmanuscript` URI protocol and reserved Store identity remain unchanged.
+An Explorer activation launches the native executable with the selected
+absolute path. Studio receives only the one startup path through a one-shot,
+read-only main-WebView command after authentication, applies the normal OMI
+import size and integrity checks, and opens an independent working session.
+Explicit Save As is required to select the original location again; no
+filesystem scope or automatic permission to overwrite is granted. Existing
+open manuscript identities are rejected before restoring assets, to protect
+working sessions.
+
+Before production publication, verify the signed test Store package on real
+Windows: select Studio under **Open with** for a valid synthetic `.omi` file
+with spaces/non-ASCII characters, test cold and already-running activation
+(the latter may start a separate process), empty/corrupt and oversized OMI
+files, ordinary startup, unchanged ORCID protocol, a saved work session, and
+Save As. Confirm the original file hash is unchanged by opening. Verify Store
+upgrade, data/profile preservation, signature and file association after the
+upgrade. The automated manifest/receiver/path tests do not substitute for
+this device acceptance.
