@@ -19,7 +19,7 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
       ...['provenance', 'print', 'editor', 'delivery'].map(suite => `Browser regressions (${suite}, no retries)`),
       ...[1, 2, 3, 4].map(shard => `Browser smoke (${shard}/4)`),
       ...['chrome-current', 'chrome-previous', 'edge-current', 'edge-previous', 'firefox-current'].map(target => `Release browser (${target})`),
-      'Collaboration demo checks', 'Integration state PostgreSQL gate'],
+      'Collaboration proxy checks', 'Integration state PostgreSQL gate'],
     artifacts: [],
   },
   {
