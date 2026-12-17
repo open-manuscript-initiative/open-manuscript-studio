@@ -30,7 +30,26 @@ The current supported production profile is a single VPS. Its API process also h
 
 On 2026-12-06 the production operator reported that local editing worked before invitation, while both participants could chat but neither could edit after sharing. The existing Nginx rules exposed the demo on ports 3020/3021 and REST on port 3001, but did not expose the production WebSocket listener. After adding the production proxy, the operator confirmed that shared editing worked. This is operator-reported functional evidence, not a simultaneous-edit, reconnect, revocation or durability test.
 
-For the Plesk domain, open Apache & nginx Settings → Additional nginx directives. Preserve existing rules, including the demo, and add this rule only if not already present:
+### Plesk migration
+
+The Studio API owns the production WebSocket. A separate service for the retired sponsor prototype is unnecessary. The deployment still checks the REST capability, the loopback WebSocket and the public WebSocket. It no longer installs, starts or probes the prototype.
+
+1. For a host with manual Plesk settings, save the current Additional nginx directives. Keep the existing production location and the rules for the API, integrations and print rendering. Remove only the two old locations `/collaboration-demo/api/` and `/collaboration-demo/ws` and their demo marker comments. Some installs put the production location **inside** those markers. Keep it exactly once.
+2. Deploy the Studio revision containing this change. The normal static site sync removes the old demo assets. Check that the **current** deployment passed both WebSocket probes.
+3. For an existing host with the old systemd service, or to provision the proxy from the shell, review [the migration script](../../scripts/provision-collaboration.py) from the deployed revision. Use a root-owned copy in the Plesk terminal. The default command previews the changes. The second applies them.
+
+```sh
+python3 -I /root/provision-collaboration.py
+python3 -I /root/provision-collaboration.py --apply
+```
+
+The script targets the documented single-VPS paths for `studio.openmanuscript.org`. It keeps an existing production proxy and can add a missing one once the local API is running. It rejects ambiguous rules and custom combined sudo grants. Review those manually before retrying. It validates the local WebSocket, reconfigures Plesk for a changed vhost, checks Nginx and verifies the public upgrade. A failed proxy change restores the prior vhost file before retiring any service.
+
+The script removes only the dedicated demo restart grant and disables the old unit. It moves the unit, its environment file, synthetic data and remaining demo assets to a restricted recovery directory in `/var/backups`. It leaves the Studio API unit and PostgreSQL untouched. Keep the backup private because it may contain old credentials. After verifying the migration, dispose of it under the host's retention policy. The script does not change remote hosts or restart the Studio API.
+
+### Standalone production rule
+
+For a fresh Plesk domain, open Apache & nginx Settings → Additional nginx directives. Add this rule only if it is missing.
 
 ```nginx
 location ^~ /collaboration/ws {

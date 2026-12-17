@@ -493,7 +493,7 @@ class WebViewStartupGuards(unittest.TestCase):
         self.command = Mock(return_value=['node', 'check'])
         self.api = self.enterContext(patch.multiple(
             self.upgrade, free_port=DEFAULT, port_closed=DEFAULT, webview_policy=DEFAULT,
-            windows=DEFAULT, close_studio=DEFAULT, time=DEFAULT, subprocess=DEFAULT, socket=DEFAULT))
+            windows=DEFAULT, close_studio=DEFAULT, time=DEFAULT, subprocess=DEFAULT, HTTPConnection=DEFAULT))
         self.api['time'].monotonic.side_effect = lambda: self.clock
         self.api['time'].sleep.side_effect = self.advance
         self.api['free_port'].side_effect = [50101, 50102]
@@ -501,7 +501,11 @@ class WebViewStartupGuards(unittest.TestCase):
         self.api['windows'].return_value = {'tauri window': [12]}
         self.api['subprocess'].Popen.side_effect = self.launch
         self.api['close_studio'].side_effect = self.close
-        self.connect = self.api['socket'].socket.return_value.__enter__.return_value.connect
+        self.connect = self.api['HTTPConnection']
+        self.client = self.connect.return_value
+        self.response = self.client.getresponse.return_value
+        self.response.status = 200
+        self.response.read.return_value = b'[{"type":"page","url":"http://tauri.localhost/"}]'
         self.enterContext(patch.dict(self.upgrade._smoke, process_entries=lambda: [(55, 42, 'msedgewebview2.exe')]))
         self.enterContext(patch('builtins.print'))
 
@@ -516,10 +520,11 @@ class WebViewStartupGuards(unittest.TestCase):
         studio.returncode = 0
 
     def test_slow_initial_listener_reuses_the_original_process(self):
-        def delayed(address):
-            self.assertEqual(address, ('127.0.0.1', 50101))
+        def delayed(host, port, timeout):
+            self.assertEqual((host, port, timeout), ('127.0.0.1', 50101, 4))
             if self.clock < 55:
                 raise ConnectionRefusedError()
+            return DEFAULT
         self.connect.side_effect = delayed
         self.upgrade.native_ui_check(self.app, 'seed', self.command)
         self.assertEqual(self.clock, 55)
@@ -527,12 +532,57 @@ class WebViewStartupGuards(unittest.TestCase):
         self.api['subprocess'].Popen.assert_called_once()
         self.api['subprocess'].run.assert_called_once()
 
+    def test_listener_can_precede_the_studio_page_by_more_than_twenty_seconds(self):
+        def targets(limit):
+            self.command.assert_not_called()
+            if self.clock < 5:
+                return b'[]'
+            if self.clock < 30:
+                return (b'[{"type":"page","url":"about:blank"},'
+                        b'{"type":"worker","url":"http://tauri.localhost/worker.js"}]')
+            return b'[{"type":"webview","url":"http://tauri.localhost/index.html"}]'
+        self.response.read.side_effect = targets
+        self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.assertEqual(self.clock, 30)
+        self.client.request.assert_called_with('GET', '/json/list')
+        self.assertEqual(self.client.close.call_count, self.connect.call_count)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.api['subprocess'].run.assert_called_once()
+
+    def test_lookalike_origin_never_seeds_or_relaunches(self):
+        self.response.read.return_value = b'[{"type":"page","url":"http://tauri.localhost.invalid/"}]'
+        with self.assertRaisesRegex(RuntimeError, 'did not expose the Studio page.*other page'):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.assertEqual(self.clock, 90)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.command.assert_not_called()
+
+    def test_disappearing_listener_does_not_permit_a_retry(self):
+        self.response.read.return_value = b'[]'
+        self.client.request.side_effect = [None, ConnectionRefusedError()]
+        with self.assertRaisesRegex(RuntimeError, 'listener disappeared'):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.command.assert_not_called()
+
+    def test_target_list_redirect_or_invalid_payload_fails_closed(self):
+        for status, data in [(302, b'[]'), (200, b'{}'), (200, b'[{"type":"page"}]'),
+                             (200, b'broken'), (200, b' ' * (1024 * 1024 + 1))]:
+            with self.subTest(status=status, length=len(data)):
+                self.response.status = status
+                self.response.read.return_value = data
+                with self.assertRaises((RuntimeError, ValueError)):
+                    self.upgrade.seed_page_ready(self.studio, 50101)
+                self.assertEqual(self.clock, 0)
+                self.assertEqual(self.client.close.call_count, self.connect.call_count)
+
     def test_only_clean_pre_seed_refusal_can_retry_on_a_fresh_port(self):
-        def refused(address):
-            if address[1] == 50101:
+        def refused(host, port, timeout):
+            if port == 50101:
                 raise ConnectionRefusedError()
             self.api['close_studio'].assert_called_once()
             self.api['webview_policy'].return_value.__exit__.assert_called_once()
+            return DEFAULT
         self.connect.side_effect = refused
         self.upgrade.native_ui_check(self.app, 'seed', self.command)
         self.assertEqual(self.clock, 90)
@@ -565,7 +615,7 @@ class WebViewStartupGuards(unittest.TestCase):
         self.command.assert_not_called()
 
     def test_exited_baseline_is_not_relaunched(self):
-        def exited(address):
+        def exited(host, port, timeout):
             self.studio.returncode = 9
             raise ConnectionRefusedError()
         self.connect.side_effect = exited

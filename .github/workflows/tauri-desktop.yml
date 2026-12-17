@@ -45,6 +45,8 @@ on:
       - 'tests/windows-installer.py'
       - 'tests/windows-upgrade-wizard-test.py'
       - 'tests/windows-installed-ui.mjs'
+      - 'tests/windows-studio-page.mjs'
+      - 'tests/windows-studio-page.test.mjs'
       - 'tests/windows-login-heading.ps1'
       - 'tests/windows-upgrade.py'
       - 'tests/windows-upgrade-ui.mjs'
@@ -354,6 +356,10 @@ jobs:
             "$appimage" --appimage-extract >/dev/null
           )
           test -x "$extract_dir/squashfs-root/AppRun"
+
+      - name: Test installed WebView2 document selection
+        if: matrix.artifact == 'windows-x86_64'
+        run: node --test tests/windows-studio-page.test.mjs
 
       - name: Test Windows upgrade wizard selection guards
         if: matrix.artifact == 'windows-x86_64'

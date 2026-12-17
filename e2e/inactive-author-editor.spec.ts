@@ -231,13 +231,13 @@ test('visual blocks synchronize in the publication and resumed author views with
     editor.commands.setTextSelection({ from: start, to: start + 9 });
     return { editor, element };
   });
+  // Finish module loading before layout starts. DevTools can lose an awaited
+  // import during layout, and retrying an insertion could duplicate the edit.
+  await page.addScriptTag({ type: 'module', url: '/e2e/support/visualBlockFixture.ts' });
+  await page.waitForFunction(() => typeof window.__omiInsertSyncedTable === 'function');
   const publication = await openPublication(page);
   await expect(publication.locator('p[data-block-id="source-0"]')).toBeVisible();
-  expect(await page.evaluate(async () => {
-    const { stageInsertBlocks } = await import('/src/app/visualBlockActions.ts');
-    const { createTableBlock } = await import('/src/model/visualBlocks.ts');
-    return stageInsertBlocks('source-section', 1, [createTableBlock([['A', 'B'], ['One', 'Two']], {}, 'synced-table')]);
-  })).toBe(true);
+  expect(await page.evaluate(() => window.__omiInsertSyncedTable())).toBe(true);
   const table = '[data-block-id="synced-table"] .omi-table-editor';
   await expect(publication.locator(table)).toHaveCount(1);
   await expect(publication.locator(table).locator('textarea').last()).toHaveValue('Two');

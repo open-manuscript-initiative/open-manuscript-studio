@@ -1,22 +1,8 @@
-# ADR-022: Isolated Yjs collaboration sponsor demo
+# ADR-022: Retired Yjs sponsor prototype
 
-- Status: Proposed
-- Date: 2026-09-27
+- Status: Retired on 2026-12-17
+- Original proposal: 2026-09-27
 
-## Context
+The isolated prototype demonstrated shared editing in one synthetic room. It used a shared access code and a standalone file store. Its application, development dependencies and deployment job have been removed. No demo identities or documents are imported into Studio.
 
-A sponsor-facing demonstration can show concurrent editing. The first deployment must remain a synthetic, single-room prototype and must not imply production readiness for peer review or editorial workflows.
-
-## Decision
-
-Use Yjs with Hocuspocus as a separate application under demos/collaboration/. Issue a short-lived HMAC session token after a shared access-code check. Persist only the fixed synthetic room through an atomic local-file state adapter. Use loopback-only HTTP and WebSocket listeners behind the existing Plesk Nginx vhost.
-
-Keep the demo isolated from Studio account identity, PostgreSQL, the canonical API, OMI schema/container contracts, manuscript import/export, and OJS/OMP connectors. Keep the single-VPS deployment as the first profile. Do not claim horizontal scaling.
-
-## Consequences
-
-- Existing Studio data paths and services remain independent.
-- The demo can restart and recover the synthetic Yjs state on the same VPS.
-- Multiple nodes are not supported: local-file state and in-process Hocuspocus document ownership are single-node.
-- Production provisioning requires one root step; normal CI deploy gets only a narrowly scoped sidecar restart permission.
-- Collaboration on real manuscripts requires a separate architecture/security ADR for identity, authorization, shared-state durability, recovery, and auditability.
+[ADR-023](adr-023-manuscript-collaboration.md) describes the invitation and authorization model. [ADR-024](adr-024-production-manuscript-collaboration.md) covers the production service and the one-time Plesk migration for servers that hosted the prototype.

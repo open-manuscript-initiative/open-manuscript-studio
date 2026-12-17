@@ -1,7 +1,8 @@
 """Upgrade the pinned public EXE to the candidate on a disposable Windows VM."""
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
@@ -119,10 +120,31 @@ def webview_policy(app, arguments):
                 winreg.DeleteValue(key, name)
 
 
-def seed_listener_ready(studio, port, seconds=90):
-    """Wait for the historical runtime before starting the stateful UI driver."""
+def seed_page_state(port):
+    """Inspect loopback CDP targets without attaching a debugger or navigating."""
+    with closing(HTTPConnection('127.0.0.1', port, timeout=4)) as client:
+        client.request('GET', '/json/list')
+        response = client.getresponse()
+        require(response.status == 200, f'WebView2 target list returned HTTP {response.status}')
+        data = response.read(1024 * 1024 + 1)
+        require(len(data) <= 1024 * 1024, 'WebView2 target list too large')
+    targets = json.loads(data)
+    require(isinstance(targets, list) and all(isinstance(t, dict) and isinstance(t.get('type'), str)
+                                              for t in targets), 'Invalid WebView2 target list')
+    pages = [t.get('url') for t in targets if t['type'] in ('page', 'webview')]
+    require(all(isinstance(url, str) for url in pages), 'Invalid WebView2 page URL')
+    if any(url.startswith('http://tauri.localhost/') for url in pages):
+        return 'ready'
+    if not pages:
+        return 'no page'
+    return 'blank page' if all(url in ('', 'about:blank') for url in pages) else 'other page'
+
+
+def seed_page_ready(studio, port, seconds=90):
+    """Only uninterrupted connection refusal permits a clean pre-seed relaunch."""
     start = time.monotonic()
     report = 15
+    state = None
     while True:
         require(studio.poll() is None, f'Baseline exited before WebView2 was ready: {studio.returncode}')
         elapsed = time.monotonic() - start
@@ -130,22 +152,21 @@ def seed_listener_ready(studio, port, seconds=90):
             children = sum(parent == studio.pid and name.lower() == 'msedgewebview2.exe'
                            for _, parent, name in _smoke['process_entries']())
             print(f'seed: still waiting for WebView2 after {elapsed:.1f}s '
-                  f'(direct WebView2 children={children}, port={port})', flush=True)
+                  f'(direct WebView2 children={children}, port={port}, '
+                  f'state={state or "connection refused"})', flush=True)
             report += 15
         if elapsed >= seconds:
+            require(state is None, f'WebView2 did not expose the Studio page in {seconds}s ({state})')
             return False
         try:
-            with socket.socket() as client:
-                # Do not shorten the last connect until a normal Windows
-                # refusal would be misclassified as a socket timeout.
-                client.settimeout(4)
-                client.connect(('127.0.0.1', port))
+            state = seed_page_state(port)
         except ConnectionRefusedError:
-            time.sleep(0.25)
-            continue
-        print(f'seed: WebView2 listener accepted a connection after {time.monotonic() - start:.1f}s',
-              flush=True)
-        return True
+            require(state is None, 'WebView2 listener disappeared before the Studio page was ready')
+        if state == 'ready':
+            print(f'seed: WebView2 exposed the Studio page after {time.monotonic() - start:.1f}s',
+                  flush=True)
+            return True
+        time.sleep(0.25)
 
 
 def native_ui_check(app, phase, command):
@@ -192,7 +213,7 @@ def native_launch(app, phase, command, port):
 
             wait_until(window_ready, f'Studio main window did not appear in {phase}', seconds=30)
             print(f'{phase}: native main window is visible', flush=True)
-            ready = phase != 'seed' or seed_listener_ready(studio, port)
+            ready = phase != 'seed' or seed_page_ready(studio, port)
             if ready:
                 require(studio.poll() is None, f'Studio exited before the {phase} UI check')
                 subprocess.run(command(port, started), env=env, timeout=150, check=True)
