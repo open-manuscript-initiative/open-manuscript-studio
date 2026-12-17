@@ -92,6 +92,13 @@ export function renderMsixManifest({ identity, publisher, publisherDisplayName, 
                           Square44x44Logo="Assets\\Square44x44Logo.png" />
       <Extensions>
         <uap:Extension Category="windows.protocol"><uap:Protocol Name="openmanuscript" /></uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="omimanuscript">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.omi</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
       </Extensions>
     </Application>
   </Applications>
