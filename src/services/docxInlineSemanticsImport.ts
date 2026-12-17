@@ -1,3 +1,4 @@
+import { generatedWordRows } from './docxGeneratedRows';
 import { importedSourceStyle, resolveSourceStyle, type SourceStyle } from '../model/sourceWordStyles';
 import { readWordParagraphFormatting, readWordParagraphDecoration } from '../model/directParagraphFormatting';
 import { wordDirectFormatting, mergeWordDirectFormatting } from './docxDirectFormatting';
@@ -74,12 +75,15 @@ async function readRichParagraphCandidates(file: File): Promise<RichParagraphCan
   const styles = archive.has('word/styles.xml')
     ? parseCharacterStyles(await archive.text('word/styles.xml'))
     : new Map<string, CharacterStyle>();
-  const document = parseXml(await archive.text('word/document.xml'));
+  const xml = await archive.text('word/document.xml');
+  const document = parseXml(xml);
+  const generated = generatedWordRows(xml, document.getElementsByTagName('w:p'));
   const body = descendantsByLocalName(document, 'body')[0];
   if (!body) return [];
 
   const candidates: RichParagraphCandidate[] = [];
   for (const paragraph of structuredBodyParagraphs(body)) {
+    if (generated.has(paragraph)) continue;
     // This text-only enrichment cannot represent line breaks, tabs, or link/field
     // boundaries. The structural importer already retains them; never replace
     // those paragraphs (or queue them against an unrelated plain paragraph).

@@ -81,6 +81,9 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
     }
     return content===block.content ? block : {...block,content};
   });
+  const indexEntries = privateIds.size && manuscript.indexEntries?.some(entry => entry.noteTarget && privateIds.has(entry.noteTarget.noteId))
+    ? manuscript.indexEntries.filter(entry => !entry.noteTarget || !privateIds.has(entry.noteTarget.noteId))
+    : manuscript.indexEntries;
   if (extensions===manuscript.extensions && annotations.length===manuscript.annotations.length && annotations.every((note,i)=>note===manuscript.annotations[i]) && sections.every((section,i)=>section===manuscript.sections[i])) return manuscript;
-  return {...manuscript,extensions,annotations,sections};
+  return {...manuscript,extensions,annotations,sections,...(indexEntries ? { indexEntries } : {})};
 }

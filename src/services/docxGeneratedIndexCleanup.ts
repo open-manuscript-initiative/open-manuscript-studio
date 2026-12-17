@@ -123,7 +123,7 @@ function indexEntryLabel(entry: OmiIndexEntry): string {
   return entry.terms.map((term) => term.trim()).filter(Boolean).join(' — ');
 }
 
-function looksLikeIndexHeading(value: string): boolean {
+export function looksLikeIndexHeading(value: string): boolean {
   const normalized = normalizeText(value)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');

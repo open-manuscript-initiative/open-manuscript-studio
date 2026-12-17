@@ -36,6 +36,8 @@ export interface OmiIndexEntry {
   /** Retained when an imported relation cannot yet be resolved to a local entry id. */
   relatedTerm?: string;
   targetBlockId?: string;
+  /** A note occurrence navigates to its reference block, but belongs to the note body. */
+  noteTarget?: { noteId: string; paragraphIndex: number };
   anchorId?: string;
   targetText?: string;
   /** Plain-text character offset inside the target block, used for exact navigation. */

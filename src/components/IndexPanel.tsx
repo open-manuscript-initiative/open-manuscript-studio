@@ -1,3 +1,4 @@
+import { findRenderedBlockElement, findRenderedNoteElement } from '../editor/renderedManuscriptNavigation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { BookA, MapPin, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -189,7 +190,10 @@ export function IndexPanel({ onNavigate }: IndexPanelProps) {
       .find((candidate) => candidate.id === entry.targetBlockId);
     if (!block) return '';
 
-    const text = normalizeWhitespace(blockPlainText(block.content));
+    const note = entry.noteTarget;
+    const text = normalizeWhitespace(note
+      ? manuscript.annotations.find(item => item.id === note.noteId && item.type === 'note')?.body ?? ''
+      : blockPlainText(block.content));
     const needle = normalizeWhitespace(entry.targetText ?? entry.terms.at(-1) ?? '');
     if (!text || !needle) return '';
 
@@ -222,8 +226,8 @@ export function IndexPanel({ onNavigate }: IndexPanelProps) {
 
   function revealTarget(entry: OmiIndexEntry, attempt: number): void {
     window.setTimeout(() => {
-      const target = document.getElementById(`omi-target-${entry.targetBlockId}`)
-        ?? document.querySelector<HTMLElement>(`[data-block-id="${cssEscape(entry.targetBlockId ?? '')}"]`);
+      const note = entry.noteTarget ? findRenderedNoteElement(entry.noteTarget.noteId) : null;
+      const target = note ?? findRenderedBlockElement(entry.targetBlockId ?? '');
       if (!target) {
         if (attempt < 12) revealTarget(entry, attempt + 1);
         return;
@@ -421,11 +425,6 @@ function collectNodeText(value: unknown): string {
     ? node.content.map((child) => collectNodeText(child)).join('')
     : '';
   return `${own}${children}`;
-}
-
-function cssEscape(value: string): string {
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
-  return value.replace(/["\\]/g, '\\$&');
 }
 
 function selectText(root: HTMLElement, needle: string, preferredOffset?: number): void {

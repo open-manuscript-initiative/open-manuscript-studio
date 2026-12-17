@@ -1,3 +1,4 @@
+import { generatedWordRows } from './docxGeneratedRows';
 import { readWordComments, WordCommentImporter, importWordParagraphRevision } from './docxReviewImport';
 import { createSectionHeadingBlock } from '../model/atomicTextBlocks';
 import { readWordPictureLayout } from '../model/wordPictureLayout';
@@ -14,7 +15,7 @@ import { readWordHyphenationSettings, type WordHyphenationSettings } from '../mo
 import { readWordParagraphFormatting, readWordParagraphDecoration } from '../model/directParagraphFormatting';
 import { wordDirectFormatting, mergeWordDirectFormatting } from './docxDirectFormatting';
 import { noteBodyPlainText, parseNoteBodyContent } from '../model/noteRichText';
-import { readDocxNotes, type ImportedNoteBody } from './docxNoteImport';
+import { readDocxNotes, type ImportedNoteBody, type WordNoteIndexField } from './docxNoteImport';
 import { prepareWordDrawings, type WordDrawingImage } from './docxDrawingImport';
 import {
   createEquationBlock,
@@ -123,6 +124,7 @@ interface InlineContext {
   endnotes: Map<string, ImportedNoteBody>;
   bibliographyByTag: Map<string, OmiBibliographicRecord>;
   annotations: OmiAnnotation[];
+  noteIndexFields?: WordNoteIndexField[];
   citations: OmiCitation[];
   citationClusters: OmiCitationCluster[];
   warnings: DocxImportWarning[];
@@ -150,6 +152,7 @@ export interface DocxManuscriptImportPlan {
   authors: DocxDetectedAuthor[];
   sections: OmiSection[];
   annotations: OmiAnnotation[];
+  noteIndexFields?: WordNoteIndexField[];
   bibliographicRecords: OmiBibliographicRecord[];
   citations: OmiCitation[];
   citationClusters: OmiCitationCluster[];
@@ -203,6 +206,7 @@ export async function parseDocxManuscript(
   const drawings = await prepareWordDrawings(await archive.text('word/document.xml'), archive, relationships);
   warnings.push(...drawings.warnings);
   const document = parseXml(drawings.xml);
+  const generated = generatedWordRows(drawings.xml, document.getElementsByTagName('w:p'));
   const body = descendantsByLocalName(document, 'body')[0];
   if (!body) {
     throw new Error('The DOCX document body is missing.');
@@ -254,6 +258,7 @@ export async function parseDocxManuscript(
     }
   };
   const annotations: OmiAnnotation[] = [];
+  const noteIndexFields: WordNoteIndexField[] = [];
   const citations: OmiCitation[] = [];
   const citationClusters: OmiCitationCluster[] = [];
   const headingStack: Array<{ id: string; level: number }> = [];
@@ -339,6 +344,13 @@ export async function parseDocxManuscript(
   while (index < children.length) {
     const child = children[index];
     if (!child) break;
+    if (generated.has(child)) {
+      // Preserve the review thread. The existing reconciliation pass moves
+      // its obsolete cache selection to a surviving manuscript block.
+      reviewAnnotations.push(...commentImporter.importParagraph(child, crypto.randomUUID(), importedAt));
+      index += 1;
+      continue;
+    }
     if(pendingSection){
       await applyPhysicalLayout();
       const nextHeading=child.localName==='p'&&resolveParagraphHeadingLevel(child,resolveParagraphStyle(child,styles))!==undefined&&!paragraphHasNoteReference(child)&&paragraphPlainText(child).trim();
@@ -353,7 +365,7 @@ export async function parseDocxManuscript(
       const blockId=crypto.randomUUID();
       // Bibliographic fields in cells retain their cached text until citation
       // cluster traversal supports visual content; note anchors use the real registry.
-      const context:InlineContext={blockId,footnotes,endnotes,bibliographyByTag:new Map(),annotations,citations,citationClusters,warnings,stats};
+      const context:InlineContext={blockId,footnotes,endnotes,bibliographyByTag:new Map(),annotations,noteIndexFields,citations,citationClusters,warnings,stats};
       const table = parseWordTable(child,numbering,relationships,context,styles);
       if (table.cells.length) {
         section.blocks.push(
@@ -433,7 +445,7 @@ export async function parseDocxManuscript(
       if (commentImporter.hasActiveRanges || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length)) {
         const heading = createSectionHeadingBlock(plainText, headingLevel);
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel },
-          content: parseParagraphInline(child, relationships, { blockId: heading.id, footnotes, endnotes, bibliographyByTag, annotations, citations, citationClusters, warnings, stats }) }] });
+          content: parseParagraphInline(child, relationships, { blockId: heading.id, footnotes, endnotes, bibliographyByTag, annotations, noteIndexFields, citations, citationClusters, warnings, stats }) }] });
         section.blocks.push(heading);
         reviewAnnotations.push(...commentImporter.importParagraph(child, heading.id, importedAt));
       }
@@ -488,7 +500,7 @@ export async function parseDocxManuscript(
       while (index < children.length) {
         if(listParagraphs.length&&pendingSection)break;
         const paragraph = children[index];
-        if (!paragraph || paragraph.localName !== 'p') break;
+        if (!paragraph || paragraph.localName !== 'p' || generated.has(paragraph)) break;
         const paragraphStyle = resolveParagraphStyle(paragraph, styles);
         if (
           resolveParagraphHeadingLevel(paragraph, paragraphStyle) !== undefined
@@ -503,6 +515,7 @@ export async function parseDocxManuscript(
           endnotes,
           bibliographyByTag,
           annotations,
+          noteIndexFields,
           citations,
           citationClusters,
           warnings,
@@ -564,6 +577,7 @@ export async function parseDocxManuscript(
       endnotes,
       bibliographyByTag,
       annotations,
+      noteIndexFields,
       citations,
       citationClusters,
       warnings,
@@ -704,6 +718,7 @@ export async function parseDocxManuscript(
     authors,
     sections,
     annotations,
+    ...(noteIndexFields.length ? { noteIndexFields } : {}),
     bibliographicRecords,
     citations,
     citationClusters,
@@ -781,7 +796,7 @@ function removeSourceStar(note:ImportedNoteBody):ImportedNoteBody{
   if(first?.type!=='text'||!first.text?.startsWith('*'))return note;
   first.text=first.text.slice(1).replace(/^ /,'');
   if(!first.text)document.content![0]!.content!.shift();
-  return {body:noteBodyPlainText(document),bodyContent:JSON.stringify(document)};
+  return {...note,body:noteBodyPlainText(document),bodyContent:JSON.stringify(document)};
 }
 
 function parseParagraphInline(
@@ -901,6 +916,9 @@ function parseParagraphInline(
         const annotationId = `note-${crypto.randomUUID()}`;
         const anchorId = `anchor-${crypto.randomUUID()}`;
         const label = customMark??String(context.annotations.filter(note=>note.noteCustomMark!=='*').length + 1);
+        for (const field of noteBody?.indexMarkers ?? []) {
+          context.noteIndexFields?.push({ ...field, noteId: annotationId, blockId: context.blockId });
+        }
         context.annotations.push({
           id: annotationId,
           type: 'note',
