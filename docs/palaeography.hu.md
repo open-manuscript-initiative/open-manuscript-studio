@@ -174,6 +174,10 @@ Ha nincs külön lap, csak a ténylegesen felhasznált tanítósorokon látod a 
 
 ### A modellek megőrzése ezen az eszközön
 
+A helyi paleográfiai projekt és a HTR-modell két külön erőforrás. A Studio jelenlegi `omi-palaeography` v7 JSON-formátuma a lapazonosítókat, a sorok geometriáját és az ellenőrzött olvasatokat hordozza; a forrásképeket és a modellsúlyokat nem. A modell a fiók, a munkatér, az írnoki kéz, az írásirány és a modellprofil szerint elkülönített helyi eszköz; nincs automatikus átvitel más munkatérbe vagy a kéziratba. A biztonsági mentéshez külön őrizd meg a szükséges modellfájlokat és a forrásokat.
+
+A modellsúlyok megőrizhetnek tanult információt. Egy lap, az átírás vagy egy helyi kép törlése nem vonja vissza a korábbi tanítást. Ha a forrást is el kell felejteni, töröld külön az érintett modelleket (a visszavonási példányukkal együtt) és a korábban exportált modellfájlokat; szükség esetén taníts új modellt a megengedett forrásokból. A helyi tárolás kikapcsolása az eszközön mentett példányokat törli, a munkatérben megnyitott példányokat bezárásig nem. A modellfájlokat kezeld bizalmasan.
+
 A **HTR-modellek megőrzése ezen az eszközön** bekapcsolásával az aktuális munkatér összes modelljét elmentheted a böngésző vagy az alkalmazás helyi profiljába. A Stúdió ezután automatikusan menti a változásokat, modellenként az előző tanítási állapotot és a legutóbbi mérés összesítését is. A munkatér újranyitásakor azonos fiókban válaszd ki ugyanazt az írnoki kezet és írásirányt. A forrásképek megőrzése ettől független.
 
 A megőrzés alapértelmezésben ki van kapcsolva. Kikapcsoláskor megerősítés után a munkatér helyben mentett modelljei törlődnek, a megnyitott példányokat bezárásig tovább használhatod. Közösen használt eszközön vedd figyelembe, hogy a helyi profilhoz hozzáférők a tárolt adatokat is elérhetik. Ha a tárhely megtelt vagy egy másik ablakban változott a mentés, zárás előtt mentsd fájlba a modelleket. A profil törlése a helyi példányokat is eltávolítja.

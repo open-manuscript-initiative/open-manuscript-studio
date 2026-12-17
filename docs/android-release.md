@@ -106,7 +106,7 @@ The default **play_console** mode sets
 to `true`. After a successful commit, open **Publishing overview** in Play
 Console. Check the track and version code, set aside unrelated pending changes
 and [send the intended changes for review](https://support.google.com/googleplay/android-developer/answer/9859654).
-Confirm tester availability before announcing the update.
+Confirm availability on the selected track before announcing the update. Keep the candidate SHA, run/artifact ID, version code, track, edit acceptance, review submission and availability as separate evidence in the release receipt. A green build or an accepted edit is not evidence that a specific device received an update. This handoff is independent of the required Android APK build in E02.
 
 Only select **automatic** in a manual run if Play allows automatic review
 submission and the pending changes are ready to be sent together. Selecting

@@ -31,7 +31,7 @@ masks or flattened gradients on the strength of E02. The diagnostic has its own 
 
 | Workflow file | Required jobs/acceptance | Required SHA-256 GitHub archive |
 |---|---|---|
-| `ci.yml` | Aggregate Build, compilation, four smoke shards, four strict regression suites, five vendor browser targets, collaboration and PostgreSQL | A successful build; other CI artifacts are not accepted as RC installers |
+| `ci.yml` | Aggregate Build, compilation, four smoke shards, four strict regression suites, five vendor browser targets, `Collaboration proxy checks` and `Integration state PostgreSQL gate` | A successful build; other CI artifacts are not accepted as RC installers |
 | `1.0-readiness.yml` | Build release evidence and Strict candidate readiness (dispatch with `strict_release=true`) | `omi-1.0-readiness-<attempt>` |
 | `codeql.yml` | Successful Actions, JavaScript/TypeScript, Rust and Java/Kotlin analyses | None |
 | `omi-spec-320-conformance.yml` | Completed `conformance` job | None |
@@ -40,6 +40,12 @@ masks or flattened gradients on the strength of E02. The diagnostic has its own 
 | `tauri-desktop.yml` | Interrupted writes on Linux, Windows and macOS, desktop builds and Android APK | Five native binary archives |
 
 A workflow must be a successful **push** or **workflow_dispatch** on the reviewed `main` commit, not merely a previously green pull request. Content-free failures remain in the Markdown report for traceability. All GitHub API calls are read-only and scoped by `actions: read`; no third-party service credentials are requested.
+
+## Collaboration and Android handoff (2026-12-17)
+
+[Studio #1559](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/06506176da2120b10dd2ac807df8740ff5d3b9a9) retired the synthetic collaboration demo. The required `ci.yml` job is now `Collaboration proxy checks`; the old `Collaboration demo checks` result is not a substitute. Its WebSocket probe and Plesk migration/rollback tests run without modifying the production host. The production `/collaboration/ws` location, actual two-client manuscript collaboration and PostgreSQL durability still require their own operational evidence. For an older Plesk installation follow [the one-time migration](../architecture/adr-024-production-manuscript-collaboration.md), preserving the production location even when it is nested inside old demo markers. Keep the two current deployment WebSocket probe results with the host acceptance evidence. The seven E02 workflow classes and all other required jobs and archives are unchanged by this replacement.
+
+[Studio #1554](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/f339663210fa441539e39c16c2de29011d3ebdb1) separates Google Play upload/track commit from review submission and actual availability. The automatic version-triggered release and the default manual upload defer review submission to Play Console; an explicit manual `automatic` input requests review only when Google permits it. Record the candidate SHA, track, signed artifact and version code, Play acceptance and actual availability separately. See [Android release](../android-release.md). The mandatory Android APK in `tauri-desktop.yml` remains an E02 prerequisite; a green E02 or successful Play upload alone does not prove availability on any Play track.
 
 ## What E02 does **not** establish yet
 

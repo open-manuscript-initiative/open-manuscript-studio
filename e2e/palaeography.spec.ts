@@ -129,8 +129,13 @@ test('same hand searches another page, portable keys survive relinking and wrong
   await d.getByLabel('Diplomatic reading').fill('Exemplum');
   await btn(d, 'Verify reading').click();
   const backup = await download(page, btn(d, 'Export project'));
-  page.once('dialog', dialog => dialog.accept());
+  const removal = page.waitForEvent('dialog').then(async dialog => {
+    const message = dialog.message();
+    await dialog.accept();
+    return message;
+  });
   await btn(d, 'Remove page').click();
+  expect(await removal).toContain('Trained HTR models are not changed');
   await expect(d.getByLabel('Source page')).toHaveCount(0);
   await d.locator('input[type=file][accept*=json]').setInputFiles({ name: 'keys.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
   await expect(btn(d, 'Relink original')).toBeEnabled();
@@ -2085,6 +2090,7 @@ test('HTR warns about a held-out regression, restores both versions after reload
     await enable();
   };
   await neural.check();
+  await expect(batch.getByText('Trained models may retain information learned from the sources.', { exact: false })).toBeVisible();
   await expect(remember).not.toBeChecked();
   await batch.getByLabel('Handwriting model').selectOption('own');
   await batch.getByLabel('Additional page with verified lines').selectOption({ index: 1 });
