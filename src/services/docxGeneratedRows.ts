@@ -30,8 +30,11 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set
   if (!ranges.length && !/<w:fldSimple\b[^>]*\bw:instr=["']\s*(?:TOC|INDEX)\b/i.test(xml)) return rows;
   let cursor = 0;
   let count = 0;
+  let indexTitle: T | undefined;
   for (const match of xml.matchAll(/<w:p\b[^>]*>/gi)) {
     const paragraph = paragraphs[count++];
+    const previousTitle = indexTitle;
+    indexTitle = undefined;
     if (!paragraph || match[0].endsWith('/>')) continue;
     const offset = match.index;
     const end = xml.indexOf('</w:p>', offset);
@@ -40,17 +43,24 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set
     const source = xml.slice(offset + match[0].length, end);
     if (/<w:(?:p|drawing|pict|object|sectPr|footnoteReference|endnoteReference)\b/i.test(source)
       || /(?:<w:instrText\b[^>]*>|w:instr\s*=\s*["'])\s*XE\b/i.test(source)) continue;
+    if (/<w:pStyle\b[^>]*\bw:val=["']OMIIndexTitle["']/i.test(source)) indexTitle = paragraph;
+    const markGenerated = () => {
+      rows.add(paragraph);
+      if (previousTitle && /(?:<w:instrText\b[^>]*>|w:instr\s*=\s*["'])\s*INDEX\b/i.test(source)) {
+        rows.add(previousTitle);
+      }
+    };
     const content = source.replace(/^\s*<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '').trim();
     if (/^<w:fldSimple\b[^>]*\bw:instr=["']\s*(?:TOC|INDEX)\b/i.test(content)
       && content.endsWith('</w:fldSimple>') && content.indexOf('</w:fldSimple>') === content.length - '</w:fldSimple>'.length) {
-      rows.add(paragraph);
+      markGenerated();
       continue;
     }
     const field = ranges[cursor];
     if (!field || field.start >= end) continue;
     const prefix = xml.slice(offset, field.start).replace(/<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '');
     const suffix = xml.slice(field.end, end);
-    if (!/<w:(?:t|tab|br|fldChar|fldSimple|instrText)\b/i.test(prefix + suffix)) rows.add(paragraph);
+    if (!/<w:(?:t|tab|br|fldChar|fldSimple|instrText)\b/i.test(prefix + suffix)) markGenerated();
   }
   // An unmatched tag or a paragraph-like string in a comment must not shift
   // correspondence between source positions and parser nodes.

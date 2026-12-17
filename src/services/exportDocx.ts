@@ -14,6 +14,8 @@ import { normalizeListAttribute } from '../model/directListFormatting';
 import { SourceWordStyleRegistry } from './sourceWordStyleExport';
 import { resolveSourceStyle } from '../model/sourceWordStyles';
 import { WORD_HYPHENATION_EXTENSION, wordHyphenationSettingsXml } from '../model/wordHyphenation';
+import { isSectionHeadingBlock } from '../model/atomicTextBlocks';
+import { looksLikeIndexHeading } from './docxGeneratedIndexCleanup';
 import { getDocumentStructureProfile } from '../model/documentProfile';
 import { getAppliedPublicationTemplate } from '../model/publicationTemplates';
 import { resolvePublicationParagraphStyle } from './publicationStyleExport';
@@ -171,6 +173,7 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
   const sectionXml=()=>'<w:sectPr>'+runningParts.references(lastLayout?.wordSection)+(restartNotes?'<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr><w:endnotePr><w:numRestart w:val="eachSect"/></w:endnotePr>':'')+wordSectionGeometryXml(lastLayout?.wordSection,lastLayout?.columns,lastLayout?.columnGapMm??DEFAULT_SECTION_COLUMN_GAP_MM,restartNotes?'continuous':undefined)+(lastLayout?.wordSection?.differentFirstPage===true?'<w:titlePg/>':lastLayout?.wordSection?.differentFirstPage===false?'<w:titlePg w:val="0"/>':'')+'</w:sectPr>';
   const layoutKey=(layout:typeof lastLayout)=>JSON.stringify([layout?.wordSection??null,layout?.columns??1,layout?.columnGapMm??DEFAULT_SECTION_COLUMN_GAP_MM]);
   let lastScope:string|undefined;
+  let lastHeading = { title: '', position: -1 };
   const renderSections = (sections: typeof context.sections,studyRoot?:string) => {
     for (const section of sections) {
       const root=studyRoot??section.id;
@@ -180,10 +183,27 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
       lastLayout=section.layout;
       if(lastLayout?.wordSection?.evenAndOddHeaders===true)evenAndOddHeaders=true;
       const level = Math.min(6, section.depth + 1);
-      const heading = section.number ? `${section.number} ${section.title}` : section.title;
-      if (section.title.trim()) body.push(bookmarkRegistry.wrap(section.id,paragraph(heading, `Heading${level}`)));
-      else if(bookmarkRegistry.has(section.id))body.push(bookmarkRegistry.wrap(section.id,paragraph('')));
+      // Studio materializes an editable first block for a section heading.
+      // Its XE fields and both bookmark identities belong on the native Word
+      // heading, not on a second copy of the title in the following paragraph.
+      const first = section.blocks[0];
+      const sharedHeading = isSectionHeadingBlock(first) && !first.visual && section.title.trim()
+        && blockPlainText(first) === section.title.replace(/\s+/g, ' ').trim();
+      const number = manuscript.sectionNumberingStyle === 'none' ? undefined : section.number;
+      if (sharedHeading) {
+        const heading = richParagraph(
+          renderWordContent(first.content, resolveNote, resolveCrossReference),
+          renderWordIndexEntryFields(indexEntriesByBlock.get(first.id) ?? [], indexTypes),
+          first.content, sourceStyles, documentLinks, bookmarkRegistry.ranges(first.id), { level, number },
+        );
+        body.push(bookmarkRegistry.wrap(section.id, bookmarkRegistry.wrap(first.id, heading)));
+      } else if (section.title.trim()) {
+        const heading = number ? number + ' ' + section.title : section.title;
+        body.push(bookmarkRegistry.wrap(section.id, paragraph(heading, 'Heading' + level)));
+      } else if (bookmarkRegistry.has(section.id)) body.push(bookmarkRegistry.wrap(section.id, paragraph('')));
+      if (section.title.trim()) lastHeading = { title: section.title.trim(), position: body.length };
       for (const block of section.blocks) {
+        if (sharedHeading && block === first) continue;
         const indexFields = renderWordIndexEntryFields(indexEntriesByBlock.get(block.id) ?? [],indexTypes);
         if (block.visual?.kind === 'table' && block.visual.cells.length && block.visual.cells.some(row=>row.length)) {
           if (indexFields) body.push(paragraph('', undefined, indexFields));
@@ -253,7 +273,13 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
     if (!usedIndexes.has(key)) continue;
     if(key!==DEFAULT_INDEX_ID&&!indexTypes.has(key))continue;
     const title=index.title?.trim()||manuscript.indexDefinitions?.find(d=>d.id===key)?.title||localizedIndexLabel(context.locale);
-    body.push(paragraph(title,index.source?.fieldForm==='simple'?'OMIIndexTitle':'Heading1'));
+    // Retain a dedicated source heading immediately preceding its generated
+    // index, even if the current UI locale would give it a different label.
+    const hasTitle = lastHeading.position === body.length && (
+      lastHeading.title === title ||
+      (key === DEFAULT_INDEX_ID && !index.title && looksLikeIndexHeading(lastHeading.title))
+    );
+    if (!hasTitle) body.push(paragraph(title, 'OMIIndexTitle'));
     body.push(renderWordGeneratedIndexField(context.locale,index,indexTypes.get(key)));
   }
 
@@ -650,7 +676,7 @@ function wordStyledText(value: string, styleId?: string): string {
   return `<w:r>${rPr}<w:t xml:space="preserve">${xml(value)}</w:t></w:r>`;
 }
 
-function richParagraph(runs: readonly WordInlinePart[], suffix = '', content = '', sourceStyles?: SourceWordStyleRegistry,links?:WordHyperlinkRegistry,ranges:readonly {id:number;name:string;range:WordBookmarkRange}[]=[]): string {
+function richParagraph(runs: readonly WordInlinePart[], suffix = '', content = '', sourceStyles?: SourceWordStyleRegistry,links?:WordHyperlinkRegistry,ranges:readonly {id:number;name:string;range:WordBookmarkRange}[]=[], heading?: { level: number; number?: string }): string {
   let properties = '';
   let sourceParagraph: unknown;
   try {
@@ -663,7 +689,9 @@ function richParagraph(runs: readonly WordInlinePart[], suffix = '', content = '
     }
   } catch { /* Plain-text fallback has no local paragraph overrides. */ }
   const render=(run:WordInlinePart)=>'kind' in run ? wordNoteReference(run.kind,run.id,run.customMark) : wordRun(run,sourceStyles,sourceParagraph,links);
-  const rendered = ranges.length ? renderBookmarkRanges(runs,ranges,render) : runs.map(render).join('');
+  const prefix = heading?.number ? wordStyledText(heading.number + ' ') : '';
+  if (heading) properties = '<w:pStyle w:val="Heading' + heading.level + '"/>';
+  const rendered = prefix + (ranges.length ? renderBookmarkRanges(runs,ranges,render) : runs.map(render).join(''));
   return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}${rendered}${suffix}</w:p>`;
 }
 
@@ -993,6 +1021,12 @@ function blockPlainText(block: OmiBlock): string {
   }
   const runs = extractOmiInlineRuns(block.content);
   if (runs.length) return runs.map((run) => run.text).join('').replace(/\s+/g, ' ').trim();
+  // The importer can leave an empty paragraph after the last heading when
+  // a generated field was its only child. Do not emit the editor JSON as text.
+  if (/^\s*\{/.test(block.content)) {
+    try { if (JSON.parse(block.content)?.type === 'doc') return ''; }
+    catch { /* Retain legacy plain text beginning with a brace. */ }
+  }
   return block.content.trim();
 }
 

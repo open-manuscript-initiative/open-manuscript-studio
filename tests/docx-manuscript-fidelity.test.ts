@@ -2165,9 +2165,23 @@ for (const large of [false, true]) {
     assert.ok(plan.tableOfContents);
     assert.equal(plan.generatedListDefinitions?.length, 1);
     const manuscript = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Row test' }),
-      sections: plan.sections, indexEntries: plan.indexEntries };
+      sections: plan.sections, indexEntries: plan.indexEntries, generatedIndexes: plan.generatedIndexes,
+      sectionNumberingStyle: 'none' as const };
     const exported = buildDocxExport(manuscript);
-    check(await parseDocxForStudio(new File([new Uint8Array(exported.bytes)], 'rows.docx')));
+    const xml = readZipParts(exported.bytes).get('word/document.xml')!.toString('utf8');
+    assert.equal(xml.match(/First heading/g)?.length, 1);
+    const heading = xml.match(/<w:p>[\s\S]*?<\/w:p>/g)?.find(p => p.includes('First heading'));
+    assert.match(heading!, /w:pStyle w:val="Heading1"/);
+    assert.match(heading!, / XE &quot;Heading&quot; /);
+    for (const book of [false, true]) {
+      const file = new File([new Uint8Array(exported.bytes)], 'rows.docx');
+      if (book) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+      const again = await parseDocxForStudio(file);
+      check(again);
+      assert.equal(again.sections.filter(s => s.title).length, 1);
+      assert.equal(again.generatedIndexes?.length, 1);
+      assert.ok(again.sections.flatMap(s => s.blocks).every(b => !blockText(b).includes('Name index')));
+    }
   });
 
   test('Word XE belongs to its own note and paragraph through OMI save and DOCX renumbering · ' + route, async () => {
@@ -2227,4 +2241,24 @@ test('Incomplete Word TOC fields and mixed paragraphs never consume manuscript t
   const text = plan.sections.flatMap(s => s.blocks).map(blockText).join(' ');
   assert.match(text, /Before.*After.*Survivor/);
   assert.ok(plan.indexEntries?.[0]?.targetBlockId);
+});
+
+test('Repeated Word export keeps one author-supplied index heading and never emits empty editor JSON', async () => {
+  const title = '<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/></w:pPr>'
+    + indexRun('Névmutató') + '</w:p>';
+  const body = '<w:p>' + indexRun('Body') + complexXe('Body') + '</w:p>' + title
+    + '<w:p>' + generatedField(' INDEX ', indexRun('Body 7')) + '</w:p>';
+  let file = makeDocx(body);
+  for (let pass = 0; pass < 2; pass++) {
+    const plan = await parseDocxForStudio(file);
+    const manuscript = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Source index' }),
+      sections: plan.sections, indexEntries: plan.indexEntries, generatedIndexes: plan.generatedIndexes,
+      sectionNumberingStyle: 'none' as const };
+    const exported = buildDocxExport(manuscript);
+    const xml = readZipParts(exported.bytes).get('word/document.xml')!.toString('utf8');
+    assert.equal(xml.match(/Névmutató/g)?.length, 1);
+    assert.equal(xml.match(/> INDEX </g)?.length, 1);
+    assert.doesNotMatch(xml, /OMIIndexTitle|\{&quot;type&quot;|Body 7/);
+    file = new File([new Uint8Array(exported.bytes)], 'roundtrip.docx');
+  }
 });
