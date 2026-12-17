@@ -4,9 +4,9 @@ The Validation view includes experimental OMI-SPEC-350 capability disclosures an
 
 **Open Manuscript Studio** is the open-source reference implementation of the **Open Manuscript Initiative (OMI)**: a structured, multilingual scholarly authoring environment for writing, reviewing, exchanging and preparing manuscripts for publication without locking the manuscript to one application, operating system or publishing platform.
 
-> **Current status:** `1.0.0-rc.13`. Public distribution requires exact-build acceptance and owner approval.
+> **Current status:** `1.0.0-rc.14`. Public distribution requires exact-build acceptance and owner approval.
 >
-> RC13 adds offline printing after restart, revision-specific PDF export and new processing controls. See the [RC13 release notes](docs/release/1.0.0-rc.13.md) for package versions and upgrade checks.
+> RC14 adds local handwriting recognition that learns from verified corrections, image and vector editing, and checks for research data across upgrades. See the [RC14 release notes](docs/release/1.0.0-rc.14.md) for package versions and testing instructions.
 
 - Web Studio: https://studio.openmanuscript.org
 - Project website and specifications: https://openmanuscript.org

@@ -1,8 +1,8 @@
 # Release-readiness evidence
 
 The 1.0 release uses committed scope, automated evidence, and explicit manual
-acceptance. The current source candidate is [1.0.0-rc.13](./1.0.0-rc.13.md)
-(offline printing, collaborative export and processing controls). Earlier candidates include [RC12](./1.0.0-rc.12.md), [RC11](./1.0.0-rc.11.md), [RC10](./1.0.0-rc.10.md), [RC9](./1.0.0-rc.9.md), [RC8](./1.0.0-rc.8.md), [RC7](./1.0.0-rc.7.md), [RC6](./1.0.0-rc.6.md), [RC5](./1.0.0-rc.5.md), [RC4](./1.0.0-rc.4.md) and [RC3](./1.0.0-rc.3.md).
+acceptance. The current source candidate is [1.0.0-rc.14](./1.0.0-rc.14.md)
+(local handwriting recognition, image editing and research data upgrades). Earlier candidates include [RC13](./1.0.0-rc.13.md), [RC12](./1.0.0-rc.12.md), [RC11](./1.0.0-rc.11.md), [RC10](./1.0.0-rc.10.md), [RC9](./1.0.0-rc.9.md), [RC8](./1.0.0-rc.8.md), [RC7](./1.0.0-rc.7.md), [RC6](./1.0.0-rc.6.md), [RC5](./1.0.0-rc.5.md), [RC4](./1.0.0-rc.4.md) and [RC3](./1.0.0-rc.3.md).
 The current PKP policy is [ADR-033](../architecture/adr-033-pkp-support-and-release-evidence.md): OJS/OMP -4/-5/-6/-7 automated evidence and 15 manual gates, with OMP remaining Preview. Start with:
 
 - [`evidence/1.0.0-rc.1/e1200268ad549c0a40ace8724715cd2405e9d03c/`](./evidence/1.0.0-rc.1/e1200268ad549c0a40ace8724715cd2405e9d03c/) for the operator's 4 November Windows/Android/web/PKP observations and the partially completed receipt (**not final release approval; full gates remain pending**);

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Open Manuscript Studio",
-  "version": "1.0.0-rc.13",
+  "version": "1.0.0-rc.14",
   "identifier": "org.openmanuscript.studio",
   "build": {
     "beforeDevCommand": "npm run dev -- --mode production",
@@ -83,7 +83,7 @@
     },
     "windows": {
       "wix": {
-        "version": "1.0.12.0",
+        "version": "1.0.13.0",
         "template": "installer/wix-main.wxs",
         "bannerPath": "installer/generated/wix-banner.bmp",
         "dialogImagePath": "installer/generated/wix-dialog.bmp"
