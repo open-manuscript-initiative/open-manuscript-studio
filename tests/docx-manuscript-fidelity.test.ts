@@ -2262,3 +2262,38 @@ test('Repeated Word export keeps one author-supplied index heading and never emi
     file = new File([new Uint8Array(exported.bytes)], 'roundtrip.docx');
   }
 });
+
+test('Word simple field boundaries require one complete generated field per paragraph', async () => {
+  const { generatedWordRows } = await import('../src/services/docxGeneratedRows.ts');
+  const toc = '<w:fldSimple w:instr=" TOC ">';
+  const close = '</w:fldSimple>';
+  const page = '<w:fldSimple w:instr=" PAGE ">' + indexRun('7') + close;
+  const cached = toc + indexRun('Contents') + close;
+  const paragraphs = {
+    cached,
+    nested: '<w:pPr/>' + toc + indexRun('Contents') + page + close,
+    empty: '<w:fldSimple w:instr=" INDEX "/>',
+    missingClose: toc + indexRun('Keep'),
+    missingOuterClose: toc + page,
+    trailingText: cached + indexRun('Keep'),
+    siblings: cached + page,
+    mixed: '<w:fldSimple w:instr=" INDEX "/>' + indexRun('Keep') + page,
+    unrelated: page,
+  };
+  const xml = Object.values(paragraphs).map(p => '<w:p>' + p + '</w:p>').join('');
+  assert.deepEqual([...generatedWordRows(xml, Object.keys(paragraphs))], ['cached', 'nested', 'empty']);
+});
+
+for (const large of [false, true]) {
+  test('Word simple fields flanking manuscript text preserve the paragraph · ' + (large ? 'monograph' : 'regular'), async () => {
+    const body = '<w:p>' + indexRun('Opening') + '</w:p>'
+      + '<w:p><w:fldSimple w:instr=" TOC "/>' + indexRun('Keep this paragraph')
+      + '<w:fldSimple w:instr=" PAGE ">' + indexRun('7') + '</w:fldSimple></w:p>'
+      + '<w:p>' + indexRun('Closing') + '</w:p>';
+    const file = makeDocx(body);
+    if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+    const plan = await parseDocxForStudio(file);
+    const text = plan.sections.flatMap(s => s.blocks).map(blockText).join(' ');
+    assert.match(text, /Opening.*Keep this paragraph.*Closing/);
+  });
+}

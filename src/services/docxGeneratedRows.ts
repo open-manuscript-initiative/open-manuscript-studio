@@ -1,3 +1,20 @@
+const generatedSimpleField = /<w:fldSimple\b[^>]*\bw:instr\s*=\s*["']\s*(?:TOC|INDEX)\b/i;
+
+function isStandaloneGeneratedField(content: string): boolean {
+  if (generatedSimpleField.exec(content)?.index !== 0) return false;
+
+  // A nested page reference can have its own closing tag. Only the end of
+  // the outer field may coincide with the end of the paragraph content.
+  let depth = 0;
+  for (const match of content.matchAll(/<\/?w:fldSimple\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (tag.startsWith('</')) depth--;
+    else if (!tag.endsWith('/>')) depth++;
+    if (depth === 0) return match.index + tag.length === content.length;
+  }
+  return false;
+}
+
 /**
  * A cached row and its real heading/caption often have identical text. Use
  * only closed Word field boundaries to identify standalone result paragraphs.
@@ -27,7 +44,7 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set
     }
   }
 
-  if (!ranges.length && !/<w:fldSimple\b[^>]*\bw:instr=["']\s*(?:TOC|INDEX)\b/i.test(xml)) return rows;
+  if (!ranges.length && !generatedSimpleField.test(xml)) return rows;
   let cursor = 0;
   let count = 0;
   let indexTitle: T | undefined;
@@ -51,8 +68,7 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set
       }
     };
     const content = source.replace(/^\s*<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '').trim();
-    if (/^<w:fldSimple\b[^>]*\bw:instr=["']\s*(?:TOC|INDEX)\b/i.test(content)
-      && content.endsWith('</w:fldSimple>') && content.indexOf('</w:fldSimple>') === content.length - '</w:fldSimple>'.length) {
+    if (isStandaloneGeneratedField(content)) {
       markGenerated();
       continue;
     }
