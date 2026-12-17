@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
+import { waitForStudioPage } from './windows-studio-page.mjs';
 import { researchUpgrade } from './research-upgrade.mjs';
 import { parseOmiJson } from '../src/services/omiPortableFormat.ts';
 
@@ -137,16 +138,8 @@ async function connect() {
 
 const browser = await connect();
 try {
-  let page;
-  await expect.poll(() => {
-    const contexts = browser.contexts();
-    const pages = contexts.flatMap(context => context.pages());
-    page = pages.find(candidate => candidate.url().startsWith(origin + '/'));
-    return page ? 'ready' : `No Studio page in ${contexts.length} contexts (${pages.length} pages)`;
-  }, { timeout: 20000 }).toBe('ready');
+  const page = await waitForStudioPage(browser, origin);
   const context = page.context();
-  assert.equal(new URL(page.url()).origin, origin);
-  assert.ok(await page.evaluate(() => Boolean(globalThis.__TAURI_INTERNALS__)), 'Not a native Tauri WebView');
 
   page.on('console', message => {
     if (message.text().startsWith('UI pack installation')) console.log(phase, message.text().slice(0, 300));
