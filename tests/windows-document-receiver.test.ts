@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWindowsDocumentReceiver } from '../src/services/windowsDocumentReceiver.ts';
 
-const tick = () => new Promise(resolve => setImmediate(resolve));
+const tick = () => new Promise(resolve => { setImmediate(resolve); });
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
