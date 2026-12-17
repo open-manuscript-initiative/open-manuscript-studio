@@ -1,3 +1,9 @@
+import { isTocInstruction } from './docxTocImport';
+
+class GeneratedWordRows<T> extends Set<T> {
+  tocStart?: T;
+}
+
 const generatedSimpleField = /<w:fldSimple\b[^>]*\bw:instr\s*=\s*["']\s*(?:TOC|INDEX)\b/i;
 
 function isStandaloneGeneratedField(content: string): boolean {
@@ -21,11 +27,11 @@ function isStandaloneGeneratedField(content: string): boolean {
  * Do not build a second DOM for book-size documents. Mixed paragraphs and
  * malformed fields are kept rather than risking loss of manuscript content.
  */
-export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set<T> {
-  const rows = new Set<T>();
+export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): GeneratedWordRows<T> {
+  const rows = new GeneratedWordRows<T>();
   if (!/<w:fld(?:Char|Simple)\b/i.test(xml)) return rows;
   const stack: { start: number; instruction: string; result: boolean }[] = [];
-  const ranges: { start: number; end: number }[] = [];
+  const ranges: { start: number; end: number; toc: boolean }[] = [];
   for (const match of xml.matchAll(/<w:fldChar\b[^>]*>|<w:instrText\b[^>]*>[\s\S]*?<\/w:instrText>/gi)) {
     const token = match[0];
     const current = stack.at(-1);
@@ -39,7 +45,7 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set
     if (type === 'end' && current) {
       stack.pop();
       if (!stack.length && current.result && /^\s*(?:TOC|INDEX)\b/i.test(current.instruction)) {
-        ranges.push({ start: current.start, end: match.index + token.length });
+        ranges.push({ start: current.start, end: match.index + token.length, toc: isTocInstruction(current.instruction) });
       }
     }
   }
@@ -55,7 +61,7 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set
     if (!paragraph || match[0].endsWith('/>')) continue;
     const offset = match.index;
     const end = xml.indexOf('</w:p>', offset);
-    if (end < 0) return new Set();
+    if (end < 0) return new GeneratedWordRows<T>();
     while (cursor < ranges.length && ranges[cursor]!.end <= offset) cursor++;
     const source = xml.slice(offset + match[0].length, end);
     if (/<w:(?:p|drawing|pict|object|sectPr|footnoteReference|endnoteReference)\b/i.test(source)
@@ -69,6 +75,8 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set
     };
     const content = source.replace(/^\s*<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '').trim();
     if (isStandaloneGeneratedField(content)) {
+      const code = /\bw:instr\s*=\s*(["'])(.*?)\1/i.exec(content)?.[2];
+      if (code && isTocInstruction(code)) rows.tocStart ??= paragraph;
       markGenerated();
       continue;
     }
@@ -76,9 +84,12 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Set
     if (!field || field.start >= end) continue;
     const prefix = xml.slice(offset, field.start).replace(/<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '');
     const suffix = xml.slice(field.end, end);
-    if (!/<w:(?:t|tab|br|fldChar|fldSimple|instrText)\b/i.test(prefix + suffix)) markGenerated();
+    if (!/<w:(?:t|tab|br|fldChar|fldSimple|instrText)\b/i.test(prefix + suffix)) {
+      if (field.toc && field.start >= offset) rows.tocStart ??= paragraph;
+      markGenerated();
+    }
   }
   // An unmatched tag or a paragraph-like string in a comment must not shift
   // correspondence between source positions and parser nodes.
-  return count === paragraphs.length ? rows : new Set();
+  return count === paragraphs.length ? rows : new GeneratedWordRows<T>();
 }

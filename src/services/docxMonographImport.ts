@@ -1,3 +1,4 @@
+import { wordBreakNode, wordHeadingLabel } from './docxBreaks';
 import { generatedWordRows } from './docxGeneratedRows';
 import {
   readWordComments, WordCommentImporter, parseWordReviewXml, wordReviewParagraph,
@@ -55,6 +56,8 @@ interface TiptapNode {
   marks?: TiptapMark[];
   text?: string;
 }
+
+const pageBreakTag = /<w:br\b[^>]*\bw:type\s*=\s*["']page["']/i;
 
 export interface MonographImportProgress {
   processedParagraphs: number;
@@ -142,6 +145,7 @@ export async function parseDocxMonograph(
   // first, so large-document mode preserves the content in reading order.
   const flattenedDocumentXml = flattenWordTextBoxes(documentXml);
   const paragraphMatches = Array.from(flattenedDocumentXml.matchAll(/<w:p\b[^>]*?(?:\/>|>[\s\S]*?<\/w:p>)/gi));
+  let wordTocAfterBlockId: string | undefined;
   const generated = generatedWordRows(flattenedDocumentXml, paragraphMatches);
   const totalParagraphs = paragraphMatches.length;
 
@@ -170,6 +174,7 @@ export async function parseDocxMonograph(
       directOutline ?? style?.outlineLevel,
     );
     const hasNoteReference = hasWordNoteReference(paragraphXml);
+    const hasPageBreak = pageBreakTag.test(paragraphXml);
 
     if (headingLevel !== undefined && plainText && !hasNoteReference) {
       if (
@@ -177,6 +182,7 @@ export async function parseDocxMonograph(
         headingStack.length === 0 &&
         titleSource !== 'filename' &&
         isDuplicateDocumentTitleHeading(plainText, title)
+        && !hasPageBreak
         && !reviewParagraph
       ) {
         frontMatter = false;
@@ -192,12 +198,13 @@ export async function parseDocxMonograph(
         { id, title: plainText, blocks: [] },
         headingStack.at(-1)?.id,
       );
-      if (reviewParagraph) {
+      if (hasPageBreak || reviewParagraph) {
         const heading = createSectionHeadingBlock(plainText, headingLevel);
-        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel },
-          content: parseInline(paragraphXml, heading.id, footnotes, endnotes, annotations, relationships, stats, noteIndexFields) }] });
+        const content = parseInline(paragraphXml, heading.id, footnotes, endnotes, annotations, relationships, stats, noteIndexFields);
+        if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
+        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel }, content }] });
         section.blocks.push(heading);
-        reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, heading.id, importedAt));
+        if (reviewParagraph) reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, heading.id, importedAt));
       }
       sections.push(section);
       headingStack.push({ id, level: headingLevel });
@@ -206,7 +213,7 @@ export async function parseDocxMonograph(
       continue;
     }
 
-    if (frontMatter && plainText && !hasNoteReference && !reviewParagraph) {
+    if (frontMatter && plainText && !hasPageBreak && !hasNoteReference && !reviewParagraph) {
       if (isTitleStyle(styleId, style?.name)) {
         if (!title) {
           title = plainText;
@@ -245,6 +252,9 @@ export async function parseDocxMonograph(
       stats,
       noteIndexFields,
     );
+    if (generated.tocStart && paragraphMatches[index + 1] === generated.tocStart && inline.at(-1)?.attrs?.omiBreakType === 'page') {
+      wordTocAfterBlockId = blockId;
+    }
     const hasInlineContent = hasMeaningfulInlineContent(inline);
     if (!hasInlineContent && !hasRevision && !reviewParagraph && visuals.length === 0) {
       await maybeYield(index, totalParagraphs, options);
@@ -311,6 +321,7 @@ export async function parseDocxMonograph(
 
   return {
     fileName: file.name,
+    ...(wordTocAfterBlockId ? { wordTocAfterBlockId } : {}),
     ...(reviewChanges.length ? { proofing: { trackChanges: false, changes: reviewChanges } } : {}),
     title,
     titleSource,
@@ -364,7 +375,10 @@ function parseInline(
         }
         const kind = part[2];
         if (kind === 'tab') { output.push({ type: 'text', text: '\t', marks: marks.length ? marks : undefined }); continue; }
-        if (kind === 'br' || kind === 'cr') { output.push({ type: 'hardBreak' }); continue; }
+        if (kind === 'br' || kind === 'cr') {
+          output.push(wordBreakNode(pageBreakTag.test(part[0]) ? 'page' : undefined));
+          continue;
+        }
         const sourceId = firstAttribute(part[0], `w:${kind}`, 'w:id');
         if (!sourceId || Number(sourceId) < 1) continue;
         const noteKind = kind === 'endnoteReference' ? 'endnote' : 'footnote';
@@ -599,7 +613,7 @@ function coalesceTextNodes(nodes: readonly TiptapNode[]): TiptapNode[] {
 
 function hasMeaningfulInlineContent(nodes: readonly TiptapNode[]): boolean {
   return nodes.some((node) => {
-    if (node.type === 'hardBreak') return false;
+    if (node.type === 'hardBreak') return node.attrs?.omiBreakType === 'page';
     if (node.type === 'text') return Boolean(node.text?.trim());
     return true;
   });

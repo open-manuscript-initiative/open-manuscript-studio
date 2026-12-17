@@ -110,12 +110,16 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
     body.push(paragraph(`${localizedLabel(context.locale, 'keywords')}: ${context.keywords.join('; ')}`));
   }
   const toc=manuscript.tableOfContents;
+  // Defer insertion until the source block is rendered. If it was removed
+  // or excluded from this export, retain the usual front matter position.
+  let tocPosition = body.length;
+  const tocParagraphs: string[] = [];
   if(toc){
     const instruction=wordTocInstruction(toc);
     if(instruction){
       // No fabricated page numbers. Word calculates the result on update.
-      if(toc.title?.trim())body.push(paragraph(toc.title));
-      body.push('<w:p><w:fldSimple w:instr="'+xml(instruction)+'" w:dirty="true"><w:r><w:t/></w:r></w:fldSimple></w:p>');
+      if(toc.title?.trim())tocParagraphs.push(paragraph(toc.title));
+      tocParagraphs.push('<w:p><w:fldSimple w:instr="'+xml(instruction)+'" w:dirty="true"><w:r><w:t/></w:r></w:fldSimple></w:p>');
       if(toc.maxLevel>6)warnings.push('Word TOC levels 7–9 exceed Studio’s six editable heading levels.');
       if(toc.source?.instruction&&/(?:^|\s)\\(?:t|b|f|l|s|d|p|w|x|z)(?:\s|$)/i.test(toc.source.instruction))warnings.push('Some source Word TOC switches are not supported and were omitted.');
     }else warnings.push('Invalid table of contents heading range; native TOC omitted.');
@@ -237,8 +241,10 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
         const lists = renderWordLists(block.content, numbering, resolveNote, indexFields, sourceStyles,resolveCrossReference,documentLinks);
         if (lists !== undefined) { body.push(bookmarkRegistry.wrap(block.id,lists)); continue; }
         const rendered = renderWordContent(block.content, resolveNote,resolveCrossReference);
-        if (rendered.length) body.push(bookmarkRegistry.wrap(block.id,richParagraph(rendered, indexFields, block.content, sourceStyles,documentLinks,bookmarkRegistry.ranges(block.id))));
-        else {
+        if (rendered.length) {
+          body.push(bookmarkRegistry.wrap(block.id,richParagraph(rendered, indexFields, block.content, sourceStyles,documentLinks,bookmarkRegistry.ranges(block.id))));
+          if (toc?.source?.format === 'docx-toc' && toc.source.afterBlockId === block.id) tocPosition = body.length;
+        } else {
           const text = blockPlainText(block);
           if (text || indexFields||bookmarkRegistry.has(block.id)) body.push(bookmarkRegistry.wrap(block.id,paragraph(text, undefined, indexFields)));
         }
@@ -283,6 +289,7 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
     body.push(renderWordGeneratedIndexField(context.locale,index,indexTypes.get(key)));
   }
 
+  if (tocParagraphs.length) body.splice(tocPosition, 0, ...tocParagraphs);
   if(fundingStatement){
     // Allocate after ordinary note IDs, but put the anchor at the title.
     // Word custom marks do not advance automatic numbering.
@@ -551,7 +558,7 @@ function renderWordLists(content: string, numbering: WordListNumbering, resolveN
   const renderParagraph = (node: NoteJsonNode, numPr = '') => {
     const runs = renderJsonNode(node,resolveNote,resolveCrossReference);
     const last = runs.at(-1);
-    if (last && !('kind' in last) && last.text === '\n') runs.pop();
+    if (last && !('kind' in last) && last.paragraphEnd) runs.pop();
     const sourceParagraph = node.attrs?.omiWordParagraphStyle;
     const styleId = sourceStyles.register(sourceParagraph);
     const properties = (styleId ? '<w:pStyle w:val="'+styleId+'"/>' : '') + numPr + paragraphFormattingWordXml(node.attrs);
@@ -620,7 +627,7 @@ function wordTable(table: OmiTableBlockData, warnings: string[],numbering:WordLi
         const nested=cellNestedTable(p);
         if(nested) return wordTable(nested,warnings,numbering,sourceStyles,resolveNote,Math.max(1,cellWidth),links);
         if(p.type==='orderedList'||p.type==='bulletList') return renderWordLists(JSON.stringify({type:'doc',content:[cellDocumentWithDefaults(p,format.horizontalAlign)]}),numbering,resolveNote,'',sourceStyles,undefined,links)??'';
-        const runs=(p.content??[]).map(n=>n.type==='hardBreak'?'<w:r><w:br/></w:r>':n.type==='omiTab'?'<w:r><w:tab/></w:r>':renderJsonNode(n,resolveNote).map(run=>'kind' in run?wordNoteReference(run.kind,run.id,run.customMark):wordRun(run,undefined,{},links)).join('')).join('');
+        const runs=(p.content??[]).map(n=>renderJsonNode(n,resolveNote).map(run=>'kind' in run?wordNoteReference(run.kind,run.id,run.customMark):wordRun(run,undefined,{},links)).join('')).join('');
         const properties=paragraphFormattingWordXml(effectiveCellParagraphAttrs(p.attrs,format.horizontalAlign));
         return '<w:p>'+(properties?'<w:pPr>'+properties+'</w:pPr>':'')+runs+'</w:p>';
       }).join('');
@@ -729,7 +736,7 @@ type WordNoteBody = {
 type NativeWordNoteReference={kind:WordNoteKind;id:number;customMark?:'*'};
 type NativeWordField=WordCrossReferenceField&{name:string};
 type ResolveWordCrossReference=(id:string)=>NativeWordField|undefined;
-type WordTextRun=OmiInlineRun&{wordField?:NativeWordField};
+type WordTextRun = OmiInlineRun & { wordField?: NativeWordField; pageBreak?: boolean; paragraphEnd?: boolean };
 type WordInlinePart = WordTextRun | NativeWordNoteReference;
 type WordNoteReference = NativeWordNoteReference | OmiInlineRun;
 
@@ -747,7 +754,7 @@ function renderWordContent(
   try {
     const runs = renderJsonNode(JSON.parse(content) as NoteJsonNode, resolveNote,resolveCrossReference);
     const last = runs.at(-1);
-    if (last && !('kind' in last) && last.text === '\n') runs.pop();
+    if (last && !('kind' in last) && last.paragraphEnd) runs.pop();
     return runs;
   } catch {
     return extractOmiInlineRuns(content);
@@ -757,7 +764,7 @@ function renderWordContent(
 function renderJsonContent(document: NoteJsonNode,links?:WordHyperlinkRegistry): string {
   const runs = renderJsonNode(document);
   const last = runs.at(-1);
-  if (last && !('kind' in last) && last.text === '\n') runs.pop();
+  if (last && !('kind' in last) && last.paragraphEnd) runs.pop();
   return runs.map((run) => 'kind' in run ? '' : wordRun(run,undefined,undefined,links)).join('');
 }
 
@@ -778,7 +785,7 @@ function renderJsonNode(
       directFormatting: directFormattingFromMarks(node.marks),
     }];
   }
-  if (node.type === 'hardBreak') return [{ text: '\n', semantics: [] }];
+  if (node.type === 'hardBreak') return [{ text: '\n', semantics: [], pageBreak: node.attrs?.omiBreakType === 'page' }];
   if (node.type === 'omiTab') return [{ text: '\t', semantics: [] }];
   if (node.type === 'omiNote') {
     const id = node.attrs?.noteId;
@@ -796,7 +803,8 @@ function renderJsonNode(
   }
   const children = (node.content ?? []).flatMap((child) => renderJsonNode(child, resolveNote,resolveCrossReference));
   if ((node.type === 'paragraph' || node.type === 'blockquote' || node.type === 'codeBlock') && children.length) {
-    children.push({ text: '\n', semantics: [] });
+    const last = children.at(-1)!;
+    if ('kind' in last || !last.paragraphEnd) children.push({ text: '\n', semantics: [], paragraphEnd: true });
   }
   return children;
 }
@@ -847,6 +855,7 @@ function noteParagraphStyle(id: string, name: string): string {
 }
 
 function wordRun(run: WordTextRun, sourceStyles?: SourceWordStyleRegistry, sourceParagraph?: unknown,links?:WordHyperlinkRegistry): string {
+  if (run.pageBreak) return '<w:r><w:br w:type="page"/></w:r>';
   if(run.wordField){
     const field=normalizeWordCrossReferenceField({kind:run.wordField.kind,cachedLabel:run.wordField.cachedLabel,...(run.wordField.hyperlink!==undefined?{hyperlink:run.wordField.hyperlink}:{})});
     const name=run.wordField.name;

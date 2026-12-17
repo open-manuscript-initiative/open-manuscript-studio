@@ -69,11 +69,11 @@ function buildNonPrintingDecorations(doc: ProseMirrorNode): DecorationSet {
     }
 
     if (node.type.name === 'hardBreak') {
-      // Put ↵ immediately before the actual <br>, at the visual line end.
+      const page = node.attrs.omiBreakType === 'page';
       marks.push(
         Decoration.widget(
           position,
-          () => createNonPrintingMark('↵', 'line-break'),
+          () => page ? createNonPrintingMark('⇟', 'page-break') : createNonPrintingMark('↵', 'line-break'),
           { side: -1 },
         ),
       );
@@ -104,7 +104,7 @@ function nonPrintingWhitespaceGlyph(character: string | undefined): string | nul
 
 function createNonPrintingMark(
   glyph: string,
-  kind: 'line-break' | 'paragraph-end' | 'space' | 'nonbreaking-space',
+  kind: 'page-break' | 'line-break' | 'paragraph-end' | 'space' | 'nonbreaking-space',
 ): HTMLElement {
   const mark = document.createElement('span');
   mark.className = 'omi-nonprinting-mark';

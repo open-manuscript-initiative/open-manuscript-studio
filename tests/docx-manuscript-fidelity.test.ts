@@ -2297,3 +2297,82 @@ for (const large of [false, true]) {
     assert.match(text, /Opening.*Keep this paragraph.*Closing/);
   });
 }
+
+const pageBreakRun = '<w:r><w:br w:type="page"/></w:r>';
+
+for (const large of [false, true]) {
+  const route = large ? 'monograph' : 'regular';
+  test('Word manual page breaks survive editing, OMI and two DOCX exports · ' + route, async () => {
+    const { getSchema } = await import('@tiptap/core');
+    const { default: StarterKit } = await import('@tiptap/starter-kit');
+    const { OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS } = await import('../src/editor/extensions/OmiRichTextExtensions.ts');
+    const { OmiContinuousStructureExtension } = await import('../src/editor/extensions/OmiContinuousStructureExtension.ts');
+    const schema = getSchema([StarterKit, OmiContinuousStructureExtension, ...OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS]);
+    const body = '<w:p><w:r><w:t>Start</w:t><w:br w:type="page"/><w:t>Middle</w:t>'
+      + '<w:br/><w:t>End</w:t><w:br w:type="page"/></w:r></w:p>'
+      + '<w:p>' + pageBreakRun + '</w:p><w:p>' + pageBreakRun + pageBreakRun + '</w:p>'
+      + '<w:p><w:r><w:lastRenderedPageBreak/><w:t>Next</w:t><w:cr/><w:t>Line</w:t></w:r></w:p>';
+    let file = makeDocx(body);
+    for (let pass = 0; pass < 2; pass++) {
+      if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+      const plan = await parseDocxForStudio(file);
+      const editor = schema.nodeFromJSON(buildContinuousManuscriptDocument(plan.sections));
+      editor.check();
+      const sections = projectContinuousManuscriptDocument(editor.toJSON(), plan.sections);
+      const manuscript = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Breaks' }), sections };
+      const saved = await inspectOmiContainer((await buildOmiContainer(manuscript)).bytes);
+      const bytes = buildDocxExport(saved.manuscript!).bytes;
+      const xml = readZipParts(bytes).get('word/document.xml')!.toString('utf8');
+      const rows = new XmlDomParser().parseFromString(xml, 'application/xml').getElementsByTagName('w:p');
+      const runs = Array.from(rows).map(row => Array.from(row.getElementsByTagName('*'))
+        .filter(el => el.tagName === 'w:t' || el.tagName === 'w:br')
+        .map(el => el.tagName === 'w:t' ? el.textContent : el.getAttribute('w:type') || 'line'));
+      assert.deepEqual(runs.slice(runs.findIndex(row => row.includes('Start')), runs.findIndex(row => row.includes('Line')) + 1), [
+        ['Start', 'page', 'Middle', 'line', 'End', 'page'], ['page'], ['page', 'page'], ['Next', 'line', 'Line'],
+      ]);
+      assert.equal(xml.match(/<w:br w:type="page"\/>/g)?.length, 5);
+      file = new File([new Uint8Array(bytes)], 'again.docx');
+    }
+  });
+
+  test('Word manual page breaks stay in headings and do not duplicate the title · ' + route, async () => {
+    const body = '<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:outlineLvl w:val="0"/></w:pPr>'
+      + indexRun('Chapter') + pageBreakRun + indexRun('One') + pageBreakRun + '</w:p>'
+      + '<w:p>' + indexRun('Body') + complexXe('Subject') + '</w:p>';
+    const file = makeDocx(body);
+    if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+    const plan = await parseDocxForStudio(file);
+    const manuscript = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Breaks' }),
+      sections: plan.sections, indexEntries: plan.indexEntries, sectionNumberingStyle: 'none' as const };
+    const xml = readZipParts(buildDocxExport(manuscript).bytes).get('word/document.xml')!.toString('utf8');
+    assert.equal(xml.match(/Chapter/g)?.length, 1);
+    const heading = xml.match(/<w:p>[\s\S]*?<\/w:p>/g)?.find(p => p.includes('Chapter'));
+    assert.match(heading!, /Heading1.*Chapter.*<w:br w:type="page"\/>.*One.*<w:br w:type="page"\/>/);
+    assert.ok(xml.includes(' XE &quot;Subject&quot; '));
+  });
+}
+
+for (const large of [false, true]) {
+  const route = large ? 'monograph' : 'regular';
+  test('Word manual page breaks keep the TOC between its surrounding pages · ' + route, async () => {
+    const toc = generatedField('TOC \\o "1-3"', indexRun('Cached contents') + '</w:p><w:p>' + indexRun('Cached row'));
+    const body = '<w:p>' + indexRun('Preface') + pageBreakRun + '</w:p><w:p>' + toc + '</w:p>'
+      + '<w:p>' + pageBreakRun + '</w:p><w:p>' + indexRun('First chapter') + '</w:p>';
+    let file = makeDocx(body);
+    for (let pass = 0; pass < 2; pass++) {
+      if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+      const plan = await parseDocxForStudio(file);
+      const manuscript = { ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Breaks' }),
+        sections: plan.sections, tableOfContents: plan.tableOfContents };
+      const saved = (await inspectOmiContainer((await buildOmiContainer(manuscript)).bytes)).manuscript!;
+      const bytes = buildDocxExport(saved).bytes;
+      const xml = readZipParts(bytes).get('word/document.xml')!.toString('utf8');
+      assert.deepEqual(xml.match(/Preface|<w:br w:type="page"\/>| TOC |First chapter|Cached/g),
+        ['Preface', '<w:br w:type="page"/>', ' TOC ', '<w:br w:type="page"/>', 'First chapter']);
+      file = new File([new Uint8Array(bytes)], 'toc.docx');
+      const withoutAnchor = { ...saved, sections: saved.sections.map(s => ({ ...s, blocks: s.blocks.slice(1) })) };
+      const fallback = readZipParts(buildDocxExport(withoutAnchor).bytes).get('word/document.xml')!.toString('utf8');
+      assert.deepEqual(fallback.match(/ TOC |First chapter/g), [' TOC ', 'First chapter']);
+    }
+  });
+}

@@ -1,3 +1,4 @@
+import { wordBreakNode, wordHeadingLabel } from './docxBreaks';
 import { generatedWordRows } from './docxGeneratedRows';
 import { readWordComments, WordCommentImporter, importWordParagraphRevision } from './docxReviewImport';
 import { createSectionHeadingBlock } from '../model/atomicTextBlocks';
@@ -206,6 +207,7 @@ export async function parseDocxManuscript(
   const drawings = await prepareWordDrawings(await archive.text('word/document.xml'), archive, relationships);
   warnings.push(...drawings.warnings);
   const document = parseXml(drawings.xml);
+  let wordTocAfterBlockId: string | undefined;
   const generated = generatedWordRows(drawings.xml, document.getElementsByTagName('w:p'));
   const body = descendantsByLocalName(document, 'body')[0];
   if (!body) {
@@ -410,6 +412,7 @@ export async function parseDocxManuscript(
     const plainText = paragraphPlainText(child).trim();
     const headingLevel = resolveParagraphHeadingLevel(child, style);
     const hasNoteReference = paragraphHasNoteReference(child);
+    const hasPageBreak = descendantsByLocalName(child, 'br').some(br => attributeByLocalName(br, 'type') === 'page');
 
     if (headingLevel !== undefined && plainText && !hasNoteReference) {
       if (
@@ -417,6 +420,7 @@ export async function parseDocxManuscript(
         headingStack.length === 0 &&
         titleSource !== 'filename' &&
         isDuplicateDocumentTitleHeading(plainText, title)
+        && !hasPageBreak
         && !commentImporter.hasActiveRanges
         && !['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length)
       ) {
@@ -442,10 +446,11 @@ export async function parseDocxManuscript(
         },
         parentId,
       );
-      if (commentImporter.hasActiveRanges || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length)) {
+      if (hasPageBreak || commentImporter.hasActiveRanges || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length)) {
         const heading = createSectionHeadingBlock(plainText, headingLevel);
-        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel },
-          content: parseParagraphInline(child, relationships, { blockId: heading.id, footnotes, endnotes, bibliographyByTag, annotations, noteIndexFields, citations, citationClusters, warnings, stats }) }] });
+        const content = parseParagraphInline(child, relationships, { blockId: heading.id, footnotes, endnotes, bibliographyByTag, annotations, noteIndexFields, citations, citationClusters, warnings, stats });
+        if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
+        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel }, content }] });
         section.blocks.push(heading);
         reviewAnnotations.push(...commentImporter.importParagraph(child, heading.id, importedAt));
       }
@@ -457,7 +462,7 @@ export async function parseDocxManuscript(
       continue;
     }
 
-    if (frontMatter && plainText && !hasNoteReference && !commentImporter.hasActiveRanges
+    if (frontMatter && plainText && !hasPageBreak && !hasNoteReference && !commentImporter.hasActiveRanges
       && !['commentRangeStart', 'commentReference', 'ins', 'del', 'rPrChange'].some(name => descendantsByLocalName(child, name).length)) {
       if (isTitleStyle(style?.id, style?.name)) {
         if (!title) {
@@ -584,6 +589,9 @@ export async function parseDocxManuscript(
       stats,
     };
     const inline = parseParagraphInline(child, relationships, context);
+    if (generated.tocStart && children[index + 1] === generated.tocStart && inline.at(-1)?.attrs?.omiBreakType === 'page') {
+      wordTocAfterBlockId = blockId;
+    }
     const hasInlineContent = hasMeaningfulInlineContent(inline);
 
     const hasRevision = ['ins', 'del', 'rPrChange'].some(name => descendantsByLocalName(child, name).length);
@@ -609,7 +617,7 @@ export async function parseDocxManuscript(
     }));
       Object.assign(paragraphAttrs,sourceParagraphAttrs(style,styles));
       const attrs = Object.keys(paragraphAttrs).length ? { attrs: paragraphAttrs } : {};
-      const tiptapContent = isCodeStyle(style?.id, style?.name) && plainText
+      const tiptapContent = isCodeStyle(style?.id, style?.name) && plainText && !hasPageBreak
         ? {
             type: 'doc',
             content: [{ type: 'codeBlock', content: plainText ? [{ type: 'text', text: plainText }] : [] }],
@@ -707,6 +715,7 @@ export async function parseDocxManuscript(
 
   return {
     fileName: file.name,
+    ...(wordTocAfterBlockId ? { wordTocAfterBlockId } : {}),
     ...(reviewChanges.length?{proofing:{trackChanges:false,changes:reviewChanges}}:{}),
     ...(wordHyphenation?{wordHyphenation}:{}),
     ...(sectionRestart?{noteNumberingScope:'section' as const}:{}),
@@ -959,7 +968,7 @@ function parseParagraphInline(
       }
 
       if (node.localName === 'br' || node.localName === 'cr') {
-        append([{ type: 'hardBreak' }]);
+        append([wordBreakNode(node.localName === 'br' ? attributeByLocalName(node, 'type') : undefined)]);
         continue;
       }
 
@@ -1792,7 +1801,7 @@ function inlinePlainText(nodes: readonly TiptapNode[]): string {
 
 function hasMeaningfulInlineContent(nodes: readonly TiptapNode[]): boolean {
   return nodes.some((node) => {
-    if (node.type === 'hardBreak') return false;
+    if (node.type === 'hardBreak') return node.attrs?.omiBreakType === 'page';
     if (node.type === 'text') return Boolean(node.text?.trim());
     return node.content ? hasMeaningfulInlineContent(node.content) : true;
   });
