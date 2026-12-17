@@ -15,27 +15,55 @@ files=(
   security/pdfWorkerTransport.js
   security/pdfSubprocess.js
 )
+# Only these imports may be absent from an otherwise complete older installation.
+additions=(
+  security/workstationWorkspace.js
+  security/workstationCancellation.js
+  services/pressValidationConnection.js
+)
+files+=("${additions[@]}")
+is_addition() {
+  local name
+  for name in "${additions[@]}"; do
+    if [[ "$1" == "$name" ]]; then return 0; fi
+  done
+  return 1
+}
 compare() {
   local source="$1" target="$2" file rc=0 result
   for file in "$source" "$target"; do
-    if [[ ! -d "$file" || -L "$file" ]]; then
-      echo 'Worker comparison directory missing or unsafe.' >&2
+    if [[ ! -d "$file" || -L "$file" || ! -x "$file" ]]; then
+      echo 'Worker comparison directory missing, inaccessible or unsafe.' >&2
       return 2
     fi
   done
   for file in "${files[@]}"; do
-    if [[ ! -s "$source/$file" || ! -f "$source/$file" || -L "$source/$file" || ! -r "$source/$file" ]]; then
+    if [[ -L "$source/${file%/*}" || ! -s "$source/$file" || ! -f "$source/$file" || -L "$source/$file" || ! -r "$source/$file" ]]; then
       printf 'INVALID candidate: %s\n' "$file" >&2
       rc=2
-    elif [[ ! -s "$target/$file" || ! -f "$target/$file" || -L "$target/$file" || ! -r "$target/$file" ]]; then
-      printf 'MISSING or unreadable installed module: %s\n' "$file" >&2
+    elif [[ -L "$target/${file%/*}" || -L "$target/$file" ]]; then
+      printf 'UNSAFE installed module: %s\n' "$file" >&2
+      rc=2
+    elif [[ -e "$target/${file%/*}" && ( ! -d "$target/${file%/*}" || ! -x "$target/${file%/*}" ) ]]; then
+      printf 'UNREADABLE installed directory: %s\n' "${file%/*}" >&2
+      rc=2
+    elif [[ ! -e "$target/$file" ]]; then
+      printf 'MISSING installed module: %s\n' "$file"
       if [[ "$rc" != 2 ]]; then rc=1; fi
+    elif [[ ! -f "$target/$file" || ! -r "$target/$file" || ! -s "$target/$file" ]]; then
+      printf 'INVALID or unreadable installed module: %s\n' "$file" >&2
+      rc=2
     elif cmp -s -- "$source/$file" "$target/$file"; then
       printf 'MATCH %s\n' "$file"
     else
       result=$?
-      printf 'DIFFERENT or unreadable %s\n' "$file"
-      if [[ "$result" != 1 ]]; then rc=2; elif [[ "$rc" != 2 ]]; then rc=1; fi
+      if [[ "$result" == 1 ]]; then
+        printf 'DIFFERENT %s\n' "$file"
+        if [[ "$rc" != 2 ]]; then rc=1; fi
+      else
+        printf 'COMPARISON FAILED: %s\n' "$file" >&2
+        rc=2
+      fi
     fi
   done
   return "$rc"
@@ -72,6 +100,31 @@ trusted() {
     p="$(dirname -- "$p")"
   done
 }
+# Both paths are private to the operator. Record absence explicitly so a
+# missing backup file can never be mistaken for permission to delete a module.
+backup_modules() {
+  local target="$1" backup="$2" file
+  for file in "${files[@]}"; do
+    mkdir -p -- "$backup/${file%/*}" || return 1
+    if [[ ! -e "$target/$file" && ! -L "$target/$file" ]] && is_addition "$file"; then
+      : > "$backup/$file.absent" || return 1
+    else
+      [[ -f "$target/$file" && ! -L "$target/$file" && -s "$target/$file" ]] || return 1
+      cp -a -- "$target/$file" "$backup/$file" || return 1
+    fi
+  done
+}
+restore_modules() {
+  local target="$1" backup="$2" file rc=0
+  for file in "${files[@]}"; do
+    if [[ -f "$backup/$file.absent" && ! -e "$backup/$file" ]] && is_addition "$file"; then
+      rm -f -- "$target/$file" || rc=1
+    else
+      cp -a -- "$backup/$file" "$target/$file" || rc=1
+    fi
+  done
+  return "$rc"
+}
 smoke() {
   local dir="$1"
   # Use a fixed synthetic HTML source, never a manuscript. The real socket
@@ -99,10 +152,18 @@ activate() (
   target=/opt/omi-pdf-worker
   trusted "$source"
   trusted "$target"
+  exec 9>/run/omi-pdf-worker-deploy.lock
+  flock -n 9 || die 'Another activation is running.'
   for file in "${files[@]}"; do
     trusted "$source/$file"
-    trusted "$target/$file"
-    [[ -f "$source/$file" && -s "$source/$file" && -f "$target/$file" && -s "$target/$file" ]] || die 'Missing regular module.'
+    [[ -f "$source/$file" && -s "$source/$file" ]] || die 'Missing candidate module.'
+    trusted "$target/${file%/*}"
+    if [[ -e "$target/$file" || -L "$target/$file" ]]; then
+      trusted "$target/$file"
+      [[ -f "$target/$file" && -s "$target/$file" ]] || die 'Invalid installed module.'
+    else
+      is_addition "$file" || die "Missing baseline module: $file"
+    fi
     # Syntax check only. Never import or execute candidate JS as root.
     env -u NODE_OPTIONS -u NODE_PATH /opt/plesk/node/24/bin/node --check "$source/$file"
   done
@@ -129,8 +190,6 @@ activate() (
     # Parse candidate syntax only; never execute candidate Python as root.
     /usr/bin/python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$proof_candidate"
   fi
-  exec 9>/run/omi-pdf-worker-deploy.lock
-  flock -n 9 || die 'Another activation is running.'
   systemctl is-active --quiet omi-pdf-worker.socket || die 'Socket must be active.'
   systemctl is-active --quiet omi-pdf-worker.service || die 'Worker must be active.'
   modules_match=0; proof_match=1
@@ -146,9 +205,7 @@ activate() (
     return
   fi
   backup="$(mktemp -d /root/omi-pdf-worker-backup.XXXXXXXX)"
-  for file in "${files[@]}"; do
-    (cd "$target" && cp -a --parents -- "$file" "$backup/")
-  done
+  backup_modules "$target" "$backup" || die 'Incomplete module backup.'
   if [[ "$with_proof" == yes ]]; then
     printf 'proof_existed=%s\nlauncher_existed=%s\n' "$old_proof" "$old_launcher" > "$backup/proof-presence.txt"
     if [[ "$old_proof" == 1 ]]; then cp -a -- "$proof_target" "$backup/press-separation-proof.py"; fi
@@ -165,9 +222,7 @@ activate() (
       echo 'Activation failed; restoring previous module set.' >&2
       systemctl stop omi-pdf-worker.socket omi-pdf-worker.service || restore_failed=1
       if [[ "$restore_failed" == 0 ]]; then
-        for file in "${files[@]}"; do
-          install -o root -g root -m 0644 "$backup/$file" "$target/$file" || restore_failed=1
-        done
+        restore_modules "$target" "$backup" || restore_failed=1
       fi
       if [[ "$restore_failed" == 0 && "$with_proof" == yes ]]; then
         if [[ "$old_proof" == 1 ]]; then cp -a -- "$backup/press-separation-proof.py" "$proof_target" || restore_failed=1
@@ -214,9 +269,10 @@ activate() (
 )
 
 case "${1:-}" in
+  --list-modules) [[ "$#" == 1 ]] || die 'Usage: --list-modules'; printf '%s\n' "${files[@]}" ;;
   --compare) [[ "$#" == 3 ]] || die 'Usage: --compare BUILD_DIR WORKER_DIR'; compare "$2" "$3" ;;
   --compare-proof) [[ "$#" == 3 ]] || die 'Usage: --compare-proof CANDIDATE_PY PREFLIGHT_PREFIX'; compare_proof "$2" "$3" ;;
   --activate) [[ "$#" == 1 ]] || die 'Usage: --activate'; activate no ;;
   --activate-with-proof) [[ "$#" == 1 ]] || die 'Usage: --activate-with-proof'; activate yes ;;
-  *) die 'Usage: --compare BUILD_DIR WORKER_DIR | --compare-proof CANDIDATE_PY PREFLIGHT_PREFIX | --activate | --activate-with-proof (reviewed root staging, maintenance window)' ;;
+  *) die 'Usage: --list-modules | --compare BUILD_DIR WORKER_DIR | --compare-proof CANDIDATE_PY PREFLIGHT_PREFIX | --activate | --activate-with-proof (reviewed root staging, maintenance window)' ;;
 esac

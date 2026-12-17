@@ -249,8 +249,7 @@ env PATH="/opt/plesk/node/24/bin:$PATH" /opt/plesk/node/24/bin/npm install \
   --no-audit --no-fund zod@4.6.6
 ```
 
-Install the compiled `services/pressPdf.js` and `services/pressPdfPython.js`
-beside the existing worker modules. The press module is imported only for a
+Install the [complete worker module set](server/pdf-worker-module-deployment.md) from one reviewed build. The press module is imported only for a
 press task, so a missing optional print dependency cannot stop normal PDF/EPUB
 worker startup. Existing Vivliostyle 11.0.4 and browser requirements still apply. Preserve the worker's sandbox settings.
 
@@ -366,10 +365,9 @@ normalize-boxes, inspect-pdf, optional independent-validation and build-report
 (response encoding plus total conversion time). They contain no document text,
 paths or subprocess output. Compare the same issue on the same host with the
 same profiles and validator policy. File-backed parsing may trade memory for
-seek I/O; no speedup is assumed without measurements. Rebuild and deploy the
-isolated worker modules (services/pressPdf.js, services/pressPdfPython.js,
-services/vivliostylePdfRenderer.js, workers/pdfWorkerServer.js) and restart the
-service using the existing deployment procedure after the release is verified.
+seek I/O; no speedup is assumed without measurements. After release verification, rebuild and deploy the
+[complete worker module set](server/pdf-worker-module-deployment.md) and follow
+the documented restart and recovery checks.
 
 ## Independent open-source partial preflight
 
