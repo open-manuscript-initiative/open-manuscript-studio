@@ -46,7 +46,11 @@ export async function attachWordTableOfContents(
   const detected = preflight ?? await preflightWordTableOfContents(file);
   if (!detected.tableOfContents) return plan;
 
-  plan.tableOfContents = detected.tableOfContents;
+  const toc = detected.tableOfContents;
+  plan.tableOfContents = plan.wordTocAfterBlockId && toc.source
+    ? { ...toc, source: { ...toc.source, afterBlockId: plan.wordTocAfterBlockId } }
+    : toc;
+  delete plan.wordTocAfterBlockId;
   return plan;
 }
 
@@ -168,7 +172,7 @@ function extractComplexTocResultLines(xml: string): Set<string> {
   return result;
 }
 
-function isTocInstruction(value: string): boolean {
+export function isTocInstruction(value: string): boolean {
   const normalized=value.replace(/\s+/g,' ').trim();
   // Caption-generated lists belong to the separate figure/table-list importer.
   return /^TOC\b/i.test(normalized)&&!/(?:^|\s)\\(?:a|c)(?:\s|$)/i.test(normalized);
@@ -338,5 +342,6 @@ class DocxZipArchive {
 declare module './docxManuscriptImport' {
   interface DocxManuscriptImportPlan {
     tableOfContents?: OmiTableOfContents;
+    wordTocAfterBlockId?: string;
   }
 }

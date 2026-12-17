@@ -1,3 +1,4 @@
+import { wordBreakNode } from './docxBreaks';
 import { readWordParagraphFormatting, readWordParagraphDecoration } from '../model/directParagraphFormatting';
 import { wordDirectFormatting, mergeWordDirectFormatting } from './docxDirectFormatting';
 import { DOMParser, type Element } from '@xmldom/xmldom';
@@ -129,7 +130,7 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
             return;
           }
           if (element.localName === 'tab') { inline.push({ type: 'text', text: '\t', ...(marks.length ? { marks } : {}) }); return; }
-          if (element.localName === 'br' || element.localName === 'cr') { inline.push({ type: 'hardBreak' }); return; }
+          if (element.localName === 'br' || element.localName === 'cr') { inline.push(wordBreakNode(element.localName === 'br' ? attr(element, 'type') : undefined)); return; }
           for (const item of elements(element)) visit(item, marks);
         };
         for (const item of elements(paragraph)) visit(item, base);

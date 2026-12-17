@@ -15,6 +15,8 @@ export interface OmiTableOfContents {
     instruction?: string;
     /** OMI navigation stays clickable even when the original Word field was not. */
     wordHyperlinks?: boolean;
+    /** Original block ending in a manual page break immediately before this TOC. */
+    afterBlockId?: string;
   };
 }
 

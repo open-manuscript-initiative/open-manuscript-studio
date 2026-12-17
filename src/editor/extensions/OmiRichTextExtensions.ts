@@ -300,6 +300,24 @@ export const OMI_DIRECT_FORMATTING_EXTENSIONS = DIRECT_FORMAT_NAMES.map(name => 
   },
 }));
 
+// Keep manual page breaks editable as one inline atom. Ordinary Shift+Enter
+// and plain <br> elements remain line breaks in both editor schemas.
+export const OmiPageBreakExtension = Extension.create({
+  name: 'omiPageBreak',
+  addGlobalAttributes() {
+    return [{
+      types: ['hardBreak'],
+      attributes: {
+        omiBreakType: {
+          default: null,
+          parseHTML: (element: HTMLElement) => element.getAttribute('data-omi-break') === 'page' ? 'page' : null,
+          renderHTML: (attrs: Record<string, unknown>) => attrs.omiBreakType === 'page' ? { 'data-omi-break': 'page' } : {},
+        },
+      },
+    }];
+  },
+});
+
 export const OmiDirectParagraphFormattingExtension = Extension.create({
   name: 'omiDirectParagraphFormatting',
   addGlobalAttributes() {
@@ -380,6 +398,7 @@ export const OMI_RICH_TEXT_EXTENSIONS = [
   OmiSourceFontExtension,
   ...OMI_DIRECT_FORMATTING_EXTENSIONS,
   OmiDirectParagraphFormattingExtension,
+  OmiPageBreakExtension,
   OmiSourceWordParagraphStyle,
   OmiSourceWordCharacterStyle,
   OmiListFormattingExtension,
@@ -403,6 +422,7 @@ export const OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS = [
   OmiSourceFontExtension,
   ...OMI_DIRECT_FORMATTING_EXTENSIONS,
   OmiDirectParagraphFormattingExtension,
+  OmiPageBreakExtension,
   OmiSourceWordParagraphStyle,
   OmiSourceWordCharacterStyle,
   OmiListFormattingExtension,
