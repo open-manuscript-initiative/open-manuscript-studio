@@ -19,6 +19,24 @@ mod native_workstation_catalog;
 #[cfg(target_os = "android")]
 mod opened_documents;
 
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+mod windows_opened_document;
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+#[tauri::command]
+async fn take_windows_opened_document(
+    webview: tauri::Webview,
+    document: tauri::State<'_, windows_opened_document::WindowsOpenedDocument>,
+) -> Result<tauri::ipc::Response, String> {
+    if webview.label() != "main" || !cfg!(target_os = "windows") {
+        return Err("Only the Windows Studio main WebView can receive an activated document.".into());
+    }
+    let path = document.take_path()?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || windows_opened_document::read_document(path))
+        .await.map_err(|_| "Unable to finish reading the activated OMI document.".to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[cfg(target_os = "android")]
 mod editor_memory;
 
@@ -43,6 +61,12 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init());
 
+    #[cfg(target_os = "windows")]
+    let builder = builder.manage(windows_opened_document::WindowsOpenedDocument::from_args(std::env::args_os().skip(1)));
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let builder = builder.manage(windows_opened_document::WindowsOpenedDocument::default());
+
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_android_updater::init());
 
@@ -63,6 +87,7 @@ pub fn run() {
         updater::desktop_updates_managed,
         updater::check_for_update,
         updater::install_update,
+        take_windows_opened_document,
         atomic_new_copy::save_atomic_new_copy,
         native_manuscript_save::save_manuscript_atomically,
         native_workstation::native_workstation_capability,
