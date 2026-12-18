@@ -15,6 +15,28 @@ test('manifest uses full-trust Windows desktop package and explicit deep-link pr
   assert.match(manifest, /Assets\\Square44x44Logo\.png/);
 });
 
+test('Store manifest registers only the native OMI extension without changing deep links', () => {
+  const manifest = renderMsixManifest(valid);
+  const associations = [...manifest.matchAll(/<uap:Extension Category="windows\.fileTypeAssociation">([\s\S]*?)<\/uap:Extension>/g)];
+  assert.equal(associations.length, 1);
+  assert.match(associations[0][1], /<uap:FileTypeAssociation Name="omimanuscript">/);
+  assert.deepEqual([...associations[0][1].matchAll(/<uap:FileType>([^<]+)<\/uap:FileType>/g)].map(entry => entry[1]), ['.omi']);
+  assert.match(manifest, /<uap:Protocol Name="openmanuscript" \/>/);
+});
+
+test('Windows file activation is limited to the main WebView and is not a generic filesystem grant', async () => {
+  const capability = JSON.parse(await readFile(new URL('../src-tauri/capabilities/windows-documents.json', import.meta.url), 'utf8'));
+  assert.deepEqual(capability.webviews, ['main']);
+  assert.deepEqual(capability.platforms, ['windows']);
+  assert.deepEqual(capability.permissions, ['allow-take-windows-opened-document']);
+  const native = await readFile(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
+  assert.match(native, /WindowsOpenedDocument::from_args\(std::env::args_os\(\)\.skip\(1\)\)/);
+  assert.match(native, /document\.take_path\(\)/);
+  const importer = await readFile(new URL('../src/services/localManuscriptImport.ts', import.meta.url), 'utf8');
+  assert.match(importer, /admit\?\.\(manuscript\);\s*for \(const payload of restored\)/);
+  assert.match(importer, /admit\?\.\(plan\.manuscript\);\s*for \(const asset of plan\.assets\)/);
+});
+
 test('requires exact identity, publisher DN and four-part MSIX versions', () => {
   for (const change of [
     { identity: '../outside' },

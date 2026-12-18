@@ -8,7 +8,7 @@ import type { OmiManuscript } from '../types/omi';
 import { inspectSvgImage } from './svgImageEditing';
 
 /** All local open surfaces use the same content checks, independent of MIME/name. */
-export async function readLocalManuscriptBytes(bytes: Uint8Array): Promise<{
+export async function readLocalManuscriptBytes(bytes: Uint8Array, admit?: (manuscript: OmiManuscript) => void): Promise<{
   manuscript: OmiManuscript;
   isContainer: boolean;
 }> {
@@ -37,6 +37,7 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array): Promise<{
       if (asset.mediaType === 'image/svg+xml') inspectSvgImage(payload);
       restored.push({ id: asset.id, bytes: payload });
     }
+    admit?.(manuscript);
     for (const payload of restored) {
       await putAssetPayload(manuscript.id, payload.id, payload.bytes);
     }
@@ -48,6 +49,7 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array): Promise<{
       .map((item) => item.message).join(' ') || 'The selected OMI container failed integrity validation.');
   }
   assertNoInvalidRevisionStateDigests(plan.manuscript);
+  admit?.(plan.manuscript);
   for (const asset of plan.assets) {
     await putAssetPayload(plan.manuscript.id, asset.metadata.id, asset.bytes);
   }

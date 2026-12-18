@@ -68,6 +68,7 @@ import { OjsIssueReimportReview } from './components/OjsIssueReimportReview';
 import { MobileLayout } from './mobile/navigation/MobileLayout';
 import { isMobileStudio } from './mobile/platform/platform';
 import { connectAndroidDocumentOpening } from './services/androidDocumentOpening';
+import { connectWindowsDocumentOpening } from './services/windowsDocumentOpening';
 import { exchangeCopy } from './i18n/exchange';
 import { ExchangeReportView } from './components/ExchangeReportView';
 import { cancelOfficeImportReview, type OfficeImportReceipt } from './services/exchangeSession';
@@ -283,6 +284,25 @@ function StudioApplication() {
     }, (error) => setLocalOpenError(error instanceof Error ? error.message : String(error)),
     beginAndroidDocxImport);
   }, [loadManuscript, reviewMode, beginAndroidDocxImport, cancelAndroidConfirmation]);
+
+  useEffect(() => {
+    if (reviewMode || !menuUserId || hasInitialOjsLaunch() || hasInitialOmpLaunch()
+      || externalImportState.status !== 'idle'
+      || (deferredRecovery !== recoveryKey && (recoveryStatus.status === 'pending' || recoveryStatus.status === 'corrupt'))) return;
+    return connectWindowsDocumentOpening(menuUserId, manuscript => {
+      // Do not restore incoming assets over an already open working session.
+      if (documentSessions.getSnapshot().tabs.some(tab => tab.manuscriptId === manuscript.id))
+        throw new Error('This manuscript already has an open working session. Close that session before reopening the file.');
+    }, manuscript => {
+      const current = useStudioStore.getState();
+      if (current.hasOpenDocument) current.checkpoint('manual');
+      // Opening from Explorer grants reading, not automatic source overwrite.
+      forgetManuscriptFilePath(manuscript.id);
+      loadManuscript(manuscript);
+      setLocalOpenError(null);
+      setMenuOpen(false);
+    }, error => setLocalOpenError(error instanceof Error ? error.message : String(error)));
+  }, [menuUserId, reviewMode, documentSessions, loadManuscript, externalImportState.status, deferredRecovery, recoveryKey, recoveryStatus.status]);
 
   useEffect(() => {
     if (reviewMode) return;

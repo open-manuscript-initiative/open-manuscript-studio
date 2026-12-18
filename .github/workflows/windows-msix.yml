@@ -54,6 +54,13 @@ jobs:
         run: cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1
       - name: Run package identity and manifest checks
         run: node --test tests/windows-msix-packaging.test.mjs
+      - name: Test Windows protocol and document activation receiver
+        run: node --experimental-strip-types --test tests/windows-document-receiver.test.ts
+      - name: Test native Windows startup document admission
+        shell: bash
+        run: |
+          rustc --edition=2021 --test src-tauri/src/windows_opened_document.rs -o "$RUNNER_TEMP/omi-windows-activation-tests.exe"
+          "$RUNNER_TEMP/omi-windows-activation-tests.exe"
       - name: Generate native icons
         run: npm run icons:generate
       - name: Compile Tauri Windows executable (no MSI/NSIS bundle)
