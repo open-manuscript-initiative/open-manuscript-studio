@@ -1,3 +1,4 @@
+import { dependencyImpact } from '../src/components/code/checks/dependencyImpact.ts';
 import { cyclePath } from '../src/components/code/checks/cyclePath.ts';
 import { repairOptions } from '../src/components/code/checks/referenceEdit.ts';
 import { planRun } from '../src/components/code/runtime/plan.ts';
@@ -473,4 +474,52 @@ test('cycle navigation covers the full file budget and deduplicates repeated imp
   assert.equal(path.length, fileLimit);
   assert.equal(path.at(-1)!.target, 0);
   assert.ok(path.every((step, i) => step.source === i && step.from === 7));
+});
+
+test('impact counts diamond importers once, prefers direct dependencies and preserves the exact path', () => {
+  const input = project(['values.json', '{}'],
+    ['one.ts', 'import "./values.json"; import "./values.json";'],
+    ['two.ts', 'import "./values.json";'],
+    ['both.ts', '// entry\nimport "./one"; import "./two";'],
+    ['shortcut.ts', 'import "./both"; import "./values.json";'],
+    ['unused.ts', 'const sample = "values.json";']);
+  const reports = readProject(analyzeProject(input), input.files, false)!;
+  const impact = dependencyImpact(reports);
+  assert.deepEqual(impact.direct, [1, 2, 4]);
+  assert.deepEqual(impact.indirect, [3]);
+  assert.deepEqual(impact.path(4).map(s => s.target), [0]);
+  assert.deepEqual(impact.path(3).map(s => input.files[s.source]!.source.slice(s.from, s.to)),
+    ['"./one"', '"./values.json"']);
+  assert.deepEqual(impact.path(5), []);
+  assert.deepEqual(impact.path(0), []);
+  assert.deepEqual(impact.path(-1), []);
+});
+
+test('impact keeps a cycle finite and excludes the open file, ambiguous and unresolved references', () => {
+  const input = project(['a.js', 'import "./a.js"; import "./b";'],
+    ['b.js', 'import "./a.js"; import "./c";'], ['c.js', 'import "./b";'],
+    ['a.ts', ''], ['ambiguous.js', 'require("./a")'], ['external.js', 'require("a.js")']);
+  const impact = dependencyImpact(analyzeProject(input));
+  assert.deepEqual(impact.direct, [1]);
+  assert.deepEqual(impact.indirect, [2]);
+  assert.equal(impact.dependsOnDraft(0), false);
+  assert.equal(impact.dependsOnDraft(2), true);
+  assert.deepEqual(impact.path(2).map(s => s.target), [1, 0]);
+  assert.deepEqual(impact.path(4), []);
+  assert.deepEqual(impact.path(5), []);
+});
+
+test('impact follows a full project of SQL includes and recomputes when a draft is renamed', () => {
+  const sources = Array.from({ length: fileLimit }, (_, i): [string, string] => [
+    'unit' + i + '.sql', (i ? '-- omi:include unit' + (i - 1) + '.sql\n' : '') + 'SELECT 1;',
+  ]);
+  const input = project(...sources);
+  const impact = dependencyImpact(analyzeProject(input));
+  assert.deepEqual(impact.direct, [1]);
+  assert.equal(impact.indirect.length, fileLimit - 2);
+  assert.equal(impact.path(fileLimit - 1).length, fileLimit - 1);
+  input.files[0]!.name = 'renamed.sql';
+  const after = dependencyImpact(analyzeProject(input));
+  assert.deepEqual(after.direct, []);
+  assert.deepEqual(after.indirect, []);
 });

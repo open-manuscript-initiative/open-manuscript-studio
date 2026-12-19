@@ -151,7 +151,8 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
 
   const checks = useCodeChecks(view, doc, language, lang, {
     workspace: destination?.workspace, sourceId: destination?.sourceId, name: sourceName,
-    draft, focus: checksFocus, busy,
+    draft, focus: checksFocus, busy, targets: destination?.canInsertVisual && !destination.newSource ? destination.targets : undefined,
+    entryId: execution.entryId, selectEntry: execution.selectEntry,
     create(name, entryId, focus) {
       if (busy || draft || !sourceId) return;
       const next = workspace?.addDependency(name, entryId);

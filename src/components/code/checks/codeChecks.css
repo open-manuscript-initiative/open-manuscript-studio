@@ -126,13 +126,38 @@
   background: #e8f1f3;
   font-weight: 600;
 }
-.omi-code-editor .code-cycle ol {
+.omi-code-editor .code-checks .code-reference-path {
   margin-block: .2rem .55rem;
   padding-inline-start: .5rem;
   border-inline-start: 3px solid #8aadb5;
 }
-.omi-code-editor .code-file-report .code-cycle li button {
+.omi-code-editor .code-checks .code-reference-path li button {
   margin: .15rem 0;
   gap: .25rem .5rem;
 }
-.omi-code-editor .code-cycle button:disabled code { color: inherit; }
+.omi-code-editor .code-reference-path button:disabled { color: #555; cursor: default; }
+.omi-code-editor .code-reference-path button:disabled code { color: inherit; }
+.omi-code-editor .code-impact {
+  padding: .3rem .5rem;
+  margin-top: .35rem;
+  border-radius: .35rem;
+  background: #e8f1f3;
+}
+.omi-code-editor .code-impact summary { color: #214853; cursor: pointer; font-weight: 600; }
+.omi-code-editor .code-impact select {
+  max-width: 100%;
+  min-width: 0;
+  padding: .35rem;
+  border: 1px solid #a6bcc2;
+  background: white;
+  color: #214853;
+  font: inherit;
+  border-radius: .35rem;
+}
+.omi-code-editor .code-impact .code-impact-entry {
+  max-width: 100%;
+  color: #185e52;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.omi-code-editor .code-impact .code-impact-entry:disabled { color: #555; cursor: default; }

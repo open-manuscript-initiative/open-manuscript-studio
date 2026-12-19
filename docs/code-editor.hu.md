@@ -54,6 +54,17 @@ Pythonban és a fenti négy nyelven a Stúdió figyelmeztet a közvetlenül null
 
 Az előnézet helyben készül, a program futtatása nélkül. Az ellenőrző által felismert közvetlen hivatkozásokra terjed ki. A futás közben összeállított útvonalakat kézzel ellenőrizd. Névütközés, hiányos vizsgálat, nem támogatott hivatkozás vagy 512-nél több csere esetén az együttes mentés le van tiltva. Ha közben megváltozott a Projekt, nyisd meg újra a szerkesztőt.
 
+#### Melyik programot érintheti egy módosítás?
+
+Tegyük fel, hogy a `main.py` a `helper.py` függvényeit használja, a `helper.py` pedig a `calc.py` modulból olvas adatokat. A `calc.py` szerkesztésekor a `helper.py` közvetlenül, a `main.py` közvetve függ a megnyitott fájltól.
+
+1. Nyisd meg a **Kódellenőrzés** panelen az **Érintett fájlok** részt. Ugyanaz a fájl egyszer szerepel a listában, akkor is, ha több útvonalon használja a szerkesztett forrást.
+2. Válaszd ki a `main.py` fájlt. A Stúdió az egyik legrövidebb hivatkozási útvonalat mutatja. A sorokra kattintva megnyithatod a megfelelő importot. Ha a jelenlegi vázlatot még nem alkalmaztad, a fájlváltás szünetel.
+3. A **Beállítás indítófájlként** gombbal válaszd ki a programot. A `calc.py` nyitva marad. A **Helyi futtatás** gombbal a módosított vázlattal próbálhatod ki a főprogramot. Az eredmény előnézetében ellenőrizd, hogy a futtató felhasználta-e a vázlatot.
+4. A kapcsolt táblázatok és diagramok száma a kiválasztott forráshoz tartozó kéziratelemeket jelzi. A számokból önmagukban nem derül ki, melyik eredmény változik. A kéziratbeli eredmények frissítését külön hagyd jóvá.
+
+A lista az aktuális fájlnév és a felismert hivatkozások alapján készül. A futás közben összeállított útvonalak kimaradhatnak. Ha a vizsgálat hiányos, a panel figyelmeztet. Azonos nevű források esetén az indítófájl kiválasztása előtt szüntesd meg a névütközést.
+
 #### Körkörös függőség követése és javítása
 
 Ha a `main.js` betölti az `a.js` fájlt, az pedig a `b.js` fájlt, amely újra az `a.js` fájlra hivatkozik, a kör az `a.js → b.js → a.js` útvonalon zárul. A helyi futtató hibaüzenete megadja a kört bezáró hivatkozás fájlját és sorszámát is.

@@ -1,3 +1,4 @@
+import { importers } from './dependencyImpact';
 import { streamReferences } from './streamReferences';
 import { analyze } from './analyze';
 import { resolveReference, type Reference } from './dependencies';
@@ -40,8 +41,7 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
   });
   // A file belongs to a cycle precisely when an outgoing edge can reach it.
   // Search once per file on the reversed graph, including self-imports.
-  const inbound = files.map(() => [] as number[]);
-  reports.forEach(({ links }, i) => links.forEach(j => inbound[j]!.push(i)));
+  const inbound = importers(reports);
   reports.forEach((report, i) => {
     const seen = new Set([i]);
     for (const node of seen) for (const parent of inbound[node]!) seen.add(parent);

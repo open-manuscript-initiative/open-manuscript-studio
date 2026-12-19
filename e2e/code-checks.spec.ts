@@ -538,6 +538,13 @@ test('narrow screen can carry a transitive JSON edit to the program and insert a
   await expect(chart.locator('svg[data-chart-type="bar"]')).toBeVisible();
   await expect(editor.locator('.omi-linked-status')).toHaveCount(0);
   await editor.locator('pre code').first().dblclick();
+  await button.click();
+  const impact = dialog.locator('.code-impact');
+  await impact.locator('summary').click();
+  await impact.getByRole('combobox').selectOption({ label: 'main.ts' });
+  await expect(impact).toContainText('Linked tables (0)');
+  await expect(impact).toContainText('Linked charts (1)');
+  await button.click();
   await replace('{"x":43}');
   await dialog.getByRole('button', { name: 'Update code block' }).click();
   await editor.getByRole('button', { name: 'Open source to rerun' }).click();
@@ -892,4 +899,112 @@ test('cycle trace on mobile respects unsaved edits and Used by selects the first
   await active.locator('div').filter({ hasText: /^Used by/ }).getByRole('button', { name: 'b.py' }).click();
   await expect(dialog.getByLabel('File name')).toHaveValue('b.py');
   await expect(dialog.locator('.code-status')).toContainText('Line 2 · Column 9');
+});
+
+test('impact separates direct and indirect users and navigates to the precise import on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [
+    ['data.json', '{"x":42}'],
+    ['helper.ts', 'import data from "./data.json"; export const x = data.x;'],
+    ['main.ts', '// entry\nimport {x} from "./helper"; console.log(x);'],
+    ['other.sql', 'SELECT 1;'],
+  ]);
+  const { dialog, panel } = controls(page);
+  const impact = panel.locator('.code-impact');
+  await expect(impact.locator('summary')).toContainText('Affected files (2) · data.json');
+  await impact.locator('summary').click();
+  await expect(impact.locator('optgroup[label="Direct"] option')).toHaveText(['helper.ts']);
+  await expect(impact.locator('optgroup[label="Indirect"] option')).toHaveText(['main.ts']);
+  await impact.getByRole('combobox').selectOption({ label: 'main.ts' });
+  const steps = impact.getByRole('list', { name: 'Dependency path' }).getByRole('button');
+  await expect(steps).toHaveCount(2);
+  await expect(steps.first()).toContainText('main.ts:2:17');
+  await expect(steps.last()).toContainText('→ data.json');
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await steps.first().click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.ts');
+  await expect(dialog.locator('.code-status')).toContainText('Line 2 · Column 27');
+  await expect(impact.locator('summary')).toContainText('Affected files (0) · main.ts');
+});
+
+test('impact selects a transitive entry without running, saving the draft or refreshing its linked table', async ({ page }) => {
+  await createProject(page, [
+    ['main.py', 'import helper, omi\nomi.table([["N", "Count"], ["X", helper.count]])'],
+    ['helper.py', 'from calc import count'],
+    ['calc.py', 'count = 41'],
+  ]);
+  const { dialog, panel, replace, button, code } = controls(page);
+  const output = dialog.locator('.code-output');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await output.getByRole('button', { name: 'Insert code and table' }).click({ timeout: 15000 });
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const cell = editor.locator('.omi-visual-block--table td textarea').nth(1);
+  const saved = editor.locator('pre code').filter({ hasText: 'count = 41' });
+  await saved.dblclick();
+  await replace('count = 42');
+  await button.click();
+  const impact = panel.locator('.code-impact');
+  await impact.locator('summary').click();
+  const picker = impact.getByRole('combobox');
+  await picker.selectOption({ label: 'helper.py' });
+  await expect(impact).toContainText('Linked tables (0)');
+  await picker.selectOption({ label: 'main.py' });
+  await expect(impact).toContainText('Linked tables (1)');
+  await expect(impact).toContainText('Linked charts (0)');
+  await expect(impact.getByRole('list').getByRole('button').first()).toBeDisabled();
+  const executions: string[] = [];
+  page.on('worker', worker => {
+    if (worker.url().includes('source.worker')) executions.push(worker.url());
+  });
+  await impact.getByRole('button', { name: 'Set as entry file · main.py' }).click();
+  await expect(dialog.getByLabel('Entry file', { exact: true }).locator('option:checked')).toHaveText('main.py');
+  await expect(dialog.getByLabel('File name')).toHaveValue('calc.py');
+  await expect(output).toHaveCount(0);
+  expect(executions).toHaveLength(0);
+  await code.press('Control+Enter');
+  await expect(output.locator('table')).toContainText('42', { timeout: 15000 });
+  expect(executions).toHaveLength(1);
+  await expect(cell).toHaveValue('41');
+  await expect(saved).toHaveCount(1);
+  await dialog.getByLabel('File name').fill('renamed.py');
+  await expect(impact.locator('summary')).toContainText('Affected files (0) · renamed.py');
+  await expect(output).toHaveCount(0);
+  await expect(picker).toHaveCount(0);
+});
+
+test('impact warns about partial checks and drops a path after another author changes the document', async ({ page }) => {
+  await createProject(page, [
+    ['helper.js', 'export const n = 1;'],
+    ['main.js', 'import "./helper"; import "./missing";'],
+  ]);
+  const { panel, dialog } = controls(page);
+  const impact = panel.locator('.code-impact');
+  await impact.locator('summary').click();
+  await expect(impact).toContainText('This list may be incomplete');
+  await impact.getByRole('combobox').selectOption({ label: 'main.js' });
+  await expect(impact.getByRole('button', { name: /Set as entry file/ })).toBeEnabled();
+  await page.locator('.omi-continuous-tiptap-editor').first().evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('concurrent');
+  });
+  await expect(panel).toContainText('project changed');
+  await expect(impact).toHaveCount(0);
+  await expect(dialog.getByLabel('Entry file', { exact: true })).toBeDisabled();
+});
+
+test('impact distinguishes duplicate importers without proposing an ambiguous entry file', async ({ page }) => {
+  await createProject(page, [
+    ['shared.js', 'export const x = 1;'],
+    ['same.js', 'import "./shared";'],
+    ['same.js', '// second\nimport "./shared";'],
+  ]);
+  const { panel } = controls(page);
+  const impact = panel.locator('.code-impact');
+  await impact.locator('summary').click();
+  const picker = impact.getByRole('combobox');
+  await expect(picker.locator('option')).toHaveText(['Choose a file', 'same.js (#2)', 'same.js (#3)']);
+  await picker.selectOption({ label: 'same.js (#3)' });
+  await expect(impact).toContainText('Duplicate project file name');
+  await expect(impact.getByRole('list')).toContainText('same.js:2:8');
+  await expect(impact.getByRole('button', { name: /Set as entry file/ })).toHaveCount(0);
 });
