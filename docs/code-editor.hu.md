@@ -154,7 +154,14 @@ Az `entry` és a `fixtures` útvonalai a Projekt gyökeréből indulnak. A Stúd
 
 #### Lépésenkénti hibakeresés
 
-A **Kódellenőrzés** panelen nyisd ki a **Lépésenkénti hibakeresés** részt. A megnyitott fájl sorszámait vesszővel elválasztva írhatod be. Ha egy hívott modulban szeretnél megállni, válaszd a **Töréspont hozzáadása** gombot, majd a fájlt és a sorszámot. Legfeljebb 16 ilyen töréspontot adhatsz meg. A futás a megnyitott fájlból indul. A program által be nem töltött modul töréspontja kimarad.
+A **Kódellenőrzés** panelen nyisd ki a **Lépésenkénti hibakeresés** részt. A futás a megnyitott fájlból indul. A forrásfájlokban kétféleképpen jelölheted meg, hol álljon meg a program.
+
+- **Egyszerű töréspont** beállításához kattints a sor melletti üres margóra, vagy nyomd meg az **F9** billentyűt a kódmezőben. A piros pontot ugyanígy törölheted. A megnyitott fájl sorszámait vesszővel elválasztva is beírhatod.
+- **Feltételes töréspont** beállításához válaszd a **Töréspont hozzáadása** gombot. A listából válaszd ki az indítófájlt vagy az egyik függőségét, majd add meg a sorszámot és a feltételt. Legfeljebb 16 ilyen bejegyzést adhatsz meg. Ezeket a margón piros rombusz jelzi, a panelen a × gombbal törölheted.
+
+A fülek közötti váltáskor megmaradnak a töréspontok és a figyelt változók. Így először a modulban jelölheted meg a kívánt sort, majd a főprogram fülére visszatérve indíthatod a hibakeresést. Másik, független program megjelölt sorai nem befolyásolják a léptetést. Sorbeszúráskor a jelölés követi a kódot. Egy teljes sor törlésekor a hozzá tartozó töréspont is megszűnik. Teljes fájlcsere vagy újraformázás után ellenőrizd a jelöléseket.
+
+Az **Összes töréspont törlése** minden fülről eltávolítja a jelöléseket, a figyelt nevek megmaradnak. Egy fül bezárásával az adott fájl jelölései törlődnek. A hibakereső beállításai csak a szerkesztő bezárásáig élnek, a kéziratba és a GitHubra nem kerülnek át.
 
 JavaScriptben és TypeScriptben az utasításlisták elemeinél, Pythonban és Luában a végrehajtott soroknál állhatsz meg. Üres sorra vagy megjegyzésre tett töréspontot a futtató átugrik. SQL-hez nincs lépésenkénti hibakeresés.
 
@@ -180,6 +187,20 @@ for i in range(3):
 2. Válaszd az **Élő hibakeresés indítása** gombot. A második hívásnál a program a `return n` utasítás előtt megáll. Ekkor `x = 1` és `n = 2`. Töréspont nélkül az első lépésnél áll meg.
 3. A **Hívási verem** elején az `inc` függvény látható. Válaszd ki alatta a `main.py` 3. sorát a hívás helyének megtekintéséhez. A forrásrészlet változik, az értékek továbbra is a megállás helyére vonatkoznak. A lista legfeljebb 32 aktív projekthívást mutat.
 4. Írd át a feltételt `n > 2` alakra. A **Futtatás folytatása** a harmadik hívásnál áll meg. Az **Egy lépés végrehajtása** a következő végrehajtható utasításra lép, akár másik fájlban is. Az öt másodperces futási keretbe a szünetek nem számítanak bele. A leállítás vagy a forrás módosítása megszakítja a futást.
+
+**Léptetés szünet közben**
+
+A megnyitott fájlban sárga kiemelés jelzi a megállás helyét. Ha a program másik fájlban áll meg, a hívási verem alatti forrásrészletben látod az aktuális sort. A figyelt nevek mellett változáskor az előző megállás értéke áthúzva látható. Másik függvénybe lépve az azonos név különböző helyi változókat is jelölhet.
+
+| Parancs | Hol áll meg a futás? |
+| --- | --- |
+| Egy lépés végrehajtása | A következő utasításnál, akár a meghívott függvény belsejében. |
+| Hívás átlépése | A hívás után, a jelenlegi vagy egy külsőbb függvény következő lépésénél. |
+| Kilépés a hívóhoz | A jelenlegi függvény visszatérése után a hívó következő lépésénél. |
+| Futtatás a kurzorig | A megnyitott fájlban a kurzor sorának következő végrehajtásakor. Ez egyszeri megállás. |
+| Futtatás folytatása | A következő érvényes töréspontnál vagy a program végén. |
+
+Ha útközben teljesül egy töréspont feltétele, a program ott megáll. A kurzorig futtatáshoz ilyenkor újra válaszd a parancsot. Ha a kijelölt sorra nem jut el a vezérlés, a program a következő töréspontig vagy a végéig fut. A hívás átlépése és a kilépés a látható verem mélységét használja. A 32 bejegyzéses határnál ez a két parancs szünetel.
 
 Üres feltétellel a töréspont minden alkalommal megállítja a programot. Feltételként egy nevet hasonlíthatsz össze számmal, idézőjeles szöveggel, logikai értékkel vagy `null`, `None`, illetve `nil` értékkel. Használhatod az `==` és `!=` jeleket, számoknál a `<`, `<=`, `>`, `>=` jeleket is. A feltétel nem hívhat függvényt. Ha ugyanarra a sorra feltétel nélküli töréspontot is beállítasz, a program mindig megáll ott.
 
@@ -520,6 +541,7 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Kódkiegészítés | Ctrl+Space |
 | Definíció, hivatkozások a projektben | F12, Shift+F12 |
 | Azonosító átnevezése | F2 |
+| Egyszerű töréspont be- és kikapcsolása projektforrásban | F9 |
 | Kód formázása | Alt+Shift+F |
 | Visszavonás, ismétlés | Ctrl+Z, Ctrl+Shift+Z |
 | Behúzás növelése, csökkentése | Tab, Shift+Tab |
