@@ -112,7 +112,8 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   const [revision, advance] = useState(0);
   const labels = searchCopy(lang);
   const searchEnabled = !!(sourceId && project && workspace && destination);
-  const symbolsEnabled = searchEnabled && scripts.includes(language);
+  const renameEnabled = searchEnabled && scripts.includes(language);
+  const symbolsEnabled = renameEnabled || (searchEnabled && language === 'python');
   const suggests = useMemo(() => completions(language, openFiles ?
     openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? 'source'),
     [openFiles, sourceId, sourceName, language]);
@@ -451,7 +452,8 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         }
         if (!event.nativeEvent.isComposing && !event.altKey && searchEnabled) {
           const find = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f';
-          if (find || (symbolsEnabled && ['F12', 'F2'].includes(event.key) && host.current?.contains(event.target as Node))) {
+          const symbolKey = (symbolsEnabled && event.key === 'F12') || (renameEnabled && event.key === 'F2');
+          if (find || (symbolKey && host.current?.contains(event.target as Node))) {
             event.preventDefault();
             event.stopPropagation();
             inspect(find ? 'find' : event.key === 'F2' ? 'rename' : event.shiftKey ? 'references' : 'definition');
@@ -520,8 +522,8 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         {searchEnabled && <button type="button" title={labels.search + ' (Ctrl+Shift+F)'} aria-label={labels.search}
           aria-pressed={lookup?.mode === 'find'} onClick={() => lookup?.mode === 'find' ? explore(undefined) : inspect('find')}><Files /></button>}
         {symbolsEnabled && <>
-          <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
-            onClick={() => inspect('rename')}><PencilLine /></button>
+          {renameEnabled && <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
+            onClick={() => inspect('rename')}><PencilLine /></button>}
           <button type="button" title={labels.definition + ' (F12)'} aria-label={labels.definition}
             onClick={() => inspect('definition')}><MapPin /></button>
           <button type="button" title={labels.references + ' (Shift+F12)'} aria-label={labels.references}
@@ -574,7 +576,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
           if (!index) {
             view.current?.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
             view.current?.focus();
-          } else if (!draft) {
+          } else if (!draft || lookup.mode !== 'find') {
             const next = workspace.select(project[index]!.id);
             if (next) onNavigate(next, { ...checks.settings, open: false, from, to, find });
             else setError(copy.stale);

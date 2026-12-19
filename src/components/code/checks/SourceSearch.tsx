@@ -92,7 +92,7 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
       {canReplace && <button type="button" aria-expanded={preview} onClick={() => setReplace(!replace)}>{copy.replace}</button>}
       <button type="button" aria-label={copy.close} onClick={close}><X /></button>
     </div>
-    {!stale && draft && <p>{copy.draft}</p>}
+    {!stale && literal && draft && <p>{copy.draft}</p>}
     {preview && <div>
       <input aria-label={copy.replacement} placeholder={copy.replacement} value={replacement} maxLength={1024}
         onChange={event => setReplacement(event.target.value)} />
@@ -110,7 +110,7 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
           if (!next.delete(i)) next.add(i);
           exclude(next);
         }} />}
-        <button type="button" disabled={busy || (draft && hit.index !== 0)}
+        <button type="button" disabled={busy || (literal && draft && hit.index !== 0)}
           onClick={() => jump(hit, literal ? options : undefined)}>
           <b>{label}</b> <code>{before}<mark>{match}</mark>{after}</code>
           {preview && !excluded.has(i) && <code> → {replacement ? <ins>{replacement}</ins> : copy.remove}</code>}

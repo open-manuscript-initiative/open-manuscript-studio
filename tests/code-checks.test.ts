@@ -1,3 +1,4 @@
+import { pythonSymbols } from '../src/components/code/checks/pythonSymbols.ts';
 import { readCases, matchesOutput } from '../src/components/code/checks/projectCases.ts';
 import { dependencyImpact } from '../src/components/code/checks/dependencyImpact.ts';
 import { cyclePath } from '../src/components/code/checks/cyclePath.ts';
@@ -589,5 +590,42 @@ test('semantic rename refuses reserved words, duplicate bindings and silent vari
   for (const next of ['class', 'a.b', 'taken', 'other', 'count']) {
     assert.throws(() => typeCheck.symbols({ files: [{ name: 'a.ts', language: 'typescript', source }],
       mode: 'rename', position: 7, next }), RangeError, next);
+  }
+});
+
+test('Python follows aliased relative imports, typed returns and self fields across files', () => {
+  const lib = 'class Report:\n    def __init__(self):\n        self.count = 1\n    def total(self):\n        return self.count\n' +
+    'def make() -> Report:\n    return Report()';
+  const main = 'from .lib import make as build\nr = build()\nprint(r.total())\nr.';
+  const { files } = project(['p/main.py', main], ['p/lib.py', lib], ['other.py', 'import p.lib as l\nx=l.Report()\nx.total()']);
+  assert.deepEqual(pythonSymbols({ files, mode: 'complete', position: main.length }), { names: ['__init__', 'count', 'total'] });
+  const position = main.indexOf('total');
+  const from = lib.indexOf('total');
+  assert.deepEqual(pythonSymbols({ files, mode: 'definition', position }), { hits: [{ index: 1, from, to: from + 5 }], truncated: false });
+  const refs = pythonSymbols({ files, mode: 'references', position });
+  assert.deepEqual(refs?.hits?.map(hit => hit.index), [0, 1, 2]);
+  assert.equal(pythonSymbols({ files, mode: 'definition', position: main.indexOf('build()') })?.hits?.[0]?.from, lib.indexOf('make'));
+});
+
+test('Python respects local scope, excludes string and comment matches, and bounds cyclic aliases', () => {
+  const code = 'x = 3\n# x\nprint("x", x)\ndef show(x: str):\n    print(x)\n    x.up';
+  const { files } = project(['a.py', code], ['b.py', 'x=1']);
+  assert.deepEqual(pythonSymbols({ files, mode: 'complete', position: code.length }), { names: ['upper'] });
+  assert.deepEqual(pythonSymbols({ files, mode: 'references', position: 0 })?.hits?.map(h => h.from), [0, code.indexOf('x)')]);
+  const cycle = project(['a.py', 'from b import x\nx.'], ['b.py', 'from a import x']);
+  assert.deepEqual(pythonSymbols({ files: cycle.files, mode: 'complete', position: cycle.files[0]!.source.length }), { names: [] });
+});
+
+test('Python completion filters imported names and understands annotated containers', () => {
+  for (const [source, names] of [
+    ['from lib import ', ['Report', 'report']],
+    ['from lib import Re', ['Report']],
+    ['import li', ['lib']],
+    ['def show(rows: list[str]):\n    rows.ap', ['append']],
+    ['def show(name=""):\n    name.up', ['upper']],
+    ['# print', []],
+  ] as const) {
+    const { files } = project(['main.py', source], ['lib.py', 'class Report: pass\nreport=Report()']);
+    assert.deepEqual(pythonSymbols({ files, mode: 'complete', position: source.length }), { names }, source);
   }
 });

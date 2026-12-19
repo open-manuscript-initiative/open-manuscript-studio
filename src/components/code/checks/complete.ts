@@ -5,7 +5,7 @@ import { scripts, withinBudget, type ProjectFile } from './project';
 import { CheckSession } from './workerSession';
 
 export function completions(language: CodeLanguage, siblings: ProjectFile[], name: string) {
-  const script = scripts.includes(language);
+  const script = scripts.includes(language) || language === 'python';
   const suggest: CompletionSource = async context => {
     if (!context.explicit) return null;
     if (!script) return completeAnyWord(context);

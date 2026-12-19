@@ -50,7 +50,9 @@ export class CheckSession {
       const timer = setTimeout(abort, 5000);
       signal.addEventListener('abort', abort, { once: true });
       try {
-        this.worker ??= this.types
+        this.worker ??= 'mode' in input && input.files[0]?.language === 'python'
+          ? new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'omi-python-symbols' })
+          : this.types
           ? new Worker(new URL('./types.worker.ts', import.meta.url), { type: 'module', name: 'omi-type-check' })
           : new Worker(new URL('./check.worker.ts', import.meta.url), { type: 'module', name: 'omi-code-check' });
         this.worker.onmessage = event => finish(read(event.data));
