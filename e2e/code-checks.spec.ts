@@ -1152,7 +1152,7 @@ test('trial comparison shows the draft delta and preserves the saved cells', asy
 });
 
 test('live debugging preserves the stack, pauses the deadline and cancels on draft changes', async ({ page }) => {
-  await createProject(page, [['main.ts', 'import {n} from "./data";\nlet x: number = n;\nx++;\nx += 2;\nconsole.log(x)'],
+  await createProject(page, [['main.ts', 'import {n} from "./data";\nlet x: number = await Promise.resolve(n);\nx++;\nx += 2;\nconsole.log(x)'],
     ['data.ts', 'export const n = 39']]);
   const { panel, replace } = controls(page);
   const trace = panel.locator('.code-trace');

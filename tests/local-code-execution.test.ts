@@ -242,7 +242,7 @@ test('live callbacks suspend inside nested functions and resume the original inv
   const { liveScript } = await import('../src/components/code/runtime/liveScript.ts');
   for (const [name, source, runtime] of [
     ['main.js', 'function add(n){\n n += 2;\n return n;\n}\nconsole.log(add(40))', 'js'],
-    ['main.ts', 'function add(n: number){\n n += 2;\n return n;\n}\nconsole.log(add(40))', 'js'],
+    ['main.ts', 'function add(n: number){\n n += 2;\n return n;\n}\nconsole.log(add(await Promise.resolve(40)))', 'js'],
     ['main.py', 'def add(n):\n n += 2\n return n\nprint(add(40))', 'python'],
     ['main.lua', 'local function add(n)\n n = n + 2\n return n\nend\nprint(add(40))', 'lua'],
   ] as const) {

@@ -1,11 +1,32 @@
 import { QuickJSAsyncFFI } from '@jitl/quickjs-wasmfile-release-asyncify/ffi';
 import loader from '@jitl/quickjs-wasmfile-release-asyncify/emscripten-module';
-import { newQuickJSAsyncWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core';
+import { newQuickJSAsyncWASMModuleFromVariant, newVariant, type QuickJSAsyncContext, type JSContextPointerPointer } from 'quickjs-emscripten-core';
 import { guestConsole, type Pause } from './execute';
 import { script, commonLoader, moduleLoader } from './guestModules';
 import { scriptHook, traceScript } from './trace';
 import { planRun } from './plan';
 import { maxOutput, type Job, type Result } from './protocol';
+
+// The pinned 0.32 runtime exposes only a synchronous executePendingJobs.
+// Jobs resumed after await may themselves hit a breakpoint. Keep the low-level
+// Asyncify bridge here and test it whenever the QuickJS version changes.
+async function drain(vm: QuickJSAsyncContext) {
+  const rt = vm.runtime['rt'].value;
+  const memory = vm.getMemory(rt);
+  // Force cwrap through Asyncify even though every argument is numeric.
+  const run = memory.module.cwrap('QTS_ExecutePendingJob', 'number',
+    ['number', 'number', 'number'], { async: true }) as QuickJSAsyncFFI['QTS_ExecutePendingJob_MaybeAsync'];
+  while (vm.runtime.hasPendingJob()) {
+    const owner = memory.newMutablePointerArray(1);
+    try {
+      const ptr = await run(rt, 1, owner.value.ptr as JSContextPointerPointer);
+      const value = memory.heapValueHandle(ptr);
+      try {
+        if (vm.typeof(value) !== 'number') throw new Error(vm.getString(value));
+      } finally { value.dispose(); }
+    } finally { owner.dispose(); }
+  }
+}
 
 // Asyncify keeps the guest stack intact even inside synchronous functions.
 // Only the isolated guest compiles source. Host callbacks accept strings only.
@@ -54,7 +75,7 @@ export async function liveScript(job: Job, pause: Pause): Promise<Result> {
     const result = vm.unwrapResult(await vm.evalCodeAsync(plan.commonJS ? commonLoader(plan) : script(plan.entry),
       plan.entry.name, { type: plan.commonJS ? 'global' : 'module' }));
     try {
-      vm.unwrapResult(vm.runtime.executePendingJobs());
+      await drain(vm);
       const state = vm.getPromiseState(result);
       if (state.type === 'rejected') {
         try { throw new Error(vm.getString(state.error)); } finally { state.error.dispose(); }
