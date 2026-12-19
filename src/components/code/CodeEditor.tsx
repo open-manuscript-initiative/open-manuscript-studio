@@ -1,3 +1,5 @@
+import { projectFileName, validProjectPath } from '../../model/codeFiles';
+import { projectTools } from '../../i18n/projectTools';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CodeXml, FilePlus2, FolderOpen, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
@@ -29,7 +31,7 @@ function initialSource(target: CodeTarget) {
   if (suggested) return { language: languageForFile(suggested), file: sourceFile(suggested) };
   const language = sourceLanguage(target?.block?.attrs.language);
   const name = target?.project && target.block?.attrs.omiSourceName;
-  return { language, file: sourceFile(codeFileName(typeof name === 'string' ? name : 'source', language), target?.block?.textContent) };
+  return { language, file: sourceFile(projectFileName(typeof name === 'string' ? name : 'source', language), target?.block?.textContent) };
 }
 
 interface Props {
@@ -64,7 +66,8 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   const [destination, setDestination] = useState(target);
   const [hideOnInsert, setHideOnInsert] = useState(false);
   const hideFromPublication = destination?.block ? destination.block.attrs.omiHideFromPublication === true : hideOnInsert;
-  const sourceName = destination?.project ? codeFileName(name, language) : undefined;
+  const invalidPath = destination?.project && name.includes('/') && !validProjectPath(name);
+  const sourceName = destination?.project ? projectFileName(name, language) : undefined;
   const workspace = destination?.workspace;
   const sourceId = destination?.sourceId;
   const appendId = destination?.newSource?.id;
@@ -248,6 +251,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   }
 
   function applySource() {
+    if (invalidPath) return false;
     return destination?.apply({ kind: 'source', appendId, text: doc.toString(), language, sourceName, hideFromPublication });
   }
 
@@ -311,7 +315,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
           onClick={() => { if (canDiscard()) reset(sourceFile('source.txt')); }}><FilePlus2 /></button>
         <button type="button" aria-label={copy.open} title={copy.open} disabled={busy}
           onClick={() => input.current?.click()}><FolderOpen /><span>{copy.open}</span></button>
-        <input className="code-name" aria-label={copy.filename} value={name} onChange={event => {
+        <input className="code-name" aria-invalid={!!invalidPath} title={destination?.project ? projectTools(lang).path : undefined} aria-label={copy.filename} value={name} onChange={event => {
           const next = event.target.value;
           setName(next);
           if (languageForFile(next) !== 'text' || next.endsWith('.txt')) setLanguage(languageForFile(next));
@@ -350,6 +354,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
         {execution.selector}
         {execution.control}
       </div>
+      {invalidPath && <p role="alert">{projectTools(lang).path}</p>}
       {workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
         language === initial.language && doc.length > 0 &&
         <RenameReview files={project} previous={initial.file.name} lang={lang} workspace={workspace} busy={busy}
@@ -370,7 +375,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
         <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}</span>
         <span>UTF-8 · {file.eol === '\r\n' ? 'CRLF' : file.eol === '\r' ? 'CR' : 'LF'}</span>
         <span role="status">{dirty || updatedMetadata ? copy.unsaved : exported ? copy.saved : ''}</span>
-        {destination && <button className="code-apply" type="button" disabled={!doc.length || busy}
+        {destination && <button className="code-apply" type="button" disabled={!doc.length || busy || invalidPath}
           onClick={apply}>{destination.block ? copy.update : copy.insert}</button>}
       </div>
     </dialog>, document.body);

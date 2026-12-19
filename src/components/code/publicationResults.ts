@@ -1,6 +1,6 @@
 import { readResultHistory, recordResult } from '../../model/resultHistory';
 import type { JSONContent } from '@tiptap/core';
-import { compareResult, entryFirst, codeFileName, runDigest, type SourceUnit, sourceDigest, sourceLanguage, type CodeLanguage, type ResultStatus } from '../../editor/codeDocument';
+import { compareResult, entryFirst, projectFileName, runDigest, type SourceUnit, sourceDigest, sourceLanguage, type CodeLanguage, type ResultStatus } from '../../editor/codeDocument';
 import { walkManuscriptStructure, mapManuscriptBlocks } from '../../model/manuscriptTreeTraversal';
 import { refreshVisualData, type DataVisual } from '../../model/refreshVisualData';
 import type { OmiBlock, OmiSection } from '../../types/omi';
@@ -35,7 +35,7 @@ function readSource(block: OmiBlock): Source | undefined {
     const language = sourceLanguage(node.attrs?.language);
     const text = (node.content ?? []).map(part => part.text).join('');
     const raw = node.attrs?.omiSourceName;
-    const name = codeFileName(typeof raw === 'string' ? raw : 'source', language);
+    const name = projectFileName(typeof raw === 'string' ? raw : 'source', language);
     return { id: block.id, name, language, text, digest: sourceDigest(language, text) };
   } catch { return; }
 }

@@ -2,6 +2,7 @@ import { fileIndex, fits, isTyped, withinBudget, type FileReport, type ProjectIn
 import ts from 'typescript';
 import { issueLimit, type CheckInput, type Report, type TypeRule } from './protocol';
 
+import { scriptKey } from '../../../model/codeFiles';
 const names = { javascript: 'js', typescript: 'ts', jsx: 'jsx', tsx: 'tsx' };
 const runtime = [
   'declare const console: { log(...args: unknown[]): void; info(...args: unknown[]): void;',
@@ -59,8 +60,10 @@ export function createTypeCheck(declarations: Record<string, string>) {
       readFile: path => entries.get(path) ?? libs.get(path)?.text,
       getDefaultLibFileName: () => 'lib.es2022.d.ts', getCurrentDirectory: () => '/',
       getCanonicalFileName: path => path, useCaseSensitiveFileNames: () => true, getNewLine: () => '\n',
-      resolveModuleNames: modules => modules.map(specifier => {
-        const matches = standalone ? [] : index.script(specifier);
+      resolveModuleNames: (modules, from) => modules.map(specifier => {
+        const importer = files[paths.indexOf(from.replace(/^\//, ''))];
+        const key = importer && scriptKey(importer.name, specifier);
+        const matches = standalone || !key ? [] : index.script(key);
         const resolvedFileName = matches.length === 1 && paths[matches[0]!];
         return resolvedFileName ? { resolvedFileName, isExternalLibraryImport: false } : undefined;
       }),

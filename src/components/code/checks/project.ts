@@ -27,7 +27,7 @@ export function missingSourceName(file: ProjectFile, item: Issue) {
 }
 
 export function localReferenceName(file: ProjectFile, item: Issue) {
-  if (item.pythonBinding === 'nested' || item.to - item.from > 256) return;
+  if (file.name.includes('/') || item.pythonBinding === 'nested' || item.to - item.from > 256) return;
   const literal = file.source.slice(item.from, item.to);
   const script = file.language === 'javascript' || file.language === 'typescript';
   let name: string;

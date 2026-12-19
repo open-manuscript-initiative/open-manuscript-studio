@@ -28,8 +28,39 @@ export function validInputs(value: unknown): value is string[] {
     JSON.stringify(value).length <= 16384;
 }
 
-// Project source names are flat. Never normalize paths through the OS, use a
-// package resolver, or choose an arbitrary file when a name is ambiguous.
+// Virtual paths never become OS paths. Keep download names single-component.
+export function validProjectPath(name: string) {
+  const parts = name.split('/');
+  return name.length <= 255 && parts.length <= 9 && parts.every(part =>
+    !!part && part.trim() === part && !part.endsWith('.') && !part.startsWith('.') && !/[\\:*?"<>|\p{Cc}\p{Cf}]/u.test(part));
+}
+
+export function projectFileName(name: string, language: CodeLanguage) {
+  const at = name.lastIndexOf('/');
+  return at < 0 || !validProjectPath(name) ? codeFileName(name, language)
+    : name.slice(0, at + 1) + codeFileName(name.slice(at + 1), language);
+}
+
+export function relativePath(from: string, specifier: string) {
+  const parts = from.split('/').slice(0, -1);
+  for (const part of specifier.split('/')) {
+    if (!part || part.includes('\\')) return;
+    if (part === '.') continue;
+    if (part === '..') {
+      if (!parts.length) return;
+      parts.pop();
+    } else parts.push(part);
+  }
+  const path = parts.join('/');
+  if (validProjectPath(path)) return path;
+}
+
+export function scriptKey(from: string, specifier: string) {
+  if (!/^\.{1,2}\//.test(specifier)) return;
+  const path = relativePath(from, specifier);
+  return path && './' + path;
+}
+
 export function fileIndex(files: readonly { name: string }[]) {
   const names = new Map<string, number[]>();
   files.forEach(({ name }, i) => {
@@ -42,7 +73,7 @@ export function fileIndex(files: readonly { name: string }[]) {
   function script(specifier: string) {
     if (!specifier.startsWith('./')) return [];
     const key = specifier.replace(/^(?:\.\/)+/, '');
-    if (key.includes('/') || key.includes('\\')) return [];
+    if (!validProjectPath(key)) return [];
     const exact = lookup(key);
     if (exact.length) return exact;
     // ES modules commonly spell the emitted .js extension in a TypeScript import.

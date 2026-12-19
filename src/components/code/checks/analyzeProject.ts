@@ -30,7 +30,7 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
       const { name, kind, from, to } = ref;
       const script = kind === 'script';
       const optional = kind === 'module' || (script && !name.startsWith('.'));
-      const found = resolveReference(index, file.language, ref);
+      const found = resolveReference(index, file.language, ref, file.name);
       if (!found.length) add(report, optional ? 'outside' : 'missing', from, to, optional ? undefined : ref.pythonBinding);
       else if (found.length > 1) add(report, 'ambiguous', from, to);
       else if (!edges[i]!.has(found[0]!)) edges[i]!.set(found[0]!, ref);

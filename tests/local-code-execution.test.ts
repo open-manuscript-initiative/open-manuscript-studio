@@ -182,3 +182,30 @@ test('local cycle errors report the closing line and omit the entry path leading
   const self = await runProject(['main.js', 'require("./main");']);
   assert.match(self.output, /main\.js:1 — Circular dependency: main\.js → main\.js/);
 });
+
+test('nested import keys are scoped to the importer for ESM, CommonJS and SQL', async () => {
+  for (const common of [false, true]) {
+    const result = await runProject(['app/main.js', common ?
+      'console.log(require("../left/a") + require("../right/b"))' :
+      'import a from "../left/a"; import b from "../right/b"; console.log(a+b)'],
+    ['left/a.js', common ? 'module.exports = require("./n.json")' : 'export {default} from "./n.json"'],
+    ['right/b.js', common ? 'module.exports = require("./n.json")' : 'export {default} from "./n.json"'],
+    ['left/n.json', '20'], ['right/n.json', '22']);
+    assert.equal(result.output, '42\n');
+    assert.deepEqual(result.inputs, ['./left/a', './left/n.json', './right/b', './right/n.json']);
+  }
+  const sql = await runProject(['app/main.sql', '-- omi:include ../db/setup.sql\nSELECT * FROM n;'],
+    ['db/setup.sql', 'CREATE TABLE n(value); INSERT INTO n VALUES (42);']);
+  assert.match(sql.output, /42/);
+  assert.equal((await runProject(['app/main.js', 'import "../../bad.js"'], ['bad.js', ''])).status, 'failed');
+});
+
+test('Python virtual packages and Lua requires resolve relative to the importing module', async () => {
+  const py = await runProject(['app/main.py', 'from lib.maths.calc import total\nprint(total)'],
+    ['lib/maths/calc.py', 'from .nums import n\nfrom ..other import m\ntotal = n + m'],
+    ['lib/maths/nums.py', 'n = 40'], ['lib/other.py', 'm = 2']);
+  assert.equal(py.output, '42\n');
+  const lua = await runProject(['app/main.lua', 'print(require("../lib/add") + 1)'],
+    ['lib/add.lua', 'return require("./num") + 1'], ['lib/num.lua', 'return 40']);
+  assert.equal(lua.output, '42\n');
+});

@@ -7,8 +7,8 @@ import { closeHistory } from '@tiptap/pm/history';
 import { OMI_VISUAL_NODE } from './continuousManuscriptDocument';
 import { refreshVisualData, type DataVisual } from '../model/refreshVisualData';
 
-import { fileIndex, validInputs, codeFileName, codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
-export { codeLimit, codeLanguages, codeFileName, languages, languageForFile, type CodeLanguage } from '../model/codeFiles';
+import { fileIndex, validInputs, projectFileName, codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
+export { codeLimit, codeLanguages, codeFileName, projectFileName, languages, languageForFile, type CodeLanguage } from '../model/codeFiles';
 
 export function readCodeFile(bytes: ArrayBuffer) {
   if (bytes.byteLength > codeLimit) throw new Error('size');
@@ -96,7 +96,7 @@ export function projectFiles(doc: Node) {
     let unit = unitCache.get(node);
     if (!unit) {
       const language = sourceLanguage(node.attrs.language);
-      const name = codeFileName(typeof omiSourceName === 'string' ? omiSourceName : 'source', language);
+      const name = projectFileName(typeof omiSourceName === 'string' ? omiSourceName : 'source', language);
       unit = { id, language, name, source: node.textContent };
       unitCache.set(node, unit);
     }

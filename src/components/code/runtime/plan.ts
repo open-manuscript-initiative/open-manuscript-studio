@@ -1,7 +1,7 @@
 import { analyze } from '../checks/analyze';
-import type { Reference } from '../checks/dependencies';
+import { referenceKey, type Reference } from '../checks/dependencies';
 import { fileIndex, fits, withinBudget, type ProjectFile } from '../checks/project';
-import { validInputs } from '../../../model/codeFiles';
+import { validInputs, validProjectPath } from '../../../model/codeFiles';
 
 export interface RunPlan {
   entry: ProjectFile;
@@ -28,7 +28,7 @@ export function planRun(files: ProjectFile[]): RunPlan {
     if (done.has(i)) return;
     const file = files[i]!;
     if (index.lookup(file.name).length !== 1) throw new Error('Duplicate file name: ' + file.name);
-    if (!fits(file.source) || file.source.includes('\0') || /[\p{Cc}/\\]/u.test(file.name)) {
+    if (!fits(file.source) || file.source.includes('\0') || /[\p{Cc}\\]/u.test(file.name) || (file.name.includes('/') && !validProjectPath(file.name))) {
       throw new Error('Invalid or oversized project source: ' + file.name);
     }
     if (script ? !['javascript', 'typescript', 'json'].includes(file.language) : file.language !== entry.language) {
@@ -42,7 +42,9 @@ export function planRun(files: ProjectFile[]): RunPlan {
     }
     for (const ref of refs) {
       if (ref.typeOnly) continue;
-      const key = script ? ref.name : ref.name.replace(/^(?:\.\/)+/, '');
+      const key = referenceKey(file.name, file.language, ref);
+      if (!key) throw new Error(file.name + ':' + file.source.slice(0, ref.from).split('\n').length +
+        ' — missing or external dependency: ' + ref.name);
       const matches = script ? index.script(key) : index.lookup(key);
       const location = () => file.name + ':' + file.source.slice(0, ref.from).split('\n').length;
       if (matches.length > 1) throw new Error(location() + ' — ambiguous dependency: ' + key);
@@ -60,7 +62,7 @@ export function planRun(files: ProjectFile[]): RunPlan {
         const loop = path.slice(path.indexOf(j)).map(n => files[n]!.name).join(' → ');
         throw new Error(location() + ' — Circular dependency: ' + loop);
       }
-      bindings.set(key, files[j]!);
+      bindings.set(JSON.stringify([file.name, ref.name]), files[j]!);
       visit(j);
     }
     visiting.delete(i);

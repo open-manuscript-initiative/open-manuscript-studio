@@ -1105,3 +1105,16 @@ test('project tests isolate JSON fixtures and report the mismatching output', as
   await expect(suite.locator('article').first()).toContainText('fixture · Passed');
   await expect(suite.locator('article').last()).toContainText('Completed · 1');
 });
+
+test('nested TypeScript sources share the same paths in checks and local execution', async ({ page }) => {
+  await createProject(page, [
+    ['app/start.ts', 'import {n} from "../lib/value"; console.log(n + 2)'],
+    ['lib/value.ts', 'export const n: number = 40'],
+  ]);
+  const { dialog, panel } = controls(page);
+  await expect(panel).toContainText('lib/value.ts');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.locator('.code-output')).toContainText('42', { timeout: 15000 });
+  await dialog.getByLabel('File name').fill('../start.ts');
+  await expect(dialog.getByRole('button', { name: 'Update code block' })).toBeDisabled();
+});

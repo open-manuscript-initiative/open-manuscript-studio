@@ -22,8 +22,8 @@ function script(file: ProjectFile, common = false) {
 export function moduleLoader(plan: RunPlan) {
   const modules = new Map(plan.modules.map(file => [file.name, file]));
   return {
-    normalize(_base: string, key: string) {
-      const file = plan.bindings.get(key);
+    normalize(base: string, key: string) {
+      const file = plan.bindings.get(JSON.stringify([base, key]));
       if (!file) throw new Error('Unresolved project import: ' + key);
       return file.name;
     },
@@ -52,7 +52,8 @@ export async function runScript(vm: QuickJS, plan: RunPlan) {
     vm.evalCode(`((factories, keys, entry) => {
       delete globalThis.__factories;
       const names = new Map(keys), cache = new Map();
-      function require(key) {
+      function require(from, specifier) {
+        const key = JSON.stringify([from, specifier]);
         if (!names.has(key)) throw new Error('Unresolved project import: ' + key);
         return load(names.get(key));
       }
@@ -60,7 +61,7 @@ export async function runScript(vm: QuickJS, plan: RunPlan) {
         if (cache.has(name)) return cache.get(name).exports;
         const module = { exports: {} };
         cache.set(name, module);
-        factories[name](module, module.exports, require);
+        factories[name](module, module.exports, key => require(name, key));
         return module.exports;
       }
       load(entry);
@@ -79,10 +80,12 @@ export async function runScript(vm: QuickJS, plan: RunPlan) {
 }
 
 // Transfer project text as data. The finder handles only explicitly supplied
-// flat modules. The isolated interpreter retains its bundled standard library.
+// virtual modules. The isolated interpreter retains its bundled standard library.
 export const pythonProject = `
 import importlib.util
 entry, source, modules = json.loads(sys.stdin.buffer.read())
+def parent(key):
+    return "_omi_project" + ("." + key.rpartition(".")[0] if "." in key else "")
 class ProjectLoader:
     def find_spec(self, fullname, path=None, target=None):
         key = fullname.removeprefix("_omi_project.")
@@ -94,7 +97,7 @@ class ProjectLoader:
         key = module.__name__.removeprefix("_omi_project.")
         filename, text = modules[key]
         module.__file__ = filename
-        module.__package__ = "_omi_project"
+        module.__package__ = parent(key)
         sys.modules[key] = sys.modules["_omi_project." + key] = module
         exec(compile(text, filename, "exec"), module.__dict__)
 package = types.ModuleType("_omi_project")
@@ -103,15 +106,27 @@ sys.modules["_omi_project"] = package
 for key in modules:
     if key in sys.modules or key in sys.builtin_module_names:
         raise ImportError("Reserved module name: " + key)
+folders = set()
+for filename in [entry] + [path for path, _ in modules.values()]:
+    parts = filename.split("/")[:-1]
+    for depth in range(1, len(parts)+1):
+        folders.add(".".join(parts[:depth]))
+for name in sorted(folders):
+    if name in modules or name in sys.modules or name in sys.builtin_module_names:
+        raise ImportError("Reserved folder name: " + name)
+    folder = types.ModuleType(name)
+    folder.__path__ = []
+    sys.modules[name] = sys.modules["_omi_project." + name] = folder
+    setattr(sys.modules[parent(name)], name.rpartition(".")[2], folder)
 sys.meta_path.insert(0, ProjectLoader())
 sys.argv[0] = main.__file__ = entry
-main.__package__ = "_omi_project"
+main.__package__ = parent(entry.replace("/", ".")[:-3])
 exec(compile(source, entry, "exec"), main.__dict__)
 `;
 
 export function pythonInput(plan: RunPlan) {
   const modules = Object.create(null) as Record<string, string[]>;
-  for (const file of plan.modules) modules[file.name.replace(/\.py$/i, '')] = [file.name, file.source];
+  for (const file of plan.modules) modules[file.name.replace(/\.py$/i, '').replaceAll('/', '.')] = [file.name, file.source];
   return JSON.stringify([plan.entry.name, plan.entry.source, modules]);
 }
 
@@ -141,7 +156,20 @@ local function run()
     if not name then break end
     local body = read()
     local key = name:gsub("%.lua$", "")
-    entry = assert(load(body, "@" .. name, "t"))
+    local function scopedRequire(path)
+      if not path:match("^%.%./") and not path:match("^%./") then return require(path) end
+      local parts = {}
+      for segment in name:gmatch("([^/]+)/") do table.insert(parts, segment) end
+      for segment in path:gmatch("[^/]+") do
+        if segment == ".." then
+          assert(#parts > 0, "Outside project")
+          table.remove(parts)
+        elseif segment ~= "." then table.insert(parts, segment) end
+      end
+      return require(table.concat(parts, "/"))
+    end
+    local env = setmetatable({require = scopedRequire}, {__index = _G, __newindex = _G})
+    entry = assert(load(body, "@" .. name, "t", env))
     package.preload[key] = entry
   end
   package.path, package.cpath = "", ""
