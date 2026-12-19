@@ -33,7 +33,9 @@ A **Kódkiegészítés** gombbal vagy a **Ctrl+Space** billentyűkkel kérhetsz 
 
 Ha például a `math.ts` egy számot visszaadó `sum` függvényt exportál, a `main.ts` fájlban az import után a `sum(2).toF` végén kérj kiegészítést. A listából kiválaszthatod a `toFixed` metódust.
 
-Mentett projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Ezek a műveletek JavaScript-, TypeScript-, JSX- és TSX-fájlokban érhetők el. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
+Pythonban az elemző a projektben megadott importokat és álneveket, a függvények helyi neveit, az egyszerű típusjelöléseket és az osztályok közvetlenül megadott tagjait követi. Ha például a `lib.py` fájlban a `Report` osztálynak van egy `amount` metódusa, a `from lib import Report as R` és az `r = R()` sorok után az `r.am` végén a **Ctrl+Space** felajánlja az `amount` nevet. Az elemző a füleken lévő piszkozatokat is figyelembe veszi. A kódot nem futtatja. Külső csomagok, öröklés, dinamikus mezők és összetett típusok esetén hiányozhatnak találatok.
+
+Projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Ezek a műveletek Python-, JavaScript-, TypeScript-, JSX- és TSX-fájlokban érhetők el. A fájlváltás megőrzi a piszkozatot. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
 
 ### Azonosító szemantikus átnevezése
 
@@ -152,13 +154,38 @@ Az `entry` és a `fixtures` útvonalai a Projekt gyökeréből indulnak. A Stúd
 
 #### Lépésenkénti hibakeresés
 
-A **Kódellenőrzés** panelen nyisd ki a **Lépésenkénti hibakeresés** részt. A töréspontokhoz a megnyitott fájl sorszámait írd be, vesszővel elválasztva. A program betöltheti a projekt függőségeit, a hibakereső a megnyitott fájl lépéseit mutatja. JavaScriptben és TypeScriptben az utasításlisták elemeinél, Pythonban és Luában a végrehajtott soroknál állhatsz meg. Üres sorra vagy megjegyzésre tett töréspontot a futtató átugrik. SQL-hez nincs lépésenkénti hibakeresés.
+A **Kódellenőrzés** panelen nyisd ki a **Lépésenkénti hibakeresés** részt. A megnyitott fájl sorszámait vesszővel elválasztva írhatod be. Ha egy hívott modulban szeretnél megállni, válaszd a **Töréspont hozzáadása** gombot, majd a fájlt és a sorszámot. Legfeljebb 16 ilyen töréspontot adhatsz meg. A futás a megnyitott fájlból indul. A program által be nem töltött modul töréspontja kimarad.
 
-1. Válaszd az **Élő hibakeresés indítása** gombot. A program a megjelölt utasítás végrehajtása előtt áll meg. Ha nem adtál meg töréspontot, az első lépésnél áll meg.
-2. Nézd meg az egyszerű változók értékeit. A forrássorra kattintva a szerkesztőben is kijelölheted a sort. A szünet alatt átírhatod a töréspontokat.
-3. Az **Egy lépés végrehajtása** a következő lépésig, a **Futtatás folytatása** a következő töréspontig vagy a program végéig futtatja tovább ugyanazt a programot. Az öt másodperces futási keretbe a szünetek nem számítanak bele. A leállítás vagy a forrás módosítása megszakítja a futást.
+JavaScriptben és TypeScriptben az utasításlisták elemeinél, Pythonban és Luában a végrehajtott soroknál állhatsz meg. Üres sorra vagy megjegyzésre tett töréspontot a futtató átugrik. SQL-hez nincs lépésenkénti hibakeresés.
 
-Pythonhoz és Luához az élő megállítás WebAssembly JSPI-t támogató böngészőt igényel. A **Futás rögzítése** mind a négy nyelven elérhető. Ilyenkor a program végigfut, majd legfeljebb 200 rögzített lépést nézhetsz át előre és hátra. A töréspontok ilyenkor a visszajátszásban segítenek.
+**Próba két Python-fájllal**
+
+A `calc.py` tartalma
+
+```python
+def inc(x):
+    n = x + 1
+    return n
+```
+
+A `main.py` tartalma
+
+```python
+from calc import inc
+for i in range(3):
+    print(inc(i))
+```
+
+1. Nyisd meg a `main.py` fájlt. Adj hozzá töréspontot a `calc.py` 3. sorára, az `n == 2` feltétellel. A **Figyelt változók** mezőbe írd be, hogy `x, n`.
+2. Válaszd az **Élő hibakeresés indítása** gombot. A második hívásnál a program a `return n` utasítás előtt megáll. Ekkor `x = 1` és `n = 2`. Töréspont nélkül az első lépésnél áll meg.
+3. A **Hívási verem** elején az `inc` függvény látható. Válaszd ki alatta a `main.py` 3. sorát a hívás helyének megtekintéséhez. A forrásrészlet változik, az értékek továbbra is a megállás helyére vonatkoznak. A lista legfeljebb 32 aktív projekthívást mutat.
+4. Írd át a feltételt `n > 2` alakra. A **Futtatás folytatása** a harmadik hívásnál áll meg. Az **Egy lépés végrehajtása** a következő végrehajtható utasításra lép, akár másik fájlban is. Az öt másodperces futási keretbe a szünetek nem számítanak bele. A leállítás vagy a forrás módosítása megszakítja a futást.
+
+Üres feltétellel a töréspont minden alkalommal megállítja a programot. Feltételként egy nevet hasonlíthatsz össze számmal, idézőjeles szöveggel, logikai értékkel vagy `null`, `None`, illetve `nil` értékkel. Használhatod az `==` és `!=` jeleket, számoknál a `<`, `<=`, `>`, `>=` jeleket is. A feltétel nem hívhat függvényt. Ha ugyanarra a sorra feltétel nélküli töréspontot is beállítasz, a program mindig megáll ott.
+
+Legfeljebb 12 változónevet figyelhetsz. Érdemes indulás előtt megadni őket, hogy a futtató előnyben részesítse a megfigyelt neveket. A pillanatkép legfeljebb 40 egyszerű értéket tartalmaz. Az összetett objektumok, hosszú szövegek, túl nagy számok és az adott helyen nem látható változók kimaradhatnak. Ha a névhez nincs érték a pillanatképben, a rá vonatkozó feltétel nem állítja meg a programot.
+
+Pythonhoz és Luához az élő megállítás WebAssembly JSPI-t támogató böngészőt igényel. A **Futás rögzítése** mind a négy nyelven elérhető. Ilyenkor a program végigfut, majd a megnyitott fájl legfeljebb 200 rögzített lépését nézheted át előre és hátra. A visszajátszás csak az egyszerű sorszámlistát használja.
 
 #### Körkörös függőség követése és javítása
 
