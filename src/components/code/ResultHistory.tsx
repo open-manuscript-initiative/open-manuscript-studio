@@ -1,4 +1,5 @@
-import { useContext, useMemo, useState, useSyncExternalStore } from 'react';
+import { resultComparisonCopy } from '../../i18n/resultComparison';
+import { lazy, Suspense, useContext, useMemo, useState, useSyncExternalStore } from 'react';
 import type { Editor } from '@tiptap/core';
 import { useStudioStore } from '../../app/useStudioStore';
 import { useTranslation } from '../../i18n';
@@ -9,6 +10,8 @@ import type { OmiResultChange } from '../../types/omi';
 import { activeSharedResults, restoreSharedResult, subscribeResultsOwner } from './beforePublication';
 import { sharedWritable, type ApplyOutcome } from './sharedResults';
 import { ReviewCodeContext } from './useCodeEditor';
+
+const ResultComparison = lazy(() => import('./ResultComparison'));
 
 export function ResultAttribution({ change, locale }: { change?: OmiResultChange; locale: string }) {
   const copy = resultHistoryCopy(locale);
@@ -24,6 +27,7 @@ export function ResultHistory({ editor, id, data }: { editor: Editor; id: string
   const review = useContext(ReviewCodeContext);
   const manuscriptId = useStudioStore(state => state.manuscript.id);
   const shared = useSyncExternalStore(subscribeResultsOwner, () => activeSharedResults(manuscriptId));
+  const [comparison, compare] = useState<{ index: number; snapshot: string }>();
   const [selection, select] = useState<{ index: number; snapshot: string; session: typeof shared }>();
   const [status, setStatus] = useState<'pending' | 'done' | Exclude<ApplyOutcome, 'applied'>>();
   const history = useMemo(() => readResultHistory(data), [data]);
@@ -59,6 +63,10 @@ export function ResultHistory({ editor, id, data }: { editor: Editor; id: string
             </div>)}
             {cells.length > 4 && '…'}
           </div>
+          <button type="button" onClick={() => {
+            select(undefined);
+            compare({ index, snapshot: JSON.stringify(data) });
+          }}>{resultComparisonCopy(locale).compare}</button>
           {writable && (selected === index ? <>
             <p>{copy.warning}</p>
             <button type="button" onClick={restore}>{copy.confirm}</button>
@@ -70,6 +78,12 @@ export function ResultHistory({ editor, id, data }: { editor: Editor; id: string
         </li>
       ))}</ol>
     </details>}
+    {comparison && <Suspense fallback={<span role="status">{resultComparisonCopy(locale).title}…</span>}>
+      <ResultComparison locale={locale} data={data} version={comparison.snapshot === JSON.stringify(data)
+        ? history.previous[comparison.index] : undefined} onClose={() => compare(undefined)}
+        previousInfo={<ResultAttribution change={history.previous[comparison.index]?.change} locale={locale} />}
+        currentInfo={<ResultAttribution change={history.current} locale={locale} />} />
+    </Suspense>}
     {status && <span role="status">{copy[status]}</span>}
   </div>;
 }

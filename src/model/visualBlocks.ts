@@ -353,6 +353,14 @@ export function parseChartNumber(value: string): number {
   return Number.isFinite(numeric) ? numeric : Number.NaN;
 }
 
+// Only plot execution results when the literal number agrees with the
+// manuscript renderer. A missing or malformed value is not a measured zero.
+export function strictChartNumber(value?: string) {
+  if (value === undefined || !/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return;
+  const number = parseChartNumber(value);
+  return Number.isFinite(number) && number === Number(value.trim().replace(',', '.')) ? number : undefined;
+}
+
 export function updateTableCell(
   cells: string[][],
   rowIndex: number,

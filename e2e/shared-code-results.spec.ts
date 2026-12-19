@@ -199,11 +199,20 @@ test('single chart refresh keeps a readable history for a viewer and only the ed
     await expect(history).toContainText('Updated by Test EDITOR');
     await history.locator('summary').click();
     await expect(history.locator('li')).toHaveCount(1);
-    await expect(history.getByRole('button')).toHaveCount(0);
+    await expect(history.getByRole('button', { name: 'Restore this result' })).toHaveCount(0);
+    await history.getByRole('button', { name: 'Compare with current' }).click();
+    const comparison = viewer.getByRole('dialog', { name: 'Compare results' });
+    await expect(comparison.locator('.omi-diff-point[data-change=modified]')).toContainText('1→3 (+2)');
+    await comparison.locator('summary').click();
+    await expect(comparison.locator('svg[data-chart-type=line] g[data-change=modified]')).toHaveCount(2);
+    await comparison.getByRole('button', { name: 'Data table' }).click();
+    await expect(comparison.locator('td[data-change=modified]')).toHaveText('1→3');
     const editable = page.locator('.omi-linked-history');
     await editable.locator('summary').click();
     await editable.getByRole('button', { name: 'Restore this result' }).click();
     await editable.getByRole('button', { name: 'Confirm restore' }).click();
+    await expect(comparison.getByRole('alert')).toContainText('This result has changed');
+    await comparison.getByRole('button', { name: 'Close comparison' }).click();
     await expect(history).toContainText('Restored by Test EDITOR');
     await expect(viewer.locator('.omi-linked-status')).toHaveCount(2);
     expect((room.getXmlFragment('section-one').get(3) as Y.XmlElement).getAttribute('omiVisual')).toMatchObject({
@@ -231,5 +240,69 @@ test('a remote table edit invalidates an open restore confirmation', async ({ pa
     await expect(page.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('77');
     await expect(confirm).toHaveCount(0);
     expect(client.writes).toBe(writes);
+  } finally { room.destroy(); }
+});
+
+test('compare results on mobile distinguishes blank, removed and added cells and leaves the document unchanged', async ({ page }) => {
+  const room = seed();
+  try {
+    const table = room.getXmlFragment('section-one').get(2) as Y.XmlElement;
+    const initial = table.getAttribute('omiVisual') as unknown as Record<string, unknown>;
+    const cells = [['Name', 'Total', 'Comment'], ['A', '1', ''], ['B', '4', 'New']];
+    const previous = [['Name', 'Total'], ['A', '1'], ['B', '3'], ['C', '7']];
+    table.setAttribute('omiVisual', { ...initial, cells, resultHistory: { previous: [{ cells }, { cells: previous }] } } as unknown as string);
+    const client = await join(page, room, 'AUTHOR');
+    const before = Y.encodeStateVector(room);
+    const writes = client.writes;
+    await page.setViewportSize({ width: 390, height: 844 });
+    const history = page.locator('.omi-linked-history');
+    await history.locator('summary').click();
+    const comparison = page.getByRole('dialog', { name: 'Compare results' });
+    const buttons = history.getByRole('button', { name: 'Compare with current' });
+    await buttons.first().click();
+    await expect(comparison).toContainText('identical data');
+    await page.keyboard.press('Escape');
+    await buttons.last().click();
+    await expect(comparison.locator('td[data-change=modified]')).toHaveText('3→4');
+    await expect(comparison.locator('td[data-change=removed]')).toHaveText(['−C', '−7']);
+    await expect(comparison.locator('td[data-change=added]')).toHaveText(['+Comment', '+Empty cell', '+New']);
+    await expect(comparison.locator('tbody tr')).toHaveCount(4);
+    await comparison.getByRole('checkbox').check();
+    await expect(comparison.locator('td[data-change=same]')).toHaveCount(5);
+    expect(await comparison.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await comparison.getByRole('button', { name: 'Close comparison' }).click();
+    expect(client.writes).toBe(writes);
+    expect(Y.encodeStateVector(room)).toEqual(before);
+  } finally { room.destroy(); }
+});
+
+test('compare results reaches later chart points and filters the full data table without changing it', async ({ page }) => {
+  const room = seed();
+  try {
+    const chart = room.getXmlFragment('section-one').get(3) as Y.XmlElement;
+    const initial = chart.getAttribute('omiVisual') as unknown as Record<string, unknown>;
+    const cells = Array.from({ length: 28 }, (_, r) => Array.from({ length: 12 }, (_, c) =>
+      r === 0 ? 'Series ' + c : c === 0 ? 'Sample ' + r : String(r * c)));
+    const previous = structuredClone(cells);
+    previous[27][11] = '300';
+    chart.setAttribute('omiVisual', { ...initial, cells, resultHistory: { previous: [{ cells: previous }] } } as unknown as string);
+    const client = await join(page, room, 'VIEWER');
+    const history = page.locator('.omi-linked-history');
+    await history.locator('summary').click();
+    await history.getByRole('button', { name: 'Compare with current' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare results' });
+    await expect(dialog.locator('.omi-diff-point')).toHaveCount(20);
+    await dialog.getByRole('checkbox').check();
+    await expect(dialog.locator('.omi-diff-point')).toHaveCount(1);
+    await expect(dialog.locator('.omi-diff-point')).toContainText('300→297 (-3)');
+    await dialog.getByRole('button', { name: 'Data table' }).click();
+    await dialog.getByRole('button', { name: 'Rows · Next page' }).click();
+    await dialog.getByRole('button', { name: 'Columns · Next page' }).click();
+    await expect(dialog.locator('td[data-change=modified]')).toHaveText('300→297');
+    await dialog.getByRole('checkbox').check();
+    await expect(dialog.locator('td')).toHaveCount(1);
+    await expect(dialog.locator('th[scope=row]')).toHaveText('28');
+    await expect(dialog.locator('th[scope=col]')).toHaveText('12');
+    expect(client.writes).toBe(0);
   } finally { room.destroy(); }
 });

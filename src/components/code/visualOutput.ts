@@ -1,4 +1,4 @@
-import { MAX_TABLE_CELLS, parseChartNumber, parseDelimitedTable } from '../../model/visualBlocks';
+import { MAX_TABLE_CELLS, parseChartNumber, parseDelimitedTable, strictChartNumber } from '../../model/visualBlocks';
 import type { OmiChartBlockData, OmiChartType, OmiTableBlockData } from '../../types/omi';
 import { manuscriptOutput, type CodeLanguage } from '../../editor/codeDocument';
 
@@ -58,10 +58,7 @@ function jsonData(value: unknown): DataOutput | undefined {
 }
 
 function numeric(value: string) {
-  const text = value.trim();
-  if (!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$/.test(text)) return false;
-  const number = Number(text.replace(',', '.'));
-  return Number.isFinite(number) && number === parseChartNumber(text);
+  return strictChartNumber(value) !== undefined;
 }
 
 function inferHeader(cells: string[][]) {

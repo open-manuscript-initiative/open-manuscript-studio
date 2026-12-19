@@ -130,6 +130,18 @@ A név a szerkesztő profiljából, az időpont a műveletet kezdeményező eszk
 
 **Megosztáskor** a közös munkapéldány és a szerkeszthető `.omi` fájl tartalmazza a neveket és a korábbi adatokat. A publikált változatból a Stúdió kihagyja az eredményelőzményeket.
 
+#### Korábbi és aktuális eredmények összehasonlítása
+
+A kapcsolt táblázat vagy grafikon felett nyisd le az **Eredményelőzmények** listát. Keresd meg a kívánt változatot, majd válaszd az **Összehasonlítás az aktuálissal** gombot. Ezt megtekintőként is megteheted. Az összehasonlítás a saját eszközödön történik, a kód nem fut le, és a kézirat változatlan marad.
+
+- **Táblázat.** A sárga cellákban nyíl mutat a korábbi értékről az aktuálisra. Az új értékeket zöld háttér és pluszjel, a törölteket piros háttér és mínuszjel jelöli. Az üres cella külön jelzést kap. A változatlan sorokat és oszlopokat elrejtheted. A sorszámok és az oszlopszámok szűrés után is az eredeti helyet mutatják.
+- **Grafikon.** A felső sáv a korábbi, az alsó az aktuális érték. Az összes adatpont közös skálát használ. A számok mellett zárójelben láthatod az előjeles különbséget. A **Csak a változott adatpontok** szűrővel a módosított kategória- és sorozatnevekhez tartozó pontokat is megtalálod. Az **Adattáblázat** gombbal a pontos cellaértékeket nézheted meg.
+- **Eredeti grafikonok.** A **Változások kiemelése az eredeti grafikonokon** részt lenyitva karikák jelzik az érintett pontokat, oszlopokat vagy körcikkeket. A két ábra az aktuális grafikontípust és külön léptéket használ. Ez a nézet akkor érhető el, ha mindkét adatsor ábrázolható, legfeljebb 12 kategóriával és 5 adatsorral. Nagyobb eredményeknél a sávok és a táblázat lapozásával nézheted át az összes adatot.
+
+Az összevetés a sorok és oszlopok helyén alapul. Ha például új sort szúrsz a táblázat elejére, az eltolódó értékek is változásként jelenhetnek meg. Az összesítés a fejlécet is tartalmazó cellákra vonatkozik. A formázás és a forráskód eltéréseit ez a nézet nem vizsgálja.
+
+Ha egy másik szerkesztő közben megváltoztatja az eredményt, zárd be az ablakot, és válaszd ki újra az összehasonlítandó változatot. A visszaállítást továbbra is külön kell jóváhagyni.
+
 #### Korábbi eredmény frissítése
 
 1. Kattints duplán a kézirat kódblokkjára. Ha a forrást külön fájlba mentetted, nyisd meg a kódszerkesztőt a kéziratból, majd töltsd be a fájlt.

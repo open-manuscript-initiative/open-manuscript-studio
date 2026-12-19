@@ -1,3 +1,4 @@
+import { compareResults, compareChart } from '../src/model/resultComparison.ts';
 import { readResultHistory, recordResult } from '../src/model/resultHistory.ts';
 import { approvedResults, restoredResult, checkResults, eligible, previewResults, updatedSections } from '../src/components/code/publicationResults.ts';
 import assert from 'node:assert/strict';
@@ -630,5 +631,55 @@ test('editable OMI saves the older cells and attribution and can restore them af
     assert.equal(data.resultHistory?.current?.actor, 'First editor');
     assert.equal(data.cells[1]![1], '2');
     assert.equal(restoredResult(data, 0, 'Next editor')!.cells[1]![1], '1');
+  }
+});
+
+test('result comparison distinguishes missing and blank cells without mutating either version', () => {
+  const previous = [['Name', 'Total'], ['A', '1'], ['B', '2'], ['C', '']];
+  const current = [['Name', 'Total', 'Notes'], ['A', '1', ''], ['B', '3', 'OK']];
+  const snapshot = structuredClone([previous, current]);
+  const diff = compareResults(previous, current);
+  assert.deepEqual(diff.counts, { same: 5, modified: 1, removed: 2, added: 3 });
+  assert.equal(diff.rows[1][2].change, 'added');
+  assert.equal(diff.rows[3][1].change, 'removed');
+  assert.deepEqual([previous, current], snapshot);
+  assert.equal(compareResults(current, current).changedRows.size, 0);
+  const sparse = compareResults(Array.from({ length: 10000 }, () => ['']), [Array(10000).fill('')]);
+  assert.equal(sparse.rows.flat().length, 19999);
+});
+
+test('chart comparison includes header edits, scatter coordinates, missing series and late changes on a shared scale', () => {
+  const previous = [['Name', 'X', 'Y'], ...Array.from({ length: 24 }, (_, i) => [String(i), '0', '-2'])];
+  const current = structuredClone(previous);
+  current[1][0] = 'Changed';
+  current[24][1] = '2,5';
+  const { points, position } = compareChart(compareResults(previous, current));
+  assert.equal(points.length, 48);
+  assert.deepEqual(points.filter(p => p.change === 'modified').map(p => [p.cell.row, p.cell.column]),
+    [[1, 1], [1, 2], [24, 1]]);
+  assert.equal(points[46].after, 2.5);
+  assert.equal(position(-2), 0);
+  assert.equal(position(2.5), 100);
+  assert.ok(position(0) > 0 && position(0) < 100);
+  const renamed = compareChart(compareResults([['', 'a', 'b'], ['X', '', 'n/a']], [['', 'new'], ['X', '']]));
+  assert.deepEqual(renamed.points.map(p => p.change), ['modified', 'removed']);
+  assert.ok(renamed.points.every(p => p.before === undefined && p.after === undefined));
+  assert.equal(renamed.position(0), 50);
+});
+
+test('all ten chart previews mark source coordinates only when a comparison requests them', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { ChartPreview } = await import('../src/components/ChartPreview.tsx');
+  for (const chartType of Object.keys(chartLabels) as OmiChartBlockData['chartType'][]) {
+    const cells = chartType === 'scatter' ? [['Name', 'X', 'Y'], ['A', '1', '2'], ['B', '3', '4']] :
+      [['Name', 'Total'], ['A', '1'], ['B', '2']];
+    const props = { data: { kind: 'chart' as const, chartType, cells }, emptyLabel: '' };
+    const plain = renderToStaticMarkup(createElement(ChartPreview, props));
+    const marked = renderToStaticMarkup(createElement(ChartPreview, { ...props,
+      marker: (r, c, x, y) => r === 2 ? createElement('circle', { 'data-highlight': c, cx: x, cy: y }) : null }));
+    assert.doesNotMatch(plain, /data-highlight/);
+    assert.match(marked, chartType === 'scatter' ? /data-highlight="2"/ : /data-highlight="1"/, chartType);
+    assert.doesNotMatch(marked, /NaN|Infinity/);
   }
 });
