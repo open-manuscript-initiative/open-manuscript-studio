@@ -108,9 +108,13 @@ Az `entry` és a `fixtures` útvonalai a Projekt gyökeréből indulnak. A Stúd
 
 #### Lépésenkénti hibakeresés
 
-Nyisd meg a vizsgált JavaScript-, TypeScript-, Python- vagy Lua-programot. A **Lépésenkénti hibakeresés** részen írd be a töréspontok sorszámait vesszővel elválasztva, majd válaszd a **Futás rögzítése** gombot. A töréspont a visszajátszásban állítja meg a léptetést. Az indított program a szokásos futási korlátok között végigfut.
+A **Kódellenőrzés** panelen nyisd ki a **Lépésenkénti hibakeresés** részt. A töréspontokhoz a megnyitott fájl sorszámait írd be, vesszővel elválasztva. A program betöltheti a projekt függőségeit, a hibakereső a megnyitott fájl lépéseit mutatja. JavaScriptben és TypeScriptben az utasításlisták elemeinél, Pythonban és Luában a végrehajtott soroknál állhatsz meg. Üres sorra vagy megjegyzésre tett töréspontot a futtató átugrik. SQL-hez nincs lépésenkénti hibakeresés.
 
-Az előre és hátra léptetés között a változók rögzített értékeit láthatod. A forrássorra kattintva a szerkesztőben is kijelölheted a sort. A napló a megnyitott fájl legfeljebb 200 lépését mutatja. A megfigyelés az egyszerű változóértékekre korlátozódik. JavaScriptben és TypeScriptben az utasításlisták lépéseit rögzíti, Pythonban és Luában a végrehajtott sorokat.
+1. Válaszd az **Élő hibakeresés indítása** gombot. A program a megjelölt utasítás végrehajtása előtt áll meg. Ha nem adtál meg töréspontot, az első lépésnél áll meg.
+2. Nézd meg az egyszerű változók értékeit. A forrássorra kattintva a szerkesztőben is kijelölheted a sort. A szünet alatt átírhatod a töréspontokat.
+3. Az **Egy lépés végrehajtása** a következő lépésig, a **Futtatás folytatása** a következő töréspontig vagy a program végéig futtatja tovább ugyanazt a programot. Az öt másodperces futási keretbe a szünetek nem számítanak bele. A leállítás vagy a forrás módosítása megszakítja a futást.
+
+Pythonhoz és Luához az élő megállítás WebAssembly JSPI-t támogató böngészőt igényel. A **Futás rögzítése** mind a négy nyelven elérhető. Ilyenkor a program végigfut, majd legfeljebb 200 rögzített lépést nézhetsz át előre és hátra. A töréspontok ilyenkor a visszajátszásban segítenek.
 
 #### Körkörös függőség követése és javítása
 
@@ -476,7 +480,16 @@ A Projekt forráskódjai mellett a **GitHub** gombbal egy már létező GitHub.c
 3. Ha a két változat eltér, az **Eltérések összefésülése** gombbal nyisd meg a szerkeszthető helyi szöveget. A két változat alapján készítsd el a kívánt forrást. Az összefésült változatot először a projektben alkalmazd. A távoli mentéshez töltsd be újra a fájlokat, ellenőrizd az eltéréseket, majd hagyd jóvá a mentést.
 4. Ismételd meg a mentést ugyanarra a munkaágra, ahányszor szükséges. A végén töltsd be az ág legfrissebb állapotát, add meg a célágat és a címet, majd válaszd a **Pull request megnyitása** gombot. Ehhez a tokennek a **Pull requests** területen is írási jogosultság kell. A kérés a két ág összes eltérését tartalmazza.
 
-A kézi szerkesztő a helyi és a GitHubon tárolt forrás összevetésére szolgál. A Git-ágak közötti összeolvasztási konfliktust és a végső beolvasztást a GitHubon kezeld.
+#### Git-ágak közötti konfliktusok feloldása
+
+Ha a pull request célága közben megváltozott, a változásokat átveheted ugyanarra a munkaágra. A már megnyitott pull request a mentéssel frissül. A helyi projekt és a célág változatlan marad.
+
+1. A **Forrásfájlok** nézetben töltsd be a munkaág gyökerét, a **Mappa** mezőt hagyd üresen. A munkaág az alapértelmezett ágtól eltérő ág legyen. Az **Ágak és pull requestek** részen add meg ugyanannak a tárolónak a célágát, például a `main` ágat.
+2. Az **Ágütközések áttekintése** gombon ellenőrizd az irányt, például `main → work/code`. A Stúdió a két ágat a közös ősükkel veti össze, az almappákkal együtt. Az egymástól független módosításokat automatikusan összefésüli.
+3. Minden ütközésnél válaszd ki az egyik ág változatát, vagy írd be a kívánt szöveget az **Egyeztetett sorok** mezőbe. Ha az egyik ág törölt egy fájlt, a másik módosította, külön dönthetsz a törlésről. Az üres fájl és a törlés eltérő eredmény. Nagy eltéréseknél a teljes fájlról kell döntened.
+4. A **Teljes fájl áttekintése** alatt ellenőrizd az eredményt és a törléseket. Adj meg commitüzenetet, hagyd jóvá az összevonást, majd válaszd az **Összefésülés mentése** gombot. A Stúdió újra ellenőrzi az ágakat, és a két előzményt egyesítő commitot ment a munkaágra. Ha valamelyik ág elmozdult, töltsd be újra a fájlokat, és ismételd meg az ellenőrzést. A pull request végső beolvasztása külön művelet a GitHubon.
+
+Egy összevetés legfeljebb 20 átveendő fájlt kezelhet, változatonként 2 MiB, az összes vizsgált fájlváltozatra együtt 8 MiB méretig. Csak támogatott, normál UTF-8 szöveges források vehetők át. Hiányos fájllista, nem támogatott beérkező módosítás, például bináris fájl, rejtett útvonal vagy futtatható állomány esetén a művelet megáll. Az átnevezést a Stúdió törlésként és hozzáadásként vizsgálja.
 
 #### Kijelölt források
 
