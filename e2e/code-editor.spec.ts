@@ -371,3 +371,121 @@ test('Python chart helper allows type selection and insertion as an editable tab
   await expect(editor.locator('pre code.language-python')).toHaveText(source);
   await expect(editor.locator('.omi-visual-block--table td textarea').first()).toHaveValue('Éva');
 });
+
+test('rerun updates the chosen chart and code together while retaining chart settings and undo', async ({ page }) => {
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  await page.keyboard.insertText('Results');
+  await page.locator('.focus-workspace-switcher-trigger:visible').first().click();
+  await page.getByRole('menuitem', { name: 'Code editor' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const result = dialog.getByRole('region', { name: 'Local output' });
+  const run = dialog.getByRole('button', { name: 'Run locally' });
+  const source = 'console.chart("bar", [["Year","Count"],["1700",12]], "Letters")';
+  await dialog.getByLabel('Language', { exact: true }).selectOption('javascript');
+  await dialog.locator('.cm-content').click();
+  await page.keyboard.insertText(source);
+  await run.click();
+  await result.getByRole('button', { name: 'Insert code and chart' }).click();
+  const chart = editor.locator('.omi-chart-block');
+  const code = editor.locator('pre code.language-javascript');
+  await chart.locator('.omi-chart-settings select').first().selectOption('line');
+  await chart.locator('.omi-chart-settings select').nth(1).selectOption('editorial');
+  await code.dblclick();
+  const changed = source.replace('12]', '54],["1701",9]').replace('Letters', 'Other');
+  await dialog.locator('.cm-content').press('Control+a');
+  await page.keyboard.insertText(changed);
+  await run.click();
+  const destination = result.getByLabel('Output destination');
+  await expect(destination).toHaveValue('');
+  await destination.selectOption({ index: 1 });
+  await expect(result.locator('svg[data-chart-type="line"][data-chart-style="editorial"]')).toBeVisible();
+  await expect(result).toContainText('2 × 2 → 3 × 2');
+  await result.getByRole('button', { name: 'Update code and chart' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(chart).toHaveCount(1);
+  await expect(code).toHaveText(changed);
+  await expect(chart.locator('h4')).toHaveText('Letters');
+  await expect(chart.locator('svg[data-chart-type="line"][data-chart-style="editorial"]')).toBeVisible();
+  await chart.locator('.omi-chart-source summary').click();
+  await expect(chart.locator('textarea').nth(3)).toHaveValue('54');
+  await editor.press('Control+z');
+  await expect(code).toHaveText(source);
+  await expect(chart.locator('textarea').nth(3)).toHaveValue('12');
+  await editor.press('Control+Shift+z');
+  await expect(code).toHaveText(changed);
+  await expect(chart.locator('textarea').nth(3)).toHaveValue('54');
+});
+
+test('rerun from an unsaved file updates a table repeatedly without inserting code or losing headers', async ({ page }) => {
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  await page.locator('.focus-workspace-switcher-trigger:visible').first().click();
+  await page.getByRole('menuitem', { name: 'Code editor' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const result = dialog.getByRole('region', { name: 'Local output' });
+  const run = dialog.getByRole('button', { name: 'Run locally' });
+  await dialog.getByLabel('Language', { exact: true }).selectOption('sql');
+  const field = dialog.locator('.cm-content');
+  await field.click();
+  await page.keyboard.insertText("SELECT 'A' AS Name, 1 AS Total");
+  await run.click();
+  await result.getByLabel('First row is a header').uncheck();
+  await result.getByRole('button', { name: 'Insert table', exact: true }).click();
+  await expect(dialog).toContainText('Output inserted');
+  const table = editor.locator('.omi-visual-block--table');
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const n of [22, 33]) {
+    await field.press('Control+a');
+    await page.keyboard.insertText("SELECT 'A' AS Name, " + n + " AS Total");
+    await run.click();
+    await result.getByLabel('Output destination').selectOption({ index: 1 });
+    await expect(result.locator('th')).toHaveCount(0);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await result.getByRole('button', { name: 'Update table' }).click();
+    await expect(dialog).toContainText('Data updated');
+    await expect(table).toHaveCount(1);
+    await expect(table.locator('td textarea').nth(3)).toHaveValue(String(n));
+    await expect(editor.locator('pre')).toHaveCount(0);
+  }
+  page.once('dialog', message => message.accept());
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('existing table retains manual formatting when a later file changes the data', async ({ page }) => {
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const result = dialog.getByRole('region', { name: 'Local output' });
+  async function loadAndRun(value: number) {
+    await page.locator('.focus-workspace-switcher-trigger:visible').first().click();
+    await page.getByRole('menuitem', { name: 'Code editor' }).click();
+    await dialog.locator('input[type=file]').setInputFiles({
+      name: 'counts.sql', mimeType: 'text/plain', buffer: Buffer.from("SELECT 'A' AS Name, " + value + " AS Total"),
+    });
+    await dialog.getByRole('button', { name: 'Run locally' }).click();
+  }
+  await editor.click();
+  await page.keyboard.insertText('Original');
+  await loadAndRun(11);
+  await result.getByRole('button', { name: 'Insert table', exact: true }).click();
+  const table = editor.locator('.omi-visual-block--table');
+  await table.locator('.omi-table-font-size select').selectOption('0');
+  await table.locator('.omi-table-caption input').fill('Edited caption');
+  await editor.getByText('Original', { exact: true }).first().click();
+  await loadAndRun(28);
+  const destination = result.getByLabel('Output destination');
+  await expect(destination.locator('option').last()).toContainText('Edited caption');
+  await destination.selectOption({ index: 1 });
+  await expect(result.getByRole('button', { name: 'Update code and table' })).toHaveCount(0);
+  await result.getByRole('button', { name: 'Update table' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(table).toHaveCount(1);
+  await expect(table.locator('td textarea').nth(1)).toHaveValue('28');
+  await expect(table.locator('.omi-table-caption input')).toHaveValue('Edited caption');
+  await expect(table.locator('.omi-table-font-size select')).toHaveValue('0');
+  await expect(editor.locator('pre')).toHaveCount(0);
+});

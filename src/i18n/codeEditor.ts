@@ -1,4 +1,10 @@
 const en = {
+  destination: 'Output destination', createNew: 'Insert as new',
+  refreshTable: 'Update table', refreshChart: 'Update chart',
+  refreshBothTable: 'Update code and table', refreshBothChart: 'Update code and chart',
+  refreshHint: 'Replace all data, including manual edits. Keep formatting by position. Rows × columns',
+  conflict: 'The new data conflicts with merged cells or rich content. Adjust the table or insert a new one.',
+  refreshed: 'Data updated. You can save the source as a file before closing.',
   scatterHint: 'Use numeric X and Y columns, optionally preceded by a label column.',
   pieHint: 'Use labels and one non-negative numeric series with a positive total.',
   format: 'Output format', header: 'First row is a header', insertTable: 'Insert table', insertChart: 'Insert chart',
@@ -22,6 +28,12 @@ const en = {
   ready: 'Insert after the current block', edit: 'Editing a manuscript code block', standalone: 'Standalone file',
 };
 const hu: typeof en = {
+  destination: 'Kimenet helye', createNew: 'Beszúrás új elemként',
+  refreshTable: 'Táblázat frissítése', refreshChart: 'Grafikon frissítése',
+  refreshBothTable: 'Kód és táblázat frissítése', refreshBothChart: 'Kód és grafikon frissítése',
+  refreshHint: 'Az új adatok a kézi javításokat is felülírják. A formázás a cellák helyéhez kötve marad meg. Sor × oszlop',
+  conflict: 'Az új adatok ütköznek az egyesített cellákkal vagy a formázott tartalommal. Módosítsd a táblázatot, vagy szúrj be újat.',
+  refreshed: 'Az adatok frissültek. Bezárás előtt fájlba mentheted a forráskódot.',
   scatterHint: 'Az X és Y oszlopban számok legyenek. Eléjük tehetsz egy feliratoszlopot is.',
   pieHint: 'A feliratok után egyetlen, nemnegatív számokból álló, pozitív összegű adatsor szükséges.',
   format: 'Kimenet formátuma', header: 'Az első sor fejléc', insertTable: 'Táblázat beszúrása', insertChart: 'Grafikon beszúrása',
@@ -45,6 +57,12 @@ const hu: typeof en = {
   ready: 'Beszúrás az aktuális blokk után', edit: 'Kéziratbeli kódblokk szerkesztése', standalone: 'Önálló fájl',
 };
 const de: typeof en = {
+  destination: 'Ausgabeziel', createNew: 'Neu einfügen',
+  refreshTable: 'Tabelle aktualisieren', refreshChart: 'Diagramm aktualisieren',
+  refreshBothTable: 'Code und Tabelle aktualisieren', refreshBothChart: 'Code und Diagramm aktualisieren',
+  refreshHint: 'Alle Daten einschließlich manueller Änderungen werden ersetzt. Die Formatierung bleibt an derselben Position. Zeilen × Spalten',
+  conflict: 'Die neuen Daten passen nicht zu verbundenen Zellen oder formatierten Inhalten. Passen Sie die Tabelle an oder fügen Sie eine neue ein.',
+  refreshed: 'Daten aktualisiert. Sie können den Quellcode vor dem Schließen als Datei speichern.',
   scatterHint: 'Numerische X- und Y-Spalten, mit optionaler Beschriftungsspalte davor.',
   pieHint: 'Beschriftungen und eine nichtnegative Zahlenreihe mit positiver Summe erforderlich.',
   format: 'Ausgabeformat', header: 'Erste Zeile als Kopfzeile', insertTable: 'Tabelle einfügen', insertChart: 'Diagramm einfügen',

@@ -2,12 +2,21 @@ import { lazy, Suspense, useState } from 'react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
-import { codeAtSelection, codeTransaction, type CodeInsertion } from '../../editor/codeDocument';
+import { codeAtSelection, codeTransaction, refreshTargets, selectedVisual, type CodeInsertion } from '../../editor/codeDocument';
 import { codeEditorCopy } from '../../i18n/codeEditor';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-function captureTarget() {
+export type CodeTarget = null | {
+  block: ReturnType<typeof codeAtSelection>;
+  canInsertVisual: boolean;
+  targets: ReturnType<typeof refreshTargets>;
+  recapture: () => CodeTarget;
+  apply: (insertion: CodeInsertion) => boolean;
+  focus: () => void;
+};
+
+function captureTarget(): CodeTarget {
   const { hasOpenDocument, manuscript } = useStudioStore.getState();
   const target = useFormattingStore.getState().target;
   if (!target || !hasOpenDocument) return null;
@@ -25,23 +34,30 @@ function captureTarget() {
   const snapshot = editor.state;
   const block = codeAtSelection(snapshot);
   const { $from, $to } = snapshot.selection;
-  if (!$from.depth || !$to.depth) return null;
+  if ((!$from.depth || !$to.depth) && !selectedVisual(snapshot)) return null;
   return {
     block, canInsertVisual: canInsertVisual(),
+    targets: canInsertVisual() ? refreshTargets(snapshot) : [],
+    recapture: () => available() ? captureTarget() : null,
     apply(insertion: CodeInsertion) {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
       const visual = insertion.kind !== 'source' && typeof insertion.output !== 'string';
       if (visual && !canInsertVisual()) return false;
       const tr = codeTransaction(snapshot, insertion);
       if (!tr) return false;
+      const visualPos = tr.selection.from;
+      // A result-only edit must leave an open source block available for
+      // further changes, even when the result is elsewhere in the document.
+      if (visual && block && insertion.kind === 'output') {
+        tr.setSelection(snapshot.selection.map(tr.doc, tr.mapping));
+      }
       editor.view.dispatch(tr);
       // Appended structural transactions can add IDs and a trailing paragraph.
       if (visual) {
-        const expected = tr.doc.nodeAt(tr.selection.from);
-        const actual = editor.state.doc.nodeAt(tr.selection.from);
-        return !!expected && !!actual && actual.type === expected.type
-          && actual.attrs.omiBlockId === expected.attrs.omiBlockId && actual.attrs.omiBlockType === expected.attrs.omiBlockType
-          && !snapshot.doc.eq(editor.state.doc);
+        const expected = tr.doc.nodeAt(visualPos);
+        const actual = editor.state.doc.nodeAt(visualPos);
+        if (!snapshot.doc.eq(tr.doc) && snapshot.doc.eq(editor.state.doc)) return false;
+        return !!expected && !!actual && expected.eq(actual);
       }
       const expected = tr.selection.$from.parent;
       const result = codeAtSelection(editor.state);
@@ -51,8 +67,6 @@ function captureTarget() {
     focus() { if (available()) editor.commands.focus(); },
   };
 }
-
-export type CodeTarget = ReturnType<typeof captureTarget>;
 
 export function useCodeEditor(locale: string) {
   const [session, setSession] = useState<{ target: CodeTarget }>();

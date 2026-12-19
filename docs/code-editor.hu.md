@@ -53,6 +53,18 @@ A **Helyi kimenet** panel a szabályos adatsorokat előnézetben mutatja. A **Ki
 - A kéziratban közvetlenül átírhatod a táblázat celláit. A grafikon alatt nyisd le a forrásadatokat, és módosítsd a számokat vagy a feliratokat. A diagram az adatokat követi. A cím, a típus, a színezés és a jelmagyarázat később is változtatható.
 - A beillesztett táblázat és grafikon saját adatokat tárol a kéziratban. A kód újrafuttatása nem írja felül az előző eredményt. A beszúráshoz vizuális elemek szerkesztésére is jogosultnak kell lenned.
 
+#### Korábbi eredmény frissítése
+
+1. Kattints duplán a kézirat kódblokkjára. Ha a forrást külön fájlba mentetted, nyisd meg a kódszerkesztőt a kéziratból, majd töltsd be a fájlt.
+2. Módosítsd a kódot, és válaszd a **Helyi futtatás** gombot. A **Kimenet helye** listában keresd meg a korábbi táblázatot vagy grafikont. A sorszám, a cím vagy a fejléc és a méret segít azonosítani. Az alapbeállítás a **Beszúrás új elemként**, így a korábbi változatot is megtarthatod.
+3. Ellenőrizd az előnézetet és a méretváltozást. A **Táblázat frissítése** vagy a **Grafikon frissítése** csak az adatokat cseréli. A kézzel javított értékeket is felülírja. Ha a kéziratban a kódot is módosítani szeretnéd, válaszd a **Kód és táblázat frissítése** vagy a **Kód és grafikon frissítése** gombot. A két módosítást egy lépésben vonhatod vissza.
+
+A grafikon típusa, stílusa, címe, felirata, rácsa, értékjelzése és jelmagyarázata megmarad. Ha az új adatok nem ábrázolhatók a korábbi típussal, válassz másik célt, vagy szúrj be új grafikont.
+
+A táblázatban a megmaradó cellák helye határozza meg a formázást. Ha a kód átrendezi a sorokat, az adott helyen marad például a háttérszín. Megmarad a táblázat felirata, stílusa, fejlécbeállítása, az oszlopszélességek aránya, a sormagasság és az egységesen formázott cellaszöveg stílusa is. A táblázatból kikerülő sorok és oszlopok egyedi beállításai törlődnek.
+
+Ha az új érték egyesített cella alá kerülne, vagy a csere összetett tartalmat, például jegyzetet, hivatkozást vagy eltérően formázott szövegrészeket érintene, a Stúdió letiltja a frissítést. Az eredményt ilyenkor új elemként is beszúrhatod.
+
 #### Python
 
 Másold a következő példát a szerkesztőbe, válaszd a Python nyelvet, majd indítsd el a futtatást.

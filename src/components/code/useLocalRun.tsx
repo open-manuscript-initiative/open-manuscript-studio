@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Play, Square, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
+import type { CodeTarget } from './useCodeEditor';
 import { OutputView } from './OutputView';
 import type { CodeLanguage, CodeOutput } from '../../editor/codeDocument';
 import type { codeEditorCopy } from '../../i18n/codeEditor';
@@ -18,7 +19,7 @@ interface Run {
 
 export function useLocalRun(
   doc: Text, language: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
-  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean) => void, canInsertVisual?: boolean,
+  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string) => void, destination?: CodeTarget,
 ) {
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);
@@ -83,6 +84,7 @@ export function useLocalRun(
   const title = canRun(language) ? copy.run + ' (Ctrl/⌘ + Enter)' : copy.supported;
   return {
     run,
+    clear: () => setLast(undefined),
     control: running ? (
       <button type="button" className="code-stop" aria-label={copy.stop} title={copy.stop} onClick={stop}>
         <Square aria-hidden="true" size={16} />{copy.stop}
@@ -103,7 +105,7 @@ export function useLocalRun(
         </div>
         {result.status === 'done' && result.output.trim()
           ? <OutputView output={result.output} language={language} locale={locale} copy={copy}
-              insert={insertOutput} canInsertVisual={canInsertVisual} />
+              insert={insertOutput} destination={destination} />
           : result.output && <pre tabIndex={0}>{result.output}</pre>}
       </section>
     ),

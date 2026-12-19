@@ -6,11 +6,13 @@ import { syntax } from '../src/components/code/codeLanguages.ts';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
-import { codeAtSelection, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
+import { codeAtSelection, refreshTargets, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
 import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument, OMI_VISUAL_NODE } from '../src/editor/continuousManuscriptDocument.ts';
 import { renderHtmlArticle } from '../src/services/exportHtml.ts';
 import { renderJatsArticle } from '../src/services/exportJats.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
+import { refreshVisualData } from '../src/model/refreshVisualData.ts';
+import type { OmiTableBlockData, OmiChartBlockData } from '../src/types/omi.ts';
 
 const attrs = { omiBlockId: { default: null }, omiSectionId: { default: null } };
 const schema = new Schema({ nodes: {
@@ -215,4 +217,83 @@ test('native tables and charts round-trip through OMI and publication exports wi
     assert.equal(alone.doc.childCount, 1);
     assert.equal(alone.doc.firstChild?.attrs.omiBlockId, 'original');
   }
+});
+
+test('refresh retains table styles by coordinate, updates rich text and prunes removed rows and columns', () => {
+  const rich = (text: string) => JSON.stringify({ type: 'doc', content: [
+    { type: 'paragraph', attrs: { omiAlign: 'right' }, content: [{ type: 'text', text, marks: [{ type: 'bold' }] }] },
+  ] });
+  const table: OmiTableBlockData = {
+    kind: 'table', headerRows: 1, caption: 'Original', publicationTableStyle: 'Report',
+    cells: [['Year', 'N', 'X'], ['1700', '14', 'a'], ['1701', '16', 'b']],
+    publicationCellStyles: { '1:1': 'Figures', '1:2': 'Removed' },
+    publicationCellOverrides: { '1:1': ['backgroundColor'], '2:0': ['borders'] },
+    cellFormats: { '1:1': { backgroundColor: '#123456', borders: { top: { style: 'solid' } } }, '2:1': { textRotation: 90 } },
+    cellContent: { '1:1': rich('14'), '2:1': rich('16') }, columnWidths: [45, 30, 25],
+    rowHeights: { '1': { mode: 'exact', heightPt: 18 }, '2': { mode: 'minimum', heightPt: 20 } },
+    rowSplitDefault: 'allow', rowSplitOverrides: { '1': 'keep', '2': 'allow' }, fontSizeReduction: 0,
+  };
+  const cells = [['Year', 'Count'], ['1700', '229']];
+  const next = refreshVisualData(table, { kind: 'table', headerRows: 0, caption: 'New', cells });
+  assert.deepEqual(next, { ...table, cells, columnWidths: [60, 40], rowHeights: { '1': table.rowHeights!['1'] },
+    rowSplitOverrides: { '1': 'keep' }, publicationCellStyles: { '1:1': 'Figures' },
+    publicationCellOverrides: { '1:1': ['backgroundColor'] }, cellFormats: { '1:1': table.cellFormats!['1:1'] },
+    cellContent: { '1:1': rich('229') } });
+  assert.equal(table.cellContent!['1:1'], rich('14'));
+  assert.ok(next?.kind === 'table');
+  const wider = refreshVisualData(next, { kind: 'table', cells: table.cells });
+  assert.ok(wider?.kind === 'table');
+  assert.deepEqual(wider.columnWidths, [40, 26.666667, 33.333333]);
+  assert.deepEqual(wider.cellFormats, next.cellFormats);
+});
+
+test('refresh refuses to conceal data in merges or erase notes and mixed text runs', () => {
+  const table: OmiTableBlockData = { kind: 'table', headerRows: 0, cells: [['A', ''], ['B', '2']],
+    cellMerges: [{ row: 0, column: 0, rowSpan: 1, colSpan: 2 }] };
+  const update = (cells: string[][]) => refreshVisualData(table, { kind: 'table', cells });
+  assert.equal(update([['A', 'x'], ['B', '3']]), undefined);
+  assert.equal(update([['A'], ['B']]), undefined);
+  assert.equal(update([['A'], ['B', 'x']]), undefined);
+  for (const children of [
+    [{ type: 'text', text: 'B' }, { type: 'omiNote', attrs: { noteId: 'n', anchorId: 'a' } }],
+    [{ type: 'text', text: 'B', marks: [{ type: 'bold' }] }, { type: 'text', text: 'C' }],
+  ]) {
+    table.cells[1]![0] = children.map(child => child.text).join('');
+    table.cellContent = { '1:0': JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: children }] }) };
+    assert.equal(update([['A', ''], ['new', '3']]), undefined);
+    assert.equal(update([['A', '']]), undefined);
+    const cells = [['Changed', ''], [table.cells[1]![0]!, '3']];
+    assert.deepEqual(update(cells), { ...table, cells });
+  }
+});
+
+test('only the chosen visual is refreshed across code size changes, OMI projection and undo', () => {
+  const previous: OmiChartBlockData = { kind: 'chart', chartType: 'line', title: 'Title', caption: 'Caption',
+    stylePreset: 'contrast', showGrid: false, showLegend: false, showValues: true, cells: [['Year', 'N'], ['1700', '5']] };
+  const chart = (id: string) => schema.node(OMI_VISUAL_NODE, { omiBlockId: id, omiSectionId: 's1',
+    omiAnchorId: 'anchor-' + id, omiBlockType: 'chart', omiVisual: previous });
+  const code = schema.node('codeBlock', { omiBlockId: 'source', omiSectionId: 's1', language: 'python' }, schema.text('old'));
+  const doc = schema.node('doc', null, [chart('before'), code, chart('after')]);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 2), plugins: [history()] });
+  const cells = [['Year', 'N'], ['1700', '57']];
+  const output: OmiChartBlockData = { kind: 'chart', chartType: 'line', cells, title: 'Do not replace' };
+  const both = { kind: 'both', output, language: 'python', text: 'longer source' } as const;
+  assert.equal(codeTransaction(state, { ...both, refreshId: 'missing' }), null);
+  assert.equal(codeTransaction(state, { ...both, refreshId: 'after', output: { ...output, chartType: 'pie' } }), null);
+  assert.equal(codeTransaction(state, { ...both, refreshId: 'after', output: { kind: 'table', cells } }), null);
+  for (const [index, target] of refreshTargets(state).entries()) {
+    const next = state.apply(codeTransaction(state, { ...both, refreshId: target.id })!);
+    assert.equal(next.doc.childCount, 3);
+    assert.equal(next.doc.child(1).textContent, both.text);
+    assert.ok(next.doc.child(2 - index * 2).eq(doc.child(2 - index * 2)));
+    const block = next.doc.child(index * 2);
+    assert.deepEqual(block.attrs.omiVisual, { ...previous, cells });
+    assert.equal(block.attrs.omiAnchorId, 'anchor-' + target.id);
+    const projected = projectContinuousManuscriptDocument(next.doc.toJSON(), []);
+    assert.deepEqual(projected[0]!.blocks[index * 2]!.visual, { ...previous, cells });
+    assert.ok(undo(next, tr => assert.ok(next.apply(tr).doc.eq(doc))));
+  }
+  const duplicate = EditorState.create({ doc: schema.node('doc', null, [code, chart('same'), chart('same')]) });
+  assert.deepEqual(refreshTargets(duplicate), []);
+  assert.equal(codeTransaction(duplicate, { ...both, refreshId: 'same' }), null);
 });

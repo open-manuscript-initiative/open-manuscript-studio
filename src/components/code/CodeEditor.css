@@ -185,3 +185,7 @@
 .omi-code-editor .code-data-preview th { background: #e8f4ee; color: #185e52; }
 .omi-code-editor .code-data-preview .omi-chart-svg { display: block; margin: auto; height: 23dvh; width: 100%; }
 .omi-code-editor .code-data-preview small { display: block; margin-block: 6px; color: #4a525c; }
+.omi-code-editor .code-data-options .code-destination { max-width: 100%; flex-wrap: wrap; }
+.omi-code-editor .code-destination select { min-width: 0; max-width: min(100%, 38em); }
+.omi-code-editor .code-data-options small { flex-basis: 100%; color: #355761; }
+.omi-code-editor .code-data-preview [role=alert] { color: #862238; }

@@ -1,7 +1,7 @@
 import { type EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { OMI_VISUAL_NODE } from './continuousManuscriptDocument';
-import type { OmiChartBlockData, OmiTableBlockData } from '../types/omi';
+import { refreshVisualData, type DataVisual } from '../model/refreshVisualData';
 
 export const languages = {
   text: ['txt'], python: ['py', 'pyw'], r: ['r'], julia: ['jl'], javascript: ['js', 'mjs', 'cjs'],
@@ -47,24 +47,54 @@ export function manuscriptOutput(value: string) {
   return value.replace(/\r\n?/g, '\n').replace(/[^\t\n\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '\uFFFD');
 }
 
-export type CodeOutput = string | OmiTableBlockData | OmiChartBlockData;
+export type CodeOutput = string | DataVisual;
+
+export interface RefreshTarget {
+  id: string;
+  pos: number;
+  data: DataVisual;
+}
+
+export function refreshTargets(state: EditorState) {
+  const targets: RefreshTarget[] = [];
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
+  state.doc.forEach((node, pos) => {
+    const { omiBlockId: id, omiVisual: data } = node.attrs;
+    if (typeof id !== 'string' || !id) return;
+    if (seen.has(id)) ambiguous.add(id);
+    seen.add(id);
+    if (node.type.name === OMI_VISUAL_NODE && (data?.kind === 'table' || data?.kind === 'chart')) {
+      targets.push({ id, pos, data });
+    }
+  });
+  return targets.filter(target => !ambiguous.has(target.id));
+}
+
+export function selectedVisual(state: EditorState) {
+  return state.selection instanceof NodeSelection && state.selection.node.type.name === OMI_VISUAL_NODE
+    ? state.selection.node : null;
+}
 
 export type CodeInsertion =
   | { kind: 'source'; text: string; language: CodeLanguage }
-  | { kind: 'output'; output: CodeOutput }
-  | { kind: 'both'; text: string; language: CodeLanguage; output: CodeOutput };
+  | { kind: 'output'; output: CodeOutput; refreshId?: string }
+  | { kind: 'both'; text: string; language: CodeLanguage; output: CodeOutput; refreshId?: string };
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
 // Never interpret source as HTML, and never replace a selection containing notes or citations.
 export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
   const { $from, $to } = state.selection;
   const type = state.schema.nodes.codeBlock;
-  if (!type || !$from.depth || !$to.depth) return null;
+  const selected = selectedVisual(state);
+  if (!type || (!selected && (!$from.depth || !$to.depth))) return null;
   const previous = insertion.kind === 'output' ? null : codeAtSelection(state);
+  const refreshId = insertion.kind === 'source' ? undefined : insertion.refreshId;
+  if (refreshId !== undefined && insertion.kind === 'both' && !previous) return null;
   const empty = $from.depth === 1 && $from.sameParent($to) && $from.parent.type.name === 'paragraph' && !$from.parent.content.size;
   const attrs = previous || empty ? $from.parent.attrs : {};
   const tr = closeHistory(state.tr);
-  let start = previous || empty ? $from.before() : $to.after(1);
+  let start = previous || empty ? $from.before() : selected ? $to.pos : $to.after(1);
 
   if (insertion.kind !== 'output') {
     const { text } = insertion;
@@ -79,6 +109,19 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
 
   if (insertion.kind !== 'source') {
     const { output } = insertion;
+    if (refreshId !== undefined) {
+      const target = refreshTargets(state).find(item => item.id === refreshId);
+      if (!target || typeof output === 'string') return null;
+      const data = refreshVisualData(target.data, output);
+      if (!data) return null;
+      // The edited source may have shifted the result in either direction.
+      const pos = tr.mapping.map(target.pos);
+      const node = tr.doc.nodeAt(pos);
+      if (node?.attrs.omiBlockId !== target.id) return null;
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, omiVisual: data });
+      tr.setSelection(NodeSelection.create(tr.doc, pos));
+      return tr.scrollIntoView();
+    }
     const replaceEmpty = empty && insertion.kind === 'output';
     const end = replaceEmpty ? $from.after() : start;
     if (typeof output === 'string') {
@@ -93,7 +136,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
       const id = (replaceEmpty && attrs.omiBlockId) || crypto.randomUUID();
       const node = visual.createChecked({
         omiBlockId: id, omiAnchorId: id, omiBlockType: output.kind,
-        omiSectionId: $to.node(1).attrs.omiSectionId, omiVisual: output,
+        omiSectionId: (selected ?? $to.node(1)).attrs.omiSectionId, omiVisual: output,
       });
       tr.replaceWith(start, end, node);
       tr.setSelection(NodeSelection.create(tr.doc, start));

@@ -52,9 +52,9 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [exported, setExported] = useState(false);
-  const [outputInserted, setOutputInserted] = useState(false);
-  const destination = outputInserted ? null : target;
-  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, destination?.canInsertVisual);
+  const [notice, setNotice] = useState('');
+  const [destination, setDestination] = useState(target);
+  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, destination);
   const dirty = !doc.eq(saved);
   const updatedLanguage = destination?.block && language !== initial.language;
 
@@ -74,7 +74,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
         syntaxHighlighting(defaultHighlightStyle), search({ top: true }), settings.of([]),
         keymap.of([...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
         EditorView.updateListener.of(({ state, docChanged, selectionSet }) => {
-          if (docChanged) setDoc(state.doc);
+          if (docChanged) { setDoc(state.doc); setNotice(''); }
           if (selectionSet || docChanged) {
             const head = state.selection.main.head;
             const line = state.doc.lineAt(head);
@@ -107,6 +107,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const canDiscard = () => !busy && ((!dirty && !updatedLanguage) || window.confirm(copy.confirm));
   const close = () => { if (canDiscard()) onClose(); };
   const reset = (next: typeof file) => {
+    setNotice('');
     setFile(next);
     setDoc(next.doc);
     setSaved(next.doc);
@@ -141,17 +142,19 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     finally { setBusy(false); }
   }
 
-  function insertOutput(output: CodeOutput, includeSource: boolean) {
+  function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string) {
     if (!destination?.apply(includeSource
-      ? { kind: 'both', output, text: doc.toString(), language }
-      : { kind: 'output', output })) {
+      ? { kind: 'both', output, refreshId, text: doc.toString(), language }
+      : { kind: 'output', output, refreshId })) {
       setError(copy.stale);
       return;
     }
     // Output-only insertion must never implicitly discard unsaved code.
     if (!includeSource && dirty) {
       setError('');
-      setOutputInserted(true);
+      execution.clear();
+      setNotice(refreshId ? copy.refreshed : copy.insertedOutput);
+      setDestination(typeof output === 'string' ? null : destination.recapture());
     } else onClose();
   }
 
@@ -227,7 +230,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
       </div>
       <div className="code-surface" ref={host} />
       {execution.panel}
-      {outputInserted && <div className="code-inserted" role="status">{copy.insertedOutput}</div>}
+      {notice && <div className="code-inserted" role="status">{notice}</div>}
       {error && <div className="code-error" role="alert">{error}</div>}
       <div className="code-status">
         <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}</span>
