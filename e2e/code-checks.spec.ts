@@ -196,7 +196,8 @@ test('JavaScript logic warnings are independent of opt-in JSDoc type checking', 
   await expect(panel).not.toContainText('TS2322');
   await language.selectOption('python');
   await replace('def result():\n    return 12\n    print(1)');
-  await expect(types).toHaveCount(0);
+  await expect(panel.getByLabel('Check types', { exact: true })).toHaveCount(0);
+  await expect(panel.getByLabel('Check types · Python')).toBeChecked();
   await expect(panel).toContainText('cannot run');
 });
 
@@ -1760,4 +1761,123 @@ test('quick navigation refuses a stale location after a concurrent manuscript ed
   await expect(dialog.locator('.code-error')).toBeVisible();
   await expect(code).toContainText('# unsaved');
   await expect(dialog.getByRole('button', { name: 'Navigate back' })).toBeDisabled();
+});
+
+test('draft recovery restores both panes without writing the manuscript and blocks a changed base', async ({ page }) => {
+  await createProject(page, [['a.py', 'x = 0'], ['b.py', 'y = 0']]);
+  const { dialog, button, code } = controls(page);
+  await button.click();
+  await dialog.getByRole('button', { name: 'Split editor', exact: true }).click();
+  for (const [i, text] of ['x = 41', 'y = 1'].entries()) {
+    await code.nth(i).press('Control+a');
+    await page.keyboard.insertText(text);
+  }
+  await expect(dialog.getByText('Saved locally', { exact: true })).toBeVisible();
+  const snapshot = await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith('omi.code.recovery.v1.'))!);
+  expect(snapshot).toBeTruthy();
+  const toolbar = page.getByRole('group', { name: 'Project sources' });
+  const reopen = async () => {
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), snapshot);
+    await toolbar.getByRole('button', { name: 'Edit source' }).click();
+  };
+  page.once('dialog', d => d.accept());
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(key => localStorage.getItem(key), snapshot[0])).toBeNull();
+  await reopen();
+  await dialog.getByRole('button', { name: 'Restore drafts' }).click();
+  await expect(code).toContainText('x = 41');
+  const blocks = page.locator('.omi-continuous-tiptap-editor pre code');
+  await expect(blocks.first()).toHaveText('x = 0');
+  await dialog.getByRole('button', { name: 'Apply all drafts (2)' }).click();
+  await expect(blocks.nth(1)).toHaveText('y = 1');
+  await reopen();
+  await expect(dialog.getByRole('button', { name: 'Restore drafts' })).toBeDisabled();
+  await dialog.getByText(/Local drafts/).click();
+  await expect(dialog.locator('textarea').first()).toHaveValue('x = 41');
+  await dialog.getByRole('button', { name: 'Delete backup' }).click();
+  await expect(dialog.getByText(/Local drafts/)).toHaveCount(0);
+});
+
+test('Python type checks follow project imports and quick fixes are undoable', async ({ page }) => {
+  await createProject(page, [['main.py', 'result: str = double("x")'], ['calc.py', 'def double(n: int) -> int:\n    return n * 2']]);
+  const { dialog, code, panel } = controls(page);
+  await code.press('Control+Home');
+  await code.press('End');
+  for (let i = 0; i < 7; i++) await code.press('ArrowLeft');
+  await code.press('Control+.');
+  await dialog.getByRole('button', { name: 'from calc import double' }).click();
+  await expect(code).toContainText('from calc import double');
+  await expect(panel).toContainText('Argument type mismatch');
+  await expect(panel).toContainText('Assignment type mismatch');
+  await panel.getByLabel('Check types · Python').uncheck();
+  await expect(panel).toContainText('No issues found');
+  await panel.getByLabel('Check types · Python').check();
+  await expect(panel).toContainText('Argument type mismatch');
+  await code.press('Control+z');
+  await expect(code).not.toContainText('from calc');
+});
+
+for (const [entry, lib, source, statement] of [
+  ['app.py', 'calc.py', 'def increase(n): return n+1', 'from calc import increase'],
+  ['app.ts', 'calc.ts', 'export function increase(n:number){return n+1}', 'import { increase } from "./calc.ts"'],
+] as const) {
+  test('completion inserts a unique project import with the name in ' + entry, async ({ page }) => {
+    await createProject(page, [[entry, '1'], [lib, source]]);
+    const { dialog, code } = controls(page);
+    await code.press('Control+a');
+    await page.keyboard.type('incr');
+    await dialog.locator('.cm-completionLabel').filter({ hasText: /^increase$/ }).first().click({ timeout: 15000 });
+    await expect(code).toContainText(statement);
+    await expect(code.locator('.cm-line').last()).toHaveText('increase');
+    await code.press('Control+z');
+    await expect(code).toHaveText('incr');
+  });
+}
+
+test('extract expression into a local function and move a stored function in one undoable transaction', async ({ page }) => {
+  await createProject(page, [['calc.py', 'def inc(n):\n    return n + 1'], ['lib.py', 'k = 1']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+End');
+  for (let i = 0; i < 5; i++) await code.press('Shift+ArrowLeft');
+  await dialog.getByRole('button', { name: 'Quick fixes and refactoring' }).click();
+  await dialog.getByRole('button', { name: 'Extract function' }).click();
+  await dialog.getByLabel('New name', { exact: true }).fill('compute');
+  await dialog.getByRole('button', { name: 'Apply refactoring' }).click();
+  await expect(code).toContainText('def compute():');
+  await expect(code).toContainText('return compute()');
+  await code.press('Control+z');
+  await expect(code).not.toContainText('compute');
+  await code.press('Control+Home');
+  await code.press('Control+.');
+  await dialog.getByRole('button', { name: 'Move function' }).click();
+  await dialog.getByLabel('Destination file').selectOption({ label: 'lib.py' });
+  await dialog.getByRole('button', { name: 'Apply refactoring' }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const blocks = editor.locator('pre code');
+  await expect(blocks.first()).toHaveText('from lib import inc');
+  await expect(blocks.nth(1)).toContainText('def inc(n):');
+  await editor.press('Control+z');
+  await expect(blocks.first()).toContainText('return n + 1');
+  await expect(blocks.nth(1)).toHaveText('k = 1');
+});
+
+test('standalone Python fixes a literal and restores a draft after page reload with autosave opt-out', async ({ page }) => {
+  const launch = page.getByRole('button', { name: 'Code editor', exact: true });
+  await launch.click();
+  const { dialog, replace, code, button, panel, language } = controls(page);
+  await language.selectOption('python');
+  await replace('n: int = "42"');
+  await button.click();
+  await panel.getByRole('button', { name: '"42" → 42' }).click();
+  await expect(code).toHaveText('n: int = 42');
+  await expect(dialog.getByText('Saved locally', { exact: true })).toBeVisible();
+  page.once('dialog', d => d.accept());
+  await page.reload();
+  await launch.click();
+  await dialog.getByRole('button', { name: 'Restore drafts' }).click();
+  await expect(code).toHaveText('n: int = 42');
+  await expect(language).toHaveValue('python');
+  await dialog.getByLabel('Local autosave').uncheck();
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('omi.code.recovery.v1.')))).toEqual([]);
 });

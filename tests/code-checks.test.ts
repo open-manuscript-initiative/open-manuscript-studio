@@ -1,3 +1,6 @@
+import { codeActions } from '../src/components/code/checks/codeActions.ts';
+import { editedSource, readActions } from '../src/components/code/checks/actionProtocol.ts';
+import { baseOf, matchesBase, readBackup } from '../src/components/code/draftStorage.ts';
 import { outline } from '../src/components/code/checks/outline.ts';
 import { choices, emptyTrail, lineOffset, mapTrail, readOutline, remember } from '../src/components/code/navigation.ts';
 import { ChangeSet, Text } from '@codemirror/state';
@@ -765,4 +768,90 @@ test('navigation trail tracks both panes, limits history and clears forward dest
   assert.equal(history.forward.length, 0);
   for (let i = 0; i < 80; i++) history = remember(history, a);
   assert.equal(history.back.length, 60);
+});
+
+test('draft recovery validates expiry, source identity, file names and duplicate records', () => {
+  const file = { id: 'a', ...project(['a.py', 'print(1)']).files[0]! };
+  const time = Date.now();
+  const draft = { ...file, source: 'print(2)', base: baseOf(file) };
+  const raw = JSON.stringify({ time, drafts: [draft] });
+  const backup = readBackup(raw, time)!;
+  assert.ok(matchesBase(backup, [file]));
+  for (const other of [{ ...file, id: 'b' }, { ...file, name: 'b.py' }, { ...file, source: 'print(0)' }]) {
+    assert.equal(matchesBase(backup, [other]), false);
+  }
+  for (const bad of [null, [], [draft, draft], [{ ...draft, language: '__proto__' }], [{ ...draft, source: '\0' }]]) {
+    assert.equal(readBackup(JSON.stringify({ time, drafts: bad }), time), undefined);
+  }
+  assert.equal(readBackup(raw, time + 7 * 86400000), undefined);
+  assert.equal(readBackup('{', time), undefined);
+});
+
+test('Python type checks verify imported parameters, keyword arguments, returns, defaults and inferred calls', () => {
+  const input = project(['main.py', 'from lib import f as calc\nx: str = calc(1)\ncalc("bad")\ncalc(1, count="two")\ncalc()\ncalc(1, unknown=1)'],
+    ['lib.py', 'def f(n: float, count: int=2) -> int:\n    return "bad"']);
+  const reports = analyzeProject(input);
+  assert.deepEqual(reports[0]!.issues.map(i => i.rule), ['pyAssignment','pyArgument','pyArgument','pyCall','pyCall']);
+  assert.equal(reports[1]!.issues[0]?.rule, 'pyReturn');
+  assert.equal(reports[1]!.issues[0]?.detail, 'str → int');
+  assert.ok(readProject(reports, input.files, false));
+  assert.deepEqual(analyzeProject({ ...input, pythonTypes: false }).flatMap(r => r.issues), []);
+  const standalone = analyze({ language: 'python', source: 'n: int = "41"\nn = "42"\nx: str = unknown()\ny: float = 2' });
+  assert.deepEqual(standalone.issues.map(i => i.rule), ['pyAssignment','pyAssignment']);
+  assert.deepEqual(analyze({ language: 'python', source: 'def f(*args): pass\nf(1,2)\nv: int = True' }).issues, []);
+});
+
+test('project import proposals preserve headers and reject ambiguous providers, aliases, strings and member access', () => {
+  const lib: [string, string] = ['pkg/calc.py', 'def count(x): return x'];
+  const action = (source: string, extra: [string, string][] = []) => {
+    const { files } = project(['app.py', source], lib, ...extra);
+    const from = source.lastIndexOf('count');
+    return codeActions({ files, action: 'quick', from, to: from });
+  };
+  const start = '#!/usr/bin/python\n"""Docstring"""\nfrom __future__ import annotations\n';
+  const src = start + 'count(42)';
+  assert.equal(editedSource(src, action(src)[0]!.edits), start + 'from pkg.calc import count\ncount(42)');
+  for (const text of ['r.count(1)', '"count"', '# count', 'def f(count): return count(1)', 'import x as count\ncount(1)']) {
+    assert.deepEqual(action(text), [], text);
+  }
+  assert.deepEqual(action('count(1)', [['alt.py', lib[1]]]), []);
+  const { files } = project(['src/main.ts', 'inc(1)'], ['lib.ts', 'export function inc(x:number){return x+1}']);
+  const plans = codeActions({ files, action: 'quick', from: 0, to: 0 });
+  assert.equal(plans[0]?.title, 'import { inc } from "../lib.ts";');
+  assert.equal(readActions(plans, files), plans);
+  assert.equal(readActions([{ title: 'bad', edits: [{ index: 0, from: -1, to: 0, insert: 'x' }] }], files), undefined);
+});
+
+test('quick fixes only rewrite unambiguous Python literals and missing colons', () => {
+  for (const [source, expected] of [['x = true','x = True'], ['n: int = "42"', 'n: int = 42'],
+    ['n: str = 42', 'n: str = "42"'], ['if True\n    pass', 'if True:\n    pass']] as const) {
+    const from = source.split('\n')[0]!.length;
+    const plans = codeActions({ files: project(['app.py', source]).files, action: 'quick', from, to: from });
+    assert.equal(editedSource(source, plans[0]!.edits), expected);
+  }
+  const source = 'id: int = "001"';
+  assert.deepEqual(codeActions({ files: project(['app.py', source]).files, action: 'quick', from: 12, to: 12 }), []);
+});
+
+test('extract and move preserve local scope and reject collisions, short circuits and captured dependencies', () => {
+  for (const [name, source, dest] of [['lib.py', 'def inc(n: int):\n    return n + 1', 'calc.py'],
+    ['lib.ts', 'export function inc(n: number) {\n  return n + 1;\n}', 'calc.ts']] as const) {
+    const files = project([name, source], [dest, '# helper'.replace('#', name.endsWith('ts') ? '//' : '#')]).files;
+    const from = source.indexOf('n + 1');
+    const req = { files, from, to: from + 5, name: 'subtotal' };
+    for (const action of ['variable','function'] as const) {
+      const plan = codeActions({ ...req, action })[0]!;
+      const value = editedSource(source, plan.edits);
+      assert.match(value, action === 'variable' ? /return subtotal/ : /return subtotal\(\)/);
+      for (const invalid of ['n','return','a.b','inc']) assert.deepEqual(codeActions({ ...req, action, name: invalid }), []);
+    }
+    const move = codeActions({ ...req, action: 'move', target: 1 })[0]!;
+    assert.equal(move.edits.length, 2);
+    assert.ok(move.edits[1]?.insert.includes(source));
+    assert.match(move.edits[0]!.insert, /import/);
+    const captured = project([name, source.replace('n + 1', 'n + factor')], [dest, '']).files;
+    assert.deepEqual(codeActions({ ...req, files: captured, action: 'move', target: 1 }), []);
+    const conditional = project([name, source.replace('n + 1', 'n and n + 1')]).files;
+    assert.deepEqual(codeActions({ ...req, files: conditional, action: 'variable', from: from + 6, to: from + 11 }), []);
+  }
 });
