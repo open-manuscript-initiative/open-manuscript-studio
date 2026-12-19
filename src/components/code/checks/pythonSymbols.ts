@@ -1,12 +1,17 @@
 import { parser } from '@lezer/python';
 import type { SyntaxNode } from '@lezer/common';
-import { hitLimit, type Location } from '../../../model/projectSearch';
+import { hitLimit, type Location, type SearchReport } from '../../../model/projectSearch';
 import { fits, withinBudget } from './project';
-import type { SymbolRequest } from './symbols';
+import { pythonHelp } from './pythonHelp';
+import { pythonRename, type PythonIndex } from './pythonRename';
+import type { Help, Suggestions, SymbolRequest } from './symbols';
 
 type Scope = { parent?: Scope; names: Map<string, Binding>; owner?: Binding };
 type Binding = {
   site?: Location;
+  explicit?: boolean;
+  declaration?: SyntaxNode;
+  parameters?: Map<string, Binding>;
   members?: Scope;
   alias?: () => Binding | undefined;
   value?: () => Binding | undefined;
@@ -24,8 +29,21 @@ function children(node: SyntaxNode) {
 
 // Resolve lazily after indexing all files. Import aliases share identity with
 // their target, while assigning an instance gives it a separate definition.
-export function pythonSymbols({ files, position, mode }: SymbolRequest) {
-  if (mode === 'rename' || !withinBudget(files) || files[0]?.language !== 'python') return;
+export function pythonSymbols(request: SymbolRequest) {
+  const result = analyzePython(request);
+  if (!result || !('occurrences' in result)) return result;
+  if (request.mode !== 'rename') return;
+  return pythonRename(request.files, request.position, request.next, result, files => {
+    const checked = analyzePython({ ...request, files });
+    return checked && 'occurrences' in checked ? checked : undefined;
+  });
+}
+
+function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | Help | Suggestions | SearchReport | undefined {
+  if (!withinBudget(files) || files[0]?.language !== 'python') return;
+  const renaming = mode === 'rename';
+  let unsafe = false;
+  let call: { args: SyntaxNode; fn: () => Binding | undefined } | undefined;
   const modules = new Map<string, Binding>();
   const uses: { site: Location; resolve: () => Binding | undefined }[] = [];
   let active: Scope | undefined;
@@ -53,7 +71,7 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
     if (!binding || visiting.size >= 48 || visiting.has(binding)) return;
     visiting.add(binding);
     try {
-      if (binding.alias) return follow(binding.alias(), value) ?? binding;
+      if (binding.alias && !(renaming && !value && binding.explicit)) return follow(binding.alias(), value) ?? binding;
       return value && binding.value ? binding.value() : binding;
     } finally { visiting.delete(binding); }
   }
@@ -79,7 +97,9 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
     const site = ({ from, to }: SyntaxNode) => ({ index, from, to });
     const bind = (env: Scope, node: SyntaxNode) => {
       const key = text(node);
-      const item = env.names.get(key) ?? { site: site(node) };
+      const existing = env.names.get(key);
+      if (existing?.alias || (existing && node.parent?.name === 'ImportStatement')) unsafe = true;
+      const item = existing ?? { site: site(node) };
       env.names.set(key, item);
       return item;
     };
@@ -103,6 +123,7 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
     }
     function imports(node: SyntaxNode, env: Scope) {
       const parts = children(node);
+      if (parts.some(n => n.name === '*')) unsafe = true;
       const split = parts.findIndex(n => n.name === 'import');
       const base = parts.slice(1, split);
       const dots = base.findIndex(n => n.name === 'VariableName');
@@ -126,16 +147,36 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
         const key = [...prefix, ...names.map(text)].join('.');
         const target = () => modules.get(key) ?? modules.get(prefix.join('.'))?.members?.names.get(text(first));
         const local = bind(env, alias ?? first);
+        local.explicit = !!alias;
         local.alias = !alias && names.length > 1 ? () => modules.get(text(first)) : target;
         if (alias) uses.push({ site: site(alias), resolve: () => follow(local) });
         names.forEach((n, j) => uses.push({ site: site(n), resolve: () => j === names.length - 1
-          ? follow(target() ?? local) : modules.get(names.slice(0, j + 1).map(text).join('.')) }));
+          ? follow(target() ?? (renaming ? undefined : local)) : modules.get(names.slice(0, j + 1).map(text).join('.')) }));
+      }
+    }
+    function bindTarget(node: SyntaxNode, env: Scope) {
+      if (node.name === 'VariableName') bind(env, node);
+      else if (['TupleExpression', 'ArrayExpression', 'ParenthesizedExpression'].includes(node.name)) {
+        for (const child of children(node)) bindTarget(child, env);
       }
     }
     function visit(node: SyntaxNode, env: Scope) {
       const inside = index === 0 && node.from <= position && position <= node.to;
       if (inside) active = env;
       if (node.name === 'ImportStatement') return imports(node, env);
+      if (inside && node.name === 'ArgList' && node.parent?.name === 'CallExpression' && position > node.from &&
+          (node.lastChild?.name !== ')' || position < node.to)) {
+        const callee = node.parent.firstChild;
+        call = { args: node, fn: () => expression(callee, env) };
+      }
+      if (node.name === 'VariableName' && node.parent?.name === 'ArgList' && node.nextSibling?.name === 'AssignOp') {
+        const callee = node.parent.parent?.firstChild;
+        uses.push({ site: site(node), resolve: () => {
+          const fn = expression(callee ?? null, env);
+          return (fn?.parameters ?? fn?.members?.names.get('__init__')?.parameters)?.get(text(node));
+        } });
+        return;
+      }
       if (inside && ['Comment', 'String'].includes(node.name)) inLiteral = true;
       if (inside && node.name === 'MemberExpression' && node.getChild('.') && position >= node.getChild('.')!.to) {
         receiver = () => expression(node.firstChild, env);
@@ -147,11 +188,14 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
       const id = node.getChild('VariableName');
       if (id && (node.name === 'ClassDefinition' || node.name === 'FunctionDefinition')) {
         const item = bind(env, id);
+        if (item.declaration) unsafe = true;
+        item.declaration = node;
         const nested = scope(env.owner ? env.parent : env);
         if (node.name === 'ClassDefinition') {
           item.members = nested;
           nested.owner = item;
         } else {
+          item.parameters = new Map();
           const returns = node.getChild('TypeDef');
           if (returns) item.returns = () => expression(returns, env);
         }
@@ -160,6 +204,7 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
             for (const arg of children(part)) {
               if (arg.name === 'VariableName' && ['(', ',', '*', '**'].includes(arg.prevSibling?.name ?? '')) {
                 const param = bind(nested, arg);
+                item.parameters!.set(text(arg), param);
                 const annotation = arg.nextSibling;
                 if (annotation?.name === 'TypeDef') param.value = () => expression(annotation, env);
                 else if (annotation?.name === 'AssignOp') param.value = () => expression(annotation.nextSibling, env);
@@ -174,7 +219,11 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
       const left = node.firstChild;
       if (node.name === 'AssignStatement' && left) {
         let item: Binding | undefined;
-        if (left.name === 'VariableName') item = bind(env, left);
+        const lastOp = node.getChildren('AssignOp').at(-1);
+        if (lastOp && left.nextSibling?.name !== 'TypeDef' && left.nextSibling?.from !== lastOp.from) {
+          for (let part: SyntaxNode | null = left; part && part.from < lastOp.from; part = part.nextSibling) bindTarget(part, env);
+        } else if (left.name === 'VariableName') item = bind(env, left);
+        else bindTarget(left, env);
         if (left.name === 'MemberExpression' && left.lastChild?.name === 'PropertyName' &&
             left.firstChild?.name === 'VariableName' && ['self', 'cls'].includes(text(left.firstChild))) {
           const owner = expression(left.firstChild, env);
@@ -183,10 +232,24 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
         const rhs = node.getChild('TypeDef') ?? node.getChild('AssignOp')?.nextSibling;
         if (item && rhs) item.value ??= () => expression(rhs, env);
       }
-      if (node.name === 'ForStatement' && id && id.from < (node.getChild('in')?.from ?? 0)) bind(env, id);
+      if (node.name === 'ForStatement') {
+        for (let part = left; part && part.name !== 'in'; part = part.nextSibling) bindTarget(part, env);
+      }
+      if (node.name === 'TryStatement' || node.name === 'WithStatement') {
+        for (const alias of node.getChildren('as')) if (alias.nextSibling) bindTarget(alias.nextSibling, env);
+      }
+      if (node.name === 'UpdateStatement' && left) bindTarget(left, env);
+      if (node.name === 'DeleteStatement') for (const part of children(node)) bindTarget(part, env);
       for (const child of children(node)) visit(child, env);
     }
-    visit(parser.parse(file.source).topNode, root.members!);
+    const tree = parser.parse(file.source);
+    if (renaming) tree.iterate({ enter({ type, name }) {
+      // These introduce bindings outside the scopes indexed above. Avoid
+      // guessing about their capture rules when producing project edits.
+      if (type.isError || name.includes('Comprehension') ||
+          ['ScopeStatement', 'LambdaExpression', 'MatchStatement', 'NamedExpression'].includes(name)) unsafe = true;
+    } });
+    visit(tree.topNode, root.members!);
   }
   if (mode === 'complete') {
     // At trailing whitespace Lezer may end the import before the cursor.
@@ -207,7 +270,18 @@ export function pythonSymbols({ files, position, mode }: SymbolRequest) {
     const prefix = /[\p{ID_Continue}_]*$/u.exec(files[0].source.slice(0, position))![0];
     return { names: [...names].filter(key => key.startsWith(prefix)).slice(0, hitLimit) };
   }
+  if (renaming) {
+    const occurrences = uses.map(({ site, resolve }) => ({ site, definition: resolve()?.site }));
+    return { occurrences, unsafe };
+  }
   const target = uses.find(({ site }) => !site.index && site.from <= position && position <= site.to)?.resolve();
+  if (mode === 'info' || mode === 'signature') {
+    const fn = mode === 'info' ? target : call?.fn();
+    const item = mode === 'signature' ? fn?.members?.names.get('__init__') ?? fn : fn;
+    if (!item?.site || !item.declaration) return;
+    return pythonHelp(item.declaration, files[item.site.index]!.source, mode === 'signature' ? call?.args : undefined,
+      position, files[0].source);
+  }
   const hits: Location[] = [];
   if (target?.site) {
     if (mode === 'definition') hits.push(target.site);

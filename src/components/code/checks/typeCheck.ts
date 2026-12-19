@@ -1,6 +1,6 @@
 import { renameSymbol, type RenamePlan } from './symbolRename';
 import { hitLimit, type SearchReport } from '../../../model/projectSearch';
-import type { SymbolRequest, Suggestions } from './symbols';
+import type { SymbolRequest, Suggestions, Help } from './symbols';
 import { fileIndex, fits, isTyped, withinBudget, type FileReport, type ProjectInput } from './project';
 import ts from 'typescript';
 import { issueLimit, type CheckInput, type Report, type TypeRule } from './protocol';
@@ -100,13 +100,29 @@ export function createTypeCheck(declarations: Record<string, string>) {
     return { paths, service };
   }
 
-  function symbols(request: SymbolRequest): SearchReport | Suggestions | RenamePlan {
+  function symbols(request: SymbolRequest): SearchReport | Suggestions | RenamePlan | Help | undefined {
     const { files, position, mode } = request;
     if (position < 0 || position > files[0]!.source.length) throw new RangeError();
     const { paths, service } = languageService(files);
     const path = paths[0]!;
     try {
       if (mode === 'rename') return renameSymbol(files, { paths, service }, position, request.next, languageService);
+      if (mode === 'info') {
+        const info = service.getQuickInfoAtPosition(path, position);
+        if (!info) return;
+        return { hint: { prefix: ts.displayPartsToString(info.displayParts).slice(0, 2048), parameters: [], suffix: '',
+          active: -1, documentation: ts.displayPartsToString(info.documentation).slice(0, 2048) } };
+      }
+      if (mode === 'signature') {
+        const result = service.getSignatureHelpItems(path, position, undefined);
+        const item = result?.items[result.selectedItemIndex];
+        if (!result || !item) return;
+        const active = item.isVariadic ? Math.min(result.argumentIndex, item.parameters.length - 1) : result.argumentIndex;
+        const docs = [item.documentation, item.parameters[active]?.documentation].map(d => ts.displayPartsToString(d));
+        return { hint: { prefix: ts.displayPartsToString(item.prefixDisplayParts), suffix: ts.displayPartsToString(item.suffixDisplayParts),
+          parameters: item.parameters.map(p => ts.displayPartsToString(p.displayParts)), active,
+          documentation: docs.filter(Boolean).join('\n').slice(0, 2048) } };
+      }
       if (mode === 'complete') {
         const result = service.getCompletionsAtPosition(path, position, { includeCompletionsForModuleExports: false });
         const prefix = files[0]!.source.slice(Math.max(0, position - 128), position).match(/[\p{ID_Continue}$]*$/u)![0].toLowerCase();
