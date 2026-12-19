@@ -1,4 +1,12 @@
 const en = {
+  promoteHint: 'Choose Make primary to run this command on the secondary file.',
+  suggest: 'Automatic suggestions',
+  split: 'Split editor',
+  second: 'Secondary file',
+  primary: 'Make primary',
+  unsplit: 'Close split',
+  firstPane: 'Primary editor',
+  secondPane: 'Secondary editor',
   files: 'Project files', tabs: 'Open files', close: 'Close tab', all: 'Apply all drafts',
   confirm: 'Discard all unapplied drafts and close the editor?', discard: 'Discard changes to this tab?',
   pending: 'Apply all drafts before inserting results or changing references.',
@@ -10,6 +18,14 @@ const en = {
   changed: 'The source changed during formatting. Try again.', formatted: 'Code formatted.',
 };
 const hu: typeof en = {
+  promoteHint: 'A parancs használatához válaszd a második fájlnál a Legyen elsődleges gombot.',
+  suggest: 'Automatikus javaslatok',
+  split: 'Szerkesztő felosztása',
+  second: 'Második fájl',
+  primary: 'Legyen elsődleges',
+  unsplit: 'Osztott nézet bezárása',
+  firstPane: 'Elsődleges szerkesztő',
+  secondPane: 'Második szerkesztő',
   files: 'Projektfájlok', tabs: 'Nyitott fájlok', close: 'Fül bezárása', all: 'Összes piszkozat alkalmazása',
   confirm: 'Elveted az összes nem alkalmazott piszkozatot és bezárod a szerkesztőt?', discard: 'Elveted a fül módosításait?',
   pending: 'Eredmények beszúrása vagy hivatkozások módosítása előtt alkalmazd az összes piszkozatot.',
@@ -21,6 +37,14 @@ const hu: typeof en = {
   changed: 'Formázás közben megváltozott a forrás. Próbáld újra.', formatted: 'A kód formázása elkészült.',
 };
 const de: typeof en = {
+  promoteHint: 'Für diesen Befehl die zweite Datei als Hauptdatei öffnen.',
+  suggest: 'Automatische Vorschläge',
+  split: 'Editor teilen',
+  second: 'Zweite Datei',
+  primary: 'Als Hauptdatei öffnen',
+  unsplit: 'Teilung schließen',
+  firstPane: 'Haupteditor',
+  secondPane: 'Zweiter Editor',
   files: 'Projektdateien', tabs: 'Offene Dateien', close: 'Tab schließen', all: 'Alle Entwürfe übernehmen',
   confirm: 'Alle offenen Änderungen verwerfen und den Editor schließen?', discard: 'Änderungen in diesem Tab verwerfen?',
   pending: 'Vor dem Einfügen von Ergebnissen oder Ändern von Verweisen alle Entwürfe übernehmen.',

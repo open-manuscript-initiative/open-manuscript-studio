@@ -1,3 +1,4 @@
+import { SplitEditor } from './SplitEditor';
 import { debugGutter } from './checks/debugGutter';
 import { newSession, forgetFile, type DebugSession } from './checks/breakpoints';
 import { canFormat, formatSources, type FormatJob } from './checks/format';
@@ -10,9 +11,9 @@ import { scripts } from './checks/project';
 import { completions } from './checks/complete';
 import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -22,7 +23,7 @@ import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint
 import { RenameReview } from './checks/RenameReview';
 import { useCodeChecks } from './checks/useCodeChecks';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
-import { compareResult, entryFirst, matchesRunSources, type SourceUnit, projectFiles, runDigest, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
+import { linkedSource, compareResult, entryFirst, matchesRunSources, type SourceUnit, projectFiles, runDigest, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
 import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
 import { saveExportText } from '../../services/exportFileDelivery';
 import { languageNames, syntax } from './codeLanguages';
@@ -52,23 +53,24 @@ interface Props {
   onNavigate: (target: CodeTarget, focus: CheckFocus) => void;
 }
 
-type BufferState = {
+export type BufferState = {
   target: NonNullable<CodeTarget>;
   file: ReturnType<typeof sourceFile>; language: CodeLanguage; name: string; saved: Text; doc: Text;
   indent: string; autoFormat: boolean; wrap: boolean; draft: boolean; invalid: boolean; unit: SourceUnit;
   snapshot: ReturnType<EditorState['toJSON']>; scroll: number; left: number;
 };
-type Tabs = { order: string[]; parked: Map<string, BufferState> };
+type Tabs = { secondary?: string; order: string[]; parked: Map<string, BufferState> };
 export default function CodeEditor(props: Props) {
   const id = props.target?.sourceId;
   const [tabs, setTabs] = useState<Tabs>(() => ({ order: id ? [id] : [], parked: new Map() }));
+  const [automatic, setAutomatic] = useState(true);
   const [markers, setMarkers] = useState(newSession);
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
-  return <EditorBuffer debug={debug} key={id ?? props.target?.newSource?.id} {...props} tabs={tabs} setTabs={setTabs} />;
+  return <EditorBuffer automatic={automatic} setAutomatic={setAutomatic} debug={debug} key={id ?? props.target?.newSource?.id} {...props} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, debug }:
-  Props & { debug: DebugSession; tabs: Tabs; setTabs: (value: Tabs) => void }) {
+function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, debug, automatic, setAutomatic }:
+  Props & { automatic: boolean; setAutomatic: (value: boolean) => void; debug: DebugSession; tabs: Tabs; setTabs: React.Dispatch<React.SetStateAction<Tabs>> }) {
   const [, setMarkers] = debug;
   const [restored] = useState(() => target?.sourceId ? tabs.parked.get(target.sourceId) : undefined);
   const [expanded, expand] = useState(false);
@@ -78,6 +80,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const host = useRef<HTMLDivElement>(null);
+  const side = useRef<EditorView | null>(null);
   const view = useRef<EditorView | null>(null);
   const [settings] = useState(() => new Compartment());
   const [initial] = useState(() => initialSource(target));
@@ -117,11 +120,10 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   const [revision, advance] = useState(0);
   const labels = searchCopy(lang);
   const searchEnabled = !!(sourceId && project && workspace && destination);
-  const renameEnabled = searchEnabled && scripts.includes(language);
-  const symbolsEnabled = renameEnabled || (searchEnabled && language === 'python');
+  const symbolsEnabled = searchEnabled && (scripts.includes(language) || language === 'python');
   const suggests = useMemo(() => completions(language, openFiles ?
-    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? 'source'),
-    [openFiles, sourceId, sourceName, language]);
+    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic),
+    [openFiles, sourceId, sourceName, language, file.name, automatic]);
   function inspect(mode: Lookup['mode'] | 'rename') {
     const state = view.current?.state;
     if (!state || !project || !searchEnabled || busy) return;
@@ -237,6 +239,45 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     },
   });
 
+  const secondary = tabs.secondary ? tabs.parked.get(tabs.secondary) : undefined;
+  const changeSide = useCallback((id: string, doc: Text) => {
+    setTabs(prev => {
+      const current = prev.parked.get(id);
+      if (!current || prev.secondary !== id) return prev;
+      const original = initialSource(current.target);
+      const draft = !doc.eq(original.file.doc) || original.language !== current.language ||
+        original.file.name !== current.unit.name;
+      const parked = new Map(prev.parked);
+      parked.set(id, { ...current, doc, draft, unit: { ...current.unit, source: doc.toString() } });
+      return { ...prev, parked };
+    });
+  }, [setTabs]);
+  function snapshotTabs() {
+    const parked = new Map(tabs.parked);
+    const editor = side.current;
+    if (editor && secondary) {
+      parked.set(secondary.unit.id, { ...secondary, snapshot: editor.state.toJSON({ history: historyField }),
+        scroll: editor.scrollDOM.scrollTop, left: editor.scrollDOM.scrollLeft });
+    }
+    return parked;
+  }
+  function split(id?: string) {
+    if (busy || !workspace || !destination || id === sourceId) return;
+    const parked = snapshotTabs();
+    if (id && !parked.has(id)) {
+      const block = linkedSource(workspace.doc, id)?.node;
+      const unit = openFiles?.find(item => item.id === id);
+      if (!block || !unit || !workspace.current()) return setError(copy.stale);
+      // Do not move the manuscript selection when opening a second pane.
+      // Only workspace.select can promote this recovery snapshot for writing.
+      const target = { ...destination, block, sourceId: id, apply: () => false, recapture: () => null };
+      const file = sourceFile(unit.name, unit.source);
+      const snapshot = EditorState.create({ doc: file.doc, extensions: [history()] }).toJSON({ history: historyField });
+      parked.set(id, { target, unit, file, name: file.name, language: unit.language, saved: file.doc, doc: file.doc,
+        draft: false, invalid: false, autoFormat: false, indent, wrap, snapshot, scroll: 0, left: 0 });
+    }
+    setTabs({ parked, order: id && !tabs.order.includes(id) ? [...tabs.order, id] : tabs.order, secondary: id });
+  }
   const changed = new Set(pending);
   if (sourceId && draft) changed.add(sourceId);
   function onNavigate(next: CodeTarget, focus: CheckFocus, discard = false) {
@@ -244,7 +285,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     const editor = view.current;
     if (id && sourceId && project && editor && destination &&
         (next.workspace?.doc.eq(workspace!.doc) || next === tabs.parked.get(id)?.target)) {
-      const parked = new Map(tabs.parked);
+      const parked = snapshotTabs();
       const order = tabs.order.filter(item => !discard || item !== sourceId);
       if (discard) {
         parked.delete(sourceId);
@@ -253,7 +294,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         unit: project[0]!, snapshot: editor.state.toJSON({ history: historyField }),
         scroll: editor.scrollDOM.scrollTop, left: editor.scrollDOM.scrollLeft });
       if (!order.includes(id)) order.push(id);
-      setTabs({ parked, order });
+      setTabs({ parked, order, secondary: id === tabs.secondary ? (discard ? undefined : sourceId) : tabs.secondary });
     } else {
       setMarkers(newSession());
       setTabs({ order: id ? [id] : [], parked: new Map() });
@@ -281,19 +322,20 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     const parked = new Map(tabs.parked);
     parked.delete(id);
     setMarkers(prev => forgetFile(prev, id));
-    setTabs({ order, parked });
+    setTabs({ order, parked, secondary: id === tabs.secondary ? undefined : tabs.secondary });
   }
   // The formatter works on immutable copies. Reject the entire result when
   // typing, switching files or a remote edit invalidates its input.
   async function formatted(jobs: FormatJob[]) {
     const editor = view.current;
     const before = editor?.state.doc;
+    const otherBefore = side.current?.state.doc;
     if (!before || !editor || busy) return;
     setBusy(true);
     setError('');
     try {
       const result = await formatSources(jobs);
-      if (view.current !== editor || editor.state.doc !== before || (workspace && !workspace.current())) {
+      if (view.current !== editor || editor.state.doc !== before || side.current?.state.doc !== otherBefore || (workspace && !workspace.current())) {
         setError(tools.changed);
         return;
       }
@@ -364,6 +406,40 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         reset(sourceFile(selected.name, text, bom, eol));
       }
     } catch { setError(copy.invalid); }
+    finally { setBusy(false); }
+  }
+
+  async function editSide(exportFile: boolean) {
+    const editor = side.current;
+    if (busy || !editor || !secondary) return;
+    const { unit, file, indent, autoFormat } = secondary;
+    if ((!exportFile || autoFormat) && canFormat(unit.language)) {
+      const result = await formatted([{ ...unit, indent }]);
+      if (!result || side.current !== editor) return;
+      if (result[0] !== unit.source) editor.dispatch({
+        changes: { from: 0, to: editor.state.doc.length, insert: result[0] },
+        annotations: isolateHistory.of('full'), userEvent: 'input.replace',
+      });
+      setNotice(tools.formatted + ' · ' + unit.name);
+    }
+    if (!exportFile) return;
+    setBusy(true);
+    setError('');
+    try {
+      const current = editor.state.doc;
+      const content = (file.bom ? '\uFEFF' : '') + current.sliceString(0, current.length, file.eol);
+      const result = await saveExportText(content, codeFileName(secondary.name, unit.language), 'text/plain;charset=utf-8');
+      if (result.saved) {
+        setNotice(copy.saved + ' · ' + unit.name);
+        setTabs(prev => {
+          const tab = prev.parked.get(unit.id);
+          if (!tab) return prev;
+          const parked = new Map(prev.parked);
+          parked.set(unit.id, { ...tab, saved: current });
+          return { ...prev, parked };
+        });
+      }
+    } catch { setError(copy.saveFailed); }
     finally { setBusy(false); }
   }
 
@@ -459,6 +535,23 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
       onCancel={event => { event.preventDefault(); close(); }}
       onKeyDownCapture={event => {
+        if (side.current?.dom.contains(event.target as Node) && !event.nativeEvent.isComposing) {
+          const save = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 's';
+          const format = event.altKey && event.shiftKey && event.key.toLowerCase() === 'f';
+          if (save || format) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) void editSide(save);
+            return;
+          }
+          if (((event.ctrlKey || event.metaKey) && ['o', 'enter'].includes(event.key.toLowerCase())) ||
+              ['F2', 'F12'].includes(event.key)) {
+            event.preventDefault();
+            event.stopPropagation();
+            setNotice(tools.promoteHint);
+            return;
+          }
+        }
         if (event.altKey && event.shiftKey && event.key.toLowerCase() === 'f' && canFormat(language) &&
             !event.nativeEvent.isComposing && host.current?.contains(event.target as Node)) {
           event.preventDefault();
@@ -468,7 +561,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         }
         if (!event.nativeEvent.isComposing && !event.altKey && searchEnabled) {
           const find = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f';
-          const symbolKey = (symbolsEnabled && event.key === 'F12') || (renameEnabled && event.key === 'F2');
+          const symbolKey = symbolsEnabled && ['F12', 'F2'].includes(event.key);
           if (find || (symbolKey && host.current?.contains(event.target as Node))) {
             event.preventDefault();
             event.stopPropagation();
@@ -533,13 +626,17 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         {([[copy.undo, undo, Undo2], [copy.redo, redo, Redo2], [copy.search, openSearchPanel, Search]] as const)
           .map(([title, action, Icon]) => <button key={title} type="button" title={title} aria-label={title}
             onClick={() => { if (view.current) { view.current.focus(); action(view.current); } }}><Icon /></button>)}
+        {searchEnabled && project.length > 1 && <button type="button" disabled={busy} aria-label={tools.split}
+          title={tools.split} aria-pressed={!!secondary} onClick={() => split(secondary ? undefined : project[1]!.id)}>
+          <Columns2 /></button>}
         <button type="button" aria-label={labels.complete} title={labels.complete + ' (Ctrl+Space)'}
           onClick={() => { if (view.current) { view.current.focus(); startCompletion(view.current); } }}><WandSparkles /></button>
+        <label><input type="checkbox" checked={automatic} onChange={event => setAutomatic(event.target.checked)} />{tools.suggest}</label>
         {searchEnabled && <button type="button" title={labels.search + ' (Ctrl+Shift+F)'} aria-label={labels.search}
           aria-pressed={lookup?.mode === 'find'} onClick={() => lookup?.mode === 'find' ? explore(undefined) : inspect('find')}><Files /></button>}
         {symbolsEnabled && <>
-          {renameEnabled && <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
-            onClick={() => inspect('rename')}><PencilLine /></button>}
+          <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
+            onClick={() => inspect('rename')}><PencilLine /></button>
           <button type="button" title={labels.definition + ' (F12)'} aria-label={labels.definition}
             onClick={() => inspect('definition')}><MapPin /></button>
           <button type="button" title={labels.references + ' (Shift+F12)'} aria-label={labels.references}
@@ -602,7 +699,15 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
           if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
           else setError(copy.stale);
         }} />}
-      <div className="code-surface" ref={host} />
+      <div className={secondary ? 'code-panes split' : 'code-panes'}>
+        <section className="code-pane" aria-label={tools.firstPane}>
+          {secondary && <div className="code-pane-title"><strong>{tools.firstPane}</strong> {sourceName}</div>}
+          <div className="code-surface" ref={host} />
+        </section>
+        {secondary && project && <SplitEditor key={secondary.unit.id} tab={secondary} files={project} lang={lang}
+          side={side} debug={debug} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
+          promote={() => switchTab(secondary.unit.id)} />}
+      </div>
       {checks.panel}
       {execution.panel}
       {notice && <div className="code-inserted" role="status">{notice}</div>}
