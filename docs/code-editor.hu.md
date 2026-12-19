@@ -28,6 +28,22 @@ Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Proj
 
 A helyi futtatás, az ellenőrzés és a kódkiegészítés a két fájl aktuális tartalmát látja. Például a második oldalon létrehozott Python-függvényt már a projekt módosításainak alkalmazása előtt meghívhatod az első oldalon.
 
+### Gyors navigáció a projektben
+
+A fülsor **Gyors navigáció** gombja háromféle keresést kínál. A találatokat a nyílbillentyűkkel járhatod be. Az **Enter** a kiválasztott helyre ugrik, az **Esc** bezárja a keresőt.
+
+| Nézet | Gyorsbillentyű | Példa |
+| --- | --- | --- |
+| Ugrás fájlra | Ctrl+P | A `lib calc.py` a két részletet tartalmazó útvonalakat szűri. A `calc.py:12:3` a 12. sor 3. oszlopára ugrik. A `:12` az elsődleges fájl 12. sorát nyitja meg. |
+| Fájl szerkezete | Ctrl+Shift+O | Az elsődleges fájl névvel ellátott függvényei, osztályai, metódusai és típusai közül választhatsz. |
+| Projekt azonosítói | Ctrl+Alt+O | A `Report.total lib/` az osztály neve és a mappa alapján szűkíti a találatokat. A név melletti útvonal és sorszám segít megkülönböztetni az azonos nevű metódusokat. |
+
+A fájlkereső minden projektforrást lát. A szerkezeti lista a Python-, JavaScript-, TypeScript-, JSX- és TSX-forrásokat dolgozza fel, a két panel és a többi nyitott fül piszkozataival együtt. A kiválasztott név kijelölve jelenik meg az elsődleges szerkesztőben. Ha a második panelen lévő fájlt választod, a két panel helyet cserél.
+
+A **Visszalépés** és az **Előrelépés** gombbal visszajuthatsz egy korábbi ugrás helyére. Ez például az F12-vel megkeresett definíció és a hívás közötti váltáshoz hasznos. A szerkesztő munkamenetenként legfeljebb 60 helyet tart meg. A pozíciók követik a szerkesztéseket. Egy fül bezárásakor a hozzá tartozó helyek törlődnek.
+
+Az elemzés helyben fut, a forráskód végrehajtása nélkül. Legfeljebb 256 fájlt és összesen 4 MiB szöveget vizsgál. Egy 256 KiB-nál nagyobb fájl kimarad a szerkezeti listából. Hiányos kódnál vagy a 4096 azonosítós határ elérésekor figyelmeztetés jelenik meg. A kereső egyszerre az első 100 találatot mutatja, további névrészletekkel szűkítheted a listát.
+
 ## Kódformázás
 
 Az **Alt+Shift+F** vagy a **Kód formázása** gomb az aktív fájlt formázza. A módosítást egyetlen **Ctrl+Z** visszavonja. A **Formázás mentéskor** alapértelmezés szerint ki van kapcsolva. Fülenként bekapcsolhatod az adott szerkesztési munkamenetre. Ez a külön fájl mentésekor és a kódblokk közvetlen alkalmazásakor is működik. Közös alkalmazáskor minden piszkozat a saját beállítását használja.
@@ -79,7 +95,7 @@ A Stúdió visszaellenőrzi a javasolt változatban a hivatkozásokat. Névütk�
 ## Keresés és csere a projektben
 
 1. Nyiss meg egy már felvett projektforrást. A **Keresés a projektben** gomb vagy a **Ctrl+Shift+F** megnyitja a keresőt. Az egysoros kijelölést átveszi keresett szövegként. A **Ctrl+F** továbbra is az aktuális fájlban keres.
-2. Szükség szerint kapcsold be a **Teljes szó** vagy a **Kis- és nagybetűk megkülönböztetése** beállítást. A találatok megadják az útvonalat, a sort és az oszlopot. A találatra kattintva folytathatod a keresést a másik fájlban. Az összes piszkozat szövege kereshető. Másik fájlban lévő találatra ugrás vagy csere előtt alkalmazd a piszkozatokat. A fülsoron mentés nélkül is válthatsz fájlt.
+2. Szükség szerint kapcsold be a **Teljes szó** vagy a **Kis- és nagybetűk megkülönböztetése** beállítást. A találatok megadják az útvonalat, a sort és az oszlopot. A találatra kattintva folytathatod a keresést a másik fájlban. Az összes piszkozat szövege kereshető. Másik fájlban lévő találatra mentés nélkül is ugorhatsz. Csere előtt alkalmazd az összes piszkozatot.
 3. Válaszd a **Csere előnézete** lehetőséget. Írd be a csere szövegét. Az üres mező a kijelölt szövegrészek törlését jelenti. Ellenőrizd a találatonkénti előnézetet és az elavuló eredmények számát. A **Minden találat kijelölése** kapcsolóval egyszerre törölheted a kijelöléseket, majd egyenként kiválaszthatod a módosítandó helyeket.
 4. A **Kijelölt cserék alkalmazása** egy műveletben frissíti a projekt forrásait. A kéziratszerkesztőben egyetlen visszavonással helyreállíthatod a korábbi állapotot. Ha közben a dokumentum megváltozott, nyisd meg újra a szerkesztőt. A csere nem futtatja a kódot, és nem ír a GitHubra.
 
@@ -565,6 +581,9 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | --- | --- |
 | Helyi futtatás a kódmezőből | Ctrl+Enter |
 | Megnyitás, mentés | Ctrl+O, Ctrl+S |
+| Ugrás projektfájlra vagy sorra | Ctrl+P |
+| Fájl szerkezete, projekt azonosítói | Ctrl+Shift+O, Ctrl+Alt+O |
+| Visszalépés, előrelépés | Ctrl+Alt+←, Ctrl+Alt+→ |
 | Keresés és csere a fájlban | Ctrl+F |
 | Keresés és csere a projektben | Ctrl+Shift+F |
 | Kódkiegészítés | Ctrl+Space |
