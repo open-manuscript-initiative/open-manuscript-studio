@@ -1,0 +1,52 @@
+.omi-github {
+  width: min(52rem, 95vw);
+  max-width: 95vw;
+  max-height: 92dvh;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  border: 1px solid #b9c9cf;
+  border-radius: .85rem;
+  padding: 0 1rem 1rem;
+  background: #fff;
+  color: #233642;
+  font: 15px/1.45 system-ui, sans-serif;
+  box-shadow: 0 1rem 4rem #14263240;
+}
+.omi-github::backdrop { background: #11213388; }
+.omi-github :is(header,.row,.choice) { display: flex; align-items: center; gap: .6rem; }
+.omi-github header {
+  position: sticky; top: 0; z-index: 1; background: white; justify-content: space-between;
+  padding: .8rem 0; border-bottom: 1px solid #dae2e6; font-size: 1.05rem;
+}
+.omi-github fieldset {
+  padding: 1rem 0 0; margin: 0; border: 0; min-width: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; justify-items: start;
+}
+.omi-github .row { flex-wrap: wrap; align-items: end; width: 100%; }
+.omi-github :is(label,.files,section) { min-width: 0; width: 100%; }
+.omi-github label { flex: 1 1 12rem; font-size: .9rem; }
+.omi-github button, .omi-github select, .omi-github input:not([type=checkbox]) {
+  padding: .55rem .7rem; font: inherit; border: 1px solid #adbec6; min-height: 2.6rem;
+  border-radius: .45rem; color: inherit; background: #fff; max-width: 100%; box-sizing: border-box;
+}
+.omi-github input:not([type=checkbox]) { width: 100%; display: block; margin-top: .2rem; }
+.omi-github button:not(:disabled) { cursor: pointer; }
+.omi-github button:disabled { opacity: .5; }
+.omi-github button:hover, .omi-github button[aria-pressed=true] { border-color: #7c2d3f; background: #f9f0f3; }
+.omi-github button.primary { background: #7c2d3f; color: white; border-color: #7c2d3f; }
+.omi-github p { margin: 0; }
+.omi-github .notice { padding: .6rem; background: #fff5da; color: #694719; border-radius: .4rem; }
+.omi-github [role] { position: sticky; bottom: 0; background: #eef7f7; padding: .7rem; }
+.omi-github [role=alert] { color: #862037; background: #fff0ef; }
+.omi-github .files { max-height: 35dvh; overflow-y: auto; }
+.omi-github .choice { padding: .55rem 0; border-bottom: 1px solid #dae2e6; cursor: pointer; }
+.omi-github .choice input { flex: none; width: 1.1rem; height: 1.1rem; accent-color: #7c2d3f; }
+.omi-github small { margin-inline-start: auto; color: #485e68; }
+.omi-github .diff { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap: .6rem; }
+.omi-github pre {
+  margin: 0; overflow: auto; white-space: pre; padding: .65rem; max-height: 28dvh;
+  min-height: 2.5rem; border-radius: .4rem; font: 13px/1.45 monospace; background: #f0f6f7; color: #233642;
+}
+.omi-github mark { background: #ffe6a9; color: inherit; }

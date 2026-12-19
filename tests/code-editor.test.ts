@@ -1,3 +1,6 @@
+import { github, GitHubError, parseRepo, sourceFile, type Listing } from '../src/integrations/github/client.ts';
+import { pullSources, reviewSources, sourcePairs } from '../src/integrations/github/sources.ts';
+import { inspectProject } from '../src/integrations/github/projectPackage.ts';
 import { comparisonPreference } from '../src/components/code/comparisonPreference.ts';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
 import { publicPublicationManuscript } from '../src/model/publicationAnnotations.ts';
@@ -819,4 +822,136 @@ test('comparison preferences are private to each user and result and reject inco
     if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   }
+});
+
+const ghRepo = { id: 21, name: 'team/code', branch: 'main', branches: ['main'], private: true };
+const ghListing: Listing = {
+  head: 'a'.repeat(40), refId: 'ref', repo: ghRepo, branch: 'main', folder: 'research',
+  files: [], folders: [], blocked: [], newFolder: false,
+};
+
+test('GitHub paths exclude hosts, workflow folders, aliases and traversal before sending any token', async t => {
+  const request = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected'); });
+  const api = github('example_12345', new AbortController().signal);
+  assert.equal(parseRepo('https://github.com/team/code.git'), 'team/code');
+  for (const name of ['https://example.com/team/code', 'https://github.com@other.org/repo', 'team/..', 'a/b/c', 'team/a?b']) {
+    await assert.rejects(api.repository(name), { code: 'invalid' });
+  }
+  for (const folder of ['.github/workflows', '/src', 'a/../b', 'foo\\bar', 'src/\u202e']) {
+    await assert.rejects(api.list(ghRepo, 'main', folder), { code: 'invalid' });
+  }
+  for (const name of ['.env', 'src/part.py', '.hidden.ts', 'file.exe', 'a\u0000.md']) assert.equal(sourceFile(name), false);
+  assert.equal(request.mock.callCount(), 0);
+});
+
+test('GitHub pair selection blocks collisions and executable writes, omits output and rejects binary, oversized and mixed backups', async () => {
+  const source = (name: string, id: string, language = 'python') =>
+    schema.node('codeBlock', { language, omiSourceName: name, omiBlockId: id }, schema.text('old'));
+  const doc = schema.node('doc', null, [source('a.py', 'a'), source('A.py', 'b'), source('out.txt', 'o', 'output'), source('link.py', 'c')]);
+  const remote = { name: 'a.py', sha: 'b'.repeat(40), size: 2, executable: false };
+  const exec = { ...remote, name: 'main.py', executable: true };
+  const listing = { ...ghListing, files: [remote, exec], blocked: ['link.py'] };
+  const { pairs } = sourcePairs(doc, listing);
+  assert.deepEqual(pairs.map(item => item.name), ['main.py']);
+  await assert.rejects(reviewSources(pairs, async () => new Uint8Array([0, 1])), { code: 'binary' });
+  await assert.rejects(reviewSources(pairs, async () => new Uint8Array([255])), { code: 'binary' });
+  await assert.rejects(reviewSources([{ name: 'x', remote: { ...exec, size: codeLimit + 1 } }], async () => assert.fail()), { code: 'limit' });
+  const api = github('example_12345', new AbortController().signal);
+  const bytes = new Uint8Array();
+  for (const files of [['main.py'], ['link.py'], ['new.py', 'backup.omi'], ['code.js', 'CODE.js']]) {
+    await assert.rejects(api.commit(listing, files.map(name => ({ name, bytes })), 'test', () => {}), { code: 'invalid' });
+  }
+});
+
+test('GitHub preview retains BOM and CRLF on push and updates linked sources as a single undoable edit', async () => {
+  const old = schema.node('codeBlock', { language: 'python', omiSourceName: 'main.py', omiBlockId: 'source',
+    omiSectionId: 's1', omiHideFromPublication: true }, schema.text('a\nb'));
+  const state = EditorState.create({ doc: schema.node('doc', null, [old]), plugins: [history()] });
+  const files = ['main.py', 'new.js'].map(name => ({ name, sha: 'c'.repeat(40), size: 8, executable: false }));
+  const { pairs } = sourcePairs(state.doc, { ...ghListing, files });
+  const result = await reviewSources(pairs, async item => new TextEncoder().encode(item.name === 'main.py' ? '\uFEFFa\r\nz' : 'demo()'));
+  assert.equal(Buffer.from(result[0]!.bytes!).toString(), '\uFEFFa\r\nb');
+  const next = state.apply(pullSources(state, result));
+  assert.deepEqual(next.doc.firstChild?.attrs, old.attrs);
+  assert.equal(next.doc.firstChild?.textContent, 'a\nz');
+  assert.equal(next.doc.lastChild?.attrs.language, 'javascript');
+  assert.equal(next.doc.lastChild?.attrs.omiHideFromPublication, true);
+  assert.equal(next.doc.lastChild?.attrs.omiSourceName, 'new.js');
+  assert.throws(() => pullSources(next, result), { code: 'stale' });
+  assert.equal(undo(next, tr => assert.ok(next.apply(tr).doc.eq(state.doc))), true);
+});
+
+test('GitHub revalidates visibility, head and local state, then sends one atomic commit without retry', async t => {
+  let writes = 0;
+  let privateRepo = false;
+  let head = ghListing.head;
+  const data = (body: unknown) => new Response(JSON.stringify(body));
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.cache, 'no-store');
+    assert.ok(url.startsWith('https://api.github.com/'));
+    if (url.endsWith('git/ref/heads/main')) return data({ ref: 'refs/heads/main', node_id: 'ref', object: { sha: head, type: 'commit' } });
+    if (url.endsWith('repos/team/code')) return data({ id: 21, private: privateRepo });
+    assert.equal(url, 'https://api.github.com/graphql');
+    writes++;
+    const { input } = JSON.parse(String(init.body)).variables;
+    assert.equal(input.expectedHeadOid, ghListing.head);
+    assert.deepEqual(input.fileChanges.additions.map((item: { path: string }) => item.path), ['research/a.py', 'research/b.js']);
+    throw new Error('connection lost');
+  });
+  const api = github('example_12345', new AbortController().signal);
+  const send = (check = () => {}) => api.commit(ghListing, ['a.py', 'b.js'].map(name => ({ name, bytes: new Uint8Array([65]) })), 'Review', check);
+  await assert.rejects(send(), { code: 'changed' });
+  privateRepo = true;
+  head = 'd'.repeat(40);
+  await assert.rejects(send(), { code: 'changed' });
+  head = ghListing.head;
+  await assert.rejects(send(() => { throw new GitHubError('stale'); }), { code: 'stale' });
+  assert.equal(writes, 0);
+  await assert.rejects(send(), { code: 'unknown' });
+  assert.equal(writes, 1);
+});
+
+test('GitHub backup rejects corrupt data and a different project at the same path', async () => {
+  const project = createBlankManuscript({ kind: 'project', title: 'Census', locale: 'hu' });
+  const { bytes } = await buildOmiContainer(project);
+  await inspectProject(bytes, project.id);
+  await assert.rejects(inspectProject(bytes, 'another-id'), { code: 'packageError' });
+  await assert.rejects(inspectProject(bytes.slice(0, 50)), { code: 'packageError' });
+});
+
+test('GitHub walks pinned folder trees without following symlinks or accepting truncated directories', async t => {
+  const root = 'b'.repeat(40);
+  const child = 'c'.repeat(40);
+  const sha = 'd'.repeat(40);
+  let truncated = false;
+  const responses = new Map([
+    ['ref/heads/main', { ref: 'refs/heads/main', node_id: 'REF', object: { sha: ghListing.head, type: 'commit' } }],
+    ['commits/' + ghListing.head, { sha: ghListing.head, tree: { sha: root } }],
+    ['trees/' + root, { sha: root, truncated: false, tree: [
+      { path: 'src', sha: child, type: 'tree', mode: '040000' },
+      { path: 'alias', sha, type: 'blob', mode: '120000', size: 3 },
+    ] }],
+    ['trees/' + child, { sha: child, truncated: false, tree: [
+      { path: 'file.py', sha, type: 'blob', mode: '100644', size: 2 },
+      { path: 'link.js', sha, type: 'blob', mode: '120000', size: 2 },
+    ] }],
+    ['blobs/' + sha, { sha, size: 2, content: 'NDI=', encoding: 'base64' }],
+  ]);
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal((init.headers as Record<string, string>).Authorization, undefined);
+    const key = url.replace('https://api.github.com/repos/team/code/git/', '');
+    return new Response(JSON.stringify(truncated && key === 'trees/' + child ? { ...responses.get(key), truncated } : responses.get(key)));
+  });
+  const api = github('', new AbortController().signal);
+  const listing = await api.list(ghRepo, 'main', 'src');
+  assert.deepEqual(listing.blocked, ['link.js']);
+  assert.deepEqual(listing.files.map(file => file.name), ['file.py']);
+  assert.equal(new TextDecoder().decode(await api.read(listing, listing.files[0]!)), '42');
+  assert.equal((await api.list(ghRepo, 'main', 'src/next')).newFolder, true);
+  await assert.rejects(api.list(ghRepo, 'main', 'alias'), { code: 'invalid' });
+  await assert.rejects(api.list(ghRepo, 'main', 'SRC'), { code: 'invalid' });
+  truncated = true;
+  await assert.rejects(api.list(ghRepo, 'main', 'src'), { code: 'limit' });
 });
