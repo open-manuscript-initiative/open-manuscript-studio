@@ -11,6 +11,7 @@ import { languageNames } from '../../../i18n/codeLanguages';
 import { checkLimit, combineReports, severity, supportsSyntax, type Issue, type Report } from './protocol';
 import { ResultImpact } from './ResultImpact';
 import { TrialRun } from './TrialRun';
+import { PackageList } from './PackageList';
 import { ProjectTests } from './ProjectTests';
 import { CheckSession } from './workerSession';
 import { inspectProject, message, ProjectReview, siblings, type Review } from './projectReview';
@@ -162,6 +163,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
         {!project && typeof result === 'object' && result.truncated && <strong>{copy.truncated}</strong>}
       </> : summary}</div>
       {project && <TrialRun {...project} review={review} lang={lang} />}
+      {project && <PackageList files={project.files} lang={lang} />}
       {project && <ProjectTests files={project.files} lang={lang} busy={review.busy} />}
       <ResultImpact files={project?.files} review={review} lang={lang} />
       {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} repair={repair} settings={{ auto, typed, js }} />

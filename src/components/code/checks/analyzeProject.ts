@@ -1,3 +1,4 @@
+import { lockName } from '../../../model/projectPackages';
 import { importers } from './dependencyImpact';
 import { streamReferences } from './streamReferences';
 import { analyze } from './analyze';
@@ -29,7 +30,9 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
     for (const ref of refs) {
       const { name, kind, from, to } = ref;
       const script = kind === 'script';
-      const optional = kind === 'module' || (script && !name.startsWith('.'));
+      const pinned = script && index.pins?.has(name);
+      if (pinned) edges[i]!.set(index.lookup(lockName)[0]!, ref);
+      const optional = kind === 'module' || (script && !pinned && !name.startsWith('.'));
       const found = resolveReference(index, file.language, ref, file.name);
       if (!found.length) add(report, optional ? 'outside' : 'missing', from, to, optional ? undefined : ref.pythonBinding);
       else if (found.length > 1) add(report, 'ambiguous', from, to);

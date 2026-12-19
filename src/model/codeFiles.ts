@@ -1,3 +1,4 @@
+import { packagePins } from './projectPackages';
 export const languages = {
   text: ['txt'], python: ['py', 'pyw'], r: ['r'], julia: ['jl'], javascript: ['js', 'mjs', 'cjs'],
   typescript: ['ts', 'mts', 'cts'], jsx: ['jsx'], tsx: ['tsx'], php: ['php'], html: ['html', 'htm'],
@@ -56,12 +57,14 @@ export function relativePath(from: string, specifier: string) {
 }
 
 export function scriptKey(from: string, specifier: string) {
+  if (!specifier.startsWith('.')) return specifier;
   if (!/^\.{1,2}\//.test(specifier)) return;
   const path = relativePath(from, specifier);
   return path && './' + path;
 }
 
-export function fileIndex(files: readonly { name: string }[]) {
+export function fileIndex(files: readonly { name: string; source?: string; language?: string }[]) {
+  const pins = packagePins(files);
   const names = new Map<string, number[]>();
   files.forEach(({ name }, i) => {
     const key = name.normalize();
@@ -71,7 +74,10 @@ export function fileIndex(files: readonly { name: string }[]) {
   });
   const lookup = (name: string) => names.get(name.normalize()) ?? [];
   function script(specifier: string) {
-    if (!specifier.startsWith('./')) return [];
+    if (!specifier.startsWith('./')) {
+      const pin = pins?.get(specifier);
+      return pin ? ['.js', '.ts', '.mjs', '.cjs', '.mts', '.cts'].flatMap(ext => lookup(pin.path + ext)) : [];
+    }
     const key = specifier.replace(/^(?:\.\/)+/, '');
     if (!validProjectPath(key)) return [];
     const exact = lookup(key);
@@ -82,5 +88,5 @@ export function fileIndex(files: readonly { name: string }[]) {
     if (/\.jsx?$/.test(key)) return ['.ts', '.tsx'].flatMap(ext => lookup(key.replace(/\.jsx?$/, ext)));
     return ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.json'].flatMap(ext => lookup(key + ext));
   }
-  return { lookup, script };
+  return { lookup, script, pins };
 }

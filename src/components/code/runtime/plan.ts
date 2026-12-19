@@ -1,3 +1,4 @@
+import { lockName } from '../../../model/projectPackages';
 import { analyze } from '../checks/analyze';
 import { referenceKey, type Reference } from '../checks/dependencies';
 import { fileIndex, fits, withinBudget, type ProjectFile } from '../checks/project';
@@ -49,6 +50,7 @@ export function planRun(files: ProjectFile[]): RunPlan {
       const location = () => file.name + ':' + file.source.slice(0, ref.from).split('\n').length;
       if (matches.length > 1) throw new Error(location() + ' — ambiguous dependency: ' + key);
       if (ref.commonJS) commonJS = true;
+      if (script && !key.startsWith('./')) inputs.add('./' + lockName);
       inputs.add(key);
       if (inputs.size > 512) throw new Error('Too many import names');
       if (!matches.length) {

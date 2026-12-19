@@ -209,3 +209,16 @@ test('Python virtual packages and Lua requires resolve relative to the importing
     ['lib/add.lua', 'return require("./num") + 1'], ['lib/num.lua', 'return 40']);
   assert.equal(lua.output, '42\n');
 });
+
+test('package imports follow the exact local version including its relative dependencies', async () => {
+  const pinned = (version: string) => runProject(['main.ts', 'import {n} from "stats"; console.log(n);'],
+    ['omi.lock.json', JSON.stringify({ packages: { stats: version } })],
+    ['vendor/stats/1.0.0/index.js', 'export {n} from "./data";'],
+    ['vendor/stats/1.0.0/data.js', 'export const n = 42;'],
+    ['vendor/stats/2.0.0/index.ts', 'export const n: number = 24;']);
+  const first = await pinned('1.0.0');
+  assert.equal(first.output, '42\n');
+  assert.deepEqual(first.inputs, ['./omi.lock.json', './vendor/stats/1.0.0/data', 'stats']);
+  assert.equal((await pinned('2.0.0')).output, '24\n');
+  for (const version of ['latest', '^1.0.0', '3.0.0']) assert.equal((await pinned(version)).status, 'failed');
+});

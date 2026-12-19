@@ -20,7 +20,7 @@ function scan(file: ProjectFile) {
 export function planRename(files: ProjectFile[], previous: string): RenameReport {
   if (!withinBudget(files) || !validRename(previous, files[0]!.name)) return 'unsupported';
   const name = files[0]!.name;
-  const old = fileIndex([{ name: previous }, ...files.slice(1)]);
+  const old = fileIndex([{ ...files[0]!, name: previous }, ...files.slice(1)]);
   const next = fileIndex(files);
   if (old.lookup(previous).length !== 1 || next.lookup(name).length !== 1) return 'conflict';
   const edits: RenameEdit[] = [];
