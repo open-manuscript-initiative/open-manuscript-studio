@@ -1088,3 +1088,20 @@ test('trial run executes affected entries once each and drops previews on edit',
   await expect(panel.locator('.code-trial article')).toHaveCount(0);
   await expect(page.locator('.omi-continuous-tiptap-editor pre code').first()).toContainText('n = 1');
 });
+
+test('project tests isolate JSON fixtures and report the mismatching output', async ({ page }) => {
+  await createProject(page, [
+    ['main.js', 'import data from "./data.json"; console.log(data.n)'],
+    ['data.json', '{"n":1}'],
+    ['checks.test.json', JSON.stringify([
+      { name: 'fixture', entry: 'main.js', fixtures: { 'data.json': '{"n":42}' }, expected: '42' },
+      { name: 'original', entry: 'main.js', expected: '2' },
+    ])],
+  ]);
+  const suite = controls(page).panel.locator('.code-tests');
+  await suite.locator('summary').click();
+  await suite.getByRole('button', { name: 'Run tests' }).click();
+  await expect(suite.locator('article')).toHaveCount(2, { timeout: 15000 });
+  await expect(suite.locator('article').first()).toContainText('fixture · Passed');
+  await expect(suite.locator('article').last()).toContainText('Completed · 1');
+});
