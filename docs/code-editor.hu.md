@@ -10,6 +10,34 @@ A szerkesztő legfeljebb 2 MiB méretű UTF-8 szövegfájlt nyit meg. Megőrzi a
 
 A kód szerkesztése helyben történik. Megnyitáskor a kód nem indul el. Az önálló fájlt bezárás előtt mentsd el.
 
+## Automatikus kódellenőrzés
+
+Válassz programnyelvet, vagy nyiss meg egy ismert kiterjesztésű fájlt. Az ellenőrzés alapértelmezés szerint be van kapcsolva az önálló szerkesztőben, a kéziratból megnyitott kódblokkban és a Projekt forrásainál is. A Stúdió 450 ezredmásodpercnyi gépelési szünet után a saját eszközödön elemzi a szöveget. A kódot nem futtatja, és nem küldi szerverre.
+
+1. A piros jelzés hibát, a sárga figyelmeztetést mutat. Vidd az egeret a jelölés fölé, vagy nyisd meg a **Kódellenőrzés** panelt. Az eszköztárban a jel mellett a találatok száma látható.
+2. Kattints a lista egyik sorára a kérdéses rész kijelöléséhez. A `2:11` a második sor tizenegyedik oszlopát jelenti. Az **F8** a következő, a **Shift+F8** az előző találathoz lép.
+3. Javításkor a régi jelzések eltűnnek, és az új szöveghez frissülnek. A panelen kikapcsolhatod az **Automatikus ellenőrzés** beállítást a szerkesztő bezárásáig. Az **Ellenőrzés most** gomb ilyenkor is használható.
+
+Például a `SELECT FROM telepulesek` lekérdezésnél a Stúdió jelzi, hogy hiányzik a lekérdezett oszlop. Ha beírod a `SELECT nev FROM telepulesek` utasítást, a szintaktikai jelzés eltűnik. A tábla és az oszlop létezése csak futtatáskor derül ki.
+
+**Szintaktikai ellenőrzés** érhető el Python, JavaScript, TypeScript, JSX, TSX, SQL, Lua, JSON, XML, HTML, CSS, PHP, YAML, C, C++, Java, Go és Rust nyelven. A C és a C++ közös nyelvtant használ. Az SQL-elemző a SQLite szintaxisát vizsgálja, amely verziónként eltérhet. A Lua-ellenőrző 5.3-as nyelvtant használ, így az 5.4-es futtató által elfogadott attribútumokat hibának jelölheti.
+
+**Alapellenőrzés** esetén a Stúdió az összefésülés után bent maradt ütközésjelölőkre és a rejtett írásirány-vezérlő karakterekre figyelmeztet. Ez a többi kódnyelvnél is működik. Egyszerű szövegnél nincs kódellenőrzés.
+
+Az ellenőrzés legfeljebb 256 KiB UTF-8 szöveget vizsgál, és legfeljebb 50 találatot mutat. A szintaktikai és a típusellenőrzés külön-külön legfeljebb öt másodpercig futhat. Ha valamelyik elemző nem érhető el, lejár az idő vagy a fájl túl nagy, a panel ezt külön jelzi. A félkész kód is menthető és beilleszthető. A jelölések kizárólag a szerkesztőben láthatók, a forrásfájlba és a kéziratba nem kerülnek bele.
+
+### Típusok és logikai hibák
+
+A **Kódellenőrzés** panelen a **Típusellenőrzés** TypeScript és TSX esetén alapból aktív. JavaScript és JSX esetén külön bekapcsolhatod, ilyenkor az ellenőrző a JSDoc típusjelöléseket is figyelembe veszi. A két nyelvpár beállítását a szerkesztő bezárásáig külön kezeli.
+
+Ha például TypeScriptben azt írod, hogy `const ev: number = "1720"`, a Stúdió jelzi, hogy szöveget adtál meg szám helyett. A rövid magyarázat mellett a TypeScript hibakódja (TS2322) és a fordító angol nyelvű üzenete is megjelenik. Az idézőjelek törlése után a jelzés eltűnik.
+
+Az ellenőrző csak az aktuális forrást látja. Az ES2022 szabványos típusait, a Stúdió helyi futtatójának kimeneti függvényeit és általános JSX-elemeket ismer. A Projekt többi fájlját és a külső csomagokat nem olvassa be. A fel nem oldott importokra figyelmeztet, az importált értékek típusait nem tudja ellenőrizni.
+
+Szintaktikai hiba esetén a típusellenőrzés a javításig szünetel. Ha a típusellenőrző nem indul el, a többi találat megmarad. Az **Ellenőrzés most** gombbal újra próbálkozhatsz.
+
+Pythonban és a fenti négy nyelven a Stúdió figyelmeztet a közvetlenül nullával végzett osztásra és az ugyanabban a blokkban elérhetetlen utasításokra. JavaScript, JSX, TypeScript és TSX esetén a feltételben szereplő értékadásra is felhívja a figyelmet. Ha az `if (x = 0)` feltételben összehasonlítást szeretnél, használd az `if (x === 0)` alakot. Szándékos értékadásnál egy további zárójelpár elnémítja ezt a jelzést. Egyes hibák csak futtatáskor derülnek ki.
+
 ## Kód a kéziratban
 
 1. Kattints a kívánt bekezdésbe, majd válaszd a **Beszúrás → Kódszerkesztő** menüpontot.
@@ -40,7 +68,7 @@ A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban
 | --- | --- | --- |
 | Python | Python 3.12, a csomagolt standard könyvtárral | `print(sum(range(10)))` |
 | JavaScript | QuickJS, konzolos programok | `console.log(6 * 7)` |
-| TypeScript | Sucrase és QuickJS, típusellenőrzés nélkül | `const n: number = 42; console.log(n)` |
+| TypeScript | Sucrase és QuickJS, a szerkesztő típusellenőrzésétől függetlenül | `const n: number = 42; console.log(n)` |
 | Lua | Lua 5.4 | `print(6 * 7)` |
 | SQL | SQLite, futásonként új, üres adatbázissal | `SELECT 6 * 7 AS eredmeny;` |
 

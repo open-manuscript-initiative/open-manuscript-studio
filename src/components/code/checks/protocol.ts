@@ -1,0 +1,51 @@
+import type { CodeLanguage } from '../../../model/codeFiles';
+
+export const syntaxLanguages = [
+  'javascript', 'typescript', 'jsx', 'tsx', 'python', 'lua', 'sql', 'json', 'xml',
+  'html', 'css', 'php', 'yaml', 'c', 'cpp', 'rust', 'go', 'java',
+] as const satisfies readonly CodeLanguage[];
+export type SyntaxLanguage = typeof syntaxLanguages[number];
+export function supportsSyntax(language: CodeLanguage): language is SyntaxLanguage {
+  return syntaxLanguages.some(value => value === language);
+}
+
+export const checkLimit = 256 * 1024;
+export const issueLimit = 50;
+export const typeRules = ['typeMismatch', 'property', 'unknownName', 'arguments', 'nullish', 'external', 'typeOther'] as const;
+export type TypeRule = typeof typeRules[number];
+export const rules = [
+  ...typeRules, 'assignment', 'divideZero', 'unreachable',
+  'syntax', 'incomplete', 'expression', 'string', 'colon', 'indent', 'closing', 'end',
+  'tag', 'comma', 'json', 'sqlColumns', 'redeclared', 'returnOutside', 'semicolon',
+  'conflict', 'duplicateKey', 'direction', 'debugger',
+] as const;
+export type Rule = typeof rules[number];
+export type Issue = { from: number; to: number; rule: Rule; code?: number; detail?: string };
+export type CheckInput = { language: CodeLanguage; source: string };
+export type Report = { issues: Issue[]; truncated: boolean };
+
+export function severity(rule: Rule) {
+  return rule === 'assignment' || rule === 'divideZero' || rule === 'unreachable' || rule === 'external' ||
+    rule === 'duplicateKey' || rule === 'direction' || rule === 'debugger' || rule === 'conflict'
+    ? 'warning' : 'error';
+}
+
+// The parser returns rule IDs alone. The isolated type checker may attach
+// a bounded plain-text explanation and a TypeScript diagnostic number.
+export function readReport(data: unknown, length: number, types = false): Report | undefined {
+  if (!data || typeof data !== 'object') return;
+  const { issues, truncated } = data as Partial<Report>;
+  if (typeof truncated !== 'boolean' || !Array.isArray(issues) || issues.length > issueLimit ||
+    !issues.every(item => item && rules.includes(item.rule) &&
+      (types ? typeRules.some(rule => rule === item.rule) && Number.isSafeInteger(item.code) && item.code! > 0 &&
+        item.code! <= 99999 && typeof item.detail === 'string' && item.detail.length <= 320
+        : !typeRules.some(rule => rule === item.rule) && item.code === undefined && item.detail === undefined) &&
+      Number.isInteger(item.from) &&
+      Number.isInteger(item.to) && item.from >= 0 && item.from <= item.to && item.to <= length)) return;
+  return { issues, truncated };
+}
+
+export function combineReports(syntax: Report, types: Report): Report {
+  const all = [...syntax.issues, ...types.issues].sort((a, b) => a.from - b.from || a.to - b.to);
+  return { issues: all.slice(0, issueLimit), truncated: syntax.truncated || types.truncated || all.length > issueLimit };
+}
