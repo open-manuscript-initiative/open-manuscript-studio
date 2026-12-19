@@ -1,3 +1,5 @@
+import { sqlIncludes } from './sqlIncludes';
+import { grammarReference, type Collect } from './dependencies';
 import { parse as parseScript, type ParseError } from '@babel/parser';
 import { parse as parseSql } from 'sqlite3-parser';
 import lua from 'luaparse';
@@ -34,7 +36,7 @@ function scriptError(error: ParseError, source: string, add: Add) {
   add(pos === source.length ? 'incomplete' : 'syntax', pos);
 }
 
-function checkScript(language: string, source: string, add: Add) {
+function checkScript(language: string, source: string, add: Add, collect?: Collect) {
   try {
     const ast = parseScript(source, {
       sourceType: 'unambiguous', errorRecovery: true, attachComment: false,
@@ -42,15 +44,28 @@ function checkScript(language: string, source: string, add: Add) {
         : language === 'typescript' ? ['typescript'] : [],
     });
     for (const error of ast.errors ?? []) scriptError(error, source, add);
-    if (!ast.errors?.length) checkLogic(ast.program, add);
+    if (!ast.errors?.length) checkLogic(ast.program, add, collect);
   } catch (error) {
     if (!(error instanceof SyntaxError) || !('pos' in error)) throw error;
     scriptError(error as ParseError, source, add);
   }
 }
 
-function checkLua(source: string, add: Add) {
-  try { lua.parse(source, { luaVersion: '5.3', comments: false }); }
+function checkLua(source: string, add: Add, collect?: Collect) {
+  try {
+    lua.parse(source, { luaVersion: '5.3', comments: false, ranges: !!collect,
+      onCreateNode(node) {
+        if (!collect || (node.type !== 'CallExpression' && node.type !== 'StringCallExpression') ||
+          node.base.type !== 'Identifier' || node.base.name !== 'require') return;
+        const arg = node.type === 'CallExpression' ? node.arguments[0] : node.argument;
+        if (arg?.type !== 'StringLiteral' || !/^['"]/.test(arg.raw)) return;
+        const [from, to] = (arg as typeof arg & { range: [number, number] }).range;
+        const value = arg.raw.slice(1, -1);
+        collect({ from, to, name: value.endsWith('.lua') ? value : value + '.lua',
+          kind: value.startsWith('.') ? 'relative' : 'module' });
+      },
+    });
+  }
   catch (error) {
     if (!(error instanceof SyntaxError) || !('index' in error) || typeof error.index !== 'number') throw error;
     const message = error.message;
@@ -76,7 +91,7 @@ function grammarError(language: Grammar, node: SyntaxNodeRef, source: string): R
   return node.from === source.length ? 'incomplete' : 'syntax';
 }
 
-function checkGrammar(language: Grammar, source: string, add: Add) {
+function checkGrammar(language: Grammar, source: string, add: Add, collect?: Collect) {
   const parser = language === 'php' ? php.configure({ top: /<\?(?:php|=)/i.test(source) ? 'Template' : 'Program' })
     : grammars[language];
   const tree = parser.parse(source);
@@ -96,6 +111,7 @@ function checkGrammar(language: Grammar, source: string, add: Add) {
         previous = node.from;
         return false;
       }
+      if (collect) grammarReference(language, node, source, collect);
       if (language === 'python') checkPythonLogic(node, source, add);
       if (language !== 'json') return;
       if (node.name === 'Object') keys.push(new Set());
@@ -119,7 +135,7 @@ function checkGrammar(language: Grammar, source: string, add: Add) {
   }
 }
 
-export function analyze({ language, source }: CheckInput): Report {
+export function analyze({ language, source }: CheckInput, collect?: Collect): Report {
   if (source.length > checkLimit || new TextEncoder().encode(source).length > checkLimit) throw new RangeError();
   const issues: Issue[] = [];
   const full = Symbol();
@@ -130,14 +146,15 @@ export function analyze({ language, source }: CheckInput): Report {
     if (from === to && from < source.length && source[from] !== '\n') to += source.codePointAt(from)! > 0xffff ? 2 : 1;
     issues.push({ rule, from, to });
   };
-  if (!source.trim() || language === 'text') return { issues, truncated: false };
+  if (!source.trim() || (language === 'text' && !collect)) return { issues, truncated: false };
   let truncated = false;
   try {
     if (supportsSyntax(language)) {
       switch (language) {
-        case 'javascript': case 'typescript': case 'jsx': case 'tsx': checkScript(language, source, add); break;
-        case 'lua': checkLua(source, add); break;
+        case 'javascript': case 'typescript': case 'jsx': case 'tsx': checkScript(language, source, add, collect); break;
+        case 'lua': checkLua(source, add, collect); break;
         case 'sql': {
+          if (collect) sqlIncludes(source, collect);
           const result = parseSql(source);
           if (result.status === 'error') for (const { span, hints } of result.errors) {
             const hint = hints?.[0]?.message ?? '';
@@ -146,7 +163,7 @@ export function analyze({ language, source }: CheckInput): Report {
           }
           break;
         }
-        default: checkGrammar(language, source, add);
+        default: checkGrammar(language, source, add, collect);
       }
     }
     for (const match of source.matchAll(/^(?:<{7}|>{7}|\|{7})(?=[ \t]|$)|[\u202A-\u202E\u2066-\u2069]/gm)) {

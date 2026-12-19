@@ -9,11 +9,11 @@ import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
 import { useCodeChecks } from './checks/useCodeChecks';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
-import { compareResult, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
+import { compareResult, projectFiles, runDigest, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
 import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
 import { saveExportText } from '../../services/exportFileDelivery';
 import { languageNames, syntax } from './codeLanguages';
-import type { CodeTarget } from './useCodeEditor';
+import type { CheckFocus, CodeTarget } from './useCodeEditor';
 import { ResultLinks } from './ResultLinks';
 import { useLocalRun } from './useLocalRun';
 import { canRun } from './runtime/protocol';
@@ -33,9 +33,11 @@ interface Props {
   target: CodeTarget;
   locale: string;
   onClose: () => void;
+  checksFocus?: CheckFocus;
+  onNavigate: (target: CodeTarget, focus: CheckFocus) => void;
 }
 
-export default function CodeEditor({ target, locale, onClose }: Props) {
+export default function CodeEditor({ target, locale, onClose, checksFocus, onNavigate }: Props) {
   const lang = locale.toLowerCase().split('-')[0];
   const copy = codeEditorCopy(lang);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -59,21 +61,27 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const [destination, setDestination] = useState(target);
   const [hideOnInsert, setHideOnInsert] = useState(false);
   const hideFromPublication = destination?.block ? destination.block.attrs.omiHideFromPublication === true : hideOnInsert;
+  const sourceName = destination?.project ? codeFileName(name, language) : undefined;
+  const workspace = destination?.workspace;
+  const sourceId = destination?.sourceId;
+  const project = useMemo(() => workspace && sourceName ? [
+    { id: sourceId ?? '', name: sourceName, source: doc.toString(), language },
+    ...projectFiles(workspace.doc).filter(file => file.id !== sourceId),
+  ] : undefined, [doc, language, workspace, sourceName, sourceId]);
   const hasLinks = destination?.targets.some(item => item.linked);
   const digest = useMemo(() => hasLinks ? sourceDigest(language, doc.toString()) : undefined, [doc, language, hasLinks]);
   const preview = useMemo(() => {
     if (!destination || !digest) return destination;
     const targets = destination.targets.map(item => item.linked
-      ? { ...item, status: compareResult(item.data, digest) } : item);
+      ? { ...item, status: compareResult(item.data, runDigest(digest, item.data.sourceCodeInputs, project)) } : item);
     const preferredId = targets.find(item => item.linked && item.id === target?.preferredId)?.id
       ?? targets.find(item => item.status === 'outdated')?.id
       ?? targets.find(item => item.status === 'unverified')?.id;
     return { ...destination, targets, preferredId };
-  }, [destination, digest, target]);
+  }, [destination, digest, target, project]);
   const outdated = preview?.targets.filter(item => item.status === 'outdated').length ?? 0;
-  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, preview, outdated > 0);
+  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, preview, outdated > 0, project);
   const dirty = !doc.eq(saved);
-  const sourceName = destination?.project ? codeFileName(name, language) : undefined;
   const updatedMetadata = destination?.block && (language !== initial.language ||
     (destination.project && sourceName !== initial.file.name));
 
@@ -123,7 +131,22 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, updatedMetadata]);
 
-  const checks = useCodeChecks(view, doc, language, lang);
+  useLayoutEffect(() => {
+    const editor = view.current;
+    if (!editor || !checksFocus || file !== initial.file || checksFocus.to > editor.state.doc.length) return;
+    editor.dispatch({ selection: { anchor: checksFocus.from, head: checksFocus.to },
+      effects: EditorView.scrollIntoView(checksFocus.from, { y: 'center' }) });
+  }, [checksFocus, file, initial]);
+
+  const checks = useCodeChecks(view, doc, language, lang, {
+    workspace: destination?.workspace, sourceId: destination?.sourceId, name: sourceName,
+    draft: !!updatedMetadata || !doc.eq(initial.file.doc), focus: checksFocus, busy,
+    navigate(id, focus) {
+      const next = destination?.workspace?.select(id);
+      if (next) onNavigate(next, focus);
+      else setError(copy.stale);
+    },
+  });
 
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata) || window.confirm(copy.confirm));
   const close = () => { if (canDiscard()) onClose(); };
@@ -163,11 +186,11 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     finally { setBusy(false); }
   }
 
-  function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) {
+  function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) {
+    const run = { inputs, runDigest: runDigest(digest ?? sourceDigest(language, doc.toString()), inputs, project) };
     if (!destination?.apply(includeSource
-      ? { kind: 'both', output, refreshId, linkSource, sourceName, hideFromPublication, text: doc.toString(), language }
-      : { kind: 'output', output, refreshId, linkSource,
-          runDigest: destination.sourceId && typeof output !== 'string' ? digest ?? sourceDigest(language, doc.toString()) : undefined })) {
+      ? { kind: 'both', ...run, output, refreshId, linkSource, sourceName, hideFromPublication, text: doc.toString(), language }
+      : { kind: 'output', ...run, output, refreshId, linkSource })) {
       setError(copy.stale);
       return;
     }
@@ -233,7 +256,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
       }}>
       <div className="code-title">
         <CodeXml aria-hidden="true" /><strong>{copy.title}</strong>
-        <span>{destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
+        <span>{project && project.length > 1 && canRun(language) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
       </div>
       <div className="code-tools">

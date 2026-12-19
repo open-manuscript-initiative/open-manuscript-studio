@@ -42,3 +42,24 @@
   .omi-code-editor .code-checks > div strong { flex-basis: 100%; }
   .omi-code-editor .code-checks button { min-height: 34px; }
 }
+.omi-code-editor .code-checks .code-project-review {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.omi-code-editor .code-file-report {
+  border-top: 1px solid #d5d9de;
+  margin-top: .35rem;
+  padding-top: .25rem;
+}
+.omi-code-editor .code-file-report > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.omi-code-editor .code-file-report button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.omi-code-editor .code-file-report button:disabled { cursor: default; color: #555; }

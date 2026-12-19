@@ -1,3 +1,5 @@
+import { moduleLoader, runScript, pythonInput, pythonProject, luaInput, luaProject } from './guestModules';
+import { planRun, type RunPlan } from './plan';
 import { ConsoleStdout, File, OpenFile, WASI } from '@bjorn3/browser_wasi_shim';
 import { JSException, QuickJS } from 'quickjs-wasi';
 import { transform } from 'sucrase';
@@ -5,11 +7,14 @@ import { maxOutput, maxSource, type Job, type Result } from './protocol';
 
 const utf8 = new TextEncoder();
 
-// This module runs only in a disposable worker. Only the guest VM parses
-// executable JavaScript. No DOM, module loader or Studio APIs are installed.
-async function javascript({ module, source, language }: Job, write: (data: Uint8Array) => void) {
-  const script = language === 'typescript' ? transform(source, { transforms: ['typescript'] }).code : source;
-  const vm = await QuickJS.create({ wasm: module, memoryLimit: 32 * 1024 * 1024 });
+// Only QuickJS executes user JavaScript. Its loader sees the local plan only.
+async function javascript({ module, source, language }: Job, write: (data: Uint8Array) => void, plan?: RunPlan) {
+  const script = !plan && language === 'typescript' ? transform(source, { transforms: ['typescript'] }).code : source;
+  let rejected = 0;
+  const vm = await QuickJS.create({ wasm: module, memoryLimit: 32 * 1024 * 1024,
+    moduleLoader: plan && !plan.commonJS ? moduleLoader(plan) : undefined,
+    onUnhandledRejection: plan ? (_promise, _reason, handled) => { rejected += handled ? -1 : 1; } : undefined,
+  });
   try {
     const print = vm.newFunction('print', line => {
       write(utf8.encode(line.toString().slice(0, maxOutput + 1) + '\n'));
@@ -35,6 +40,11 @@ async function javascript({ module, source, language }: Job, write: (data: Uint8
         };
       })(globalThis.__output);
     `, 'console.js').dispose();
+    if (plan) {
+      await runScript(vm, plan);
+      if (rejected > 0) throw new Error(plan.entry.name + ': unhandled promise rejection');
+      return;
+    }
     vm.evalCode(script, language === 'typescript' ? 'source.ts' : 'source.js').dispose();
     vm.executePendingJobs();
   } catch (error) {
@@ -62,14 +72,17 @@ sys.argv[0] = "-"
 main = types.ModuleType("__main__")
 main.__file__ = "<stdin>"
 sys.modules["__main__"] = main
-exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)
 `;
 
-async function command({ module, language, source }: Job, write: (data: Uint8Array) => void) {
+async function command({ module, language, source }: Job, write: (data: Uint8Array) => void, plan?: RunPlan) {
   // A fixed SQL prefix prevents SQLite CLI flags or dot commands in the source.
-  const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-header', '-csv', ':memory:', '/* SQL */\n' + source]
-    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', pythonMain] : ['lua', '-'];
-  const stdin = new OpenFile(new File(utf8.encode(language === 'sql' ? '' : source), { readonly: true }));
+  const py = pythonMain + (plan && language === 'python' ? pythonProject :
+    'exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)');
+  const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-bail', '-header', '-csv', ':memory:',
+    ...(plan ? [...plan.modules, plan.entry].map(file => file.source) : [source]).map(sql => '/* SQL */\n' + sql)]
+    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject] : ['lua', '-'];
+  const input = language === 'sql' ? '' : !plan ? source : language === 'python' ? pythonInput(plan) : luaInput(plan);
+  const stdin = new OpenFile(new File(utf8.encode(input), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.
   const wasi = new WASI(args, [], [stdin, new ConsoleStdout(write), new ConsoleStdout(write)], { debug: false });
   const instance = await WebAssembly.instantiate(module, {
@@ -91,11 +104,16 @@ export async function execute(job: Job): Promise<Result> {
       throw new Error('Output limit');
     }
   }
+  let plan: RunPlan | undefined;
   let status: Result['status'] = 'done';
   try {
     if (job.source.includes('\0') || utf8.encode(job.source).length > maxSource) throw new Error('Invalid source');
-    if (job.language === 'javascript' || job.language === 'typescript') await javascript(job, write);
-    else if (await command(job, write) !== 0) status = 'failed';
+    if (job.project) {
+      plan = planRun(job.project);
+      if (plan.entry.source !== job.source || plan.entry.language !== job.language) throw new Error('Project entry changed');
+    }
+    if (job.language === 'javascript' || job.language === 'typescript') await javascript(job, write, plan);
+    else if (await command(job, write, plan) !== 0) status = 'failed';
   } catch (error) {
     status = 'failed';
     if (!overflow && error instanceof Error) {
@@ -104,5 +122,6 @@ export async function execute(job: Job): Promise<Result> {
       length = Math.min(maxOutput, length + message.length);
     }
   }
-  return { status: overflow ? 'overflow' : status, output: new TextDecoder().decode(buffer.subarray(0, length)) };
+  return { ...(status === 'done' && !overflow && plan?.inputs.length ? { inputs: plan.inputs } : {}),
+    status: overflow ? 'overflow' : status, output: new TextDecoder().decode(buffer.subarray(0, length)) };
 }

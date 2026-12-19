@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import type { HocuspocusProvider } from '@hocuspocus/provider';
-import { sourceDigest, sourceLanguage } from '../../editor/codeDocument';
+import { codeFileName, runDigest, sourceDigest, sourceLanguage } from '../../editor/codeDocument';
 import { OMI_VISUAL_NODE } from '../../editor/continuousManuscriptDocument';
 import type { DataVisual } from '../../model/refreshVisualData';
 import { restoredResult, type CheckedResult, type Proposal } from './publicationResults';
@@ -32,7 +32,7 @@ export function sharedRefreshPending({ document, provider }: Pick<SharedResultsS
   return false;
 }
 
-type Node = Y.XmlElement<{ omiBlockId: string; language: string; omiVisual: DataVisual }>;
+type Node = Y.XmlElement<{ omiBlockId: string; omiSourceName: string; language: string; omiVisual: DataVisual }>;
 
 // Resolve the live objects, including studies with no mounted editor. Never
 // create a missing root or infer a target from a cell value, title or position.
@@ -55,18 +55,27 @@ function resolveTargets({ document, roots }: SharedResultsSession, items: Checke
       || JSON.stringify(target.getAttribute('omiVisual')) !== JSON.stringify(item.data)) return;
     targets.set(item.id, target);
     if (verified.has(item.source.id)) continue;
-    const source = nodes.get(item.source.id);
-    if (source?.nodeName !== 'codeBlock') return;
-    const language = sourceLanguage(source.getAttribute('language'));
-    let text = '';
-    for (const part of source.toArray()) {
-      if (!(part instanceof Y.XmlText)) return;
-      for (const run of part.toDelta()) {
-        if (typeof run.insert !== 'string') return;
-        text += run.insert;
+    const project = item.source.project;
+    if (project && project.length !== [...nodes.values()].filter(node =>
+      node?.nodeName === 'codeBlock' && node.getAttribute('language') !== 'output').length) return;
+    for (const expected of project ?? [{ id: item.source.id, language: item.source.language,
+      source: item.source.text, name: item.source.name }]) {
+      const source = nodes.get(expected.id);
+      if (source?.nodeName !== 'codeBlock') return;
+      const language = sourceLanguage(source.getAttribute('language'));
+      const raw = source.getAttribute('omiSourceName');
+      if (language !== expected.language || (project &&
+        codeFileName(typeof raw === 'string' ? raw : 'source', language) !== expected.name)) return;
+      let text = '';
+      for (const part of source.toArray()) {
+        if (!(part instanceof Y.XmlText)) return;
+        for (const run of part.toDelta()) {
+          if (typeof run.insert !== 'string') return;
+          text += run.insert;
+        }
       }
+      if (text !== expected.source || (expected.id === item.source.id && sourceDigest(language, text) !== item.source.digest)) return;
     }
-    if (sourceDigest(language, text) !== item.source.digest) return;
     verified.add(item.source.id);
   }
   return targets;
@@ -95,7 +104,7 @@ export function watchSharedResults(session: SharedResultsSession) {
       const node = targets.get(plan.item.id);
       if (!node || !('next' in plan) || plan.next.kind !== plan.item.data.kind ||
           plan.next.sourceCodeBlockId !== plan.item.source?.id ||
-          (!restoring && plan.next.sourceCodeDigest !== plan.item.source?.digest)) return 'changed';
+          (!restoring && (!plan.item.source || plan.next.sourceCodeDigest !== runDigest(plan.item.source.digest, plan.next.sourceCodeInputs, plan.item.source.project)))) return 'changed';
       remaining -= encoder.encode(JSON.stringify(plan.next)).byteLength;
       if (remaining < 0) return 'tooLarge';
       updates.set(node, structuredClone(plan.next));

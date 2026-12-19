@@ -72,9 +72,9 @@ function ResultsDialog({ locale, results, valid, editable, shared, commit, resta
     const cache: ModuleCache = { current: null };
     try {
       const next = await previewResults([...selected], controller.signal,
-        (language, text) => {
+        (language, text, project) => {
           if (!editable() || !valid()) throw new Error('Review expired');
-          return runLocalSource(language, text, controller.signal, cache);
+          return runLocalSource(language, text, controller.signal, cache, undefined, project);
         },
         (done, total) => setProgress(copy.progress + ' ' + (done + 1) + ' / ' + total));
       if (!controller.signal.aborted) {
@@ -97,7 +97,8 @@ function ResultsDialog({ locale, results, valid, editable, shared, commit, resta
     } catch {
       return setMessage(shared ? copy.unconfirmed : copy.changed);
     } finally { setApplying(false); }
-    const remaining = checkResults(useStudioStore.getState().manuscript.sections).some(item => item.status !== 'current');
+    const { manuscript } = useStudioStore.getState();
+    const remaining = checkResults(manuscript.sections, manuscript.documentStructure?.kind === 'project').some(item => item.status !== 'current');
     if (remaining || restartAfterUpdate) return setMessage(remaining ? copy.remaining : copy.retry);
     finish(true);
   }
@@ -133,8 +134,11 @@ function ResultsDialog({ locale, results, valid, editable, shared, commit, resta
               {source && !eligible(item) && ' · ' + copy.unsupported}</div>
             {change && <small><ResultAttribution change={change} locale={locale} /></small>}
             {source && <details>
-              <summary>{copy.source} · {source.language}</summary>
+              <summary>{copy.source} · {source.project ? source.name : source.language}</summary>
               <pre>{source.text}</pre>
+              {source.project?.slice(1).map(file => <details key={file.id}>
+                <summary>{file.name}</summary><pre>{file.source}</pre>
+              </details>)}
             </details>}
             {plan && ('error' in plan ? <p role="alert">{plan.error === 'noData' ? copy.noData : code[plan.error]}</p> :
               <details open>

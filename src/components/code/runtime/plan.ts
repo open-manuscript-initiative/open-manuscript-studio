@@ -1,0 +1,70 @@
+import { analyze } from '../checks/analyze';
+import type { Reference } from '../checks/dependencies';
+import { fileIndex, fits, withinBudget, type ProjectFile } from '../checks/project';
+import { validInputs } from '../../../model/codeFiles';
+
+export interface RunPlan {
+  entry: ProjectFile;
+  modules: ProjectFile[];
+  bindings: Map<string, ProjectFile>;
+  inputs: string[];
+  commonJS: boolean;
+}
+
+// Entry first, dependency-first output. Only literal references reachable
+// from this draft are eligible. No package lookup or filesystem fallback.
+export function planRun(files: ProjectFile[]): RunPlan {
+  if (!withinBudget(files)) throw new Error('Project exceeds the local run limit');
+  const index = fileIndex(files);
+  const entry = files[0]!;
+  const script = ['javascript', 'typescript'].includes(entry.language);
+  const bindings = new Map<string, ProjectFile>();
+  const modules: ProjectFile[] = [];
+  const done = new Set<number>();
+  const visiting = new Set<number>();
+  const inputs = new Set<string>();
+  let commonJS = false;
+  function visit(i: number) {
+    if (done.has(i)) return;
+    const file = files[i]!;
+    if (visiting.has(i)) throw new Error('Circular dependency: ' + [...visiting, i].map(n => files[n]!.name).join(' → '));
+    if (index.lookup(file.name).length !== 1) throw new Error('Duplicate file name: ' + file.name);
+    if (!fits(file.source) || file.source.includes('\0') || /[\p{Cc}/\\]/u.test(file.name)) {
+      throw new Error('Invalid or oversized project source: ' + file.name);
+    }
+    if (script ? !['javascript', 'typescript', 'json'].includes(file.language) : file.language !== entry.language) {
+      throw new Error('Incompatible project module: ' + file.name);
+    }
+    visiting.add(i);
+    const refs: Reference[] = [];
+    if (file.language !== 'json') {
+      const report = analyze(file, ref => refs.push(ref));
+      if (report.truncated) throw new Error('Incomplete dependency scan: ' + file.name);
+    }
+    for (const ref of refs) {
+      if (ref.typeOnly) continue;
+      const key = script ? ref.name : ref.name.replace(/^(?:\.\/)+/, '');
+      const matches = script ? index.script(key) : index.lookup(key);
+      const location = () => file.name + ':' + file.source.slice(0, ref.from).split('\n').length;
+      if (matches.length > 1) throw new Error(location() + ' — ambiguous dependency: ' + key);
+      if (ref.commonJS) commonJS = true;
+      inputs.add(key);
+      if (inputs.size > 512) throw new Error('Too many import names');
+      if (!matches.length) {
+        // The bundled Python and Lua runtimes also provide built-in modules.
+        if (ref.kind === 'module') continue;
+        throw new Error(location() + ' — missing or external dependency: ' + key);
+      }
+      const j = matches[0]!;
+      bindings.set(key, files[j]!);
+      visit(j);
+    }
+    visiting.delete(i);
+    done.add(i);
+    if (i !== 0) modules.push(file);
+  }
+  visit(0);
+  const keys = [...inputs].sort();
+  if (!validInputs(keys)) throw new Error('Too many or oversized import names');
+  return { entry, modules, bindings, inputs: keys, commonJS };
+}

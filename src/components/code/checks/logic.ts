@@ -1,3 +1,4 @@
+import { scriptReference, type Collect } from './dependencies';
 import type { Node } from '@babel/types';
 import type { SyntaxNodeRef } from '@lezer/common';
 import type { Rule } from './protocol';
@@ -10,10 +11,11 @@ function isNode(value: unknown): value is Node {
 
 // Traverse real expressions (including nested function bodies), never search
 // source strings for operators. A second pair of parens signals intentional assignment.
-export function checkLogic(root: Node, add: Add) {
+export function checkLogic(root: Node, add: Add, collect?: Collect) {
   const stack = [root];
   while (stack.length) {
     const node = stack.pop()!;
+    if (collect) scriptReference(node, collect);
     if (node.type === 'DebuggerStatement' && node.start != null) add('debugger', node.start, node.start + 8);
     if (node.type === 'IfStatement' || node.type === 'WhileStatement' || node.type === 'DoWhileStatement' ||
         node.type === 'ForStatement' || node.type === 'ConditionalExpression') {

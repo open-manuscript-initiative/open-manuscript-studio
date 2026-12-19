@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { analyzeProject } from '../src/components/code/checks/analyzeProject.ts';
+import { fileIndex, fileLimit, readProject, withinBudget, type ProjectFile } from '../src/components/code/checks/project.ts';
+import { languageForFile } from '../src/model/codeFiles.ts';
 import { analyze } from '../src/components/code/checks/analyze.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createTypeCheck } from '../src/components/code/checks/typeCheck.ts';
@@ -171,4 +174,105 @@ test('TSX and JSDoc checks are local and compiler messages and results stay boun
   for (const invalid of [{ code: -1 }, { detail: 'x'.repeat(321) }, { rule: 'syntax' }, { to: source.length + 1 }]) {
     assert.equal(readReport({ truncated: false, issues: [{ ...report.issues[0], ...invalid }] }, source.length, true), undefined);
   }
+});
+
+function project(...pairs: [string, string][]) {
+  const files: ProjectFile[] = pairs.map(([name, source]) => ({ name, source, language: languageForFile(name) }));
+  return { files, typed: true, js: false };
+}
+
+test('project finds mixed language errors including unrelated files and resolves both direct and transitive contracts', () => {
+  const input = project(['view.tsx', 'import {sum} from "./api.js"; const p = <div>{sum("a")}</div>'],
+    ['api.ts', 'export {sum} from "./math.ts"'], ['math.ts', 'export function sum(x: number) { return x }'],
+    ['config.json', '{"year":1700}'], ['report.ts', 'import data from "./config.json"; console.log(data.years)'],
+    ['broken.sql', 'SELECT FROM census'], ['memo.txt', '<<<<<<< HEAD']);
+  const parsed = analyzeProject(input);
+  assert.deepEqual(parsed.map(r => r.links), [[1], [2], [], [], [3], [], []]);
+  assert.equal(parsed[5]!.issues[0]?.rule, 'sqlColumns');
+  assert.equal(parsed[6]!.issues[0]?.rule, 'conflict');
+  const reports = typeCheck.project(input);
+  assert.equal(reports[0]!.issues[0]?.code, 2345);
+  assert.equal(reports[4]!.issues[0]?.rule, 'property');
+  assert.ok(readProject(reports, input.files, true));
+  input.files[2]!.source = 'export function sum(x: string) { return x }';
+  assert.deepEqual(typeCheck.project(input)[0]!.issues, []);
+  input.files[2]!.source = 'export const value = 2;';
+  const issue = typeCheck.project(input)[1]!.issues[0]!;
+  assert.equal(issue.code, 2305);
+  assert.match(issue.detail!, /math/);
+});
+
+test('project distinguishes missing imports, external modules and ambiguous names without arbitrary fallback', () => {
+  const input = project(['a.js', 'import "./calc"; import "./x"; import "../secret"; import "outside";'],
+    ['calc.ts', 'export {}'], ['calc.js', 'export {}'], ['x.js', ''], ['x.js', '']);
+  const reports = analyzeProject(input);
+  assert.deepEqual(reports[0]!.issues.map(i => i.rule), ['ambiguous', 'ambiguous', 'missing', 'outside']);
+  assert.deepEqual(reports[0]!.links, []);
+  assert.equal(reports[3]!.issues[0]?.rule, 'duplicateFile');
+  assert.equal(reports[4]!.issues[0]?.rule, 'duplicateFile');
+  assert.deepEqual(fileIndex(input.files).script('./calc.ts'), [1]);
+  assert.deepEqual(fileIndex(input.files).script('https://example.invalid/calc.js'), []);
+  assert.deepEqual(fileIndex(input.files).script('./../calc.js'), []);
+  assert.deepEqual(fileIndex(input.files).script('calc'), []);
+});
+
+test('project checks exports with JS type checks off and does not leak declarations between projects', () => {
+  const input = project(['main.js', 'import {wrong} from "./other"; /** note */\n/** @type {number} */\nlet n="no";'],
+    ['other.js', 'export const value = 1;']);
+  const result = typeCheck.project(input);
+  assert.deepEqual(result[0]!.issues.map(i => i.code), [2305]);
+  input.js = true;
+  assert.deepEqual(typeCheck.project(input)[0]!.issues.map(i => i.code), [2305, 2322]);
+  assert.deepEqual(analyzeProject(project(['main.js', input.files[0]!.source]))[0]!.issues.map(i => i.rule), ['missing']);
+  assert.equal(typeCheck({ language: 'typescript', source: 'import {value} from "./other"' }).issues[0]!.rule, 'external');
+});
+
+test('cycles are reported only on participating edges including imports, re-exports, require and self imports', () => {
+  const input = project(['a.ts', 'export * from "./b"; import "./leaf";'], ['b.ts', 'import("./c");'],
+    ['c.js', 'require("./a")'], ['leaf.js', 'const s = "require(\'./ghost\')"; // import "./missing"'],
+    ['d.ts', 'import "./d";']);
+  assert.deepEqual(analyzeProject(input).map(r => r.issues.map(i => i.rule)), [['cycle'], ['cycle'], ['cycle'], [], ['cycle']]);
+});
+
+test('Python and Lua import analysis respects aliases, comments, relative modules and literal arguments', () => {
+  const input = project(['main.py', 'import data as d, util\nfrom . import absent\n# import ghost\ns="import ghost"'],
+    ['data.py', 'from main import x'], ['util.py', 'pass'],
+    ['a.lua', 'local v=require("b")\n-- require "ghost"'], ['b.lua', 'require "a"']);
+  const reports = analyzeProject(input);
+  assert.deepEqual(reports.map(r => r.links), [[1, 2], [0], [], [4], [3]]);
+  assert.deepEqual(reports[0]!.issues.map(i => i.rule), ['cycle', 'missing']);
+  assert.deepEqual(reports[3]!.issues.map(i => i.rule), ['cycle']);
+});
+
+test('project follows static HTML assets, CSS imports, C includes, Rust modules and PHP requires', () => {
+  const input = project(['page.html', '<script src="./app.js?v=2"></script><link href="theme.css" rel="stylesheet">'],
+    ['app.js', ''], ['theme.css', '@import "base.css";'], ['base.css', ''],
+    ['main.c', '#include "common.h"\n'], ['common.h', ''], ['lib.rs', 'mod data;'], ['data.rs', ''],
+    ['a.php', 'require_once "b.php";'], ['b.php', '']);
+  assert.deepEqual(analyzeProject(input).map(r => r.links), [[1, 2], [], [3], [], [5], [], [7], [], [9], []]);
+});
+
+test('project budgets, partial checks and worker output validation never silently lose files', () => {
+  const input = project(['large.ts', 'é'.repeat(checkLimit)], ['file.json', '{"a":1,"a":2}']);
+  const results = analyzeProject(input);
+  assert.equal(results[0]!.status, 'limit');
+  assert.equal(results[1]!.issues[0]!.rule, 'duplicateKey');
+  assert.deepEqual(readProject(results, input.files, false), results);
+  assert.equal(readProject(results.slice(1), input.files, false), undefined);
+  results[1]!.links.push(2);
+  assert.equal(readProject(results, input.files, false), undefined);
+  assert.equal(withinBudget(Array(fileLimit + 1).fill(input.files[1])), false);
+  assert.equal(withinBudget(Array(10).fill(input.files[0])), false);
+});
+
+test('research scripts and LaTeX track literal sources and skip commented or computed paths', () => {
+  const input = project(['main.R', 'source("base.R") # source("ignore.R")\nsource(paste("a", "b"))'],
+    ['base.R', ''], ['main.jl', 'include("x.jl")'], ['x.jl', ''],
+    ['main.tex', '\\input{intro} % \\include{other.tex}'], ['intro.tex', ''],
+    ['main.rb', 'require_relative "utils"'], ['utils.rb', ''],
+    ['main.sh', '. ./env.sh\necho "source missing.sh"'], ['env.sh', ''],
+    ['main.ps1', '. "./tools.ps1"'], ['tools.ps1', '']);
+  const reports = analyzeProject(input);
+  assert.deepEqual(reports.map(r => r.links), [[1], [], [3], [], [5], [], [7], [], [9], [], [11], []]);
+  assert.deepEqual(reports.flatMap(r => r.issues), []);
 });

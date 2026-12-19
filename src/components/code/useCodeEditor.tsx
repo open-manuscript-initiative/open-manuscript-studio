@@ -4,19 +4,26 @@ import { createContext, lazy, Suspense, useState } from 'react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
-import { codeAtSelection, codeTransaction, refreshTargets, selectedSourceId, selectedVisual, type CodeInsertion } from '../../editor/codeDocument';
+import { linkedSource, codeAtSelection, codeTransaction, refreshTargets, selectedSourceId, selectedVisual, type CodeInsertion } from '../../editor/codeDocument';
 import { codeEditorCopy } from '../../i18n/codeEditor';
 
 export const ReviewCodeContext = createContext<((resultId: string) => void) | null>(null);
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
+export type CheckFocus = { from: number; to: number; auto: boolean; typed: boolean; js: boolean };
 export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
   project: boolean;
   sourceId?: string;
   preferredId?: string;
+  workspace?: {
+    doc: import('@tiptap/pm/model').Node;
+    subscribe: (notify: () => void) => () => void;
+    current: () => boolean;
+    select: (id: string) => CodeTarget;
+  };
   targets: ReturnType<typeof refreshTargets>;
   recapture: () => CodeTarget;
   apply: (insertion: CodeInsertion) => boolean;
@@ -47,6 +54,22 @@ function captureTarget(append = false): CodeTarget {
   if (!append && (!$from.depth || !$to.depth) && !selectedVisual(snapshot)) return null;
   return {
     block, project, sourceId: append ? undefined : selectedSourceId(snapshot), canInsertVisual: canInsertVisual(),
+    workspace: project && block?.attrs.language !== 'output' ? {
+      doc: snapshot.doc,
+      subscribe(notify) {
+        editor.on('transaction', notify);
+        editor.on('destroy', notify);
+        return () => { editor.off('transaction', notify); editor.off('destroy', notify); };
+      },
+      current: () => !editor.isDestroyed && snapshot.doc.eq(editor.state.doc),
+      select(sourceId) {
+        if (!available() || !snapshot.doc.eq(editor.state.doc)) return null;
+        const source = linkedSource(snapshot.doc, sourceId);
+        if (!source || !editor.commands.setTextSelection(source.pos + 1)) return null;
+        const next = captureTarget();
+        return next?.sourceId === sourceId ? next : null;
+      },
+    } : undefined,
     targets: !append && canInsertVisual() ? refreshTargets(snapshot) : [],
     recapture: () => available() ? captureTarget(append) : null,
     apply(insertion: CodeInsertion) {
@@ -84,11 +107,12 @@ function captureTarget(append = false): CodeTarget {
 }
 
 export function useCodeEditor(locale: string) {
-  const [session, setSession] = useState<{ target: CodeTarget }>();
+  const [session, setSession] = useState<{ target: CodeTarget; checks?: CheckFocus }>();
   const label = codeEditorCopy(locale).title;
   return {
     label,
     openCode: () => setSession({ target: captureTarget() }),
+    checkProject: () => setSession({ target: captureTarget(), checks: { from: 0, to: 0, auto: true, typed: true, js: false } }),
     appendSource: () => {
       const target = captureTarget(true);
       if (target) setSession({ target });
@@ -101,7 +125,8 @@ export function useCodeEditor(locale: string) {
     },
     dialog: session && (
       <Suspense fallback={<span role="status">{label}…</span>}>
-        <CodeEditor target={session.target} locale={locale} onClose={() => {
+        <CodeEditor key={session.target?.sourceId} target={session.target} locale={locale} checksFocus={session.checks}
+          onNavigate={(target, checks) => setSession({ target, checks })} onClose={() => {
           setSession(undefined);
           requestAnimationFrame(() => session.target?.focus());
         }} />

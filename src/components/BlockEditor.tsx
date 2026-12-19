@@ -1067,7 +1067,7 @@ function BlockEditorComponent({
     >
       {codeEditor.dialog}
       {project && continuous && effectiveEditable && capabilities.editStructure &&
-        <ProjectSources editor={editor} locale={locale} open={codeEditor.openCode} append={codeEditor.appendSource} />}
+        <ProjectSources editor={editor} locale={locale} open={codeEditor.openCode} check={codeEditor.checkProject} append={codeEditor.appendSource} />}
       <ReviewCodeContext.Provider value={continuous && effectiveEditable && capabilities.editStructure && capabilities.editVisualBlocks ? reviewResult : null}>
         <EditorContent editor={editor} />
       </ReviewCodeContext.Provider>

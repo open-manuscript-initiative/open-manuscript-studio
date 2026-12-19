@@ -1,3 +1,4 @@
+import { languageForFile } from '../src/model/codeFiles.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -86,4 +87,89 @@ test('Python and JS helpers return editable chart and table data through bounded
   assert.deepEqual(readDataOutput(js.output, 'javascript')?.cells, [['name', 'n'], ['A', '1'], ['B', '2']]);
   const ts = await run('typescript', 'const n: number = 4; console.chart("bar", [["X", "Y"], ["A", n]], "Test")');
   assert.equal(readDataOutput(ts.output, 'typescript')?.chartType, 'bar');
+});
+
+async function runProject(...pairs: [string, string][]) {
+  const project = pairs.map(([name, source]) => ({ name, source, language: languageForFile(name) }));
+  const { language, source } = project[0]!;
+  assert.ok(canRun(language));
+  const module = await load(language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language);
+  return execute({ language, source, module, project });
+}
+
+test('project uses only the transitive closure, resolves aliases once, strips types and loads JSON', async () => {
+  const result = await runProject(
+    ['main.ts', 'import type {T} from "./absent"; import {x} from "./left"; import {y} from "./right.js"; console.log(await Promise.resolve(x+y))'],
+    ['left.ts', 'export {value as x} from "./data";'],
+    ['right.js', 'export {value as y} from "./data.ts";'],
+    ['data.ts', 'import cfg from "./numbers.json"; console.log("loaded"); export const value:number = cfg.half;'],
+    ['numbers.json', '{"half":21}'], ['unused.ts', 'throw Error("must not execute")']);
+  assert.equal(result.status, 'done', result.output);
+  assert.equal(result.output, 'loaded\n42\n');
+  assert.deepEqual(result.inputs, ['./data', './data.ts', './left', './numbers.json', './right.js']);
+  assert.deepEqual(decodeResult(result), result);
+  assert.equal(decodeResult({ ...result, inputs: ['x'.repeat(513)] }), undefined);
+  assert.equal(decodeResult({ ...result, status: 'failed' }), undefined);
+});
+
+test('CommonJS is confined to the guest with fresh caches on every run', async () => {
+  for (const n of [42, 3]) {
+    const result = await runProject(['main.js', 'const a = require("./a"); print(a === require("./a.js"), a.x, typeof fetch, typeof process)'],
+      ['a.js', 'module.exports = {x:' + n + '};']);
+    assert.equal(result.output, 'true ' + n + ' undefined undefined\n');
+  }
+});
+
+test('module errors and rejected promises never produce a successful result', async () => {
+  for (const [source, helper, reason] of [
+    ['import { missing } from "./a";', 'export const x = 1;', /missing/],
+    ['import "./a";', 'throw new Error("broken module");', /broken module/],
+    ['import "./a";', 'await Promise.reject(new Error("broken async"));', /broken async/],
+    ['import "./a";', 'import "./main";', /Circular dependency/],
+    ['import "../a";', '', /missing or external/],
+    ['import "https://example.invalid/a.js";', '', /missing or external/],
+    ['require("node:fs");', '', /missing or external/],
+    ['import "./a";', 'console.log(typeof document); Promise.reject("oops");', /rejection/],
+  ] as const) {
+    const result = await runProject(['main.js', source], ['a.js', helper]);
+    assert.equal(result.status, 'failed', source + result.output);
+    assert.match(result.output, reason);
+    assert.equal(result.inputs, undefined);
+  }
+  assert.match((await runProject(['main.ts', 'import "./x";'], ['x.ts', ''], ['x.js', ''])).output, /ambiguous/);
+  assert.match((await runProject(['main.ts', 'import "./x";'], ['x.ts', 'a'.repeat(maxSource + 1)])).output, /oversized/);
+});
+
+test('Python local and relative imports share a cache and support the bundled chart helpers', async () => {
+  const result = await runProject(['main.py', 'import calc\nfrom .calc import values\nfrom omi import chart\nassert calc.values is values\nchart("bar",values)'],
+    ['calc.py', 'from .sample import x\nimport statistics\nvalues=[["N","X"],["A",statistics.mean(x)]]'],
+    ['sample.py', 'x=[40,44]'], ['unused.py', 'raise ValueError()']);
+  assert.equal(result.status, 'done', result.output);
+  assert.equal(readDataOutput(result.output, 'python')!.cells[1]![1], '42');
+  const error = await runProject(['main.py', 'import helper'], ['helper.py', 'open("package.json").read()']);
+  assert.equal(error.status, 'failed');
+  assert.match(error.output, /helper.py/);
+});
+
+test('Lua preloads only referenced modules and reports the failing module by name', async () => {
+  const result = await runProject(['main.lua', 'local value = require "calc"; print(value)'], ['calc.lua', 'return require("value") .. " kész"'],
+    ['value.lua', 'return "Árvíz"'], ['unused.lua', 'error("bad")']);
+  assert.equal(result.output, 'Árvíz kész\n');
+  const failed = await runProject(['main.lua', 'require("calc")'], ['calc.lua', 'error("bad")']);
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.output, /calc.lua/);
+});
+
+test('SQLite includes execute once in order in a fresh database and abort on failed setup', async () => {
+  const main: [string, string] = ['main.sql', '-- omi:include data.sql\n-- omi:include schema.sql\nSELECT x FROM numbers;'];
+  const result = await runProject(main, ['data.sql', '-- omi:include schema.sql\nINSERT INTO numbers VALUES(42);'],
+    ['schema.sql', 'CREATE TABLE numbers(x);'], ['unused.sql', 'DELETE FROM numbers;']);
+  assert.equal(result.status, 'done', result.output);
+  assert.deepEqual(readDataOutput(result.output, 'sql')?.cells, [['x'], ['42']]);
+  assert.equal((await runProject(['main.sql', 'SELECT x FROM numbers;'])).status, 'failed');
+  for (const bad of ['.help', 'not sql;', '-- omi:include main.sql\nSELECT 1;']) {
+    const failed = await runProject(['main.sql', '-- omi:include setup.sql\nSELECT 42;'], ['setup.sql', bad]);
+    assert.equal(failed.status, 'failed');
+    assert.doesNotMatch(failed.output, /\n42/);
+  }
 });

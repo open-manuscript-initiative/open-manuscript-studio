@@ -22,9 +22,9 @@ Például a `SELECT FROM telepulesek` lekérdezésnél a Stúdió jelzi, hogy hi
 
 **Szintaktikai ellenőrzés** érhető el Python, JavaScript, TypeScript, JSX, TSX, SQL, Lua, JSON, XML, HTML, CSS, PHP, YAML, C, C++, Java, Go és Rust nyelven. A C és a C++ közös nyelvtant használ. Az SQL-elemző a SQLite szintaxisát vizsgálja, amely verziónként eltérhet. A Lua-ellenőrző 5.3-as nyelvtant használ, így az 5.4-es futtató által elfogadott attribútumokat hibának jelölheti.
 
-**Alapellenőrzés** esetén a Stúdió az összefésülés után bent maradt ütközésjelölőkre és a rejtett írásirány-vezérlő karakterekre figyelmeztet. Ez a többi kódnyelvnél is működik. Egyszerű szövegnél nincs kódellenőrzés.
+**Alapellenőrzés** esetén a Stúdió az összefésülés után bent maradt ütközésjelölőkre és a rejtett írásirány-vezérlő karakterekre figyelmeztet. Ez a többi kódnyelvnél is működik. Egyszerű szövegnél csak a Projekt fájljai között fut alapellenőrzés.
 
-Az ellenőrzés legfeljebb 256 KiB UTF-8 szöveget vizsgál, és legfeljebb 50 találatot mutat. A szintaktikai és a típusellenőrzés külön-külön legfeljebb öt másodpercig futhat. Ha valamelyik elemző nem érhető el, lejár az idő vagy a fájl túl nagy, a panel ezt külön jelzi. A félkész kód is menthető és beilleszthető. A jelölések kizárólag a szerkesztőben láthatók, a forrásfájlba és a kéziratba nem kerülnek bele.
+Az ellenőrzés fájlonként legfeljebb 256 KiB UTF-8 szöveget vizsgál, és fájlonként legfeljebb 50 találatot mutat. A szintaktikai és a típusellenőrzés külön-külön legfeljebb öt másodpercig futhat. Ha valamelyik elemző nem érhető el, lejár az idő vagy a fájl túl nagy, a panel ezt külön jelzi. A félkész kód is menthető és beilleszthető. A jelölések kizárólag a szerkesztőben láthatók, a forrásfájlba és a kéziratba nem kerülnek bele.
 
 ### Típusok és logikai hibák
 
@@ -32,11 +32,33 @@ A **Kódellenőrzés** panelen a **Típusellenőrzés** TypeScript és TSX eset�
 
 Ha például TypeScriptben azt írod, hogy `const ev: number = "1720"`, a Stúdió jelzi, hogy szöveget adtál meg szám helyett. A rövid magyarázat mellett a TypeScript hibakódja (TS2322) és a fordító angol nyelvű üzenete is megjelenik. Az idézőjelek törlése után a jelzés eltűnik.
 
-Az ellenőrző csak az aktuális forrást látja. Az ES2022 szabványos típusait, a Stúdió helyi futtatójának kimeneti függvényeit és általános JSX-elemeket ismer. A Projekt többi fájlját és a külső csomagokat nem olvassa be. A fel nem oldott importokra figyelmeztet, az importált értékek típusait nem tudja ellenőrizni.
+Önálló fájlban és a Projekten kívüli kódblokkokban az ellenőrző csak az aktuális forrást látja. Az ES2022 szabványos típusait, a Stúdió helyi futtatójának kimeneti függvényeit és általános JSX-elemeket ismer. Külső csomagokat nem tölt le. A fel nem oldott importokra figyelmeztet, az importált értékek típusait nem tudja ellenőrizni.
 
 Szintaktikai hiba esetén a típusellenőrzés a javításig szünetel. Ha a típusellenőrző nem indul el, a többi találat megmarad. Az **Ellenőrzés most** gombbal újra próbálkozhatsz.
 
 Pythonban és a fenti négy nyelven a Stúdió figyelmeztet a közvetlenül nullával végzett osztásra és az ugyanabban a blokkban elérhetetlen utasításokra. JavaScript, JSX, TypeScript és TSX esetén a feltételben szereplő értékadásra is felhívja a figyelmet. Ha az `if (x = 0)` feltételben összehasonlítást szeretnél, használd az `if (x === 0)` alakot. Szándékos értékadásnál egy további zárójelpár elnémítja ezt a jelzést. Egyes hibák csak futtatáskor derülnek ki.
+
+### A Projekt fájljainak együttes ellenőrzése
+
+1. A Projekt forrásainál válaszd a **Projekt ellenőrzése** gombot. A szerkesztő a kijelölt fájllal nyílik meg, a **Kódellenőrzés** panel minden forrást felsorol. A listán a publikációból elrejtett kód is szerepel. A futtatási kimenet és a jegyzet nem forrásfájl.
+2. A **Függőségek** sor a fájl által használt helyi forrásokat sorolja fel. A **Hivatkozik rá** sorból megtudhatod, mely fájlokat érintheti egy módosítás. A Stúdió külön jelzi a hiányzó fájlt, az azonos vagy többféleképpen feloldható nevet és a körkörös függőséget.
+3. Kattints egy fájlnévre a megnyitásához, vagy egy találatra a megfelelő sor kijelöléséhez. Az F8 az éppen szerkesztett fájlon belül léptet. A vázlatot a fájlváltás előtt illeszd be a Projektbe vagy frissítsd a kódblokkot. A helyi fájl letöltése önmagában nem frissíti a Projektet.
+4. A Stúdió gépeléskor a nyitott fájl és a fájlnév aktuális változatát veszi figyelembe. A többi forrást a Projektből olvassa. Így egy függvény átírásának hatását már a változtatás elfogadása előtt láthatod. Ha közben egy társszerző módosítja a dokumentumot, a korábbi jelentés eltűnik. Mentsd el a vázlatot, majd nyisd meg újra a szerkesztőt.
+
+Tegyük fel, hogy a `szamitas.ts` egy `export function duplaz(n: number) { return 2 * n }` függvényt tartalmaz. A `main.ts` fájlban az `import { duplaz } from "./szamitas"` után a `duplaz("12")` hívásnál típushiba jelenik meg. A javítás `duplaz(12)`. Ha átnevezed a függvényt, a Stúdió az importáló fájlban is jelzi a hiányzó exportot.
+
+A fájlok közös névtérben vannak, a kis- és nagybetűk számítanak. A Stúdió a statikusan azonosítható hivatkozásokat követi. A kiterjesztés nélküli JavaScript- és TypeScript-importnál több megfelelő fájl esetén írd ki a kiterjesztést.
+
+| Forrás | Felismert kapcsolatok |
+| --- | --- |
+| JavaScript, TypeScript, JSX, TSX | Helyi import, újraexportálás, szövegként megadott `import()` és `require()`, JSON-adatok. A típusellenőrzés a kapcsolt fájlok deklarációit is használja. |
+| SQL | A fájl elején megadott `-- omi:include` hivatkozások. |
+| Python, Lua | A helyi modulok neve az `import`, `from`, illetve `require` utasításban. A Projektben nem szereplő csomagok tartalmát az ellenőrző nem ismeri. |
+| HTML, CSS, PHP | Helyi szkript és stíluslap, CSS-import, közvetlenül megadott `include` és `require`. |
+| C, C++, Rust | Idézőjeles `#include`, illetve külön fájlra mutató `mod`. |
+| R, Julia, Ruby, LaTeX, Shell, PowerShell | Egysoros, közvetlen fájlhivatkozások, például `source("adat.R")`, `include("szamitas.jl")`, `require_relative`, `\input`, `\include` és a ponttal betöltött szkriptek. |
+
+A többi nyelvnél a szokásos szintaktikai vagy alapellenőrzés fut. Az ellenőrző csak a kódban közvetlenül megadott fájlneveket követi. Az együttes ellenőrzés határa 256 fájl és a fájlnevekkel együtt 4 MiB. A kihagyott vagy csak részben vizsgált forrásokról a panel tájékoztat.
 
 ## Kód a kéziratban
 
@@ -73,6 +95,42 @@ A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban
 | SQL | SQLite, futásonként új, üres adatbázissal | `SELECT 6 * 7 AS eredmeny;` |
 
 A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, a kód beszúrása és az exportálás sem indítja el a programot.
+
+### Több fájl futtatása a Projektben
+
+A megnyitott forrásfájl a program belépési pontja. A **Helyi futtatás** gombbal vagy a **Ctrl+Enter** billentyűvel indíthatod. A Stúdió a szerkesztőben lévő legfrissebb változatot és az általa hivatkozott projektfájlokat használja. A különálló programok érintetlenek maradnak. A függőségeket a **Projekt ellenőrzése** gombbal előre áttekintheted. A futtató akkor is megkeresi őket, ha az automatikus kódellenőrzést kikapcsoltad.
+
+#### Kipróbálható példa két Python-fájllal
+
+1. Hozz létre egy Projektet Python-kezdőfájllal. A **Forráskód hozzáadása** gombbal hozz létre egy `szamitas.py` nevű fájlt. Írd bele az alábbi függvényt, majd illeszd be a Projektbe.
+
+   ```python
+   def osszesit(adatok):
+       return sum(adatok)
+   ```
+
+2. Nyisd meg a `main.py` fájlt, és futtasd az alábbi kódot.
+
+   ```python
+   import omi
+   from szamitas import osszesit
+
+   adatok = [["Év", "Darab"], ["1720", osszesit([18, 24])]]
+   omi.chart("bar", adatok, "Fennmaradt iratok")
+   ```
+
+3. A grafikonon a 42-es érték jelenik meg. A kódot és a grafikont együtt is beillesztheted. Ha később módosítod a `szamitas.py` függvényét, és frissíted a kódblokkot, a grafikon elavultként jelenik meg. Az újrafuttatáshoz a Stúdió a `main.py` fájlt nyitja meg.
+
+#### Melyik fájl hogyan tölthető be?
+
+| Belépési pont | Helyi függőség |
+| --- | --- |
+| JavaScript, TypeScript | Az `import { osszeg } from "./szamitas"` a helyi modult keresi. A `.js` és `.ts` modulok együtt is használhatók. A `require("./szamitas")` és a JSON alapértelmezett importja is támogatott. Az `import type` önmagában nem futtatja a modult. |
+| Python | A `from szamitas import osszesit` és a `from .szamitas import osszesit` is a `szamitas.py` fájlt keresi. A csomagolt standard könyvtár és az `omi` segédfüggvények elérhetők. A saját fájlnak adj ezekétől eltérő nevet. |
+| Lua | A `local adatok = require("adatok")` az `adatok.lua` által visszaadott értéket használja. |
+| SQLite | Írd a fájl elejére külön sorba a `-- omi:include alap.sql` megjegyzést. Több ilyen sor is lehet az első SQL-utasítás előtt. A Stúdió a függőségi sorrendet követve minden előkészítő fájlt egyszer futtat, majd ugyanabban az üresen indult adatbázisban végrehajtja a fő fájlt. A táblázatos kimenethez csak a végső lekérdezés adjon vissza sorokat. |
+
+A projektfájlokat a nevükkel hivatkozd. A futtató a közvetlenül megadott helyi függőségeket követi, alkönyvtárak, külső csomagtárak és menet közben előállított modulnevek feloldása nélkül. A körkörös vagy többértelmű helyi hivatkozás megszakítja a futtatást. Hiányzó függőség vagy futási hiba esetén a hibajelzés megmarad, és a részeredmény nem illeszthető be.
 
 ### Az eredmény beszúrása a kéziratba
 
@@ -119,7 +177,7 @@ Ha a kéziratban átírod a forrást, a kapcsolt táblázatnál vagy grafikonná
 
 A Stúdió minden eredményhez külön menti az utoljára elfogadott kód és programnyelv ellenőrzőösszegét az `.omi` fájlban. Ha visszaállítod azt a kódváltozatot, a jelzés eltűnik. A kézzel létrehozott és a korábbi, ellenőrzőösszeg nélküli kapcsolatok az első jóváhagyott frissítésig **Még nincs ellenőrizve** jelzést kapnak. Hiányzó vagy többször szereplő forrásazonosítónál ellenőrizd a kapcsolatot.
 
-A jelzés a forráskód változását követi. A kézzel módosított adatokat és a külső adatforrások változását nem ellenőrzi. Az ellenőrzőösszeg és a figyelmeztetés kimarad a publikációból.
+A Projektben az elfogadott eredményhez a Stúdió megőrzi a hivatkozott modulok nevét, és a közvetett függőségek tartalmát is figyelembe veszi az ellenőrzőösszegben. A segédfájl törlése, átnevezése vagy módosítása is elavulttá teheti az eredményt. Egy független fájl módosítása nem érinti. A hivatkozások listája kimarad a publikációból. A kézzel módosított adatokat és a külső adatforrások változását nem ellenőrzi. Az ellenőrzőösszeg és a figyelmeztetés kimarad a publikációból.
 
 #### Együttes frissítés publikálás előtt
 
@@ -242,7 +300,7 @@ A szerkeszthető ábrához az adatokat kell kiírni. Egy kész PNG vagy SVG kép
 A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le a kiválasztott futtatómotort. A Python motor tömörítés előtt mintegy 26 MB. A böngésző és a hálózat beállításaitól függ, hogy gyorsítótárból vagy hálózatról érkezik. A programot a saját eszközöd hajtja végre egy elkülönített WebAssembly-környezetben, külön munkaszálon. A futtató nem küldi a forráskódot és a kimenetet a szerverre. A kéziratba beillesztett kódra továbbra is a kézirat mentési és megosztási beállításai érvényesek.
 
 - A futtatás feltétele a WebAssembly és a Web Worker támogatása. Ha a motor nem érhető el, a forrás továbbra is szerkeszthető. Szerveroldali futtatásra nincs átváltás.
-- A forrás legfeljebb 256 KiB UTF-8 szöveg lehet. Az időkorlát 5 másodperc a motor előkészítése után. A WebAssembly lineáris memóriájának felső határa 64 MiB, a kimeneté 64 KiB.
+- Egy futtatott fájl legfeljebb 256 KiB UTF-8 szöveg lehet. A Projekt legfeljebb 256 forrásfájlt és a nevekkel együtt összesen 4 MiB kódot adhat át a helyi munkaszálnak. Az időkorlát 5 másodperc a motor előkészítése után. A WebAssembly lineáris memóriájának felső határa 64 MiB, a kimeneté 64 KiB.
 - A program nem kap hozzáférést a Stúdió felületéhez, a teljes kézirathoz, a készülék fájljaihoz, külső hálózathoz vagy rendszerparancsokhoz. Külső csomagok telepítése és interaktív adatbevitel nem támogatott.
 - Csak ellenőrzött forrást indíts el. Minden futtatás friss környezetben kezdődik, az előző futás változói és táblái nem maradnak meg.
 

@@ -178,6 +178,7 @@
     "@codemirror/lint": "6.9.8",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
+    "@codemirror/streamparser": "6.0.0",
     "@codemirror/view": "^6.44.3",
     "@hocuspocus/provider": "^4.7.0",
     "@lezer/common": "1.5.7",

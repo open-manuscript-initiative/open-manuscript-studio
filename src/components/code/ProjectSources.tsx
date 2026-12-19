@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
-import { CodeXml, GitBranch, Plus } from 'lucide-react';
+import { checkCopy } from '../../i18n/codeChecks';
+import { ListChecks, CodeXml, GitBranch, Plus } from 'lucide-react';
 import { projectCopy } from '../../i18n/project';
 import { codeFileName, linkedSource, sourceLanguage } from '../../editor/codeDocument';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
@@ -8,8 +9,8 @@ import './ProjectSources.css';
 
 const ProjectGitHub = lazy(() => import('./ProjectGitHub'));
 
-export function ProjectSources({ editor, locale, open, append }: {
-  editor: Editor; locale: string; open: () => void; append: () => void;
+export function ProjectSources({ editor, locale, open, check, append }: {
+  editor: Editor; locale: string; open: () => void; check: () => void; append: () => void;
 }) {
   const copy = projectCopy(locale);
   const [github, setGithub] = useState(false);
@@ -27,13 +28,13 @@ export function ProjectSources({ editor, locale, open, append }: {
   } });
   const active = sources.find(item => item.id === selected) ?? sources[0];
 
-  function launch(create: boolean) {
+  function launch(create: boolean, action = open) {
     if (editor.isDestroyed || !editor.isEditable) return;
     editor.view.focus();
     if (useFormattingStore.getState().target?.editor !== editor) return;
     if (create) { append(); return; }
     const source = active && linkedSource(editor.state.doc, active.id);
-    if (source && editor.commands.setTextSelection(source.pos + 1)) open();
+    if (source && editor.commands.setTextSelection(source.pos + 1)) action();
   }
 
   return <div className="omi-project-sources" role="group" aria-label={copy.sources}>
@@ -43,6 +44,7 @@ export function ProjectSources({ editor, locale, open, append }: {
         {sources.map(({ id, name }, index) => <option key={id} value={id}>{index + 1} · {name}</option>)}
       </select>
       <button type="button" onClick={() => launch(false)}><CodeXml size={16} aria-hidden />{copy.edit}</button>
+      <button type="button" onClick={() => launch(false, check)}><ListChecks size={16} aria-hidden />{checkCopy(locale.split('-')[0]!).project}</button>
     </>}
     <button type="button" onClick={() => launch(true)}><Plus size={16} aria-hidden />{copy.add}</button>
     <button type="button" onClick={() => setGithub(true)}><GitBranch size={16} aria-hidden />GitHub</button>

@@ -6,7 +6,7 @@ import { closeHistory } from '@tiptap/pm/history';
 import { OMI_VISUAL_NODE } from './continuousManuscriptDocument';
 import { refreshVisualData, type DataVisual } from '../model/refreshVisualData';
 
-import { codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
+import { fileIndex, validInputs, codeFileName, codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
 export { codeLimit, codeLanguages, codeFileName, languages, languageForFile, type CodeLanguage } from '../model/codeFiles';
 
 export function readCodeFile(bytes: ArrayBuffer) {
@@ -81,6 +81,54 @@ function blockDigest(node: Node) {
   return digest;
 }
 
+export type SourceUnit = { id: string; language: CodeLanguage; name: string; source: string };
+const projectCache = new WeakMap<Node, SourceUnit[]>();
+const unitCache = new WeakMap<Node, SourceUnit>();
+
+export function projectFiles(doc: Node) {
+  const cached = projectCache.get(doc);
+  if (cached) return cached;
+  const files: SourceUnit[] = [];
+  doc.forEach((node, pos) => {
+    const { omiBlockId: id, omiSourceName } = node.attrs;
+    if (node.type.name !== 'codeBlock' || linkedSource(doc, id)?.pos !== pos) return;
+    let unit = unitCache.get(node);
+    if (!unit) {
+      const language = sourceLanguage(node.attrs.language);
+      const name = codeFileName(typeof omiSourceName === 'string' ? omiSourceName : 'source', language);
+      unit = { id, language, name, source: node.textContent };
+      unitCache.set(node, unit);
+    }
+    files.push(unit);
+  });
+  projectCache.set(doc, files);
+  return files;
+}
+
+// Re-resolve the keys recorded by a successful run. Only reachable inputs
+// affect the result. A new shadowing file or an ambiguous rename also counts.
+export function runDigest(base: string, inputs?: string[], files?: readonly SourceUnit[]) {
+  if (!inputs || !inputs.length) return base;
+  if (!validInputs(inputs) || !files?.length) return '';
+  const entry = files[0]!;
+  const index = fileIndex(files);
+  const hashes = new Map<SourceUnit, string>();
+  const script = ['javascript', 'typescript'].includes(entry.language);
+  const dependencies = inputs.map(key => {
+    const matches = script ? index.script(key) : index.lookup(key);
+    if (matches.length !== 1) return [key, matches.length];
+    const file = files[matches[0]!]!;
+    if (!hashes.has(file)) hashes.set(file, sourceDigest(file.language, file.source));
+    return [key, file.name, hashes.get(file)];
+  });
+  return sourceDigest(entry.language, JSON.stringify([base, entry.name, index.lookup(entry.name).length, dependencies]));
+}
+
+export function entryFirst(files: SourceUnit[], id: string) {
+  const entry = files.find(file => file.id === id);
+  return entry ? [entry, ...files.filter(file => file !== entry)] : undefined;
+}
+
 export type ResultStatus = 'current' | 'outdated' | 'unverified' | 'missingSource';
 export function compareResult(data: DataVisual, digest: string): ResultStatus {
   const saved = data.sourceCodeDigest;
@@ -91,7 +139,9 @@ export function compareResult(data: DataVisual, digest: string): ResultStatus {
 export function resultStatus(doc: Node, data: DataVisual): ResultStatus | undefined {
   if (!data.sourceCodeBlockId) return;
   const source = linkedSource(doc, data.sourceCodeBlockId);
-  return source ? compareResult(data, blockDigest(source.node)) : 'missingSource';
+  if (!source) return 'missingSource';
+  const files = data.sourceCodeInputs ? entryFirst(projectFiles(doc), data.sourceCodeBlockId) : undefined;
+  return compareResult(data, runDigest(blockDigest(source.node), data.sourceCodeInputs, files));
 }
 
 // Only top-level manuscript blocks have persistent IDs. Never infer a
@@ -128,8 +178,8 @@ export type CodeInsertion =
   | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
   | { kind: 'source'; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean }
-  | { kind: 'output'; output: CodeOutput; runDigest?: string; refreshId?: string; linkSource?: boolean }
-  | { kind: 'both'; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
+  | { kind: 'output'; output: CodeOutput; runDigest?: string; inputs?: string[]; refreshId?: string; linkSource?: boolean }
+  | { kind: 'both'; runDigest?: string; inputs?: string[]; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
 // Never interpret source as HTML, and never replace a selection containing notes or citations.
@@ -151,6 +201,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
     if (!sourceId || !target || target.linked === insertion.enabled) return null;
     const data = { ...target.data };
     delete data.resultHistory;
+    delete data.sourceCodeInputs;
     if (insertion.enabled) {
       data.sourceCodeBlockId = sourceId;
       data.sourceCodeDigest = 'linked:' + blockDigest($from.parent);
@@ -193,16 +244,20 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
   if (insertion.kind !== 'source') {
     const { output } = insertion;
     // Output-only updates may come from an unsaved draft in the code editor.
-    const appliedDigest = () => insertion.kind === 'both'
-      ? sourceDigest(insertion.language, insertion.text)
-      : insertion.runDigest ?? blockDigest($from.parent);
+    const setRun = (data: DataVisual, linked: boolean) => {
+      delete data.sourceCodeInputs;
+      delete data.sourceCodeDigest;
+      if (!linked) return;
+      data.sourceCodeDigest = insertion.runDigest ?? (insertion.kind === 'both'
+        ? sourceDigest(insertion.language, insertion.text) : blockDigest($from.parent));
+      if (insertion.inputs?.length && validInputs(insertion.inputs)) data.sourceCodeInputs = insertion.inputs;
+    };
     if (refreshId !== undefined) {
       const target = refreshTargets(state).find(item => item.id === refreshId);
       if (!target || typeof output === 'string') return null;
       const data = refreshVisualData(target.data, output);
       if (!data) return null;
-      if (target.linked) data.sourceCodeDigest = appliedDigest();
-      else delete data.sourceCodeDigest;
+      setRun(data, target.linked);
       // The edited source may have shifted the result in either direction.
       const pos = tr.mapping.map(target.pos);
       const node = tr.doc.nodeAt(pos);
@@ -224,13 +279,9 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
       if (!visual || (output.kind !== 'table' && output.kind !== 'chart')) return null;
       const id = (replaceEmpty && attrs.omiBlockId) || crypto.randomUUID();
       const data = { ...output };
-      if (sourceId) {
-        data.sourceCodeBlockId = sourceId;
-        data.sourceCodeDigest = appliedDigest();
-      } else {
-        delete data.sourceCodeBlockId;
-        delete data.sourceCodeDigest;
-      }
+      if (sourceId) data.sourceCodeBlockId = sourceId;
+      else delete data.sourceCodeBlockId;
+      setRun(data, !!sourceId);
       const node = visual.createChecked({
         omiBlockId: id, omiAnchorId: id, omiBlockType: output.kind,
         omiSectionId: (append ? state.doc.lastChild : selected ?? $to.node(1))?.attrs.omiSectionId, omiVisual: recordResult(undefined, data, actor, 'created'),

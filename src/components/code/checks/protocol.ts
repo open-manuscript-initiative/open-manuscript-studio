@@ -14,6 +14,7 @@ export const issueLimit = 50;
 export const typeRules = ['typeMismatch', 'property', 'unknownName', 'arguments', 'nullish', 'external', 'typeOther'] as const;
 export type TypeRule = typeof typeRules[number];
 export const rules = [
+  'duplicateFile', 'ambiguous', 'missing', 'cycle', 'outside',
   ...typeRules, 'assignment', 'divideZero', 'unreachable',
   'syntax', 'incomplete', 'expression', 'string', 'colon', 'indent', 'closing', 'end',
   'tag', 'comma', 'json', 'sqlColumns', 'redeclared', 'returnOutside', 'semicolon',
@@ -25,7 +26,7 @@ export type CheckInput = { language: CodeLanguage; source: string };
 export type Report = { issues: Issue[]; truncated: boolean };
 
 export function severity(rule: Rule) {
-  return rule === 'assignment' || rule === 'divideZero' || rule === 'unreachable' || rule === 'external' ||
+  return rule === 'cycle' || rule === 'outside' || rule === 'assignment' || rule === 'divideZero' || rule === 'unreachable' || rule === 'external' ||
     rule === 'duplicateKey' || rule === 'direction' || rule === 'debugger' || rule === 'conflict'
     ? 'warning' : 'error';
 }
