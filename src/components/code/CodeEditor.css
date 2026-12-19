@@ -195,3 +195,12 @@
 .omi-code-editor .code-links .code-tools select { min-width: 0; max-width: 100%; }
 .omi-code-editor .code-links .code-tools button { color: #6d2130; white-space: normal; }
 .omi-code-editor .code-data-options .code-suggested { font-weight: 600; color: #185e52; }
+.omi-code-editor .code-publication {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.omi-code-editor .code-publication:has(:checked) { color: #6d2130; background: #f5e9ec; border-radius: 6px; }

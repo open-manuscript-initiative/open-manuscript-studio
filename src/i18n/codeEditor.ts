@@ -1,4 +1,5 @@
 const en = {
+  hideCode: 'Hide source in publication', hideHint: 'The editable OMI file retains the source and its links. Published results remain visible.',
   links: 'Linked results', chooseLink: 'Table or chart to link', linked: 'Linked',
   link: 'Link to this code block', unlink: 'Unlink result', relink: 'Move link to this code block',
   linkBoth: 'Link when inserting code and result together', linkNew: 'Link to this code block',
@@ -33,6 +34,7 @@ const en = {
   ready: 'Insert after the current block', edit: 'Editing a manuscript code block', standalone: 'Standalone file',
 };
 const hu: typeof en = {
+  hideCode: 'Forráskód elrejtése a publikációban', hideHint: 'A szerkeszthető OMI-fájl megőrzi a kódot és a kapcsolatait. Az eredmények megjelennek a kiadványban.',
   links: 'Kapcsolt eredmények', chooseLink: 'Kapcsolandó táblázat vagy grafikon', linked: 'Kapcsolt',
   link: 'Kapcsolás ehhez a kódblokkhoz', unlink: 'Kapcsolat megszüntetése', relink: 'Kapcsolat áthelyezése erre a kódblokkra',
   linkBoth: 'Összekapcsolás a kód és az eredmény együttes beszúrásakor', linkNew: 'Kapcsolás ehhez a kódblokkhoz',
@@ -67,6 +69,7 @@ const hu: typeof en = {
   ready: 'Beszúrás az aktuális blokk után', edit: 'Kéziratbeli kódblokk szerkesztése', standalone: 'Önálló fájl',
 };
 const de: typeof en = {
+  hideCode: 'Quellcode in der Veröffentlichung ausblenden', hideHint: 'Die bearbeitbare OMI-Datei behält den Quellcode und seine Verknüpfungen. Ergebnisse bleiben in der Veröffentlichung sichtbar.',
   links: 'Verknüpfte Ergebnisse', chooseLink: 'Tabelle oder Diagramm zum Verknüpfen', linked: 'Verknüpft',
   link: 'Mit diesem Codeblock verknüpfen', unlink: 'Verknüpfung aufheben', relink: 'Verknüpfung auf diesen Codeblock übertragen',
   linkBoth: 'Beim gemeinsamen Einfügen von Code und Ergebnis verknüpfen', linkNew: 'Mit diesem Codeblock verknüpfen',

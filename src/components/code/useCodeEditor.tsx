@@ -42,11 +42,11 @@ function captureTarget(): CodeTarget {
     recapture: () => available() ? captureTarget() : null,
     apply(insertion: CodeInsertion) {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
-      const visual = insertion.kind === 'link' || (insertion.kind !== 'source' && typeof insertion.output !== 'string');
+      const visual = insertion.kind === 'link' || ('output' in insertion && typeof insertion.output !== 'string');
       if (visual && !canInsertVisual()) return false;
       const tr = codeTransaction(snapshot, insertion);
       if (!tr) return false;
-      if (insertion.kind === 'link') {
+      if (insertion.kind === 'link' || insertion.kind === 'visibility') {
         editor.view.dispatch(tr);
         return tr.doc.eq(editor.state.doc);
       }

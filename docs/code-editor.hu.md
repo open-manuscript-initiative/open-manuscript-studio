@@ -20,6 +20,18 @@ A fájlmentés és a kézirat frissítése külön művelet. A beillesztett kód
 
 A beszúráshoz szerkeszthető kéziratszöveg és szerkezeti szerkesztési jogosultság szükséges. Ha közben változott a kézirat vagy a jogosultságod, mentsd fájlba a kódot. Nyisd meg újra a megfelelő bekezdésnél a kódszerkesztőt, majd olvasd be a fájlt.
 
+### Csak az eredmény megjelenítése a kiadványban
+
+A **Forráskód elrejtése a publikációban** beállítás kódblokkonként kapcsolható. Alapértelmezés szerint a forráskód a kiadványban is megjelenik.
+
+1. Új kódnál jelöld be a **Forráskód elrejtése a publikációban** lehetőséget. Futtasd a kódot, hagyd bekapcsolva az összekapcsolást, majd válaszd a **Kód és táblázat beszúrása** vagy **Kód és grafikon beszúrása** gombot.
+2. Meglévő kódblokkra kattints duplán, és állítsd be a jelölőnégyzetet. A változás azonnal érvényes, a kódot nem kell újrafuttatnod. A forrás ismételt közléséhez töröld a jelölést.
+3. A szerkesztőben a **Kihagyva a publikációból** felirat jelzi az érintett blokkot. A kód továbbra is szerkeszthető, és futtatás után a kapcsolt eredmény frissíthető. A frissítés megtartja a láthatósági beállítást.
+
+A kiadványban az eredmények és felirataik megmaradnak. A HTML-ben és a nyomtatási PDF-ben a rejtett kód helyén üres blokk sem marad. A grafikonok megjelenítése a választott formátum támogatásától függ. A szöveges LaTeX-, MIF-, SLA- és XTG-kimenet az adatsorokat is tartalmazza.
+
+**Megosztáskor figyelj a fájltípusra.** A szerkeszthető `.omi` fájlban és a közös munkapéldányban a forráskód továbbra is olvasható. A kiadványba korábban külön szövegként vagy önálló szövegkeretbe másolt részleteket a beállítás nem távolítja el.
+
 ## Helyi futtatás
 
 A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban és a kéziratból megnyitott kódblokkban is a **Helyi futtatás** gombbal indíthatod a teljes szerkesztőben lévő forrást. Az eredmény és a hibák a **Helyi kimenet** panelen jelennek meg. A **Leállítás** azonnal megszakítja a futtatást. A forrás vagy a nyelv megváltoztatása is leállítja a folyamatot.

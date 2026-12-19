@@ -26,7 +26,7 @@ const schema = new Schema({ nodes: {
   [OMI_VISUAL_NODE]: { group: 'block', atom: true, attrs: {
     ...attrs, omiVisual: { default: null }, omiBlockType: { default: null }, omiAnchorId: { default: null },
   } },
-  codeBlock: { group: 'block', content: 'text*', marks: '', code: true, attrs: { ...attrs, language: { default: null } } },
+  codeBlock: { group: 'block', content: 'text*', marks: '', code: true, attrs: { ...attrs, language: { default: null }, omiHideFromPublication: { default: null } } },
 } });
 
 function paragraphState(empty = false) {
@@ -301,11 +301,11 @@ test('only the chosen visual is refreshed across code size changes, OMI projecti
   assert.equal(codeTransaction(duplicate, { ...both, refreshId: 'same' }), null);
 });
 
-test('a linked chart survives an OMI archive round-trip, a move and a source edit', async () => {
+test('a hidden source and linked chart survive an OMI archive round-trip, a move and a source edit', async () => {
   const original = paragraphState();
   const data = readDataOutput('Year,Count\n1700,42\n', 'python')!;
   const output = chartResult(data, true, 'bar')!;
-  const pair = original.apply(codeTransaction(original, { kind: 'both', output, linkSource: true,
+  const pair = original.apply(codeTransaction(original, { kind: 'both', output, linkSource: true, hideFromPublication: true,
     language: 'python', text: 'print(42)' })!);
   const sourceId = pair.doc.child(1).attrs.omiBlockId;
   assert.ok(sourceId);
@@ -320,6 +320,8 @@ test('a linked chart survives an OMI archive round-trip, a move and a source edi
   const loaded = await inspectOmiContainer(archive.bytes);
   assert.equal(loaded.validForImport, true, JSON.stringify(loaded.diagnostics));
   const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(loaded.manuscript!.sections));
+  assert.equal(reopened.child(1).attrs.omiHideFromPublication, true);
+  assert.equal(reopened.child(1).textContent, 'print(42)');
   const moved = schema.node('doc', null, [reopened.lastChild!, reopened.firstChild!, reopened.child(1)]);
   const selected = EditorState.create({ doc: moved,
     selection: TextSelection.create(moved, moved.content.size - 1) });
@@ -332,6 +334,16 @@ test('a linked chart survives an OMI archive round-trip, a move and a source edi
     output: { ...output, cells: [['Year', 'Count'], ['1700', '1200']] } })!);
   assert.equal(updated.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, sourceId);
   assert.equal(updated.doc.firstChild!.attrs.omiVisual.cells[1][1], '1200');
+  assert.equal(updated.doc.lastChild!.attrs.omiHideFromPublication, true);
+  manuscript.sections = projectContinuousManuscriptDocument(updated.doc.toJSON(), []);
+  const html = renderHtmlArticle(manuscript).html;
+  const xml = renderJatsArticle(manuscript).xml;
+  assert.match(html, /data-chart-type="bar"/);
+  assert.match(xml, /fig-type="chart"/);
+  for (const text of [html, xml]) {
+    assert.match(text, /1200/);
+    assert.doesNotMatch(text, /print\(1200\)|omiHideFromPublication|sourceCodeBlockId/);
+  }
 });
 
 test('linking existing results uses the selected source ID, protects other links and supports undo', () => {
@@ -371,4 +383,25 @@ test('output-only linking requires an embedded source, and guest data cannot cre
   const attached = source.apply(codeTransaction(source, { kind: 'output', output, linkSource: true })!);
   assert.equal(attached.doc.lastChild!.attrs.omiVisual.sourceCodeBlockId, 'original');
   assert.ok(source.doc.firstChild!.eq(attached.doc.firstChild!));
+});
+
+test('visibility changes are undoable and never change source text, block IDs, links or literal output', () => {
+  const blank = paragraphState(true);
+  assert.equal(codeTransaction(blank, { kind: 'visibility', hidden: true }), null);
+  const source = blank.apply(codeTransaction(blank, { kind: 'source', language: 'python', text: 'print(123)' })!);
+  const hidden = source.apply(codeTransaction(source, { kind: 'visibility', hidden: true })!);
+  assert.ok(undo(hidden, tr => assert.ok(hidden.apply(tr).doc.eq(source.doc))));
+  const shown = hidden.apply(codeTransaction(hidden, { kind: 'visibility', hidden: false })!);
+  assert.ok(shown.doc.eq(source.doc));
+  const result = hidden.apply(codeTransaction(hidden, { kind: 'both', text: 'print(124)', language: 'python', output: '124' })!);
+  assert.equal(codeTransaction(result, { kind: 'visibility', hidden: true }), null);
+  const manuscript = createTestManuscript();
+  manuscript.sections = projectContinuousManuscriptDocument(result.doc.toJSON(), []);
+  assert.equal(manuscript.sections[0]!.blocks[0]!.id, 'original');
+  assert.match(manuscript.sections[0]!.blocks[0]!.content, /print\(124\)/);
+  assert.match(renderHtmlArticle(manuscript).html, /language-output">124/);
+  assert.doesNotMatch(renderHtmlArticle(manuscript).html, /print\(124\)/);
+  manuscript.sections = projectContinuousManuscriptDocument(shown.doc.toJSON(), []);
+  assert.doesNotMatch(manuscript.sections[0]!.blocks[0]!.content, /omiHideFromPublication/);
+  assert.match(renderHtmlArticle(manuscript).html, /print\(123\)/);
 });

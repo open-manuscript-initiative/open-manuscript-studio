@@ -55,6 +55,8 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const [exported, setExported] = useState(false);
   const [notice, setNotice] = useState('');
   const [destination, setDestination] = useState(target);
+  const [hideOnInsert, setHideOnInsert] = useState(false);
+  const hideFromPublication = destination?.block ? destination.block.attrs.omiHideFromPublication === true : hideOnInsert;
   const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, destination);
   const dirty = !doc.eq(saved);
   const updatedLanguage = destination?.block && language !== initial.language;
@@ -145,7 +147,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
 
   function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) {
     if (!destination?.apply(includeSource
-      ? { kind: 'both', output, refreshId, linkSource, text: doc.toString(), language }
+      ? { kind: 'both', output, refreshId, linkSource, hideFromPublication, text: doc.toString(), language }
       : { kind: 'output', output, refreshId, linkSource })) {
       setError(copy.stale);
       return;
@@ -159,6 +161,21 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     } else onClose();
   }
 
+  function changeVisibility(hidden: boolean) {
+    if (!destination?.block) {
+      setHideOnInsert(hidden);
+      return;
+    }
+    // Toggle the stored attribute without saving a draft or rerunning the code.
+    if (!destination.apply({ kind: 'visibility', hidden })) {
+      setError(copy.stale);
+      return;
+    }
+    setError('');
+    setNotice('');
+    setDestination(destination.recapture());
+  }
+
   function changeLink(targetId: string, enabled: boolean) {
     if (!destination?.apply({ kind: 'link', targetId, enabled })) {
       setError(copy.stale);
@@ -170,7 +187,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   }
 
   function apply() {
-    if (destination?.apply({ kind: 'source', text: doc.toString(), language })) onClose();
+    if (destination?.apply({ kind: 'source', text: doc.toString(), language, hideFromPublication })) onClose();
     else setError(copy.stale);
   }
 
@@ -237,6 +254,12 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
         </select>
         <button type="button" title={copy.wrap} aria-label={copy.wrap} aria-pressed={wrap}
           onClick={() => setWrap(!wrap)}><WrapText /><span>{copy.wrap}</span></button>
+        {destination && destination.block?.attrs.language !== 'output' &&
+          <label className="code-publication" title={copy.hideHint}>
+            <input type="checkbox" checked={hideFromPublication} disabled={busy}
+              onChange={event => changeVisibility(event.target.checked)} />
+            {copy.hideCode}
+          </label>}
         {execution.control}
       </div>
       {destination?.sourceId && destination.targets.length > 0 &&

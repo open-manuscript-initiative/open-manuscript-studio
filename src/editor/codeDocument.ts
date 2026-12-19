@@ -91,10 +91,11 @@ export function selectedVisual(state: EditorState) {
 }
 
 export type CodeInsertion =
+  | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
-  | { kind: 'source'; text: string; language: CodeLanguage }
+  | { kind: 'source'; text: string; language: CodeLanguage; hideFromPublication?: boolean }
   | { kind: 'output'; output: CodeOutput; refreshId?: string; linkSource?: boolean }
-  | { kind: 'both'; text: string; language: CodeLanguage; output: CodeOutput; refreshId?: string; linkSource?: boolean };
+  | { kind: 'both'; text: string; language: CodeLanguage; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
 // Never interpret source as HTML, and never replace a selection containing notes or citations.
@@ -103,6 +104,11 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
   const type = state.schema.nodes.codeBlock;
   const selected = selectedVisual(state);
   if (!type || (!selected && (!$from.depth || !$to.depth))) return null;
+  if (insertion.kind === 'visibility') {
+    const source = codeAtSelection(state);
+    if (!source || source.attrs.language === 'output' || (source.attrs.omiHideFromPublication === true) === insertion.hidden) return null;
+    return closeHistory(state.tr).setNodeAttribute($from.before(), 'omiHideFromPublication', insertion.hidden ? true : null);
+  }
   if (insertion.kind === 'link') {
     const sourceId = selectedSourceId(state);
     const target = refreshTargets(state).find(item => item.id === insertion.targetId);
@@ -130,7 +136,11 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
     const { text } = insertion;
     if (!text.length || text.includes('\0')) return null;
     const language = previous?.attrs.language === 'output' && insertion.language === 'text' ? 'output' : insertion.language;
-    const code = type.createChecked({ ...attrs, ...(sourceId ? { omiBlockId: sourceId } : {}), language }, state.schema.text(text));
+    const hidden = insertion.hideFromPublication ?? previous?.attrs.omiHideFromPublication;
+    const code = type.createChecked({
+      ...attrs, ...(sourceId ? { omiBlockId: sourceId } : {}), language,
+      omiHideFromPublication: language !== 'output' && hidden === true ? true : null,
+    }, state.schema.text(text));
     if (previous || empty) tr.replaceWith(start, $from.after(), code);
     else tr.insert(start, code);
     tr.setSelection(TextSelection.create(tr.doc, start + 1 + text.length));

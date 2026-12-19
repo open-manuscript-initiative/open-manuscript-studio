@@ -1067,3 +1067,15 @@
   border-inline-start-color: #185e52;
   background: #f0f7f5;
 }
+.omi-continuous-tiptap-editor pre[data-omi-hidden-code] { border-inline-start-style: dashed; }
+.omi-continuous-tiptap-editor pre[data-omi-hidden-code]::before {
+  content: attr(data-omi-hidden-code);
+  display: block;
+  margin-bottom: .4em;
+  font: 600 12px/1.4 system-ui, sans-serif;
+  color: #6d2130;
+  user-select: none;
+}
+@media print {
+  pre[data-omi-hidden-code] { display: none !important; }
+}

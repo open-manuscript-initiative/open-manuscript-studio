@@ -21,15 +21,23 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
     .filter((annotation) => !isPublicPublicationNote(annotation))
     .map((annotation) => annotation.id));
 
-  function contentView(content: string): string {
-    if (options.preserveHiddenText && !privateIds.size) return content;
-    type Node = { type?: string; attrs?: { noteId?: unknown; table?: unknown }; marks?: {type?:string;attrs?:Record<string,unknown>}[]; content?: Node[] };
+  function contentView(content: string, wholeBlock = false): string {
+    if (!content) return content;
+    type Node = { type?: string; attrs?: { noteId?: unknown; table?: unknown; omiHideFromPublication?: unknown }; marks?: {type?:string;attrs?:Record<string,unknown>}[]; content?: Node[] };
     let changed = false;
+    let removedSource = false;
     function visit(node: Node): Node | undefined {
+      // The editable DOCX option preserves ordinary hidden characters, but
+      // excluded source code must never be embedded as recoverable text.
+      if (node.type === 'codeBlock' && node.attrs?.omiHideFromPublication === true) {
+        changed = true;
+        removedSource = true;
+        return undefined;
+      }
       if (!options.preserveHiddenText && node.marks?.some(mark=>mark.type==='omiHiddenText' && normalizeDirectValue('omiHiddenText',mark.attrs?.value)===true)) { changed=true; return undefined; }
       if (node.type === 'omiNote' && typeof node.attrs?.noteId === 'string'
         && privateIds.has(node.attrs.noteId)) { changed=true; return undefined; }
-      if(node.type==='omiCellTable'){
+      if (node.type === 'omiCellTable' && (!options.preserveHiddenText || privateIds.size)) {
         const table=cellNestedTable(node);
         if(table){changed=true;return {...node,attrs:{table:projectTable(table)}};}
       }
@@ -42,6 +50,7 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
       const parsed = JSON.parse(content) as Node;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return content;
       const projected = visit(parsed);
+      if (wholeBlock && removedSource && (!projected || (projected.type === 'doc' && !projected.content?.length))) return '';
       return changed ? JSON.stringify(projected ?? { type: 'doc', content: [] }) : content;
     } catch {
       // Legacy plain text has no structured annotation anchor to remove.
@@ -69,8 +78,13 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
     return {...table,cells,cellContent};
   }
   const sections=mapManuscriptBlocks(manuscript.sections,block=>{
-    const content=contentView(block.content);
-    const table=block.visual;
+    const content = contentView(block.content, true);
+    if (!block.visual && block.content && !content) return null;
+    let table = block.visual;
+    if ((table?.kind === 'table' || table?.kind === 'chart') && table.sourceCodeBlockId) {
+      table = { ...table };
+      delete table.sourceCodeBlockId;
+    }
     if(table?.kind==='table'&&table.cellContent&&(!options.preserveHiddenText||privateIds.size)) return {...block,content,visual:projectTable(table)};
     if(table?.kind==='image'&&table.imageEditing) {
       const visual={...table};
@@ -79,6 +93,7 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
       delete visual.imageEditing;
       return {...block,content,visual};
     }
+    if (table !== block.visual) return { ...block, content, visual: table };
     return content===block.content ? block : {...block,content};
   });
   const indexEntries = privateIds.size && manuscript.indexEntries?.some(entry => entry.noteTarget && privateIds.has(entry.noteTarget.noteId))

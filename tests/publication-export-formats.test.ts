@@ -1,3 +1,5 @@
+import { buildIdmlExport } from '../src/services/exportIdml.ts';
+import { buildOdtExport } from '../src/services/exportOdt.ts';
 import { publicPublicationManuscript } from '../src/model/publicationAnnotations.ts';
 import { buildLatexExport } from '../src/services/exportLatex.ts';
 import { buildMifExport } from '../src/services/exportMif.ts';
@@ -557,4 +559,54 @@ test('OMP volume publication EPUB packages chapter XHTML, exact identifiers and 
   await putAssetPayload(source.id, asset.id, new Uint8Array([1]));
   await assert.rejects(buildEpubPublicationExport(source), /integrity/);
   clearMemoryAssetCache();
+});
+
+test('publication formats omit source bytes while retaining the linked result and ordinary listings', () => {
+  const manuscript = createVersionedTestManuscript();
+  const code = (hidden: boolean) => ({
+    type: 'codeBlock', attrs: { language: 'python', omiHideFromPublication: hidden },
+    content: [{ type: 'text', text: hidden ? 'OmitSourceMarker' : 'VisibleListing' }],
+  });
+  const doc = (...content: unknown[]) => JSON.stringify({ type: 'doc', content });
+  const section = manuscript.sections[0]!;
+  section.blocks = [
+    { id: 'hidden-code', type: 'paragraph', content: doc(code(true)) },
+    { id: 'result', type: 'table', content: '', visual: { kind: 'table', sourceCodeBlockId: 'hidden-code',
+      headerRows: 1, cells: [['Category', 'Total'], ['Letters', '597']] } },
+    { id: 'mixed', type: 'paragraph', content: doc(code(true), code(false)) },
+  ];
+  const before = JSON.stringify(manuscript);
+  const projected = publicPublicationManuscript(manuscript);
+  assert.deepEqual(projected.sections[0]!.blocks.map(block => block.id), ['result', 'mixed']);
+  assert.doesNotMatch(JSON.stringify(projected.sections), /OmitSourceMarker|sourceCodeBlockId/);
+  const zipText = (bytes: Uint8Array) => [...readStoreZipEntries(bytes).values()]
+    .map(entry => new TextDecoder().decode(entry)).join('\n');
+  const outputs = {
+    html: renderHtmlArticle(manuscript).html, pdf: buildPdfPrintDocument(manuscript),
+    jats: renderJatsArticle(manuscript).xml, latex: buildLatexExport(manuscript).text,
+    docx: zipText(buildDocxExport(manuscript).bytes), odt: zipText(buildOdtExport(manuscript).bytes),
+    epub: zipText(buildEpubExport(manuscript).bytes), idml: zipText(buildIdmlExport(manuscript).bytes),
+    mif: buildMifExport(manuscript).text, sla: buildSlaExport(manuscript).text, xtg: buildXtgExport(manuscript).text,
+  };
+  for (const [format, output] of Object.entries(outputs)) {
+    assert.doesNotMatch(output, /OmitSourceMarker|sourceCodeBlockId/, format);
+    assert.match(output, /VisibleListing/, format);
+    assert.match(output, /Letters/, format);
+  }
+  assert.equal(JSON.stringify(manuscript), before);
+});
+
+test('excluding a source inside a nested section retains its child blocks and siblings', () => {
+  const manuscript = createVersionedTestManuscript();
+  const child = { id: 'retained', type: 'paragraph', content: 'Keep this text' };
+  const sibling = { id: 'sibling', type: 'paragraph', content: 'Other text' };
+  manuscript.sections[0]!.children = [{ id: 'nested', title: 'Nested', blocks: [{
+    id: 'source', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [
+      { type: 'codeBlock', attrs: { omiHideFromPublication: true }, content: [{ type: 'text', text: 'hidden' }] },
+    ] }), children: [child],
+  }, sibling] }];
+  const published = publicPublicationManuscript(manuscript);
+  assert.deepEqual(published.sections[0]!.children![0]!.blocks, [child, sibling]);
+  assert.equal(publicPublicationManuscript(published), published);
+  assert.equal(manuscript.sections[0]!.children![0]!.blocks[0]!.id, 'source');
 });
