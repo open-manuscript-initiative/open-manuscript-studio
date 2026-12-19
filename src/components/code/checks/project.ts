@@ -14,10 +14,18 @@ export function isTyped(file: CheckInput, input: ProjectInput) {
     ['javascript', 'jsx'].includes(file.language) && input.js;
 }
 
+export function simpleSourceName(name: string) {
+  return name.length <= 255 && /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. -]*$/u.test(name);
+}
+
 // Only offer an editable draft for literal, flat local references. Do not
 // reinterpret package names, escaped strings, subdirectories or URLs as files.
 export function missingSourceName(file: ProjectFile, item: Issue) {
-  if (item.rule !== 'missing' || item.to - item.from > 256) return;
+  if (item.rule === 'missing') return localReferenceName(file, item);
+}
+
+export function localReferenceName(file: ProjectFile, item: Issue) {
+  if (item.pythonBinding === 'nested' || item.to - item.from > 256) return;
   const literal = file.source.slice(item.from, item.to);
   const script = file.language === 'javascript' || file.language === 'typescript';
   let name: string;
@@ -30,7 +38,7 @@ export function missingSourceName(file: ProjectFile, item: Issue) {
   } else if (file.language === 'python') name = literal + '.py';
   else if (file.language === 'sql') name = literal.replace(/^\.\//, '');
   else return;
-  if (!/^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. -]*$/u.test(name) || name.length > 255) return;
+  if (!simpleSourceName(name)) return;
   const language = languageForFile(name);
   if (script ? ['javascript', 'typescript', 'json'].includes(language) : language === file.language) return name;
 }

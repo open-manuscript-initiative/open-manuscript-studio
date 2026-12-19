@@ -52,7 +52,8 @@ export function grammarReference(language: string, ref: SyntaxNodeRef, source: s
     if (start < 0) return;
     const relative = from && nodes[1]?.name === '.';
     const imported = (node: SyntaxNode, bind = false) => collect({ from: node.from, to: node.to,
-      pythonBinding: node.nextSibling?.name === '.' ? 'nested' : bind && node.nextSibling?.name !== 'as' ? 'implicit' : undefined,
+      pythonBinding: (relative && nodes[2]?.name === '.') || node.nextSibling?.name === '.' ? 'nested'
+        : bind && node.nextSibling?.name !== 'as' ? 'implicit' : undefined,
       name: text(node) + '.py', kind: relative ? 'relative' : 'module' });
     if (from && start > 1) {
       const module = nodes.slice(1, start).find(n => n.name === 'VariableName');

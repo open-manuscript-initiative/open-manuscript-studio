@@ -1,3 +1,5 @@
+import { repairOptions } from '../src/components/code/checks/referenceEdit.ts';
+import { planRun } from '../src/components/code/runtime/plan.ts';
 import { planRename } from '../src/components/code/checks/rename.ts';
 import { readRename } from '../src/model/codeRename.ts';
 import assert from 'node:assert/strict';
@@ -361,4 +363,58 @@ test('rename preserves Python bindings, existing aliases, SQL directives, Lua an
     assert.equal(planRename(project([name, ''], ['main.py', 'import calc']).files, 'calc.py'), 'unsupported');
   }
   assert.equal(planRename(project(['totals.py', ''], ['main.py', 'import calc.extra']).files, 'calc.py'), 'unsupported');
+});
+
+test('draft repairs use one literal and resolve the selected target in both checks and local runs', () => {
+  for (const [main, source, name, expected] of [
+    ['main.ts', "import {n} from './clac.js'; // './clac.js'", 'calc.ts', "import {n} from './calc.js'; // './clac.js'"],
+    ['main.js', 'require("./stats.json")', 'data.json', 'require("./data.json")'],
+    ['main.py', 'from . import clac\nprint(clac.n)', 'calc.py', 'from . import calc as clac\nprint(clac.n)'],
+    ['main.py', 'from . import clac as c', 'calc.py', 'from . import calc as c'],
+    ['main.py', 'from .clac import n', 'calc.py', 'from .calc import n'],
+    ['main.lua', 'return require("./clac")', 'calc.lua', 'return require("./calc")'],
+    ['main.lua', 'return require("./clac")', 'calc.lua.lua', 'return require("./calc.lua.lua")'],
+    ['main.sql', '-- omi:include ./dat.sql\nSELECT 1;', 'data set.sql', '-- omi:include ./data set.sql\nSELECT 1;'],
+  ] as const) {
+    const input = project([main, source], [name, name.endsWith('.json') ? '{}' : '']);
+    const reports = readProject(analyzeProject(input), input.files, false)!;
+    const issue = reports[0]!.issues[0]!;
+    const choices = repairOptions(input.files, reports)(issue);
+    assert.equal(choices.length, 1, source);
+    const { before, after } = choices[0]!;
+    assert.equal(before, source.slice(issue.from, issue.to));
+    input.files[0]!.source = source.slice(0, issue.from) + after + source.slice(issue.to);
+    assert.equal(input.files[0]!.source, expected);
+    assert.deepEqual(analyzeProject(input)[0]!.links, [1]);
+    assert.deepEqual(planRun(input.files).modules.map(module => module.name), [name]);
+  }
+});
+
+test('ambiguous refs are limited to actual matches and require an explicit filename', () => {
+  const { files } = project(['main.js', 'import "./calc"'], ['calc.js', ''], ['calc.ts', ''], ['other.js', '']);
+  const reports = analyzeProject({ files, js: false, typed: false });
+  assert.deepEqual(repairOptions(files, reports)(reports[0]!.issues[0]!).map(option => option.after),
+    ['"./calc.js"', '"./calc.ts"']);
+});
+
+test('draft repairs exclude external modules, paths, incompatible files, duplicates and transitive cycles', () => {
+  const input = project(['main.ts', 'import "./missing"; import "../secret"; import "./sub/x"; import "outside";'],
+    ['duplicate.ts', ''], ['duplicate.ts', ''], ['next.js', 'require("./main")'], ['cycle.ts', 'import "./next"'],
+    ['other.py', ''], ['bad?.ts', ''], ['ok.js', '']);
+  const reports = analyzeProject(input);
+  const options = repairOptions(input.files, reports);
+  assert.deepEqual(reports[0]!.issues.map(item => options(item).map(option => option.name)), [['ok.js'], [], [], []]);
+  for (const other of [
+    project(['main.py', 'from .broken.child import x'], ['helper.py', '']),
+    project(['main.py', 'from .. import absent'], ['helper.py', '']),
+    project(['main.py', 'from ..other import value'], ['helper.py', '']),
+    project(['main.py', 'from . import missing'], ['class.py', ''], ['not-valid.py', '']),
+    project(['main.py', 'import statistics'], ['helper.py', '']),
+    project(['main.js', 'import "./data.json"'], ['data.js', '']),
+    project(['main.lua', 'require("package")'], ['helper.lua', '']),
+  ]) {
+    const analysis = analyzeProject(other);
+    assert.deepEqual(analysis[0]!.issues.flatMap(repairOptions(other.files, analysis)), []);
+  }
+  assert.equal(readReport({ issues: [{ from: 0, to: 1, rule: 'missing', pythonBinding: 'invalid' }], truncated: false }, 1), undefined);
 });

@@ -755,3 +755,82 @@ test('renaming a Python dependency keeps its binding and linked table until a co
   await expect(cell).toHaveValue('42');
   await expect(marker).toHaveCount(0);
 });
+
+test('repair an ambiguous import in the draft, undo separately and run the chosen file locally', async ({ page }) => {
+  await createProject(page, [
+    ['main.ts', 'import {n} from "./calc"; console.log(n); // "./calc"'],
+    ['calc.ts', 'export const n = 41;'],
+    ['calc.js', 'export const n = 0;'],
+    ['other.ts', 'export const n = 99;'],
+  ]);
+  const { panel, dialog, code, replace } = controls(page);
+  const original = page.locator('.omi-continuous-tiptap-editor pre code').first();
+  const picker = panel.getByRole('combobox', { name: /Use existing file/ });
+  await replace('import {n} from "./calc"; console.log(n + 1); // "./calc"');
+  await expect(picker.locator('option')).toHaveText(['Use existing file', 'calc.ts', 'calc.js']);
+  await picker.selectOption('calc.ts');
+  await expect(panel.locator('.code-repair span')).toHaveText('"./calc" → "./calc.ts"');
+  await expect(code).not.toContainText('./calc.ts');
+  const apply = panel.getByRole('button', { name: 'Apply to draft' });
+  await apply.click();
+  await expect(code).toContainText('from "./calc.ts"; console.log(n + 1); // "./calc"');
+  await expect(picker).toHaveCount(0);
+  await expect(original).toHaveText('import {n} from "./calc"; console.log(n); // "./calc"');
+  await code.press('Control+z');
+  await expect(code).toContainText('from "./calc"; console.log(n + 1)');
+  await picker.selectOption('calc.ts');
+  await apply.click();
+  await expect(panel).toContainText('Dependencies');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.locator('.code-output pre')).toHaveText('42', { timeout: 15000 });
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  await expect(original).toContainText('from "./calc.ts"; console.log(n + 1)');
+});
+
+test('missing Python import offers existing modules on mobile and rejects stale previews', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [
+    ['main.py', 'from . import clac\nprint(clac.count)'],
+    ['calc.py', 'count = 42'],
+    ['other.js', 'export const count = 0;'],
+  ]);
+  const { panel, code, replace } = controls(page);
+  const picker = panel.getByRole('combobox', { name: /Use existing file/ });
+  await expect(panel.getByRole('button', { name: 'Create file · clac.py' })).toBeVisible();
+  await expect(picker.locator('option')).toHaveText(['Use existing file', 'calc.py']);
+  await picker.selectOption('calc.py');
+  await expect(panel.locator('.code-repair span')).toHaveText('clac → calc as clac');
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await replace('from . import missing\nprint(missing.count)');
+  await expect(picker).toHaveValue('');
+  await picker.selectOption('calc.py');
+  const apply = panel.getByRole('button', { name: 'Apply to draft' });
+  await expect(apply).toBeEnabled();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('concurrent');
+  });
+  await expect(panel).toContainText('project changed');
+  await expect(apply).toHaveCount(0);
+  await expect(code).toContainText('from . import missing');
+});
+
+test('navigate to a broken SQL include and preview the repaired draft without changing stored sources', async ({ page }) => {
+  await createProject(page, [
+    ['data.sql', 'CREATE TABLE data(n); INSERT INTO data VALUES(42);'],
+    ['main.sql', '-- omi:include typo.sql\nSELECT * FROM data;'],
+  ]);
+  const { dialog, panel, code } = controls(page);
+  await panel.getByRole('button', { name: /Local dependency not found/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.sql');
+  await panel.getByRole('combobox', { name: /Use existing file/ }).selectOption('data.sql');
+  await panel.getByRole('button', { name: 'Apply to draft' }).click();
+  await expect(code).toContainText('-- omi:include data.sql');
+  await expect(panel).toContainText('Dependencies');
+  await code.press('Control+Enter');
+  await expect(dialog.locator('.code-output table')).toContainText('42', { timeout: 15000 });
+  const sources = page.locator('.omi-continuous-tiptap-editor pre code');
+  await expect(sources).toHaveCount(2);
+  await expect(sources.last()).toContainText('typo.sql');
+});

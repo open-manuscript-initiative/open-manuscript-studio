@@ -21,7 +21,7 @@ export const rules = [
   'conflict', 'duplicateKey', 'direction', 'debugger',
 ] as const;
 export type Rule = typeof rules[number];
-export type Issue = { from: number; to: number; rule: Rule; code?: number; detail?: string };
+export type Issue = { pythonBinding?: 'implicit' | 'nested'; from: number; to: number; rule: Rule; code?: number; detail?: string };
 export type CheckInput = { language: CodeLanguage; source: string };
 export type Report = { issues: Issue[]; truncated: boolean };
 
@@ -31,8 +31,8 @@ export function severity(rule: Rule) {
     ? 'warning' : 'error';
 }
 
-// The parser returns rule IDs alone. The isolated type checker may attach
-// a bounded plain-text explanation and a TypeScript diagnostic number.
+// Missing Python imports may carry binding information for draft repairs.
+// Type checks can attach a bounded explanation and a diagnostic number.
 export function readReport(data: unknown, length: number, types = false): Report | undefined {
   if (!data || typeof data !== 'object') return;
   const { issues, truncated } = data as Partial<Report>;
@@ -41,6 +41,8 @@ export function readReport(data: unknown, length: number, types = false): Report
       (types ? typeRules.some(rule => rule === item.rule) && Number.isSafeInteger(item.code) && item.code! > 0 &&
         item.code! <= 99999 && typeof item.detail === 'string' && item.detail.length <= 320
         : !typeRules.some(rule => rule === item.rule) && item.code === undefined && item.detail === undefined) &&
+      (item.pythonBinding === undefined || (!types && item.rule === 'missing' &&
+        (item.pythonBinding === 'implicit' || item.pythonBinding === 'nested'))) &&
       Number.isInteger(item.from) &&
       Number.isInteger(item.to) && item.from >= 0 && item.from <= item.to && item.to <= length)) return;
   return { issues, truncated };

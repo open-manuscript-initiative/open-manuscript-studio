@@ -4,8 +4,8 @@ import { resolveReference, type Reference } from './dependencies';
 import { fileIndex, fits, withinBudget, type FileReport, type ProjectInput } from './project';
 import { issueLimit, type Rule } from './protocol';
 
-function add(report: FileReport, rule: Rule, from = 0, to = from) {
-  if (report.issues.length < issueLimit) report.issues.push({ rule, from, to });
+function add(report: FileReport, rule: Rule, from = 0, to = from, pythonBinding?: Reference['pythonBinding']) {
+  if (report.issues.length < issueLimit) report.issues.push({ rule, from, to, ...(pythonBinding && { pythonBinding }) });
   else report.truncated = true;
 }
 
@@ -30,7 +30,7 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
       const script = kind === 'script';
       const optional = kind === 'module' || (script && !name.startsWith('.'));
       const found = resolveReference(index, file.language, ref);
-      if (!found.length) add(report, optional ? 'outside' : 'missing', from, to);
+      if (!found.length) add(report, optional ? 'outside' : 'missing', from, to, optional ? undefined : ref.pythonBinding);
       else if (found.length > 1) add(report, 'ambiguous', from, to);
       else if (!edges[i]!.has(found[0]!)) edges[i]!.set(found[0]!, ref);
     }
