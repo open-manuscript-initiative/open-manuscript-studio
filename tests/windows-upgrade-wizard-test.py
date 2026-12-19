@@ -297,10 +297,33 @@ class StudioCloseGuards(unittest.TestCase):
         self.assertEqual(self.now, 15)
         self.api['post'].assert_called_once_with(11, driver.WM_CLOSE, 0, 0)
 
+    def test_slow_baseline_exit_only_waits_on_the_original_process(self):
+        def delayed_exit(timeout):
+            if self.now < 15:
+                return self.wait(timeout)
+            self.assertEqual(timeout, 30)
+            return 0
+        self.studio.wait.side_effect = delayed_exit
+        with patch('builtins.print') as report:
+            self.assertEqual(driver.close_studio(self.studio, timeout=15, exit_grace=30), 0)
+        self.api['post'].assert_called_once_with(11, driver.WM_CLOSE, 0, 0)
+        self.assertIn('dialogs=1', report.call_args.args[0])
+
+    def test_stalled_baseline_has_one_bounded_exit_grace(self):
+        def stalled(timeout):
+            self.now += timeout
+            raise subprocess.TimeoutExpired('studio', timeout)
+        self.studio.wait.side_effect = stalled
+        with patch('builtins.print'), self.assertRaisesRegex(TimeoutError, 'within 45s'):
+            driver.close_studio(self.studio, timeout=15, exit_grace=30)
+        self.assertEqual(self.now, 45)
+        self.api['post'].assert_called_once_with(11, driver.WM_CLOSE, 0, 0)
+
     def test_no_window_and_disabled_window_do_not_target_a_dialog(self):
         self.api['windows'].return_value = {'#32770': [99]}
         with self.assertRaisesRegex(TimeoutError, 'No visible Studio window'):
-            driver.close_studio(self.studio, timeout=1)
+            driver.close_studio(self.studio, timeout=1, exit_grace=30)
+        self.assertEqual(self.now, 1)
         self.api['windows'].return_value = {'tauri window': [11], '#32770': [99]}
         self.api['enabled'].return_value = False
         with self.assertRaisesRegex(TimeoutError, 'disabled'):
@@ -516,8 +539,26 @@ class WebViewStartupGuards(unittest.TestCase):
         self.studio.returncode = None
         return self.studio
 
-    def close(self, studio, timeout):
+    def close(self, studio, timeout, *, exit_grace):
         studio.returncode = 0
+
+    def test_only_checked_historical_phases_get_extra_shutdown_time(self):
+        for phase in ('seed', 'old-restart', 'upgrade', 'new-restart', 'installer-hu'):
+            with self.subTest(phase=phase):
+                self.api['free_port'].side_effect = [50101]
+                self.upgrade.native_ui_check(self.app, phase, self.command)
+                self.api['close_studio'].assert_called_with(
+                    self.studio, timeout=15, exit_grace=30 if phase in ('seed', 'old-restart') else 0)
+
+    def test_stalled_seed_cannot_continue_to_migration_or_relaunch(self):
+        self.api['close_studio'].side_effect = TimeoutError('WM_CLOSE queued')
+        with self.assertRaisesRegex(RuntimeError, 'Storage flush is unverified'):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.command.assert_called_once()
+        self.api['subprocess'].run.assert_called_with(
+            ['taskkill', '/PID', '42', '/T', '/F'], timeout=15, check=False)
+        self.studio.wait.assert_called_once_with(timeout=10)
 
     def test_slow_initial_listener_reuses_the_original_process(self):
         def delayed(host, port, timeout):
@@ -627,7 +668,7 @@ class WebViewStartupGuards(unittest.TestCase):
 
     def test_refused_listener_does_not_hide_failed_shutdown(self):
         self.connect.side_effect = ConnectionRefusedError()
-        self.api['close_studio'].side_effect = lambda studio, timeout: setattr(studio, 'returncode', 1)
+        self.api['close_studio'].side_effect = lambda studio, **kwargs: setattr(studio, 'returncode', 1)
         with self.assertRaisesRegex(RuntimeError, 'exited with 1'):
             self.upgrade.native_ui_check(self.app, 'seed', self.command)
         self.api['subprocess'].Popen.assert_called_once()
@@ -659,6 +700,7 @@ class WebViewStartupGuards(unittest.TestCase):
                 self.api['subprocess'].run.side_effect = subprocess.CalledProcessError(1, ['node'])
                 with self.assertRaises(subprocess.CalledProcessError):
                     self.upgrade.native_ui_check(self.app, phase, self.command)
+                self.api['close_studio'].assert_called_with(self.studio, timeout=15, exit_grace=0)
                 self.api['subprocess'].Popen.assert_called_once()
                 self.api['subprocess'].run.assert_called_once()
                 self.assertEqual(self.connect.call_count, int(phase == 'seed'))

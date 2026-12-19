@@ -212,6 +212,7 @@ def native_launch(app, phase, command, port):
         started = time.time_ns() // 1_000_000
         studio = subprocess.Popen([app], cwd=app.parent, env=env)
         print(f'{phase}: launched installed Studio (pid={studio.pid}, loopback CDP port={port})', flush=True)
+        exit_grace = 0
         try:
             def window_ready():
                 require(studio.poll() is None, f'Studio exited during {phase} startup: {studio.returncode}')
@@ -224,9 +225,13 @@ def native_launch(app, phase, command, port):
                 require(studio.poll() is None, f'Studio exited before the {phase} UI check')
                 subprocess.run(command(port, started), env=env, timeout=150, check=True)
             require(studio.poll() is None, f'Studio exited unexpectedly in {phase}')
+            # Only a successfully checked historical install gets extra exit
+            # time. Keep candidate checks and failed startup cleanup strict.
+            if ready and phase in ('seed', 'old-restart'):
+                exit_grace = 30
         finally:
             try:
-                close_studio(studio, timeout=15)
+                close_studio(studio, timeout=15, exit_grace=exit_grace)
             except TimeoutError as error:
                 subprocess.run(['taskkill', '/PID', str(studio.pid), '/T', '/F'],
                                timeout=15, check=False)
