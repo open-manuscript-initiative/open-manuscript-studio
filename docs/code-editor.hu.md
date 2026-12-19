@@ -10,6 +10,23 @@ A szerkesztő legfeljebb 2 MiB méretű UTF-8 szövegfájlt nyit meg. Megőrzi a
 
 A kód szerkesztése helyben történik. Megnyitáskor a kód nem indul el. Az önálló fájlt bezárás előtt mentsd el.
 
+## Kódkiegészítés és navigáció
+
+A **Kódkiegészítés** gombbal vagy a **Ctrl+Space** billentyűkkel kérhetsz javaslatot a kurzornál. A javaslatokat a szerkesztő a saját eszközödön állítja össze. A nyelvtől függően a fájlban szereplő szavak, nyelvi elemek és kódrészletek közül választhatsz. JavaScript, TypeScript, JSX és TSX esetén a típusok és a projektből importált elemek is segítik a kiegészítést.
+
+Ha például a `math.ts` egy számot visszaadó `sum` függvényt exportál, a `main.ts` fájlban az import után a `sum(2).toF` végén kérj kiegészítést. A listából kiválaszthatod a `toFixed` metódust.
+
+Mentett projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Ezek a műveletek JavaScript-, TypeScript-, JSX- és TSX-fájlokban érhetők el. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
+
+## Keresés és csere a projektben
+
+1. Nyiss meg egy már felvett projektforrást. A **Keresés a projektben** gomb vagy a **Ctrl+Shift+F** megnyitja a keresőt. Az egysoros kijelölést átveszi keresett szövegként. A **Ctrl+F** továbbra is az aktuális fájlban keres.
+2. Szükség szerint kapcsold be a **Teljes szó** vagy a **Kis- és nagybetűk megkülönböztetése** beállítást. A találatok megadják az útvonalat, a sort és az oszlopot. A találatra kattintva folytathatod a keresést a másik fájlban. A piszkozat szövege is kereshető, de fájlváltás vagy csere előtt alkalmazd a módosítást a projektben.
+3. Válaszd a **Csere előnézete** lehetőséget. Írd be a csere szövegét. Az üres mező a kijelölt szövegrészek törlését jelenti. Ellenőrizd a találatonkénti előnézetet és az elavuló eredmények számát. A **Minden találat kijelölése** kapcsolóval egyszerre törölheted a kijelöléseket, majd egyenként kiválaszthatod a módosítandó helyeket.
+4. A **Kijelölt cserék alkalmazása** egy műveletben frissíti a projekt forrásait. A kéziratszerkesztőben egyetlen visszavonással helyreállíthatod a korábbi állapotot. Ha közben a dokumentum megváltozott, nyisd meg újra a szerkesztőt. A csere nem futtatja a kódot, és nem ír a GitHubra.
+
+A keresés szó szerinti, a megjegyzések és a szövegliterálok is számítanak. A rejtett források részt vesznek a keresésben, a futtatási kimenetek és a kézirat folyószövege kimaradnak. A teljes projekt határa 256 forrás és 4 MiB. A lista legfeljebb 300 találatot mutat. Ennél több találat esetén csere előtt szűkítsd a keresést.
+
 ## Automatikus kódellenőrzés
 
 Válassz programnyelvet, vagy nyiss meg egy ismert kiterjesztésű fájlt. Az ellenőrzés alapértelmezés szerint be van kapcsolva az önálló szerkesztőben, a kéziratból megnyitott kódblokkban és a Projekt forrásainál is. A Stúdió 450 ezredmásodpercnyi gépelési szünet után a saját eszközödön elemzi a szöveget. A kódot nem futtatja, és nem küldi szerverre.
@@ -444,7 +461,10 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | --- | --- |
 | Helyi futtatás a kódmezőből | Ctrl+Enter |
 | Megnyitás, mentés | Ctrl+O, Ctrl+S |
-| Keresés és csere | Ctrl+F |
+| Keresés és csere a fájlban | Ctrl+F |
+| Keresés és csere a projektben | Ctrl+Shift+F |
+| Kódkiegészítés | Ctrl+Space |
+| Definíció, hivatkozások a projektben | F12, Shift+F12 |
 | Visszavonás, ismétlés | Ctrl+Z, Ctrl+Shift+Z |
 | Behúzás növelése, csökkentése | Tab, Shift+Tab |
 
