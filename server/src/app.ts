@@ -187,7 +187,7 @@ if (env.MANUSCRIPT_COLLABORATION_ENABLED) {
 }
 app.use('/api', userIntegrationRouter);
 app.use('/api', referenceManagerRouter);
-app.use('/api', readCubeRouter);
+app.use(['/api/v1', '/api'], readCubeRouter); // Shared handlers, including grant enforcement.
 app.use('/api/v1', transkribusRouter);
 app.use('/api', transkribusRouter); // Legacy compatibility facade.
 app.use('/api', personalReferenceLibraryRouter);

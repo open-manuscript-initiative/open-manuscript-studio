@@ -5,7 +5,7 @@ import { getCurrentUser, useAuthStore } from '../store/authStore';
 import { readCubeCopy, readCubeEnterpriseCopy } from '../i18n/readCube';
 import { formatBibliographyEntry } from '../model/citations';
 import {
-  deleteIntegrationConnection, readCubeConnection, syncReadCube, type ReadCubeConnection,
+  deleteIntegrationConnection, readCubeConnection, readCubeServerOrigin, syncReadCube, type ReadCubeConnection,
 } from '../services/integrationApi';
 import { previewReadCubeSync, readCubeRecords, type ReadCubeChange } from '../services/readCubeSync';
 import type { OmiBibliographicRecord } from '../types/omi';
@@ -35,6 +35,7 @@ export function ReadCubeEnterprise({ locale }: { locale: string }) {
 function SyncPanel({ locale }: { locale: string }) {
   const copy = readCubeEnterpriseCopy(locale);
   const common = readCubeCopy(locale);
+  const [origin, setOrigin] = useState('');
   const [connection, setConnection] = useState<ReadCubeConnection>();
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(true);
@@ -52,8 +53,9 @@ function SyncPanel({ locale }: { locale: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    const selectedOrigin = readCubeServerOrigin();
     void readCubeConnection().then(result => {
-      if (!cancelled) setConnection(result);
+      if (!cancelled) { setOrigin(selectedOrigin); setConnection(result); }
     }).catch(() => {
       if (!cancelled) setError(copy.inactive);
     }).finally(() => { if (!cancelled) setBusy(false); });
@@ -72,6 +74,7 @@ function SyncPanel({ locale }: { locale: string }) {
 
   async function run(disconnect = false) {
     if (!connection || busy) return;
+    if (origin !== readCubeServerOrigin()) { setError(copy.denied); return; }
     clear();
     setBusy(true);
     setKey('');
@@ -82,7 +85,7 @@ function SyncPanel({ locale }: { locale: string }) {
         return;
       }
       if (!connection.binding) throw new Error('unavailable');
-      const result = await syncReadCube(connection.binding, key.trim() || undefined);
+      const result = await syncReadCube(connection.binding, key.trim() || undefined, origin);
       const local = useStudioStore.getState().manuscript.bibliographicRecords ?? [];
       const changes = previewReadCubeSync(local, readCubeRecords(result.items));
       setConnection({ ...connection, connected: true, connectionId: result.connectionId, checkedAt: result.checkedAt });
@@ -116,6 +119,7 @@ function SyncPanel({ locale }: { locale: string }) {
 
   return (
     <section className="omi-readcube" aria-label={copy.title}>
+      <small>{copy.preview}</small>
       {!busy && connection && !connection.host && <p>{copy.inactive}</p>}
       {connection?.host && <>
         <p>{copy.help}</p>
