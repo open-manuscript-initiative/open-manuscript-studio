@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
-import { codeAtSelection, codeTransaction, type CodeLanguage } from '../../editor/codeDocument';
+import { codeAtSelection, codeTransaction, type CodeInsertion } from '../../editor/codeDocument';
 import { codeEditorCopy } from '../../i18n/codeEditor';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
@@ -27,13 +27,16 @@ function captureTarget() {
   if (!$from.depth || !$to.depth) return null;
   return {
     block,
-    apply(text: string, language: CodeLanguage) {
+    apply(insertion: CodeInsertion) {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
-      const tr = codeTransaction(snapshot, text, language);
+      const tr = codeTransaction(snapshot, insertion);
       if (!tr) return false;
       editor.view.dispatch(tr);
+      // Appended structural transactions can add IDs and a trailing paragraph.
+      const expected = tr.selection.$from.parent;
       const result = codeAtSelection(editor.state);
-      return editor.state.doc.eq(tr.doc) || (result?.textContent === text && result.attrs.language === language);
+      return editor.state.doc.eq(tr.doc) || (!snapshot.doc.eq(editor.state.doc)
+        && result?.textContent === expected.textContent && result.attrs.language === expected.attrs.language);
     },
     focus() { if (available()) editor.commands.focus(); },
   };

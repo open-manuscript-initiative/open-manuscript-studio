@@ -1063,3 +1063,7 @@
 .omi-continuous-tiptap-editor pre code {
   font: .9em/1.5 'Cascadia Mono', Consolas, monospace;
 }
+.omi-continuous-tiptap-editor pre:has(> code.language-output) {
+  border-inline-start-color: #185e52;
+  background: #f0f7f5;
+}

@@ -127,3 +127,30 @@
   .omi-code-editor .code-options select { max-width: 25vw; }
   .omi-code-editor .code-output > div { padding: 4px 8px; gap: 6px; }
 }
+
+.omi-code-editor .code-output .code-output-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-block: 6px;
+}
+.omi-code-editor .code-output-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 12px;
+  min-height: 34px;
+  border-radius: 6px;
+  border: 1px solid #6d2130;
+  color: #6d2130;
+  background: white;
+  font: inherit;
+}
+.omi-code-editor .code-output-actions button:first-child { color: white; background: #6d2130; }
+.omi-code-editor .code-output-actions button:hover { color: white; background: #521721; }
+.omi-code-editor .code-inserted { padding: 8px 16px; background: #e8f4ee; color: #185e52; }
+@media (max-width: 700px) {
+  .omi-code-editor .code-output-actions button { padding: 5px 8px; flex: 1; font-size: 13px; }
+}

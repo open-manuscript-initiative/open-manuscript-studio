@@ -32,7 +32,18 @@ A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban
 | Lua | Lua 5.4 | `print(6 * 7)` |
 | SQL | SQLite, futásonként új, üres adatbázissal | `SELECT 6 * 7 AS eredmeny;` |
 
-A futtatás nem változtatja meg a kéziratot. Az eredmény átmeneti, nem kerül bele a kéziratba. A fájl megnyitása, a kód beszúrása és az exportálás önmagában nem futtatja a kódot.
+A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, a kód beszúrása és az exportálás sem indítja el a programot.
+
+### Az eredmény beszúrása a kéziratba
+
+Nyisd meg a kódszerkesztőt egy szerkeszthető kéziratból. Sikeres futtatás után, ha van szöveges kimenet, a **Helyi kimenet** panel két műveletet kínál.
+
+- **Eredmény beszúrása** – Csak a kimenetet illeszti be az aktuális bekezdés vagy kódblokk után. Üres, önálló bekezdés esetén annak helyére kerül. A meglévő forráskód változatlan marad. Ha van mentetlen kódod, a szerkesztő nyitva marad, így fájlba mentheted.
+- **Kód és eredmény beszúrása** – Beilleszti a kódot vagy frissíti a megnyitott kódblokkot, majd közvetlenül utána beszúrja az eredményt. A két változtatást együtt vonhatod vissza.
+
+A zöld szegélyű eredményblokk szerkeszthető, megőrzi a sortöréseket és a behúzásokat. A kiírt HTML is szövegként jelenik meg. Az eredmény a kézirattal együtt menthető és megosztható. Újabb futtatáskor a korábban beillesztett eredmények megmaradnak.
+
+A forrás vagy a nyelv módosítása után futtasd újra a kódot. Hibaüzenetet, leállított futásból származó vagy a méretkorlát miatt csonkolt kimenetet a beszúró gombokkal nem lehet közzétenni.
 
 ### Erőforrások és adatkezelés
 

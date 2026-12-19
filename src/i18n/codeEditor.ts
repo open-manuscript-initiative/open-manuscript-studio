@@ -1,4 +1,6 @@
 const en = {
+  insertOutput: 'Insert output', insertBoth: 'Insert code and output',
+  insertedOutput: 'Output inserted. You can save the source as a file before closing.',
   run: 'Run locally', stop: 'Stop', output: 'Local output', clearOutput: 'Clear output',
   supported: 'Run JavaScript, TypeScript, Python, Lua or SQL on this device.',
   preparing: 'Loading runtime…', running: 'Running…', done: 'Completed', failed: 'Execution failed',
@@ -15,6 +17,8 @@ const en = {
   ready: 'Insert after the current block', edit: 'Editing a manuscript code block', standalone: 'Standalone file',
 };
 const hu: typeof en = {
+  insertOutput: 'Eredmény beszúrása', insertBoth: 'Kód és eredmény beszúrása',
+  insertedOutput: 'Az eredmény bekerült a kéziratba. Bezárás előtt fájlba mentheted a forráskódot.',
   run: 'Helyi futtatás', stop: 'Leállítás', output: 'Helyi kimenet', clearOutput: 'Kimenet törlése',
   supported: 'Ezen az eszközön JavaScript, TypeScript, Python, Lua és SQL futtatható.',
   preparing: 'Futtatókörnyezet betöltése…', running: 'Fut…', done: 'Befejeződött', failed: 'Futtatási hiba',
@@ -31,6 +35,8 @@ const hu: typeof en = {
   ready: 'Beszúrás az aktuális blokk után', edit: 'Kéziratbeli kódblokk szerkesztése', standalone: 'Önálló fájl',
 };
 const de: typeof en = {
+  insertOutput: 'Ausgabe einfügen', insertBoth: 'Code und Ausgabe einfügen',
+  insertedOutput: 'Ausgabe eingefügt. Vor dem Schließen kannst du den Quellcode als Datei speichern.',
   run: 'Lokal ausführen', stop: 'Stoppen', output: 'Lokale Ausgabe', clearOutput: 'Ausgabe löschen',
   supported: 'Auf diesem Gerät können JavaScript, TypeScript, Python, Lua und SQL ausgeführt werden.',
   preparing: 'Laufzeitumgebung wird geladen…', running: 'Läuft…', done: 'Abgeschlossen', failed: 'Ausführungsfehler',

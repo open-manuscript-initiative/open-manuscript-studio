@@ -541,7 +541,7 @@ function renderBlockNode(
         .map((child) => renderListItem(child, state))
         .join('')}</list>`;
     case 'codeBlock':
-      return `<preformat${id} preformat-type="code">${escapeXml(textContent(node))}</preformat>`;
+      return `<preformat${id} preformat-type="${node.attrs?.language === 'output' ? 'output' : 'code'}">${escapeXml(textContent(node))}</preformat>`;
     case 'text':
       return `<p${id}>${renderInlineNode(node, state)}</p>`;
     default:

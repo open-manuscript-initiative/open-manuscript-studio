@@ -1040,9 +1040,15 @@ function BlockEditorComponent({
       id={continuous ? undefined : `omi-target-${blockId}`}
       style={editorStyle}
       onDoubleClick={event => {
-        if (event.target instanceof Element && event.target.closest('pre') &&
-            useFormattingStore.getState().target?.editor === editor && editor.isActive('codeBlock') &&
-            continuous && effectiveEditable && capabilities.editStructure) codeEditor.openCode();
+        if (!continuous || !effectiveEditable || !capabilities.editStructure || editor.isDestroyed ||
+            useFormattingStore.getState().target?.editor !== editor) return;
+        const pre = event.target instanceof Element && event.target.closest('pre');
+        if (!pre || !editor.view.dom.contains(pre)) return;
+        // A double-click can arrive before ProseMirror has read the DOM
+        // selection. Resolve the clicked listing, not the last output caret.
+        const position = editor.view.posAtDOM(pre.querySelector('code') ?? pre, 0);
+        if (position < 0 || editor.state.doc.resolve(position).parent.type.name !== 'codeBlock') return;
+        if (editor.commands.setTextSelection(position)) codeEditor.openCode();
       }}
     >
       {codeEditor.dialog}

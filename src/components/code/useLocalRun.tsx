@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Play, Square, X } from 'lucide-react';
+import { FileOutput, Play, Square, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
 import type { CodeLanguage } from '../../editor/codeDocument';
 import type { codeEditorCopy } from '../../i18n/codeEditor';
@@ -15,7 +15,10 @@ interface Run {
   output: string;
 }
 
-export function useLocalRun(doc: Text, language: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>) {
+export function useLocalRun(
+  doc: Text, language: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
+  insertOutput?: (output: string, includeSource: boolean) => void,
+) {
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);
   const [last, setLast] = useState<Run>();
@@ -98,6 +101,14 @@ export function useLocalRun(doc: Text, language: CodeLanguage, copy: ReturnType<
             onClick={() => setLast(undefined)}><X size={16} /></button>}
         </div>
         {result.output && <pre tabIndex={0}>{result.output}</pre>}
+        {insertOutput && result.status === 'done' && result.output.trim() && (
+          <div className="code-output-actions">
+            <button type="button" onClick={() => insertOutput(result.output, false)}>
+              <FileOutput size={16} aria-hidden="true" />{copy.insertOutput}
+            </button>
+            <button type="button" onClick={() => insertOutput(result.output, true)}>{copy.insertBoth}</button>
+          </div>
+        )}
       </section>
     ),
   };

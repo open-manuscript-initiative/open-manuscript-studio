@@ -50,10 +50,10 @@ test('UTF-8 file reads preserve line structure and reject invalid, binary and ov
 
 test('insertion preserves selected text and notes, editing is an independent undo step', () => {
   const original = paragraphState();
-  assert.equal(codeTransaction(original, '', 'text'), null);
-  const inserted = original.apply(codeTransaction(original, 'print(1)', 'python')!);
+  assert.equal(codeTransaction(original, { kind: 'source', text: '', language: 'text' }), null);
+  const inserted = original.apply(codeTransaction(original, { kind: 'source', text: 'print(1)', language: 'python' })!);
   assert.ok(inserted.doc.firstChild?.eq(original.doc.firstChild!));
-  const updated = inserted.apply(codeTransaction(inserted, 'print(2)', 'r')!);
+  const updated = inserted.apply(codeTransaction(inserted, { kind: 'source', text: 'print(2)', language: 'r' })!);
   assert.equal(updated.doc.childCount, 2);
   assert.equal(codeAtSelection(updated)?.attrs.language, 'r');
   assert.equal(codeAtSelection(updated)?.textContent, 'print(2)');
@@ -63,8 +63,8 @@ test('insertion preserves selected text and notes, editing is an independent und
 test('code replaces an empty paragraph and keeps its identity and whitespace through OMI and publication exports', () => {
   const source = '<script>\n\t  a && b\n</script>\n';
   const empty = paragraphState(true);
-  const created = empty.apply(codeTransaction(empty, 'a', 'text')!);
-  const edited = created.apply(codeTransaction(created, source, 'html')!);
+  const created = empty.apply(codeTransaction(empty, { kind: 'source', text: 'a', language: 'text' })!);
+  const edited = created.apply(codeTransaction(created, { kind: 'source', text: source, language: 'html' })!);
   const sections = projectContinuousManuscriptDocument(edited.doc.toJSON(), []);
   assert.equal(sections.length, 1);
   assert.equal(sections[0]!.id, 's1');
@@ -85,4 +85,60 @@ test('all selectable grammars can open a document', () => {
     const state = CodeState.create({ doc: 'x = 42', extensions: [syntax(language)] });
     assert.equal(state.doc.toString(), 'x = 42', language);
   }
+});
+
+test('a result preserves the existing source and contains only escaped, preformatted output in OMI, HTML and JATS', () => {
+  const empty = paragraphState(true);
+  const original = empty.apply(codeTransaction(empty, { kind: 'source', text: 'print(42)', language: 'python' })!);
+  const output = '<img src="x">\r\n\t  42 & 🐍\n';
+  const after = original.apply(codeTransaction(original, { kind: 'output', output })!);
+  assert.ok(after.doc.firstChild?.eq(original.doc.firstChild!));
+  assert.equal(after.doc.childCount, 2);
+  assert.equal(codeAtSelection(after)?.attrs.language, 'output');
+  assert.equal(codeAtSelection(after)?.textContent, output.replace('\r\n', '\n'));
+  const sections = projectContinuousManuscriptDocument(after.doc.toJSON(), [], { createId: () => 'result' });
+  assert.deepEqual(sections[0]!.blocks.map(block => block.id), ['original', 'result']);
+  const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(sections));
+  assert.equal(reopened.lastChild?.attrs.language, 'output');
+  assert.equal(reopened.lastChild?.textContent, output.replace('\r\n', '\n'));
+  const manuscript = createTestManuscript();
+  manuscript.sections = sections;
+  const html = renderHtmlArticle(manuscript).html;
+  const xml = renderJatsArticle(manuscript).xml;
+  assert.ok(html.includes('<pre><code class="language-output">&lt;img'));
+  assert.ok(xml.includes('preformat-type="output">&lt;img'));
+  for (const rendered of [html, xml]) {
+    assert.ok(rendered.includes('\n\t  42 &amp; 🐍\n'));
+    assert.ok(!rendered.includes('<img src="x">'));
+  }
+  assert.ok(undo(after, tr => assert.ok(after.apply(tr).doc.eq(original.doc))));
+});
+
+test('one transaction inserts source and result without removing a selection or note, and can update the source in place', () => {
+  for (const original of [paragraphState(), paragraphState(true)]) {
+    const pair = { kind: 'both', text: 'print(2)', language: 'python', output: '2\n' } as const;
+    const after = original.apply(codeTransaction(original, pair)!);
+    const count = after.doc.childCount;
+    if (original.doc.firstChild!.content.size) {
+      assert.equal(count, 3);
+      assert.ok(after.doc.firstChild?.eq(original.doc.firstChild!));
+    } else {
+      assert.equal(count, 2);
+      assert.equal(after.doc.firstChild?.attrs.omiBlockId, 'original');
+    }
+    assert.equal(after.doc.child(count - 2).textContent, 'print(2)');
+    assert.equal(after.doc.lastChild?.textContent, '2\n');
+    assert.ok(undo(after, tr => assert.ok(after.apply(tr).doc.eq(original.doc))));
+    const initial = original.apply(codeTransaction(original, { kind: 'source', text: 'print(1)', language: 'python' })!);
+    const changed = initial.apply(codeTransaction(initial, pair)!);
+    assert.ok(changed.doc.eq(after.doc));
+    assert.ok(undo(changed, tr => assert.ok(changed.apply(tr).doc.eq(initial.doc))));
+  }
+});
+
+test('empty results are not insertable and illegal XML characters cannot enter publication output', () => {
+  const original = paragraphState();
+  assert.equal(codeTransaction(original, { kind: 'output', output: ' \n\t' }), null);
+  const after = original.apply(codeTransaction(original, { kind: 'output', output: 'ok\0\u001b' })!);
+  assert.equal(after.doc.lastChild?.textContent, 'ok\uFFFD\uFFFD');
 });

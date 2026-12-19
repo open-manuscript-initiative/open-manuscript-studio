@@ -52,9 +52,11 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [exported, setExported] = useState(false);
-  const execution = useLocalRun(doc, language, copy);
+  const [outputInserted, setOutputInserted] = useState(false);
+  const destination = outputInserted ? null : target;
+  const execution = useLocalRun(doc, language, copy, destination && !busy ? insertOutput : undefined);
   const dirty = !doc.eq(saved);
-  const updatedLanguage = target?.block && language !== initial.language;
+  const updatedLanguage = destination?.block && language !== initial.language;
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
@@ -139,8 +141,22 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     finally { setBusy(false); }
   }
 
+  function insertOutput(output: string, includeSource: boolean) {
+    if (!destination?.apply(includeSource
+      ? { kind: 'both', output, text: doc.toString(), language }
+      : { kind: 'output', output })) {
+      setError(copy.stale);
+      return;
+    }
+    // Output-only insertion must never implicitly discard unsaved code.
+    if (!includeSource && dirty) {
+      setError('');
+      setOutputInserted(true);
+    } else onClose();
+  }
+
   function apply() {
-    if (target?.apply(doc.toString(), language)) onClose();
+    if (destination?.apply({ kind: 'source', text: doc.toString(), language })) onClose();
     else setError(copy.stale);
   }
 
@@ -167,7 +183,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
       }}>
       <div className="code-title">
         <CodeXml aria-hidden="true" /><strong>{copy.title}</strong>
-        <span>{target ? target.block ? copy.edit : copy.ready : copy.standalone}</span>
+        <span>{destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
       </div>
       <div className="code-tools">
@@ -211,13 +227,14 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
       </div>
       <div className="code-surface" ref={host} />
       {execution.panel}
+      {outputInserted && <div className="code-inserted" role="status">{copy.insertedOutput}</div>}
       {error && <div className="code-error" role="alert">{error}</div>}
       <div className="code-status">
         <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}</span>
         <span>UTF-8 · {file.eol === '\r\n' ? 'CRLF' : file.eol === '\r' ? 'CR' : 'LF'}</span>
         <span role="status">{dirty || updatedLanguage ? copy.unsaved : exported ? copy.saved : ''}</span>
-        {target && <button className="code-apply" type="button" disabled={!doc.length || busy}
-          onClick={apply}>{target.block ? copy.update : copy.insert}</button>}
+        {destination && <button className="code-apply" type="button" disabled={!doc.length || busy}
+          onClick={apply}>{destination.block ? copy.update : copy.insert}</button>}
       </div>
     </dialog>, document.body);
 }
