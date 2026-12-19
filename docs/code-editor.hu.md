@@ -10,6 +10,23 @@ A szerkesztő legfeljebb 2 MiB méretű UTF-8 szövegfájlt nyit meg. Megőrzi a
 
 A kód szerkesztése helyben történik. Megnyitáskor a kód nem indul el. Az önálló fájlt bezárás előtt mentsd el.
 
+## Projektfájlok és szerkesztőfülek
+
+Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Projektfájlok** gombbal nyithatod meg a mappafát. Válassz egy forrást az új fül megnyitásához. A fülek az útvonalat mutatják. Keskeny kijelzőn oldalra görgetheted a fülsort.
+
+- A ponttal jelölt füleken még nem alkalmazott módosítás van. Fájlváltáskor megmarad a szöveg, a kijelölés, a behúzás és a saját visszavonási előzmény. A fájlváltás megszakítja az aktív futtatást és a hibakeresést.
+- A helyi futtatás, a projektellenőrzés és a keresés a megnyitott fülek piszkozatait használja. Ha például megváltoztatod a `lib/count.ts` fájlt, a `main.ts` fülön indított program már az új változatot tölti be.
+- Ha egy másik fülön is maradt módosítás, válaszd az **Összes piszkozat alkalmazása** gombot. A frissítés a projekt összes érintett kódblokkját együtt módosítja. A kéziratszerkesztőben egy visszavonással helyreállíthatod a korábbi állapotot. Eredmények beillesztéséhez, projektszintű cseréhez vagy átnevezéshez előbb alkalmazd a piszkozatokat.
+- A **Fájl mentése** csak az aktív fájlt menti külön az eszközödre. A piszkozatok a szerkesztő bezárásáig élnek. Ha közben társszerző módosította a kéziratot, a Stúdió letiltja az elavult módosítások alkalmazását. A nyitott fülekről kimásolhatod a saját szövegedet, majd a szerkesztő újbóli megnyitásával ellenőrizheted a friss változatot.
+
+## Kódformázás
+
+Az **Alt+Shift+F** vagy a **Kód formázása** gomb az aktív fájlt formázza. A módosítást egyetlen **Ctrl+Z** visszavonja. A **Formázás mentéskor** alapértelmezés szerint ki van kapcsolva. Fülenként bekapcsolhatod az adott szerkesztési munkamenetre. Ez a külön fájl mentésekor és a kódblokk közvetlen alkalmazásakor is működik. Közös alkalmazáskor minden piszkozat a saját beállítását használja.
+
+A formázás a saját eszközödön, elkülönített munkaszálon fut. Pythonhoz a Ruff, JavaScript-, TypeScript-, JSX-, TSX-, JSON-, CSS-, HTML-, Markdown- és YAML-fájlokhoz a Prettier végzi a munkát. A formázó a beállított behúzást használja, a YAML behúzása mindig szóközös. A művelet nem indítja el a forráskódot és nem tölt be projektbővítményeket.
+
+A formázott fájl és a bemenet legfeljebb 256 KiB lehet. Sikertelen formázáskor a piszkozat megmarad, és a csoportos mentés is megáll. A félkész forrást a mentéskori formázás kikapcsolásával mentheted el.
+
 ## Kódkiegészítés és navigáció
 
 A **Kódkiegészítés** gombbal vagy a **Ctrl+Space** billentyűkkel kérhetsz javaslatot a kurzornál. A javaslatokat a szerkesztő a saját eszközödön állítja össze. A nyelvtől függően a fájlban szereplő szavak, nyelvi elemek és kódrészletek közül választhatsz. JavaScript, TypeScript, JSX és TSX esetén a típusok és a projektből importált elemek is segítik a kiegészítést.
@@ -18,10 +35,20 @@ Ha például a `math.ts` egy számot visszaadó `sum` függvényt exportál, a `
 
 Mentett projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Ezek a műveletek JavaScript-, TypeScript-, JSX- és TSX-fájlokban érhetők el. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
 
+### Azonosító szemantikus átnevezése
+
+1. A mentett JavaScript-, TypeScript-, JSX- vagy TSX-forrásban állj egy változó, függvény vagy más azonosító nevére. Nyomd meg az **F2** billentyűt, vagy válaszd az **Azonosító átnevezése** gombot.
+2. Írd be az új azonosítót, majd válaszd az **Átnevezés előnézete** lehetőséget. Ellenőrizd az érintett sorokat, fájlokat és az elavuló eredmények számát.
+3. Az **Azonosító átnevezésének alkalmazása** gomb egyben frissíti az összetartozó előfordulásokat. A teljes módosítás egy lépésben visszavonható a kéziratban.
+
+A típusellenőrző megkülönbözteti az eltérő hatókörű, azonos nevű változókat, követi az importokat és megőrzi az átnevezett exporthoz tartozó helyi álnevet. Például a `count` export átnevezésekor az `import {count as size}` alakból `import {total as size}` lesz. A megjegyzések és a szövegben szereplő példák kimaradnak. Dinamikusan összeállított neveket külön ellenőrizz.
+
+A Stúdió visszaellenőrzi a javasolt változatban a hivatkozásokat. Névütközés, érvénytelen név, hiányos vizsgálat vagy 300-nál több érintett hely esetén nem kínál részleges átnevezést.
+
 ## Keresés és csere a projektben
 
 1. Nyiss meg egy már felvett projektforrást. A **Keresés a projektben** gomb vagy a **Ctrl+Shift+F** megnyitja a keresőt. Az egysoros kijelölést átveszi keresett szövegként. A **Ctrl+F** továbbra is az aktuális fájlban keres.
-2. Szükség szerint kapcsold be a **Teljes szó** vagy a **Kis- és nagybetűk megkülönböztetése** beállítást. A találatok megadják az útvonalat, a sort és az oszlopot. A találatra kattintva folytathatod a keresést a másik fájlban. A piszkozat szövege is kereshető, de fájlváltás vagy csere előtt alkalmazd a módosítást a projektben.
+2. Szükség szerint kapcsold be a **Teljes szó** vagy a **Kis- és nagybetűk megkülönböztetése** beállítást. A találatok megadják az útvonalat, a sort és az oszlopot. A találatra kattintva folytathatod a keresést a másik fájlban. Az összes piszkozat szövege kereshető. Másik fájlban lévő találatra ugrás vagy csere előtt alkalmazd a piszkozatokat. A fülsoron mentés nélkül is válthatsz fájlt.
 3. Válaszd a **Csere előnézete** lehetőséget. Írd be a csere szövegét. Az üres mező a kijelölt szövegrészek törlését jelenti. Ellenőrizd a találatonkénti előnézetet és az elavuló eredmények számát. A **Minden találat kijelölése** kapcsolóval egyszerre törölheted a kijelöléseket, majd egyenként kiválaszthatod a módosítandó helyeket.
 4. A **Kijelölt cserék alkalmazása** egy műveletben frissíti a projekt forrásait. A kéziratszerkesztőben egyetlen visszavonással helyreállíthatod a korábbi állapotot. Ha közben a dokumentum megváltozott, nyisd meg újra a szerkesztőt. A csere nem futtatja a kódot, és nem ír a GitHubra.
 
@@ -465,6 +492,8 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Keresés és csere a projektben | Ctrl+Shift+F |
 | Kódkiegészítés | Ctrl+Space |
 | Definíció, hivatkozások a projektben | F12, Shift+F12 |
+| Azonosító átnevezése | F2 |
+| Kód formázása | Alt+Shift+F |
 | Visszavonás, ismétlés | Ctrl+Z, Ctrl+Shift+Z |
 | Behúzás növelése, csökkentése | Tab, Shift+Tab |
 
