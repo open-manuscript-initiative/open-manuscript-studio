@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EditorState as CodeState } from '@codemirror/state';
+import { chartResult, readDataOutput, tableResult, chartLabels } from '../src/components/code/visualOutput.ts';
 import { syntax } from '../src/components/code/codeLanguages.ts';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
 import { codeAtSelection, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
-import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument } from '../src/editor/continuousManuscriptDocument.ts';
+import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument, OMI_VISUAL_NODE } from '../src/editor/continuousManuscriptDocument.ts';
 import { renderHtmlArticle } from '../src/services/exportHtml.ts';
 import { renderJatsArticle } from '../src/services/exportJats.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
@@ -17,6 +18,9 @@ const schema = new Schema({ nodes: {
   paragraph: { group: 'block', content: 'inline*', attrs },
   text: { group: 'inline' },
   note: { group: 'inline', inline: true, atom: true },
+  [OMI_VISUAL_NODE]: { group: 'block', atom: true, attrs: {
+    ...attrs, omiVisual: { default: null }, omiBlockType: { default: null }, omiAnchorId: { default: null },
+  } },
   codeBlock: { group: 'block', content: 'text*', marks: '', code: true, attrs: { ...attrs, language: { default: null } } },
 } });
 
@@ -141,4 +145,74 @@ test('empty results are not insertable and illegal XML characters cannot enter p
   assert.equal(codeTransaction(original, { kind: 'output', output: ' \n\t' }), null);
   const after = original.apply(codeTransaction(original, { kind: 'output', output: 'ok\0\u001b' })!);
   assert.equal(after.doc.lastChild?.textContent, 'ok\uFFFD\uFFFD');
+});
+
+test('structured outputs preserve quoted separators, Unicode and cell values without importing arbitrary attributes', () => {
+  const csv = readDataOutput('Név;Érték\r\n"Ő; ""B""";1,5\r\n"Két\nsor";2,5\r\n', 'python')!;
+  assert.deepEqual(csv.cells, [['Név', 'Érték'], ['Ő; "B"', '1,5'], ['Két\nsor', '2,5']]);
+  assert.equal(csv.header, true);
+  assert.equal(chartResult(csv, true, 'line')?.cells[1]?.[1], '1,5');
+  const data = readDataOutput(JSON.stringify({
+    kind: 'table', headerRows: 0, cells: [['<b>A</b>', false], [null, 0]],
+    cellContent: { '0:0': 'ignored' }, omiBlockId: 'untrusted', caption: 'Data',
+  }), 'javascript')!;
+  const table = tableResult(data, data.header);
+  assert.deepEqual(table, { kind: 'table', headerRows: 0, cells: [['<b>A</b>', 'false'], ['', '0']], caption: 'Data' });
+  assert.equal(chartResult(data, false, 'bar'), undefined);
+  const tsv = readDataOutput('A\t1\nB\t3\n', 'lua')!;
+  assert.equal(tsv.header, false);
+  assert.deepEqual(chartResult(tsv, false, 'bar')?.cells.slice(1), tsv.cells);
+});
+
+test('invalid output remains plain text and invalid numeric series do not become zero', () => {
+  for (const value of [
+    'plain text', 'a,b\n1,2,3', 'h,v\n"open,2', '[[1],[1,2]]', '[{"x":1},{"y":2}]',
+    '[[{"kind":"image"}]]', '{"kind":"image","cells":[["A"]]}', '[[1,2]]\nconsole',
+    JSON.stringify(Array.from({ length: 5001 }, () => [1,2])),
+  ]) assert.equal(readDataOutput(value, 'python'), undefined, value.slice(0, 40));
+  for (const value of ['abc', '', '1a', 'NaN', 'Infinity', '1e500']) {
+    const data = { cells: [['A', 'B'], ['a', value], ['b', '2']], header: true };
+    assert.equal(chartResult(data, true, 'bar'), undefined);
+  }
+  const negative = readDataOutput('x,y\na,-1\nb,2', 'python')!;
+  assert.equal(chartResult(negative, true, 'pie'), undefined);
+  assert.equal(chartResult(negative, true, 'scatter'), undefined);
+});
+
+test('all native chart variants keep their source and scatter maps numeric pairs to X and Y', () => {
+  const data = readDataOutput('[["x","y"],[1,2],[4,5]]', 'javascript')!;
+  for (const type of Object.keys(chartLabels) as Array<keyof typeof chartLabels>) {
+    const chart = chartResult(data, true, type)!;
+    assert.equal(chart.chartType, type);
+    assert.deepEqual(type === 'scatter' ? chart.cells.map(row => row.slice(1)) : chart.cells, data.cells);
+  }
+});
+
+test('native tables and charts round-trip through OMI and publication exports without replacing existing source', () => {
+  const empty = paragraphState(true);
+  const source = { kind: 'source', text: 'print(42)', language: 'python' } as const;
+  const original = empty.apply(codeTransaction(empty, source)!);
+  const data = readDataOutput('Year,Count\n1700,42\n1701,23\n', 'python')!;
+  for (const output of [tableResult(data, true), chartResult(data, true, 'line')!]) {
+    const state = original.apply(codeTransaction(original, { kind: 'output', output })!);
+    assert.ok(state.doc.firstChild!.eq(original.doc.firstChild!));
+    const sections = projectContinuousManuscriptDocument(state.doc.toJSON(), []);
+    const block = sections[0]!.blocks[1]!;
+    assert.notEqual(block.id, 'original');
+    assert.equal(block.type, output.kind);
+    assert.deepEqual(block.visual, output);
+    const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(JSON.parse(JSON.stringify(sections))));
+    assert.deepEqual(reopened.lastChild?.attrs.omiVisual.cells, output.cells);
+    assert.equal(reopened.lastChild?.attrs.omiBlockId, block.id);
+    const manuscript = createTestManuscript();
+    manuscript.sections = sections;
+    assert.ok(renderHtmlArticle(manuscript).html.includes(output.kind === 'chart' ? 'data-chart-type="line"' : '<table'));
+    assert.ok(renderJatsArticle(manuscript).xml.includes(output.kind === 'chart' ? 'fig-type="chart"' : '<table-wrap'));
+    const pair = empty.apply(codeTransaction(empty, { ...source, kind: 'both', output })!);
+    assert.equal(pair.doc.childCount, 2);
+    assert.ok(undo(pair, tr => assert.ok(pair.apply(tr).doc.eq(empty.doc))));
+    const alone = empty.apply(codeTransaction(empty, { kind: 'output', output })!);
+    assert.equal(alone.doc.childCount, 1);
+    assert.equal(alone.doc.firstChild?.attrs.omiBlockId, 'original');
+  }
 });

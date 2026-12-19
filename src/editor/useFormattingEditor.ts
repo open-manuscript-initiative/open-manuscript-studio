@@ -7,6 +7,7 @@ interface FormattingTarget {
   editor: Editor;
   noteId: string | null;
   canEditCode?: () => boolean;
+  canEditVisualBlocks?: () => boolean;
   volumeSurface?: () => SharedStudySurface | null;
   insertCitation: (() => void) | null;
   insertNote?: (() => void) | null;
@@ -34,7 +35,7 @@ useFormattingStore.subscribe((state, previous) => {
 /** Keep the last editable surface selected while the user operates the header. */
 export function useFormattingEditor(
   editor: Editor | null,
-  options: { canEditCode?: boolean; noteId?: string; onCitation?: () => void; onNote?: () => void; actions?: ReactNode; volumeSurface?: SharedStudySurface | null } = {},
+  options: { canEditCode?: boolean; canEditVisualBlocks?: boolean; noteId?: string; onCitation?: () => void; onNote?: () => void; actions?: ReactNode; volumeSurface?: SharedStudySurface | null } = {},
 ): void {
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -51,6 +52,7 @@ export function useFormattingEditor(
         editor,
         noteId,
         canEditCode: () => optionsRef.current.canEditCode === true,
+        canEditVisualBlocks: () => optionsRef.current.canEditVisualBlocks === true,
         volumeSurface: () => optionsRef.current.volumeSurface ?? null,
         insertCitation: optionsRef.current.onCitation
           ? () => optionsRef.current.onCitation?.()

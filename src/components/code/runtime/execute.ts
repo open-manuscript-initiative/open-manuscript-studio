@@ -28,7 +28,11 @@ async function javascript({ module, source, language }: Job, write: (data: Uint8
         };
         const log = (...args) => send(args.map(show).join(" "));
         globalThis.print = log;
-        globalThis.console = { log, info: log, warn: log, error: log, debug: log };
+        globalThis.console = {
+          log, info: log, warn: log, error: log, debug: log,
+          table: cells => log({ kind: "table", cells }),
+          chart: (chartType, cells, title) => log({ kind: "chart", chartType, cells, title }),
+        };
       })(globalThis.__output);
     `, 'console.js').dispose();
     vm.evalCode(script, language === 'typescript' ? 'source.ts' : 'source.js').dispose();
@@ -41,10 +45,30 @@ async function javascript({ module, source, language }: Job, write: (data: Uint8
   } finally { vm.dispose(); }
 }
 
+// Executed inside the Python WASM guest. The user's script still arrives on
+// stdin and is compiled separately so its line numbers and future imports work.
+const pythonMain = `
+import json, sys, types
+def table(cells, *, header=True, caption=None):
+    print(json.dumps(dict(kind="table", cells=cells, headerRows=int(header), caption=caption),
+                     ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+def chart(chart_type, cells, title=None, *, caption=None):
+    print(json.dumps(dict(kind="chart", chartType=chart_type, cells=cells, title=title, caption=caption),
+                     ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+omi = types.ModuleType("omi")
+omi.table, omi.chart = table, chart
+sys.modules["omi"] = omi
+sys.argv[0] = "-"
+main = types.ModuleType("__main__")
+main.__file__ = "<stdin>"
+sys.modules["__main__"] = main
+exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)
+`;
+
 async function command({ module, language, source }: Job, write: (data: Uint8Array) => void) {
   // A fixed SQL prefix prevents SQLite CLI flags or dot commands in the source.
-  const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-header', '-column', ':memory:', '/* SQL */\n' + source]
-    : language === 'python' ? ['python', '-I', '-B', '-u', '-'] : ['lua', '-'];
+  const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-header', '-csv', ':memory:', '/* SQL */\n' + source]
+    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', pythonMain] : ['lua', '-'];
   const stdin = new OpenFile(new File(utf8.encode(language === 'sql' ? '' : source), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.
   const wasi = new WASI(args, [], [stdin, new ConsoleStdout(write), new ConsoleStdout(write)], { debug: false });

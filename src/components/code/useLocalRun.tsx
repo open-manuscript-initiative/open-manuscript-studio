@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { FileOutput, Play, Square, X } from 'lucide-react';
+import { Play, Square, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
-import type { CodeLanguage } from '../../editor/codeDocument';
+import { OutputView } from './OutputView';
+import type { CodeLanguage, CodeOutput } from '../../editor/codeDocument';
 import type { codeEditorCopy } from '../../i18n/codeEditor';
 import { runBoundedLocalWorker, type LocalWorkerPort } from '../../services/boundedLocalWorker';
 import { prepare } from './runtime/prepare';
@@ -17,7 +18,7 @@ interface Run {
 
 export function useLocalRun(
   doc: Text, language: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
-  insertOutput?: (output: string, includeSource: boolean) => void,
+  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean) => void, canInsertVisual?: boolean,
 ) {
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);
@@ -100,15 +101,10 @@ export function useLocalRun(
           {!running && <button type="button" aria-label={copy.clearOutput} title={copy.clearOutput}
             onClick={() => setLast(undefined)}><X size={16} /></button>}
         </div>
-        {result.output && <pre tabIndex={0}>{result.output}</pre>}
-        {insertOutput && result.status === 'done' && result.output.trim() && (
-          <div className="code-output-actions">
-            <button type="button" onClick={() => insertOutput(result.output, false)}>
-              <FileOutput size={16} aria-hidden="true" />{copy.insertOutput}
-            </button>
-            <button type="button" onClick={() => insertOutput(result.output, true)}>{copy.insertBoth}</button>
-          </div>
-        )}
+        {result.status === 'done' && result.output.trim()
+          ? <OutputView output={result.output} language={language} locale={locale} copy={copy}
+              insert={insertOutput} canInsertVisual={canInsertVisual} />
+          : result.output && <pre tabIndex={0}>{result.output}</pre>}
       </section>
     ),
   };

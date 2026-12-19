@@ -7,7 +7,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
-import { codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage } from '../../editor/codeDocument';
+import { codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
 import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
 import { saveExportText } from '../../services/exportFileDelivery';
 import { languageNames, syntax } from './codeLanguages';
@@ -54,7 +54,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const [exported, setExported] = useState(false);
   const [outputInserted, setOutputInserted] = useState(false);
   const destination = outputInserted ? null : target;
-  const execution = useLocalRun(doc, language, copy, destination && !busy ? insertOutput : undefined);
+  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, destination?.canInsertVisual);
   const dirty = !doc.eq(saved);
   const updatedLanguage = destination?.block && language !== initial.language;
 
@@ -141,7 +141,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     finally { setBusy(false); }
   }
 
-  function insertOutput(output: string, includeSource: boolean) {
+  function insertOutput(output: CodeOutput, includeSource: boolean) {
     if (!destination?.apply(includeSource
       ? { kind: 'both', output, text: doc.toString(), language }
       : { kind: 'output', output })) {

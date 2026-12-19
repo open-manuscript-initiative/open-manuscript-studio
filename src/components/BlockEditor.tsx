@@ -1023,7 +1023,7 @@ function BlockEditorComponent({
       onAssistant={externalIntegrationsAllowed ? () => openIntegrationAction('agent') : undefined}
     />
   ) : null;
-  useFormattingEditor(editor, { canEditCode: continuous && effectiveEditable && capabilities.editStructure, volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
+  useFormattingEditor(editor, { canEditVisualBlocks: capabilities.editVisualBlocks, canEditCode: continuous && effectiveEditable && capabilities.editStructure, volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
 
   if (!editor) {
     return (

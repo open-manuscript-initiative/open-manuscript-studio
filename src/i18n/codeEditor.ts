@@ -1,4 +1,9 @@
 const en = {
+  scatterHint: 'Use numeric X and Y columns, optionally preceded by a label column.',
+  pieHint: 'Use labels and one non-negative numeric series with a positive total.',
+  format: 'Output format', header: 'First row is a header', insertTable: 'Insert table', insertChart: 'Insert chart',
+  bothTable: 'Insert code and table', bothChart: 'Insert code and chart', chartHint: 'Charts require numeric series after the first column.',
+  previewLimit: 'Preview only. All cells will be inserted.',
   insertOutput: 'Insert output', insertBoth: 'Insert code and output',
   insertedOutput: 'Output inserted. You can save the source as a file before closing.',
   run: 'Run locally', stop: 'Stop', output: 'Local output', clearOutput: 'Clear output',
@@ -17,6 +22,11 @@ const en = {
   ready: 'Insert after the current block', edit: 'Editing a manuscript code block', standalone: 'Standalone file',
 };
 const hu: typeof en = {
+  scatterHint: 'Az X és Y oszlopban számok legyenek. Eléjük tehetsz egy feliratoszlopot is.',
+  pieHint: 'A feliratok után egyetlen, nemnegatív számokból álló, pozitív összegű adatsor szükséges.',
+  format: 'Kimenet formátuma', header: 'Az első sor fejléc', insertTable: 'Táblázat beszúrása', insertChart: 'Grafikon beszúrása',
+  bothTable: 'Kód és táblázat beszúrása', bothChart: 'Kód és grafikon beszúrása', chartHint: 'A grafikonhoz az első oszlop után számszerű adatsorok szükségesek.',
+  previewLimit: 'Az előnézet rövidített. Minden cella bekerül a kéziratba.',
   insertOutput: 'Eredmény beszúrása', insertBoth: 'Kód és eredmény beszúrása',
   insertedOutput: 'Az eredmény bekerült a kéziratba. Bezárás előtt fájlba mentheted a forráskódot.',
   run: 'Helyi futtatás', stop: 'Leállítás', output: 'Helyi kimenet', clearOutput: 'Kimenet törlése',
@@ -35,6 +45,11 @@ const hu: typeof en = {
   ready: 'Beszúrás az aktuális blokk után', edit: 'Kéziratbeli kódblokk szerkesztése', standalone: 'Önálló fájl',
 };
 const de: typeof en = {
+  scatterHint: 'Numerische X- und Y-Spalten, mit optionaler Beschriftungsspalte davor.',
+  pieHint: 'Beschriftungen und eine nichtnegative Zahlenreihe mit positiver Summe erforderlich.',
+  format: 'Ausgabeformat', header: 'Erste Zeile als Kopfzeile', insertTable: 'Tabelle einfügen', insertChart: 'Diagramm einfügen',
+  bothTable: 'Code und Tabelle einfügen', bothChart: 'Code und Diagramm einfügen', chartHint: 'Diagramme benötigen Zahlenreihen nach der ersten Spalte.',
+  previewLimit: 'Gekürzte Vorschau. Alle Zellen werden eingefügt.',
   insertOutput: 'Ausgabe einfügen', insertBoth: 'Code und Ausgabe einfügen',
   insertedOutput: 'Ausgabe eingefügt. Vor dem Schließen kannst du den Quellcode als Datei speichern.',
   run: 'Lokal ausführen', stop: 'Stoppen', output: 'Lokale Ausgabe', clearOutput: 'Ausgabe löschen',

@@ -45,6 +45,60 @@ A zöld szegélyű eredményblokk szerkeszthető, megőrzi a sortöréseket és 
 
 A forrás vagy a nyelv módosítása után futtasd újra a kódot. Hibaüzenetet, leállított futásból származó vagy a méretkorlát miatt csonkolt kimenetet a beszúró gombokkal nem lehet közzétenni.
 
+### Szerkeszthető táblázat és grafikon
+
+A **Helyi kimenet** panel a szabályos adatsorokat előnézetben mutatja. A **Kimenet formátuma** listában választhatsz egyszerű szöveget, táblázatot vagy grafikont. Ellenőrizd, hogy az első sor fejléc-e. A grafikon típusát is beállíthatod a beszúrás előtt.
+
+- A **Táblázat beszúrása** vagy **Grafikon beszúrása** gombbal csak az eredményt helyezed el. A forráskód is bekerül, ha a **Kód és táblázat beszúrása** vagy **Kód és grafikon beszúrása** lehetőséget választod.
+- A kéziratban közvetlenül átírhatod a táblázat celláit. A grafikon alatt nyisd le a forrásadatokat, és módosítsd a számokat vagy a feliratokat. A diagram az adatokat követi. A cím, a típus, a színezés és a jelmagyarázat később is változtatható.
+- A beillesztett táblázat és grafikon saját adatokat tárol a kéziratban. A kód újrafuttatása nem írja felül az előző eredményt. A beszúráshoz vizuális elemek szerkesztésére is jogosultnak kell lenned.
+
+#### Python
+
+Másold a következő példát a szerkesztőbe, válaszd a Python nyelvet, majd indítsd el a futtatást.
+
+```python
+import omi
+
+adatok = [
+    ["Év", "Levelek", "Jegyzőkönyvek"],
+    ["1700", 12, 4],
+    ["1701", 18, 7],
+    ["1702", 15, 5],
+]
+omi.chart("line", adatok, "Fennmaradt iratok", caption="Szemléltető adatok")
+```
+
+Táblázathoz az utolsó sor helyére írd az `omi.table(adatok, header=True, caption="Szemléltető adatok")` hívást. Az `omi` modult a Stúdió helyi Python-futtatója biztosítja.
+
+#### JavaScript és TypeScript
+
+```javascript
+const adatok = [["Iratfajta", "Darab"], ["Levél", 12], ["Jegyzőkönyv", 4]];
+console.chart("bar", adatok, "Iratfajták");
+```
+
+Táblázat kiírásához használd a `console.table(adatok)` hívást. Rekordok listája is megadható, például `console.table([{év: 1700, darab: 12}, {év: 1701, darab: 18}])`.
+
+#### SQL és egyéb kimenetek
+
+Az SQL-lekérdezés oszlopnevei adják a fejlécet. Például futtasd az alábbi lekérdezést, majd válaszd a grafikon formátumot.
+
+```sql
+SELECT 'Levél' AS Iratfajta, 12 AS Darab
+UNION ALL SELECT 'Jegyzőkönyv', 4;
+```
+
+Más nyelvekből, például Luából is kiírhatsz tabulátorral, pontosvesszővel vagy vesszővel tagolt sorokat. A Stúdió JSON-mátrixot és azonos mezőkből álló JSON-rekordlistát is felismer. Futtatásonként egyetlen összefüggő adathalmazt írj ki, kísérő naplósorok nélkül. Hibás vagy túl nagy adatszerkezet esetén a teljes, sikeres kimenet szövegként érhető el.
+
+#### A grafikon adatai
+
+Az első oszlop általában a kategóriákat, a többi oszlop a számszerű adatsorokat adja meg. Hiányzó értéket a futtató nem helyettesít automatikusan nullával. Kör- és gyűrűdiagramhoz egyetlen nemnegatív adatsor kell, pozitív összeggel. A pontdiagram X és Y oszlopot vár, amelyeket megelőzhet egy feliratoszlop.
+
+A típusok kódban használható nevei `bar`, `horizontal-bar`, `stacked-bar`, `stacked-100`, `line`, `area`, `pie`, `donut`, `scatter` és `radar`. A grafikon előnézete az első 12 kategóriát mutatja. A táblázat előnézete legfeljebb 30 sort és 12 oszlopot mutat. A forrásadatok a Stúdió 10 000 cellás és a futtató 64 KiB-os kimeneti korlátján belül teljes egészükben bekerülnek a kéziratba.
+
+A szerkeszthető ábrához az adatokat kell kiírni. Egy kész PNG vagy SVG képből a Stúdió nem állítja vissza az eredeti számsorokat.
+
 ### Erőforrások és adatkezelés
 
 A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le a kiválasztott futtatómotort. A Python motor tömörítés előtt mintegy 26 MB. A böngésző és a hálózat beállításaitól függ, hogy gyorsítótárból vagy hálózatról érkezik. A programot a saját eszközöd hajtja végre egy elkülönített WebAssembly-környezetben, külön munkaszálon. A futtató nem küldi a forráskódot és a kimenetet a szerverre. A kéziratba beillesztett kódra továbbra is a kézirat mentési és megosztási beállításai érvényesek.

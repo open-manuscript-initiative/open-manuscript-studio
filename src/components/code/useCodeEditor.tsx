@@ -21,18 +21,28 @@ function captureTarget() {
       && editor.view.dom.isConnected && !editor.view.dom.closest('[hidden], [inert]');
   };
   if (!available()) return null;
+  const canInsertVisual = () => useFormattingStore.getState().target?.canEditVisualBlocks?.() === true;
   const snapshot = editor.state;
   const block = codeAtSelection(snapshot);
   const { $from, $to } = snapshot.selection;
   if (!$from.depth || !$to.depth) return null;
   return {
-    block,
+    block, canInsertVisual: canInsertVisual(),
     apply(insertion: CodeInsertion) {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
+      const visual = insertion.kind !== 'source' && typeof insertion.output !== 'string';
+      if (visual && !canInsertVisual()) return false;
       const tr = codeTransaction(snapshot, insertion);
       if (!tr) return false;
       editor.view.dispatch(tr);
       // Appended structural transactions can add IDs and a trailing paragraph.
+      if (visual) {
+        const expected = tr.doc.nodeAt(tr.selection.from);
+        const actual = editor.state.doc.nodeAt(tr.selection.from);
+        return !!expected && !!actual && actual.type === expected.type
+          && actual.attrs.omiBlockId === expected.attrs.omiBlockId && actual.attrs.omiBlockType === expected.attrs.omiBlockType
+          && !snapshot.doc.eq(editor.state.doc);
+      }
       const expected = tr.selection.$from.parent;
       const result = codeAtSelection(editor.state);
       return editor.state.doc.eq(tr.doc) || (!snapshot.doc.eq(editor.state.doc)

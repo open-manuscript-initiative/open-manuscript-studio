@@ -154,3 +154,34 @@
 @media (max-width: 700px) {
   .omi-code-editor .code-output-actions button { padding: 5px 8px; flex: 1; font-size: 13px; }
 }
+
+.omi-code-editor .code-output:has(.code-data-options) { max-height: 48dvh; overflow-y: auto; }
+.omi-code-editor .code-output .code-data-options { flex-wrap: wrap; gap: 6px 12px; }
+.omi-code-editor .code-data-options select {
+  max-width: 100%;
+  font: inherit;
+  color: inherit;
+  border-radius: 5px;
+  padding: 5px 8px;
+  background: white;
+  border: 1px solid #d5d9de;
+}
+.omi-code-editor .code-data-options label { display: flex; align-items: center; gap: 5px; font-size: 13px; }
+.omi-code-editor .code-output .code-data-preview {
+  display: block;
+  background: white;
+  padding: 8px 16px;
+  overflow: auto;
+  min-height: 60px;
+}
+.omi-code-editor .code-data-preview table { width: 100%; border-collapse: collapse; }
+.omi-code-editor .code-data-preview :is(th, td) {
+  padding: 5px 10px;
+  border: 1px solid #d5d9de;
+  white-space: pre-wrap;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.omi-code-editor .code-data-preview th { background: #e8f4ee; color: #185e52; }
+.omi-code-editor .code-data-preview .omi-chart-svg { display: block; margin: auto; height: 23dvh; width: 100%; }
+.omi-code-editor .code-data-preview small { display: block; margin-block: 6px; color: #4a525c; }
