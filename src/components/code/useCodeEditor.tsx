@@ -11,13 +11,15 @@ export const ReviewCodeContext = createContext<((resultId: string) => void) | nu
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-export type CheckFocus = { from: number; to: number; auto: boolean; typed: boolean; js: boolean };
+export type CheckFocus = { open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
 export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
   project: boolean;
   sourceId?: string;
   preferredId?: string;
+  // Transient output carried across an explicit editor navigation, never serialized.
+  reviewedRun?: { output: string; inputs: string[] };
   workspace?: {
     doc: import('@tiptap/pm/model').Node;
     subscribe: (notify: () => void) => () => void;

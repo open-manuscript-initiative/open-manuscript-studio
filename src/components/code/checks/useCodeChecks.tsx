@@ -26,7 +26,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
   const { workspace, sourceId, name, focus } = review;
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
   const others = useMemo(() => siblings(workspace, sourceId), [workspace, sourceId]);
-  const [open, expand] = useState(!!focus);
+  const [open, expand] = useState(focus?.open ?? !!focus);
   const [auto, toggle] = useState(focus?.auto ?? true);
   const [syntaxSession] = useState(() => new CheckSession(false));
   const [typeSession] = useState(() => new CheckSession(true));
@@ -118,6 +118,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
     {!!warnings && <b className="code-check-warning"><TriangleAlert aria-hidden />{warnings}</b>}</>;
   const label = copy.title + ' · ' + (issues.length ? [copy.errors, errors, copy.warnings, warnings, typeStatus ? copy[typeStatus] : ''].join(' ').trim() : summary);
   return {
+    settings: { auto, typed, js, open },
     control: visible && <button className="code-check-button" type="button" aria-expanded={open}
       aria-label={label} title={label} onClick={() => expand(!open)}>
       {issues.length ? counts : <CheckIcon className={unavailable ? 'code-check-warning' : undefined} aria-hidden />}

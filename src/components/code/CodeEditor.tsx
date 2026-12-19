@@ -9,7 +9,7 @@ import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
 import { useCodeChecks } from './checks/useCodeChecks';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
-import { compareResult, projectFiles, runDigest, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
+import { compareResult, entryFirst, matchesRunSources, type SourceUnit, projectFiles, runDigest, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
 import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
 import { saveExportText } from '../../services/exportFileDelivery';
 import { languageNames, syntax } from './codeLanguages';
@@ -80,10 +80,14 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
     return { ...destination, targets, preferredId };
   }, [destination, digest, target, project]);
   const outdated = preview?.targets.filter(item => item.status === 'outdated').length ?? 0;
-  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, preview, outdated > 0, project);
   const dirty = !doc.eq(saved);
   const updatedMetadata = destination?.block && (language !== initial.language ||
     (destination.project && sourceName !== initial.file.name));
+
+  // Exporting a file to disk does not update the Project copy.
+  const draft = !!updatedMetadata || !doc.eq(initial.file.doc);
+  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined,
+    preview, outdated > 0, project, sourceId && doc.length ? { changed: draft, open: reviewAtEntry } : undefined);
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
@@ -140,7 +144,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
 
   const checks = useCodeChecks(view, doc, language, lang, {
     workspace: destination?.workspace, sourceId: destination?.sourceId, name: sourceName,
-    draft: !!updatedMetadata || !doc.eq(initial.file.doc), focus: checksFocus, busy,
+    draft, focus: checksFocus, busy,
     navigate(id, focus) {
       const next = destination?.workspace?.select(id);
       if (next) onNavigate(next, focus);
@@ -229,8 +233,30 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
     setDestination(destination.recapture());
   }
 
+  function applySource() {
+    return destination?.apply({ kind: 'source', text: doc.toString(), language, sourceName, hideFromPublication });
+  }
+
+  function reviewAtEntry(sources: SourceUnit[], output: string, inputs: string[]) {
+    if (busy || !destination || !workspace?.current() || !sourceId || !doc.length) return setError(copy.stale);
+    const entryId = sources[0]!.id;
+    if (draft && !applySource()) return setError(copy.stale);
+    const current = draft ? destination.recapture() : destination;
+    const files = current?.workspace && entryFirst(projectFiles(current.workspace.doc), entryId);
+    if (!files || !matchesRunSources(sources, files)) {
+      setError(draft ? copy.appliedOnly : copy.stale);
+      return;
+    }
+    const next = current?.workspace?.select(entryId);
+    if (!next?.workspace || !next.workspace.current() || !current?.workspace?.current()) {
+      setError(draft ? copy.appliedOnly : copy.stale);
+      return;
+    }
+    onNavigate({ ...next, reviewedRun: { output, inputs } }, { ...checks.settings, from: 0, to: 0 });
+  }
+
   function apply() {
-    if (destination?.apply({ kind: 'source', text: doc.toString(), language, sourceName, hideFromPublication })) onClose();
+    if (applySource()) onClose();
     else setError(copy.stale);
   }
 

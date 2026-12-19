@@ -104,6 +104,15 @@ A Stúdió az indítófájlból kiindulva követi a közvetlen és közvetett hi
 
 Ha másik fájlt indítasz, a **Helyi kimenet** panelen előnézetet kapsz. A panel jelzi, hogy az aktuális fájl szerepel-e a program függőségei között. Az indítófájl váltása megszakítja a futó programot és törli a korábbi kimenetet. A szerkesztett szöveg megmarad.
 
+#### Az előnézet átvitele az indítófájlhoz
+
+Ha egy már beillesztett segédfájlt szerkesztesz, és a kiválasztott program függ tőle, sikeres futtatás után átviheted a kimenetet az indítófájlhoz. A program ilyenkor nem fut le újra. Így például a véletlen mintavétel eredménye változatlan marad.
+
+- Az **Indítófájl megnyitása az eredménnyel** gomb a kézirat módosítása nélkül átléptet a főprogramhoz.
+- Ha módosítottad a segédfájlt, a **Módosítások alkalmazása és az indítófájl megnyitása** gomb először frissíti a segédfájl kódblokkját a Projektben. Ez a módosítás akkor is megmarad, ha a főprogramnál végül nem frissíted a táblázatot vagy a grafikont.
+
+Az átvitelhez a Projekt forrásainak egyezniük kell a futtatáskor használt változattal. Ha közben valaki módosítja a kéziratot, a Stúdió érvényteleníti az előnézetet. A még be nem illesztett fájlt először add hozzá a Projekthez. Másik programhoz tartozó segédfájl szerkesztésekor csak előnézetet kapsz.
+
 #### Kipróbálható példa két Python-fájllal
 
 1. Hozz létre egy Projektet Python-kezdőfájllal. A **Forráskód hozzáadása** gombbal hozz létre egy `szamitas.py` nevű fájlt. Írd bele az alábbi függvényt, majd illeszd be a Projektbe.
@@ -125,7 +134,8 @@ Ha másik fájlt indítasz, a **Helyi kimenet** panelen előnézetet kapsz. A pa
 
 3. A grafikonon a 42-es érték jelenik meg. Illeszd be együtt a kódot és a grafikont.
 4. Nyisd meg a `szamitas.py` fájlt, és cseréld a függvény törzsét a `return sum(adatok) + 1` sorra. Válaszd a `main.py` fájlt az **Indítófájl** listában, és nyomd meg a **Ctrl+Enter** billentyűkombinációt. Az előnézetben 43 jelenik meg. A kéziratban továbbra is 42 látható.
-5. A véglegesítéshez frissítsd a `szamitas.py` kódblokkját. A grafikon most elavultként jelenik meg. A jelzésből nyisd meg a `main.py` fájlt, futtasd újra, majd hagyd jóvá a grafikon frissítését. Így a grafikon a főprogramhoz kapcsolódik.
+5. Kattints a **Módosítások alkalmazása és az indítófájl megnyitása** gombra. A `main.py` szerkesztőjében megjelenik az előnézet a 43-as értékkel. A kéziratban a grafikon még elavultként szerepel.
+6. Ellenőrizd a kiválasztott grafikont, majd kattints a **Grafikon frissítése** gombra. A kéziratban most már 43 látható, és a grafikon továbbra is a `main.py` fájlhoz kapcsolódik.
 
 #### Melyik fájl hogyan tölthető be?
 

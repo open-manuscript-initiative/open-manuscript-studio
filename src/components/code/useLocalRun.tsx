@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Play, Square, X } from 'lucide-react';
+import { ArrowRight, Play, Square, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
 import type { CodeTarget } from './useCodeEditor';
 import { OutputView } from './OutputView';
@@ -25,6 +25,7 @@ export function useLocalRun(
   doc: Text, draftLanguage: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
   locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) => void,
   destination?: CodeTarget, rerun = false, files?: SourceUnit[],
+  review?: { changed: boolean; open: (sources: SourceUnit[], output: string, inputs: string[]) => void },
 ) {
   // Keep the draft first for editing and result links. Only the worker snapshot
   // is reordered. Choose by block ID so a rename cannot redirect a run.
@@ -39,7 +40,8 @@ export function useLocalRun(
   const ready = !stale && (!preview || !!entry) && canRun(language) && length > 0;
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);
-  const [last, setLast] = useState<Run>();
+  const [last, setLast] = useState<Run | undefined>(() => destination?.reviewedRun && project &&
+    destination.sourceId === entry?.id ? { ...destination.reviewedRun, status: 'done', doc, language, project } : undefined);
   const result = !stale && last?.doc === doc && last.language === language && last.project === project ? last : undefined;
   // Switching back to a previous language must not restore an aborted run.
   if (last && !result) setLast(undefined);
@@ -84,6 +86,8 @@ export function useLocalRun(
       return match.length === 1 && project[match[0]!] === files[0];
     });
   }, [files, language, preview, project, result]);
+  const transfer = preview && usesDraft && result?.status === 'done' && result.output.trim() &&
+    result.inputs && project && review && { project, review, output: result.output, inputs: result.inputs };
   const action = rerun && !preview ? copy.rerun : copy.run;
   const title = stale ? copy.stale : canRun(language)
     ? (entry ? copy.projectRun + ' · ' + entry.name : action) + ' (Ctrl/⌘ + Enter)' : copy.supported;
@@ -119,7 +123,12 @@ export function useLocalRun(
             onClick={() => setLast(undefined)}><X size={16} /></button>}
         </div>
         {preview && result.status === 'done' && <small className="code-run-preview">
-          {usesDraft ? copy.included : copy.unused} {copy.previewRun}
+          <span>{usesDraft ? copy.included : copy.unused} {transfer ? copy.reviewHint : copy.previewRun}</span>
+          {transfer && <button type="button" disabled={!insertOutput} onClick={() =>
+            transfer.review.open(transfer.project, transfer.output, transfer.inputs)}>
+            {transfer.review.changed ? copy.applyAndReview : copy.openAndReview}
+            <ArrowRight size={15} aria-hidden="true" />
+          </button>}
         </small>}
         {!!result.inputs?.length && <small className="code-run-inputs">{copy.runInputs} · {result.inputs.join(', ')}</small>}
         {result.status === 'done' && result.output.trim()

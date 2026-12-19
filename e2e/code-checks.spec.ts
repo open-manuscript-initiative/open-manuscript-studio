@@ -398,6 +398,7 @@ test('run a chosen entry against an unsaved transitive JSON dependency without r
   await run.click();
   await expect(output.locator('table')).toContainText('99', { timeout: 15000 });
   await expect(output).toContainText('outside the dependency chain');
+  await expect(output.locator('.code-run-preview button')).toHaveCount(0);
   await expect(output.locator('.code-output-actions')).toHaveCount(0);
   await entry.selectOption('');
   await expect(output).toHaveCount(0);
@@ -425,4 +426,120 @@ test('changing the entry cancels a running program and restores normal draft act
   await code.press('Control+Enter');
   await expect(output.locator('pre')).toHaveText('ready');
   await expect(output.locator('.code-output-actions')).toBeVisible();
+});
+
+test('apply a dependency and review its existing result in the entry file without running twice', async ({ page }) => {
+  await createProject(page, [
+    ['main.py', 'import calc, omi\nomi.table([["N", "Count"], ["X", calc.count]])'],
+    ['calc.py', 'count = 41'],
+  ]);
+  const { dialog, replace, code } = controls(page);
+  const output = dialog.locator('.code-output');
+  const run = dialog.getByRole('button', { name: 'Run locally' });
+  await run.click();
+  await output.getByRole('button', { name: 'Insert code and table' }).click({ timeout: 15000 });
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const cell = editor.locator('.omi-visual-block--table td textarea').nth(1);
+  const helper = editor.locator('pre code').filter({ hasText: 'count = ' });
+  await helper.dblclick();
+  await replace('count = 42');
+  await dialog.getByLabel('Entry file', { exact: true }).selectOption({ label: 'main.py' });
+  // A second execution would require another worker, even with cached WASM.
+  const executions: string[] = [];
+  page.on('worker', worker => {
+    if (worker.url().includes('source.worker')) executions.push(worker.url());
+  });
+  await run.click();
+  await expect(output.locator('table')).toContainText('42', { timeout: 15000 });
+  await expect(helper).toHaveText('count = 41');
+  await expect(cell).toHaveValue('41');
+  await output.getByRole('button', { name: 'Apply changes and open entry file' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.py');
+  await expect(code).toContainText('import calc, omi');
+  await expect(helper).toHaveText('count = 42');
+  await expect(cell).toHaveValue('41');
+  await expect(editor.locator('.omi-linked-status')).toContainText('Out of date');
+  await expect(output.locator('table')).toContainText('42');
+  await expect(output).toContainText('calc.py');
+  await output.getByRole('button', { name: 'Update table', exact: true }).click();
+  await expect(cell).toHaveValue('42');
+  await expect(editor.locator('.omi-linked-status')).toHaveCount(0);
+  expect(executions).toHaveLength(1);
+  await helper.dblclick();
+  await replace('count = 43');
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  await expect(editor.locator('.omi-linked-status')).toContainText('Out of date');
+  await editor.getByRole('button', { name: 'Open source to rerun' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.py');
+  await expect(output).toHaveCount(0);
+});
+
+test('review unchanged sources, invalidate carried output on edits and reject concurrent changes', async ({ page }) => {
+  await createProject(page, [
+    ['data.json', '{"x":42}'],
+    ['main.ts', 'import data from "./data.json"; console.log(data.x)'],
+  ]);
+  const { dialog, replace, code, panel } = controls(page);
+  await panel.getByLabel('Check automatically').uncheck();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const output = dialog.locator('.code-output');
+  await dialog.getByLabel('Entry file', { exact: true }).selectOption({ label: 'main.ts' });
+  await code.press('Control+Enter');
+  await expect(output.locator('pre')).toHaveText('42', { timeout: 15000 });
+  await output.getByRole('button', { name: 'Open entry file with result' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.ts');
+  await expect(panel.getByLabel('Check automatically')).not.toBeChecked();
+  await expect(output.locator('pre')).toHaveText('42');
+  await replace('console.log(43)');
+  await expect(output).toHaveCount(0);
+  await code.press('Control+z');
+  await expect(code).toContainText('import data');
+  await expect(output).toHaveCount(0);
+  await replace('console.log(43)');
+  page.once('dialog', message => message.accept());
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await editor.locator('pre code').first().dblclick();
+  await replace('{"x":44}');
+  await dialog.getByLabel('Entry file', { exact: true }).selectOption({ label: 'main.ts' });
+  await code.press('Control+Enter');
+  await expect(output.locator('pre')).toHaveText('44', { timeout: 15000 });
+  await expect(output.getByRole('button', { name: 'Apply changes and open entry file' })).toBeVisible();
+  await editor.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('concurrent');
+  });
+  await expect(editor).toContainText('concurrent');
+  await expect(output).toHaveCount(0);
+  await expect(code).toHaveText('{"x":44}');
+  await expect(editor).not.toContainText('{"x":44}');
+});
+
+test('narrow screen can carry a transitive JSON edit to the program and insert a linked chart', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [
+    ['data.json', '{"x":41}'],
+    ['calc.ts', 'import data from "./data.json"; export const total = data.x;'],
+    ['main.ts', 'import {total} from "./calc"; console.chart("bar", [["Year","N"],["1700", total]], "Letters")'],
+  ]);
+  const { dialog, button, replace, code } = controls(page);
+  await button.click();
+  await replace('{"x":42}');
+  await dialog.getByLabel('Entry file', { exact: true }).selectOption({ label: 'main.ts' });
+  await code.press('Control+Enter');
+  const output = dialog.locator('.code-output');
+  await expect(output.locator('svg[data-chart-type="bar"]')).toBeVisible({ timeout: 15000 });
+  expect(await output.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await output.getByRole('button', { name: 'Apply changes and open entry file' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.ts');
+  await expect(output.locator('svg[data-chart-type="bar"]')).toBeVisible();
+  await output.getByRole('button', { name: 'Insert chart', exact: true }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const chart = editor.locator('.omi-chart-block');
+  await expect(chart.locator('svg[data-chart-type="bar"]')).toBeVisible();
+  await expect(editor.locator('.omi-linked-status')).toHaveCount(0);
+  await editor.locator('pre code').first().dblclick();
+  await replace('{"x":43}');
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  await editor.getByRole('button', { name: 'Open source to rerun' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.ts');
 });
