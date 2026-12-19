@@ -69,11 +69,17 @@ test('Enterprise sync requires review, retains citation identity and can disconn
   await installMockStudioApi(page);
   const binding = 'b'.repeat(64);
   const calls: unknown[] = [];
+  const grant = '1fad6ce7-3828-4724-a19b-7138b641afb6';
+  const grantCalls: unknown[] = [];
   let connected = false;
   const connectionId = 'c41b1bb6-d789-469e-94fc-9fc93df19811';
-  await page.route('**/api/integrations/readcube/enterprise', route =>
+  await page.route('**/api/v1/integrations/readcube/enterprise', route =>
     route.fulfill({ json: { binding, host: 'library.example.org', connected: false, connectionId: null, checkedAt: null } }));
-  await page.route('**/api/integrations/readcube/enterprise/sync', route => {
+  await page.route('**/api/v1/integrations/readcube/enterprise/grant', route => {
+    grantCalls.push(route.request().postDataJSON());
+    return route.fulfill({ json: { grant, expiresAt: '2026-12-19T10:00:00Z' } });
+  });
+  await page.route('**/api/v1/integrations/readcube/enterprise/sync', route => {
     calls.push(route.request().postDataJSON());
     connected = true;
     return route.fulfill({ json: { connectionId, checkedAt: '2026-12-19T10:00:00Z',
@@ -110,7 +116,8 @@ test('Enterprise sync requires review, retains citation identity and can disconn
   expect(await records()).toEqual([{ id: first.id, title: 'Revised title' }]);
   await panel.getByRole('button', { name: 'Check for changes' }).click();
   await expect(panel).toContainText('Unchanged 1');
-  expect(calls).toEqual([{ binding, key: 'synthetic-key' }, { binding }, { binding }]);
+  expect(grantCalls).toEqual([{ binding, mode: 'connect' }, { binding, mode: 'refresh' }, { binding, mode: 'refresh' }]);
+  expect(calls).toEqual([{ binding, grant, key: 'synthetic-key' }, { binding, grant }, { binding, grant }]);
   await panel.getByRole('button', { name: 'Disconnect' }).click();
   await expect(panel.getByLabel('Personal Enterprise API key or token')).toHaveValue('');
   expect(connected).toBe(false);

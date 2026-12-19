@@ -89,8 +89,8 @@ def windows(pid, dialog=None):
     return result
 
 
-def close_studio(studio, timeout):
-    """Request a normal close and wait for the launched process within one deadline."""
+def close_studio(studio, timeout, *, exit_grace=0):
+    """Request normal shutdown. Optional extra time only waits for an accepted close."""
     deadline = time.monotonic() + timeout
     queued = set()
     last_error = None
@@ -98,6 +98,21 @@ def close_studio(studio, timeout):
     while studio.poll() is None:
         if time.monotonic() >= deadline:
             if queued:
+                # The historical WebView2 host may still be shutting down after
+                # the UI check. Never send another close or touch a prompt here.
+                if exit_grace > 0:
+                    visible_now = windows(studio.pid)
+                    print(f'WM_CLOSE pending after {timeout}s (pid={studio.pid}, '
+                          f'main windows={len(visible_now.get("tauri window", []))}, '
+                          f'dialogs={len(visible_now.get("#32770", []))}). '
+                          f'Waiting up to {exit_grace}s for the same process.', flush=True)
+                    remaining = deadline + exit_grace - time.monotonic()
+                    if remaining > 0:
+                        try:
+                            return studio.wait(timeout=remaining)
+                        except subprocess.TimeoutExpired:
+                            pass
+                    timeout += exit_grace
                 reason = 'WM_CLOSE queued but Studio did not exit'
             elif last_error is not None:
                 reason = f'WM_CLOSE rejected (Win32 error {last_error})'

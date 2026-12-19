@@ -11,6 +11,7 @@ test('ReadCube keeps local exchange available alongside optional personal API ac
   assert.deepEqual(descriptor?.permissions, ['references.read']);
   assert.equal(descriptor?.requiresServerSecret, false);
   assert.equal(descriptor?.status, 'available');
+  assert.equal(descriptor?.enterpriseSupport, 'preview');
 });
 
 test('ReadCube CSV preserves quoted fields and isolates private library information', () => {

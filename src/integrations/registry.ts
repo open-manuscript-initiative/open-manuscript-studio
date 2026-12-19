@@ -8,6 +8,7 @@ export interface IntegrationCatalogEntry extends IntegrationProviderDescriptor {
   categoryLabel: string;
   status: 'available' | 'planned' | 'connected';
   configurable?: boolean;
+  enterpriseSupport?: 'preview';
 }
 
 const permissions = (...items: IntegrationPermission[]) => items;
@@ -185,7 +186,8 @@ export const integrationCatalog: IntegrationCatalogEntry[] = [
   },
   {
     id: 'readcube', kind: 'scholarly-service', displayName: 'ReadCube',
-    description: 'Open local ReadCube exports or review changes from a configured Enterprise library.',
+    description: 'Open local ReadCube exports; configured Enterprise library sync is Preview.',
+    enterpriseSupport: 'preview',
     categoryLabel: 'Reference managers',
     permissions: permissions('references.read'),
     authenticationModes: auth('none', 'user_api_key'), preferredAuthenticationMode: 'none',

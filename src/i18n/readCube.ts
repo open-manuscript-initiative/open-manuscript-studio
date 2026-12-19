@@ -43,6 +43,7 @@ export function readCubeCopy(locale: string) {
 }
 
 const enterpriseEn = {
+  preview: 'Preview — licensed endpoint and native device validation pending.',
   title: 'ReadCube Enterprise API', help: 'Fetch library metadata and review changes before applying them. The remote library stays unchanged.',
   inactive: 'This server has no active Enterprise API profile. File exchange remains available.',
   key: 'Personal Enterprise API key or token', connect: 'Connect and fetch', sync: 'Check for changes',
@@ -55,6 +56,7 @@ const enterpriseEn = {
   applied: 'Changes applied', changed: 'Show new and changed records only', saved: 'The server stores your key encrypted after a successful fetch.',
 };
 const enterpriseHu: typeof enterpriseEn = {
+  preview: 'Előzetes funkció — a licencelt végpont és a natív alkalmazások ellenőrzése még szükséges.',
   title: 'ReadCube Enterprise API', help: 'Töltsd le a könyvtár adatait, majd ellenőrizd a változásokat. A ReadCube-könyvtár változatlan marad.',
   inactive: 'Ezen a szerveren nincs aktív Enterprise API-beállítás. A fájlcsere továbbra is használható.',
   key: 'Személyes Enterprise API-kulcs vagy token', connect: 'Kapcsolódás és lekérés', sync: 'Változások keresése',
@@ -67,6 +69,7 @@ const enterpriseHu: typeof enterpriseEn = {
   applied: 'Alkalmazott változások', changed: 'Csak az új és módosult tételek', saved: 'Sikeres lekérés után a szerver titkosítva tárolja a kulcsot.',
 };
 const enterpriseDe: typeof enterpriseEn = {
+  preview: 'Vorschau — Prüfung des lizenzierten Endpunkts und der nativen Apps steht aus.',
   title: 'ReadCube Enterprise API', help: 'Bibliotheksdaten abrufen und Änderungen vor der Übernahme prüfen. Die externe Bibliothek bleibt unverändert.',
   inactive: 'Auf diesem Server ist kein Enterprise-API-Profil aktiv. Der Dateiaustausch ist weiterhin verfügbar.',
   key: 'Persönlicher Enterprise-API-Schlüssel oder Token', connect: 'Verbinden und abrufen', sync: 'Änderungen suchen',
