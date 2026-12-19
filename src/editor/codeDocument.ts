@@ -111,18 +111,22 @@ export function projectFiles(doc: Node) {
 export function runDigest(base: string, inputs?: string[], files?: readonly SourceUnit[]) {
   if (!inputs || !inputs.length) return base;
   if (!validInputs(inputs) || !files?.length) return '';
-  const entry = files[0]!;
+  return projectDigests(files, new Map())(files[0]!, base, inputs);
+}
+
+function projectDigests(files: readonly SourceUnit[], hashes: Map<SourceUnit, string>) {
   const index = fileIndex(files);
-  const hashes = new Map<SourceUnit, string>();
-  const script = ['javascript', 'typescript'].includes(entry.language);
-  const dependencies = inputs.map(key => {
-    const matches = script ? index.script(key) : index.lookup(key);
-    if (matches.length !== 1) return [key, matches.length];
-    const file = files[matches[0]!]!;
-    if (!hashes.has(file)) hashes.set(file, sourceDigest(file.language, file.source));
-    return [key, file.name, hashes.get(file)];
-  });
-  return sourceDigest(entry.language, JSON.stringify([base, entry.name, index.lookup(entry.name).length, dependencies]));
+  return (entry: SourceUnit, base: string, inputs: string[]) => {
+    const script = ['javascript', 'typescript'].includes(entry.language);
+    const dependencies = inputs.map(key => {
+      const matches = script ? index.script(key) : index.lookup(key);
+      if (matches.length !== 1) return [key, matches.length];
+      const file = files[matches[0]!]!;
+      if (!hashes.has(file)) hashes.set(file, sourceDigest(file.language, file.source));
+      return [key, file.name, hashes.get(file)];
+    });
+    return sourceDigest(entry.language, JSON.stringify([base, entry.name, index.lookup(entry.name).length, dependencies]));
+  };
 }
 
 export function entryFirst(files: SourceUnit[], id: string) {
@@ -149,6 +153,36 @@ export function compareResult(data: DataVisual, digest: string): ResultStatus {
   const saved = data.sourceCodeDigest;
   if (!saved || saved === 'linked:' + digest) return 'unverified';
   return saved === digest ? 'current' : 'outdated';
+}
+
+// Compare the input keys of each accepted run against both namespaces.
+// The current static graph alone would miss a removed or shadowed import.
+function snapshotResults(files: readonly SourceUnit[], hashes: Map<SourceUnit, string>) {
+  const byId = new Map<string, SourceUnit | undefined>();
+  for (const file of files) byId.set(file.id, byId.has(file.id) ? undefined : file);
+  const digest = projectDigests(files, hashes);
+  const runs = new Map<string, string>();
+  return (data: DataVisual): ResultStatus => {
+    const entry = data.sourceCodeBlockId && byId.get(data.sourceCodeBlockId);
+    if (!entry) return 'missingSource';
+    const inputs = data.sourceCodeInputs;
+    if (inputs && !validInputs(inputs)) return 'unverified';
+    if (!hashes.has(entry)) hashes.set(entry, sourceDigest(entry.language, entry.source));
+    const base = hashes.get(entry)!;
+    if (!inputs?.length) return compareResult(data, base);
+    const key = JSON.stringify([entry.id, inputs]);
+    if (!runs.has(key)) runs.set(key, digest(entry, base, inputs));
+    return compareResult(data, runs.get(key)!);
+  };
+}
+
+export function previewResultStatus(saved: readonly SourceUnit[], draft: readonly SourceUnit[],
+  targets: readonly RefreshTarget[]) {
+  const hashes = new Map<SourceUnit, string>();
+  const before = snapshotResults(saved, hashes);
+  const after = snapshotResults(draft, hashes);
+  return targets.flatMap(({ id, data }) => data.sourceCodeBlockId ?
+    [{ id, data, before: before(data), after: after(data) }] : []);
 }
 
 export function resultStatus(doc: Node, data: DataVisual): ResultStatus | undefined {

@@ -95,7 +95,9 @@ export function useLocalRun(
     run,
     entryId,
     selectEntry: !stale && !running ? (id: string) => {
-      if (workspace?.current() && options?.some(file => file.id === id)) chooseEntry(id);
+      if (!workspace?.current()) return;
+      if (files?.[0]?.id === id) chooseEntry('');
+      else if (options?.some(file => file.id === id)) chooseEntry(id);
     } : undefined,
     resetEntry: () => chooseEntry(''),
     preview,

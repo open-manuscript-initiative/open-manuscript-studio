@@ -137,7 +137,7 @@
 }
 .omi-code-editor .code-reference-path button:disabled { color: #555; cursor: default; }
 .omi-code-editor .code-reference-path button:disabled code { color: inherit; }
-.omi-code-editor .code-impact {
+.omi-code-editor .code-impact, .omi-code-editor .code-result-impact {
   padding: .3rem .5rem;
   margin-top: .35rem;
   border-radius: .35rem;
@@ -161,3 +161,23 @@
   overflow-wrap: anywhere;
 }
 .omi-code-editor .code-impact .code-impact-entry:disabled { color: #555; cursor: default; }
+.omi-code-editor .code-checks .code-result-impact .code-impact-toggle {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-weight: 600;
+  color: #214853;
+  text-align: start;
+}
+.omi-code-editor .code-impact-toggle::before { content: '▸'; }
+.omi-code-editor .code-impact-toggle[aria-expanded=true]::before { content: '▾'; }
+.omi-code-editor .code-result-impact { overflow-wrap: anywhere; }
+.omi-code-editor .code-result-impact li { border-top: 1px solid #b5cdd1; padding-block: .4rem; }
+.omi-code-editor .code-result-impact li[data-status="outdated"] b { color: #853d00; }
+.omi-code-editor .code-result-impact li .code-impact-entry {
+  width: fit-content;
+  margin-top: .2rem;
+  color: #185e52;
+  border-color: #b5cdd1;
+  background: white;
+}
