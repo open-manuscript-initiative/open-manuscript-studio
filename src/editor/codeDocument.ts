@@ -191,7 +191,7 @@ export function selectedVisual(state: EditorState) {
 export type CodeInsertion =
   | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
-  | { kind: 'source'; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean }
+  | { kind: 'source'; appendId?: string; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean }
   | { kind: 'output'; output: CodeOutput; runDigest?: string; inputs?: string[]; refreshId?: string; linkSource?: boolean }
   | { kind: 'both'; runDigest?: string; inputs?: string[]; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
 
@@ -232,6 +232,12 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
   const attrs = previous || empty ? $from.parent.attrs : {};
   const link = insertion.kind !== 'source' && insertion.linkSource && typeof insertion.output !== 'string';
   let sourceId = link && !append ? selectedSourceId(state) : undefined;
+  if (insertion.kind === 'source' && insertion.appendId !== undefined) {
+    if (!append || !insertion.appendId.trim()) return null;
+    const id = insertion.appendId;
+    if (state.doc.children.some(node => node.attrs.omiBlockId === id)) return null;
+    sourceId = id;
+  }
   if (link && !sourceId) {
     if (insertion.kind !== 'both' || previous) return null;
     sourceId = (empty && attrs.omiBlockId) || crypto.randomUUID();

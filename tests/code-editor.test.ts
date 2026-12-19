@@ -1069,3 +1069,19 @@ test('reviewing a run requires an exact project snapshot with the same entry and
     assert.ok(!matchesRunSources(files, [main, { ...helper, ...change }, other]));
   }
 });
+
+test('a preview source ID belongs only to a new block and cannot replace a stored ID', () => {
+  const state = paragraphState();
+  const insert = { kind: 'source' as const, language: 'python' as const, text: 'n = 42',
+    sourceName: 'calc.py', hideFromPublication: true, appendId: 'draft-id' };
+  assert.equal(codeTransaction(state, insert), null);
+  for (const appendId of ['', ' ', 'original']) {
+    assert.equal(codeTransaction(state, { ...insert, appendId }, undefined, true), null);
+  }
+  const next = state.apply(codeTransaction(state, insert, undefined, true)!);
+  assert.equal(next.doc.lastChild!.attrs.omiBlockId, 'draft-id');
+  assert.equal(next.doc.lastChild!.attrs.omiSourceName, 'calc.py');
+  assert.equal(next.doc.lastChild!.attrs.omiHideFromPublication, true);
+  assert.equal(codeTransaction(next, insert, undefined, true), null);
+  assert.ok(undo(next, tr => assert.ok(next.apply(tr).doc.eq(state.doc))));
+});

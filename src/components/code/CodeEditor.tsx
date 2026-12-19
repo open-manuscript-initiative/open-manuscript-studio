@@ -24,6 +24,8 @@ function sourceFile(name: string, text = '', bom = false, eol = '\n') {
 }
 
 function initialSource(target: CodeTarget) {
+  const suggested = target?.newSource?.name;
+  if (suggested) return { language: languageForFile(suggested), file: sourceFile(suggested) };
   const language = sourceLanguage(target?.block?.attrs.language);
   const name = target?.project && target.block?.attrs.omiSourceName;
   return { language, file: sourceFile(codeFileName(typeof name === 'string' ? name : 'source', language), target?.block?.textContent) };
@@ -64,10 +66,11 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   const sourceName = destination?.project ? codeFileName(name, language) : undefined;
   const workspace = destination?.workspace;
   const sourceId = destination?.sourceId;
+  const appendId = destination?.newSource?.id;
   const project = useMemo(() => workspace && sourceName ? [
-    { id: sourceId ?? '', name: sourceName, source: doc.toString(), language },
+    { id: sourceId ?? appendId ?? '', name: sourceName, source: doc.toString(), language },
     ...projectFiles(workspace.doc).filter(file => file.id !== sourceId),
-  ] : undefined, [doc, language, workspace, sourceName, sourceId]);
+  ] : undefined, [doc, language, workspace, sourceName, sourceId, appendId]);
   const hasLinks = destination?.targets.some(item => item.linked);
   const digest = useMemo(() => hasLinks ? sourceDigest(language, doc.toString()) : undefined, [doc, language, hasLinks]);
   const preview = useMemo(() => {
@@ -87,7 +90,10 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   // Exporting a file to disk does not update the Project copy.
   const draft = !!updatedMetadata || !doc.eq(initial.file.doc);
   const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined,
-    preview, outdated > 0, project, sourceId && doc.length ? { changed: draft, open: reviewAtEntry } : undefined);
+    preview, outdated > 0, project, (sourceId || appendId) && doc.length ? {
+      label: appendId ? copy.addAndReview : draft ? copy.applyAndReview : copy.openAndReview,
+      open: reviewAtEntry,
+    } : undefined);
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
@@ -145,6 +151,12 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   const checks = useCodeChecks(view, doc, language, lang, {
     workspace: destination?.workspace, sourceId: destination?.sourceId, name: sourceName,
     draft, focus: checksFocus, busy,
+    create(name, entryId, focus) {
+      if (busy || draft || !sourceId) return;
+      const next = workspace?.addDependency(name, entryId);
+      if (next) onNavigate(next, focus);
+      else setError(copy.stale);
+    },
     navigate(id, focus) {
       const next = destination?.workspace?.select(id);
       if (next) onNavigate(next, focus);
@@ -234,22 +246,23 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   }
 
   function applySource() {
-    return destination?.apply({ kind: 'source', text: doc.toString(), language, sourceName, hideFromPublication });
+    return destination?.apply({ kind: 'source', appendId, text: doc.toString(), language, sourceName, hideFromPublication });
   }
 
   function reviewAtEntry(sources: SourceUnit[], output: string, inputs: string[]) {
-    if (busy || !destination || !workspace?.current() || !sourceId || !doc.length) return setError(copy.stale);
+    if (busy || !destination || !workspace?.current() || (!sourceId && !appendId) || !doc.length) return setError(copy.stale);
     const entryId = sources[0]!.id;
-    if (draft && !applySource()) return setError(copy.stale);
-    const current = draft ? destination.recapture() : destination;
+    const applyDraft = draft || !!appendId;
+    if (applyDraft && !applySource()) return setError(copy.stale);
+    const current = applyDraft ? destination.recapture() : destination;
     const files = current?.workspace && entryFirst(projectFiles(current.workspace.doc), entryId);
     if (!files || !matchesRunSources(sources, files)) {
-      setError(draft ? copy.appliedOnly : copy.stale);
+      setError(applyDraft ? copy.appliedOnly : copy.stale);
       return;
     }
     const next = current?.workspace?.select(entryId);
     if (!next?.workspace || !next.workspace.current() || !current?.workspace?.current()) {
-      setError(draft ? copy.appliedOnly : copy.stale);
+      setError(applyDraft ? copy.appliedOnly : copy.stale);
       return;
     }
     onNavigate({ ...next, reviewedRun: { output, inputs } }, { ...checks.settings, from: 0, to: 0 });
