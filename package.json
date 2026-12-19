@@ -10,7 +10,7 @@
     "build:web": "npm run prebuild && npm run bundle:web",
     "bundle:web": "tsc -b && vite build",
     "build:publication-validator": "vite build --config vite.publication-validator.config.ts",
-    "test:continuous": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/continuous-manuscript-document.test.ts tests/code-editor.test.ts tests/deferred-editor-selection.test.ts tests/deferred-editor-history.test.ts tests/changed-workspace-references.test.ts tests/empty-heading-deletion.test.ts tests/continuous-deletion.test.ts tests/nonprinting-mark-changes.test.ts tests/recent-local-editor-content-history.test.ts",
+    "test:continuous": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/continuous-manuscript-document.test.ts tests/code-editor.test.ts tests/local-code-execution.test.ts tests/deferred-editor-selection.test.ts tests/deferred-editor-history.test.ts tests/changed-workspace-references.test.ts tests/empty-heading-deletion.test.ts tests/continuous-deletion.test.ts tests/nonprinting-mark-changes.test.ts tests/recent-local-editor-content-history.test.ts",
     "test:current-study-notes": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/current-study-notes.test.ts",
     "test:studio-feedback": "npm --prefix server run test:studio-feedback",
     "test:android-update": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/android-update-installer.test.ts && node --experimental-vm-modules --test tests/android-distribution.test.mjs && node --test tests/android-modern-ui.test.mjs && node --test tests/android-version-code.test.mjs && node --experimental-vm-modules --test tests/android-play-feedback.test.mjs",
@@ -156,6 +156,10 @@
     "test:vector-editing": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/vector-document-editing.test.ts tests/vector-workspace.test.ts tests/pdf-vector-import.test.ts tests/vector-layers.test.ts tests/vector-drawing-tools.test.ts tests/vector-definitions.test.ts tests/vector-path-operations-kernel.test.ts tests/vector-path-operations.test.ts tests/vector-font-outlines.test.ts tests/vector-boolean-operations.test.ts tests/svg-image-editing.test.ts tests/svg-image-portability.test.ts tests/raster-vectorization.test.ts tests/raster-vectorization-service.test.ts"
   },
   "dependencies": {
+    "@antonz/lua-wasi": "5.4.6",
+    "@antonz/python-wasi": "3.12.0",
+    "@antonz/sqlite-wasi": "3.44.2",
+    "@bjorn3/browser_wasi_shim": "0.4.2",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-css": "^6.3.1",
@@ -195,8 +199,10 @@
     "opentype.js": "2.0.2",
     "paper": "0.12.18",
     "pdfjs-dist": "6.5.438",
+    "quickjs-wasi": "3.10.0",
     "react": "latest",
     "react-dom": "latest",
+    "sucrase": "3.35.1",
     "zustand": "latest"
   },
   "devDependencies": {

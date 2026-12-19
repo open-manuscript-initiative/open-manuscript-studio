@@ -90,3 +90,100 @@ test('Insert menu keeps unsaved work on cancel and blocks stale manuscript chang
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).toHaveCount(0);
 });
+
+test('local execution supports five languages without submitting source or rendering output markup', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const button = dialog.getByRole('button', { name: 'Run locally' });
+  const output = dialog.getByRole('region', { name: 'Local output' });
+  await expect(button).toBeDisabled();
+  const sent: string[] = [];
+  const wasm: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('privateSnippet') || request.postData()?.includes('privateSnippet')) sent.push(request.url());
+    if (new URL(request.url()).pathname.endsWith('.wasm')) wasm.push(request.url());
+  });
+  const samples = [
+    ['js', 'console.log("<b>privateSnippet</b>", typeof fetch, typeof document, typeof postMessage)', '<b>privateSnippet</b> undefined undefined undefined'],
+    ['ts', 'const privateSnippet: number = 6; console.log(privateSnippet * 7)', '42'],
+    ['py', 'import statistics\nprint("privateSnippet", statistics.mean([40, 44]))', 'privateSnippet 42'],
+    ['lua', 'print("privateSnippet", 21 * 2)', 'privateSnippet 42'],
+    ['sql', 'CREATE TABLE privateSnippet(x); INSERT INTO privateSnippet VALUES (42); SELECT x FROM privateSnippet;', '42'],
+  ];
+  for (const [ext, code, result] of samples) {
+    await dialog.locator('input[type=file]').setInputFiles({ name: 'sample.' + ext, mimeType: 'text/plain', buffer: Buffer.from(code) });
+    await expect(button).toBeEnabled();
+    await expect(output).toHaveCount(0);
+    await button.click();
+    await expect(output).toHaveAttribute('data-state', 'done', { timeout: 15000 });
+    await expect(output.locator('pre')).toContainText(result);
+    await expect(output.locator('b')).toHaveCount(0);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await button.click();
+  await expect(output).toHaveAttribute('data-state', 'done');
+  expect(sent).toEqual([]);
+  expect(wasm.length).toBeGreaterThanOrEqual(4);
+  expect(wasm.every(url => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
+});
+
+test('manual stop, deadline, errors and rerun leave a manuscript unchanged', async ({ page }) => {
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  await page.keyboard.insertText('Original');
+  await page.locator('.focus-workspace-switcher-trigger:visible').first().click();
+  await page.getByRole('menuitem', { name: 'Code editor' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const output = dialog.getByRole('region', { name: 'Local output' });
+  const button = dialog.getByRole('button', { name: 'Run locally' });
+  const load = async (code: string) => {
+    await dialog.locator('input[type=file]').setInputFiles({ name: 'sample.js', mimeType: 'text/plain', buffer: Buffer.from(code) });
+    await expect(dialog.locator('.cm-content')).toHaveText(code);
+  };
+  await load('while (true) {}');
+  await button.click();
+  await expect(output).toHaveAttribute('data-state', 'running');
+  await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(output).toHaveAttribute('data-state', 'stopped');
+  await button.click();
+  await expect(output).toHaveAttribute('data-state', 'running');
+  await dialog.getByLabel('Language', { exact: true }).selectOption('python');
+  await dialog.getByLabel('Language', { exact: true }).selectOption('javascript');
+  await expect(output).toHaveCount(0);
+  await button.click();
+  await expect(output).toHaveAttribute('data-state', 'timeout', { timeout: 10000 });
+  await load('throw new Error("test error")');
+  await button.click();
+  await expect(output).toHaveAttribute('data-state', 'failed');
+  await expect(output).toContainText('test error');
+  await load('console.log(42)');
+  await dialog.locator('.cm-content').press('Control+Enter');
+  await expect(output).toHaveAttribute('data-state', 'done');
+  await expect(output.locator('pre')).toHaveText('42');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(editor).toContainText('Original');
+  await expect(editor.locator('pre')).toHaveCount(0);
+});
+
+test('a missing runtime leaves the source editable and does not fall back to a server', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  await dialog.getByLabel('Language', { exact: true }).selectOption('python');
+  await dialog.locator('.cm-content').click();
+  await page.keyboard.insertText('print("locally only")');
+  const requests: string[] = [];
+  await page.route('**/*', route => {
+    const req = route.request();
+    if (req.method() !== 'GET') requests.push(req.url());
+    return route.abort();
+  });
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.getByRole('region', { name: 'Local output' })).toHaveAttribute('data-state', 'unavailable');
+  expect(requests).toEqual([]);
+  await dialog.locator('.cm-content').press('Control+End');
+  await page.keyboard.insertText(' # changed');
+  await expect(dialog.locator('.cm-content')).toContainText('# changed');
+  await expect(dialog.getByRole('region', { name: 'Local output' })).toHaveCount(0);
+});

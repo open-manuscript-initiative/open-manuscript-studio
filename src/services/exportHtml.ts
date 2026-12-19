@@ -224,6 +224,7 @@ export function renderHtmlArticle(
     `  <title>${escapeHtml(title)}</title>`,
     '  <style>',
     indent(renderProfileCss(profile), 2),
+    article.includes('<pre><code') ? '    .manuscript-section pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; text-align: start; hyphens: none; }' : '',
     '  </style>',
     state.pagedNotes ? `<style data-omi-paged-notes>\n${PAGED_NOTE_CSS}\n</style>` : '',
     matterBefore.length || matterAfter.length ? `<style data-omi-publication-matter>\n${publicationMatterCss(profile, spineWidth)}\n</style>` : '',
@@ -1179,7 +1180,6 @@ a { color: inherit; text-decoration-thickness: .08em; text-underline-offset: .12
 .article-body { text-align: ${alignment}; }
 .manuscript-section-body { text-align: ${alignment}; }
 .omi-tab { white-space: pre; }
-.manuscript-section pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; text-align: start; hyphens: none; }
 .scholarly-figure, .scholarly-table, .scholarly-chart, .scholarly-equation { break-inside: avoid; }
 .scholarly-chart .omi-chart-svg { display: block; width: 100%; height: auto; max-width: 100%; max-height: 390px; margin: 0.5rem auto; }
 .scholarly-chart .omi-chart-labels text { fill: currentColor; font-size: 11px; }

@@ -12,6 +12,8 @@ import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
 import { saveExportText } from '../../services/exportFileDelivery';
 import { languageNames, syntax } from './codeLanguages';
 import type { CodeTarget } from './useCodeEditor';
+import { useLocalRun } from './useLocalRun';
+import { canRun } from './runtime/protocol';
 import './CodeEditor.css';
 
 function sourceFile(name: string, text = '', bom = false, eol = '\n') {
@@ -50,6 +52,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [exported, setExported] = useState(false);
+  const execution = useLocalRun(doc, language, copy);
   const dirty = !doc.eq(saved);
   const updatedLanguage = target?.block && language !== initial.language;
 
@@ -132,7 +135,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
       const content = (file.bom ? '\uFEFF' : '') + doc.sliceString(0, doc.length, file.eol);
       const result = await saveExportText(content, codeFileName(name, language), 'text/plain;charset=utf-8');
       if (result.saved) { setSaved(doc); setExported(true); }
-    } catch { setError(copy.failed); }
+    } catch { setError(copy.saveFailed); }
     finally { setBusy(false); }
   }
 
@@ -144,6 +147,14 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   return createPortal(
     <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
       onCancel={event => { event.preventDefault(); close(); }}
+      onKeyDownCapture={event => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing
+            && !event.altKey && !event.shiftKey && host.current?.contains(event.target as Node)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) void execution.run();
+        }
+      }}
       onKeyDown={event => {
         event.stopPropagation();
         if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
@@ -181,7 +192,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
             setName('source.' + languages[next][0]);
           }
         }}>
-          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}</option>)}
+          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) ? ' ▶' : ''}</option>)}
         </select>
         <button type="button" aria-label={copy.save} title={copy.save} disabled={busy}
           onClick={() => void save()}><Save /><span>{copy.save}</span></button>
@@ -196,8 +207,10 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
         </select>
         <button type="button" title={copy.wrap} aria-label={copy.wrap} aria-pressed={wrap}
           onClick={() => setWrap(!wrap)}><WrapText /><span>{copy.wrap}</span></button>
+        {execution.control}
       </div>
       <div className="code-surface" ref={host} />
+      {execution.panel}
       {error && <div className="code-error" role="alert">{error}</div>}
       <div className="code-status">
         <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}</span>
