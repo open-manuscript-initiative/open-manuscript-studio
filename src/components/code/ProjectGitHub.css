@@ -57,3 +57,8 @@
   display: block; width: 100%; box-sizing: border-box; resize: vertical; font: 14px/1.45 monospace;
   color: #233642; background: #fff; padding: .6rem; border: 1px solid #adbec6; border-radius: .4rem;
 }
+.omi-github .github-merge { display: grid; gap: .7rem; grid-template-columns: minmax(0, 1fr); }
+.omi-github .github-merge > section { border-top: 1px solid #c8d6dc; padding-block: .6rem; }
+.omi-github .github-conflict { margin: .6rem 0; border-inline-start: .2rem solid #a25429; padding-inline-start: .5rem; box-sizing: border-box; }
+.omi-github .github-merge .diff > div { min-width: 0; }
+.omi-github .github-merge summary { cursor: pointer; color: #275d70; padding-block: .4rem; }

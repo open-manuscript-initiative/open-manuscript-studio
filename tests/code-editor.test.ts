@@ -1,3 +1,4 @@
+import { assembled, reconcile, type Conflict } from '../src/integrations/github/threeWay.ts';
 import { github, GitHubError, parseRepo, sourceFile, type Listing } from '../src/integrations/github/client.ts';
 import { pullSources, reviewSources, sourcePairs } from '../src/integrations/github/sources.ts';
 import { inspectProject } from '../src/integrations/github/projectPackage.ts';
@@ -1163,4 +1164,30 @@ test('preview and publication agree when an import disappears, is shadowed or be
     sections[0]!.blocks.push({ id: 'chart', type: 'chart', content: '', visual: data });
     assert.equal(checkResults(sections, true)[0]!.status, row!.after);
   }
+});
+
+test('branch reconciliation keeps unrelated edits and refuses unanswered overlaps', () => {
+  const ours = 'top\r\nours\r\nmiddle\r\nend';
+  const ancestor = 'top\r\nbase\r\nmiddle\r\nend';
+  const theirs = 'top\r\ntheirs\r\nmiddle\r\nnew';
+  const file = { path: 'a.js', ours, ancestor, theirs, parts: reconcile(ours, ancestor, theirs) };
+  const conflict = file.parts.find((part): part is Conflict => typeof part !== 'string')!;
+  assert.equal(assembled(file, new Map()), undefined);
+  assert.equal(assembled(file, new Map([[conflict, conflict.ours]])), 'top\r\nours\r\nmiddle\r\nnew');
+  assert.equal(assembled(file, new Map([[conflict, null]])), undefined);
+  assert.equal(assembled(file, new Map([[conflict, 'new line']])), 'top\r\nnew line\r\nmiddle\r\nnew');
+  assert.equal(reconcile(ours, ancestor, 'top\r\nbase\r\nmiddle\r\nnew').join(''), 'top\r\nours\r\nmiddle\r\nnew');
+});
+
+test('add/add, edit/delete, empty files and oversized diff regions are explicit', () => {
+  for (const [ours, ancestor, theirs] of [['one', null, 'two'], ['new', 'old', null], [null, 'old', ''],
+    ['a\n'.repeat(1000), 'b\n'.repeat(1000), 'c\n'.repeat(1000)]] as const) {
+    const file = { path: 'a.ts', ours, ancestor, theirs, parts: reconcile(ours, ancestor, theirs) };
+    const part = file.parts[0] as Conflict;
+    assert.equal(assembled(file, new Map()), undefined);
+    assert.equal(assembled(file, new Map([[part, theirs]])), theirs);
+    assert.equal(assembled(file, new Map([[part, ours]])), ours);
+  }
+  assert.deepEqual(reconcile('before', 'before', null), []);
+  assert.deepEqual(reconcile('before', 'before', ''), ['']);
 });

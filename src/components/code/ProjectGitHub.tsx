@@ -6,7 +6,8 @@ import { useAuthStore } from '../../store/authStore';
 import { linkedSource, projectFiles } from '../../editor/codeDocument';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { githubCopy } from '../../i18n/projectGitHub';
-import { fileCountLimit, github, GitHubError, safePart, type Failure, type Listing, type Repository } from '../../integrations/github/client';
+import { BranchMerge } from './BranchMerge';
+import { fileCountLimit, type BranchPlan, github, GitHubError, safePart, type Failure, type Listing, type Repository } from '../../integrations/github/client';
 import { changedRange, pullSources, resolveSources, reviewSources, sourcePairs, type Review } from '../../integrations/github/sources';
 import { destinationFor } from '../../integrations/github/destination';
 import { inspectProject, packageProject } from '../../integrations/github/projectPackage';
@@ -51,6 +52,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const [backup, prepare] = useState<Backup>();
   const [approved, approve] = useState(false);
   const [message, describe] = useState('');
+  const [plan, setPlan] = useState<BranchPlan>();
   const [workBranch, setWorkBranch] = useState('');
   const [base, setBase] = useState('');
   const [title, setTitle] = useState('');
@@ -72,7 +74,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
   }, [owner, editor, id, user, close]);
 
   function resetReview() {
-    setEdits(new Map());
+    setPlan(undefined); setEdits(new Map());
     review(undefined); prepare(undefined); approve(false); describe(''); fail(undefined);
   }
   function resetFiles() {
@@ -244,14 +246,23 @@ export default function ProjectGitHub({ editor, locale, close }: {
           <button disabled={!branch} onClick={() => void run(browse)}>{copy.browse}</button>
         </div>
       </>}
-      {snapshot && target && <>
+      {snapshot && plan && api && <BranchMerge plan={plan} locale={locale} cancel={() => setPlan(undefined)}
+        save={(answers, message) => void run(async () => {
+          snapshot.check();
+          setSending(true);
+          const oid = await api.mergeBranches(plan, answers, message, snapshot.check);
+          resetFiles();
+          report(copy.committed + ' · ' + oid.slice(0, 10));
+          link('https://github.com/' + plan.listing.repo.name + '/commit/' + oid);
+        })} />}
+      {snapshot && target && !plan && <>
         <label className="choice"><input type="checkbox"
           checked={saved?.name === target.repo.name && saved?.branch === branch && saved?.folder === folder}
           onChange={event => {
             if (preference.save(event.target.checked ? target : undefined)) remember(preference.read());
             else report(copy.storage);
           }} />{copy.remember}</label>
-        {api?.authenticated && !reviews && !backup && <details className="github-branches">
+        {api?.authenticated && !reviews && !backup && !full && <details className="github-branches">
           <summary>{copy.branches}</summary>
           <div className="row">
             <label>{copy.newBranch}<input value={workBranch} autoCapitalize="none" maxLength={255}
@@ -267,6 +278,16 @@ export default function ProjectGitHub({ editor, locale, close }: {
           </div>
           <p>{branch} → {base}</p>
           <button disabled={!title.trim() || !base || base === branch} onClick={() => void run(openPull)}>{copy.openPull}</button>
+          {branch !== target.repo.branch && <>
+            <p>{copy.mergeHint}</p>
+            {folder ? <p>{copy.rootOnly}</p> : <button disabled={!base || base === branch}
+              onClick={() => void run(async () => {
+                snapshot.check();
+                const comparison = await api.compareBranches(target, base);
+                snapshot.check();
+                setPlan(comparison);
+              })}>{copy.checkMerge} · {base} → {branch}</button>}
+          </>}
         </details>}
         {target.folders.length > 0 && <div className="row">
           <label><select aria-label={copy.folder + " /"} value="" onChange={e => {

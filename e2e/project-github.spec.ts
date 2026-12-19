@@ -211,3 +211,98 @@ test('chosen project folder scopes GitHub review and keeps imported paths', asyn
   await button('Close').click();
   await expect(toolbar.locator('option')).toHaveText(['1 · db/main.sql', '2 · db/test.py']);
 });
+
+async function mergeFixture(page: Page) {
+  const ui = await project(page);
+  const ancestor = 'd'.repeat(40);
+  const nextTree = 'f'.repeat(40);
+  const merged = '9'.repeat(40);
+  const commits = [head, ancestor, oid];
+  const blobs = ['10\nshared\nours\nend\n', '10\nshared\noriginal\nend\n', '20\nshared\ntheirs\nend\n'];
+  const trees = ['4', '5', '6'].map(n => n.repeat(40));
+  const sha = ['1', '2', '3'].map(n => n.repeat(40));
+  const calls: string[] = [];
+  const fixture = { changed: false, truncated: false, moveAfterCommit: false };
+  await page.route('https://api.github.com/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname.replace('/repos/team/census', '');
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'GET, POST, PATCH' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const blob = sha.indexOf(path.split('/').at(-1)!);
+    const commit = commits.indexOf(path.split('/').at(-1)!);
+    const t = trees.indexOf(path.split('/').at(-1)!);
+    const json = (data: unknown) => route.fulfill({ json: data, headers });
+    if (!path) return json({ id: 8, full_name: 'team/census', default_branch: 'main', private: false });
+    if (path === '/branches') return json([{ name: 'main' }, { name: 'work/code' }]);
+    if (path === '/git/ref/heads/main') return json({ object: { sha: fixture.changed ? merged : oid, type: 'commit' },
+      node_id: 'MAIN', ref: 'refs/heads/main' });
+    if (path === '/compare/' + head + '...' + oid) return json({ base_commit: { sha: head }, merge_base_commit: { sha: ancestor } });
+    if (commit >= 0) return json({ sha: commits[commit], tree: { sha: trees[commit] } });
+    if (t >= 0) return json({ sha: trees[t], truncated: fixture.truncated && t === 2,
+      tree: [{ type: 'blob', mode: '100644', path: 'main.sql', sha: sha[t], size: blobs[t]!.length }] });
+    if (blob >= 0) return json({ sha: sha[blob], size: blobs[blob]!.length, encoding: 'base64',
+      content: Buffer.from(blobs[blob]!).toString('base64') });
+    if (req.method() === 'GET') return route.fallback();
+    calls.push(path);
+    expect(req.headers().authorization).toBe('Bearer ' + token);
+    if (path === '/git/trees') {
+      expect(req.postDataJSON()).toEqual({ base_tree: trees[0], tree: [
+        { path: 'main.sql', mode: '100644', type: 'blob', content: '20\nshared\ncombined\nend\n' },
+      ] });
+      return json({ sha: nextTree });
+    }
+    if (path === '/git/commits') {
+      expect(req.postDataJSON()).toEqual({ message: 'Integrate', tree: nextTree, parents: [head, oid] });
+      if (fixture.moveAfterCommit) fixture.changed = true;
+      return json({ sha: merged, tree: { sha: nextTree }, parents: [{ sha: head }, { sha: oid }] });
+    }
+    expect(req.method()).toBe('PATCH');
+    expect(path).toBe('/git/refs/heads/work/code');
+    expect(req.postDataJSON()).toEqual({ sha: merged, force: false });
+    return json({ ref: 'refs/heads/work/code', object: { sha: merged } });
+  });
+  await ui.connect();
+  const { modal, button } = ui;
+  await modal.getByLabel('Branch', { exact: true }).fill('work/code');
+  await button('Load files').click();
+  await modal.locator('summary').first().click();
+  const compare = () => button('Review branch conflicts · main → work/code').click();
+  async function resolve() {
+    await compare();
+    const approve = modal.getByLabel(/I approve the combined/);
+    await expect(approve).toBeDisabled();
+    await expect(modal).toContainText('Unresolved conflicts · 1 / 1');
+    await button('Use version · work/code').click();
+    await modal.getByLabel('Commit message').fill('Integrate');
+    await approve.check();
+    await modal.getByLabel(/Resolved lines/).fill('combined');
+    await expect(approve).not.toBeChecked();
+    await approve.check();
+    expect(calls).toEqual([]);
+    await button('Save merge commit · work/code').click();
+  }
+  return { ...ui, compare, resolve, fixture, calls, merged };
+}
+
+test('three-way review preserves independent edits and updates only the work branch', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { resolve, modal, calls, merged } = await mergeFixture(page);
+  await resolve();
+  await expect(modal.getByRole('link')).toHaveAttribute('href', 'https://github.com/team/census/commit/' + merged);
+  expect(calls).toEqual(['/git/trees', '/git/commits', '/git/refs/heads/work/code']);
+});
+
+test('three-way review blocks a partial tree and refuses to advance after a concurrent target update', async ({ page }) => {
+  const { resolve, compare, modal, calls, fixture } = await mergeFixture(page);
+  fixture.truncated = true;
+  await compare();
+  await expect(modal.getByRole('alert')).toBeVisible();
+  expect(calls).toEqual([]);
+  fixture.truncated = false;
+  fixture.moveAfterCommit = true;
+  await resolve();
+  await expect(modal.getByRole('alert')).toContainText('target changed');
+  expect(calls).toEqual(['/git/trees', '/git/commits']);
+});
