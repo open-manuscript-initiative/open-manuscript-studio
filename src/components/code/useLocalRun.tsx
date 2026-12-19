@@ -19,7 +19,7 @@ interface Run {
 
 export function useLocalRun(
   doc: Text, language: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
-  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) => void, destination?: CodeTarget,
+  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) => void, destination?: CodeTarget, rerun = false,
 ) {
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);
@@ -81,7 +81,8 @@ export function useLocalRun(
     }
   }
 
-  const title = canRun(language) ? copy.run + ' (Ctrl/⌘ + Enter)' : copy.supported;
+  const action = rerun ? copy.rerun : copy.run;
+  const title = canRun(language) ? action + ' (Ctrl/⌘ + Enter)' : copy.supported;
   return {
     run,
     clear: () => setLast(undefined),
@@ -91,8 +92,8 @@ export function useLocalRun(
       </button>
     ) : (
       <div className="code-run-action" title={title}>
-        <button type="button" className="code-run" aria-label={copy.run} disabled={!canRun(language) || !doc.length}
-          onClick={() => void run()}><Play aria-hidden="true" size={16} />{copy.run}</button>
+        <button type="button" className="code-run" aria-label={action} disabled={!canRun(language) || !doc.length}
+          onClick={() => void run()}><Play aria-hidden="true" size={16} />{action}</button>
       </div>
     ),
     panel: result && (

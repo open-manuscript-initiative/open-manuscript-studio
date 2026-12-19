@@ -81,9 +81,10 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
     const content = contentView(block.content, true);
     if (!block.visual && block.content && !content) return null;
     let table = block.visual;
-    if ((table?.kind === 'table' || table?.kind === 'chart') && table.sourceCodeBlockId) {
+    if ((table?.kind === 'table' || table?.kind === 'chart') && (table.sourceCodeBlockId !== undefined || table.sourceCodeDigest !== undefined)) {
       table = { ...table };
       delete table.sourceCodeBlockId;
+      delete table.sourceCodeDigest;
     }
     if(table?.kind==='table'&&table.cellContent&&(!options.preserveHiddenText||privateIds.size)) return {...block,content,visual:projectTable(table)};
     if(table?.kind==='image'&&table.imageEditing) {

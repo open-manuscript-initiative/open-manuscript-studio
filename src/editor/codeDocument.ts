@@ -1,3 +1,5 @@
+import type { Node } from '@tiptap/pm/model';
+import { sha256HexSync } from '../model/stateDigest';
 import { type EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { OMI_VISUAL_NODE } from './continuousManuscriptDocument';
@@ -54,6 +56,60 @@ export interface RefreshTarget {
   pos: number;
   data: DataVisual;
   linked: boolean;
+  status?: ResultStatus;
+}
+
+export function sourceLanguage(hint: unknown): CodeLanguage {
+  return typeof hint === 'string' && codeLanguages.includes(hint as CodeLanguage)
+    ? hint as CodeLanguage : languageForFile('source.' + hint);
+}
+
+export function sourceDigest(language: CodeLanguage, text: string) {
+  return sha256HexSync(new TextEncoder().encode(JSON.stringify([language, text.replace(/\r\n?/g, '\n')])));
+}
+
+// ProseMirror nodes are immutable. Share the index across mounted result views
+// and reuse digests when typing elsewhere in a long manuscript.
+const sources = new WeakMap<Node, Map<string, { node: Node; pos: number }>>();
+const digests = new WeakMap<Node, string>();
+export function linkedSource(doc: Node, sourceId: string) {
+  let index = sources.get(doc);
+  if (!index) {
+    const entries = new Map<string, { node: Node; pos: number }>();
+    const seen = new Set<string>();
+    doc.forEach((node, pos) => {
+      const id = node.attrs.omiBlockId;
+      if (typeof id !== 'string' || !id.trim()) return;
+      if (seen.has(id)) entries.delete(id);
+      else if (node.type.name === 'codeBlock' && node.attrs.language !== 'output') entries.set(id, { node, pos });
+      seen.add(id);
+    });
+    sources.set(doc, entries);
+    index = entries;
+  }
+  return index.get(sourceId);
+}
+
+function blockDigest(node: Node) {
+  let digest = digests.get(node);
+  if (!digest) {
+    digest = sourceDigest(sourceLanguage(node.attrs.language), node.textContent);
+    digests.set(node, digest);
+  }
+  return digest;
+}
+
+export type ResultStatus = 'current' | 'outdated' | 'unverified' | 'missingSource';
+export function compareResult(data: DataVisual, digest: string): ResultStatus {
+  const saved = data.sourceCodeDigest;
+  if (!saved || saved === 'linked:' + digest) return 'unverified';
+  return saved === digest ? 'current' : 'outdated';
+}
+
+export function resultStatus(doc: Node, data: DataVisual): ResultStatus | undefined {
+  if (!data.sourceCodeBlockId) return;
+  const source = linkedSource(doc, data.sourceCodeBlockId);
+  return source ? compareResult(data, blockDigest(source.node)) : 'missingSource';
 }
 
 // Only top-level manuscript blocks have persistent IDs. Never infer a
@@ -61,11 +117,7 @@ export interface RefreshTarget {
 export function selectedSourceId(state: EditorState): string | undefined {
   const block = codeAtSelection(state);
   const id = block?.attrs.omiBlockId;
-  if (state.selection.$from.depth !== 1 || block?.attrs.language === 'output'
-      || typeof id !== 'string' || !id.trim()) return;
-  let count = 0;
-  state.doc.forEach(node => { if (node.attrs.omiBlockId === id) count++; });
-  return count === 1 ? id : undefined;
+  if (state.selection.$from.depth === 1 && block && linkedSource(state.doc, id)?.node === block) return id;
 }
 
 export function refreshTargets(state: EditorState) {
@@ -94,7 +146,7 @@ export type CodeInsertion =
   | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
   | { kind: 'source'; text: string; language: CodeLanguage; hideFromPublication?: boolean }
-  | { kind: 'output'; output: CodeOutput; refreshId?: string; linkSource?: boolean }
+  | { kind: 'output'; output: CodeOutput; runDigest?: string; refreshId?: string; linkSource?: boolean }
   | { kind: 'both'; text: string; language: CodeLanguage; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
@@ -114,8 +166,13 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
     const target = refreshTargets(state).find(item => item.id === insertion.targetId);
     if (!sourceId || !target || target.linked === insertion.enabled) return null;
     const data = { ...target.data };
-    if (insertion.enabled) data.sourceCodeBlockId = sourceId;
-    else delete data.sourceCodeBlockId;
+    if (insertion.enabled) {
+      data.sourceCodeBlockId = sourceId;
+      data.sourceCodeDigest = 'linked:' + blockDigest($from.parent);
+    } else {
+      delete data.sourceCodeBlockId;
+      delete data.sourceCodeDigest;
+    }
     return closeHistory(state.tr).setNodeAttribute(target.pos, 'omiVisual', data);
   }
   const previous = insertion.kind === 'output' ? null : codeAtSelection(state);
@@ -149,11 +206,17 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
 
   if (insertion.kind !== 'source') {
     const { output } = insertion;
+    // Output-only updates may come from an unsaved draft in the code editor.
+    const appliedDigest = () => insertion.kind === 'both'
+      ? sourceDigest(insertion.language, insertion.text)
+      : insertion.runDigest ?? blockDigest($from.parent);
     if (refreshId !== undefined) {
       const target = refreshTargets(state).find(item => item.id === refreshId);
       if (!target || typeof output === 'string') return null;
       const data = refreshVisualData(target.data, output);
       if (!data) return null;
+      if (target.linked) data.sourceCodeDigest = appliedDigest();
+      else delete data.sourceCodeDigest;
       // The edited source may have shifted the result in either direction.
       const pos = tr.mapping.map(target.pos);
       const node = tr.doc.nodeAt(pos);
@@ -175,8 +238,13 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
       if (!visual || (output.kind !== 'table' && output.kind !== 'chart')) return null;
       const id = (replaceEmpty && attrs.omiBlockId) || crypto.randomUUID();
       const data = { ...output };
-      if (sourceId) data.sourceCodeBlockId = sourceId;
-      else delete data.sourceCodeBlockId;
+      if (sourceId) {
+        data.sourceCodeBlockId = sourceId;
+        data.sourceCodeDigest = appliedDigest();
+      } else {
+        delete data.sourceCodeBlockId;
+        delete data.sourceCodeDigest;
+      }
       const node = visual.createChecked({
         omiBlockId: id, omiAnchorId: id, omiBlockType: output.kind,
         omiSectionId: (selected ?? $to.node(1)).attrs.omiSectionId, omiVisual: data,

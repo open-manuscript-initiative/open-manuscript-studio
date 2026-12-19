@@ -1,9 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { createContext, lazy, Suspense, useState } from 'react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
 import { codeAtSelection, codeTransaction, refreshTargets, selectedSourceId, selectedVisual, type CodeInsertion } from '../../editor/codeDocument';
 import { codeEditorCopy } from '../../i18n/codeEditor';
+
+export const ReviewCodeContext = createContext<((resultId: string) => void) | null>(null);
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
@@ -11,6 +13,7 @@ export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
   sourceId?: string;
+  preferredId?: string;
   targets: ReturnType<typeof refreshTargets>;
   recapture: () => CodeTarget;
   apply: (insertion: CodeInsertion) => boolean;
@@ -79,6 +82,12 @@ export function useCodeEditor(locale: string) {
   return {
     label,
     openCode: () => setSession({ target: captureTarget() }),
+    openResult: (resultId: string) => {
+      const target = captureTarget();
+      if (target?.targets.some(item => item.linked && item.id === resultId)) {
+        setSession({ target: { ...target, preferredId: resultId } });
+      }
+    },
     dialog: session && (
       <Suspense fallback={<span role="status">{label}…</span>}>
         <CodeEditor target={session.target} locale={locale} onClose={() => {

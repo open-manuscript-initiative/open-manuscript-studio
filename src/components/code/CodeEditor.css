@@ -204,3 +204,9 @@
   cursor: pointer;
 }
 .omi-code-editor .code-publication:has(:checked) { color: #6d2130; background: #f5e9ec; border-radius: 6px; }
+.omi-code-editor .code-outdated {
+  padding: 5px 16px;
+  background: #fff4d8;
+  color: #704300;
+  border-inline-start: 3px solid #c78616;
+}

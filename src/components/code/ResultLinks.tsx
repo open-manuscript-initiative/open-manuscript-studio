@@ -23,10 +23,11 @@ interface Props {
 export function ResultOptions({ targets, locale }: Props) {
   const visual = getVisualElementsCopy(locale);
   const copy = codeEditorCopy(locale);
-  return targets.map(({ id, data, linked }, index) => (
+  return targets.map(({ id, data, linked, status }, index) => (
     <option key={id} value={id}>
       {index + 1}. {data.kind === 'chart' ? visual.chart : visual.table} — {description(data)}
       {linked ? ' · ' + copy.linked : ''}
+      {status && status !== 'current' ? ' · ' + copy[status] : ''}
     </option>
   ));
 }

@@ -26,7 +26,7 @@ export function OutputView({ output, language, locale, copy, insert, destination
   const data = useMemo(() => readDataOutput(output, language), [output, language]);
   const [chosenId, setChosenId] = useState<string>();
   const [linkSource, setLinkSource] = useState(true);
-  const targetId = chosenId ?? targets.find(item => item.linked)?.id ?? '';
+  const targetId = chosenId ?? destination?.preferredId ?? targets.find(item => item.linked)?.id ?? '';
   const target = data ? targets.find(item => item.id === targetId) : undefined;
   const previous = target?.data;
   const [header, setHeader] = useState(data?.header ?? true);

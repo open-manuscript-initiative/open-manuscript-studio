@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CodeXml, FilePlus2, FolderOpen, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text } from '@codemirror/state';
@@ -7,7 +7,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
-import { codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
+import { compareResult, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
 import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
 import { saveExportText } from '../../services/exportFileDelivery';
 import { languageNames, syntax } from './codeLanguages';
@@ -22,8 +22,7 @@ function sourceFile(name: string, text = '', bom = false, eol = '\n') {
 }
 
 function initialSource(target: CodeTarget) {
-  const hint = target?.block?.attrs.language;
-  const language = codeLanguages.includes(hint) ? hint as CodeLanguage : languageForFile('source.' + hint);
+  const language = sourceLanguage(target?.block?.attrs.language);
   return { language, file: sourceFile(codeFileName('source', language), target?.block?.textContent) };
 }
 
@@ -57,7 +56,19 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const [destination, setDestination] = useState(target);
   const [hideOnInsert, setHideOnInsert] = useState(false);
   const hideFromPublication = destination?.block ? destination.block.attrs.omiHideFromPublication === true : hideOnInsert;
-  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, destination);
+  const hasLinks = destination?.targets.some(item => item.linked);
+  const digest = useMemo(() => hasLinks ? sourceDigest(language, doc.toString()) : undefined, [doc, language, hasLinks]);
+  const preview = useMemo(() => {
+    if (!destination || !digest) return destination;
+    const targets = destination.targets.map(item => item.linked
+      ? { ...item, status: compareResult(item.data, digest) } : item);
+    const preferredId = targets.find(item => item.linked && item.id === target?.preferredId)?.id
+      ?? targets.find(item => item.status === 'outdated')?.id
+      ?? targets.find(item => item.status === 'unverified')?.id;
+    return { ...destination, targets, preferredId };
+  }, [destination, digest, target]);
+  const outdated = preview?.targets.filter(item => item.status === 'outdated').length ?? 0;
+  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, preview, outdated > 0);
   const dirty = !doc.eq(saved);
   const updatedLanguage = destination?.block && language !== initial.language;
 
@@ -148,12 +159,13 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) {
     if (!destination?.apply(includeSource
       ? { kind: 'both', output, refreshId, linkSource, hideFromPublication, text: doc.toString(), language }
-      : { kind: 'output', output, refreshId, linkSource })) {
+      : { kind: 'output', output, refreshId, linkSource,
+          runDigest: destination.sourceId && typeof output !== 'string' ? digest ?? sourceDigest(language, doc.toString()) : undefined })) {
       setError(copy.stale);
       return;
     }
     // Output-only insertion must never implicitly discard unsaved code.
-    if (!includeSource && dirty) {
+    if (!includeSource && (dirty || updatedLanguage)) {
       setError('');
       execution.clear();
       setNotice(refreshId ? copy.refreshed : copy.insertedOutput);
@@ -262,8 +274,9 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
           </label>}
         {execution.control}
       </div>
-      {destination?.sourceId && destination.targets.length > 0 &&
-        <ResultLinks locale={locale} targets={destination.targets} onChange={changeLink} busy={busy} />}
+      {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
+      {preview?.sourceId && preview.targets.length > 0 &&
+        <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
       <div className="code-surface" ref={host} />
       {execution.panel}
       {notice && <div className="code-inserted" role="status">{notice}</div>}

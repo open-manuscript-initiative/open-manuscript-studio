@@ -436,6 +436,8 @@ export interface OmiTableBlockData {
   kind: 'table';
   /** Optional manuscript code block for user-confirmed refresh suggestions. */
   sourceCodeBlockId?: string;
+  /** SHA-256 of the applied language and code. "linked:" denotes an unverified manual link. */
+  sourceCodeDigest?: string;
   /** Rectangular cell matrix. Cell text is scholarly data, not presentation HTML. */
   cells: string[][];
   headerRows?: number;
@@ -472,6 +474,8 @@ export interface OmiChartBlockData {
   kind: 'chart';
   /** Optional manuscript code block for user-confirmed refresh suggestions. */
   sourceCodeBlockId?: string;
+  /** SHA-256 of the applied language and code. "linked:" denotes an unverified manual link. */
+  sourceCodeDigest?: string;
   chartType: OmiChartType;
   /** Presentation only: source cells remain canonical and editable. */
   stylePreset?: OmiChartStyle;

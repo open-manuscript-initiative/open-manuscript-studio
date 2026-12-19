@@ -1,5 +1,7 @@
 const en = {
   hideCode: 'Hide source in publication', hideHint: 'The editable OMI file retains the source and its links. Published results remain visible.',
+  outdated: 'Out of date', unverified: 'Not yet verified', missingSource: 'The linked code block is missing or ambiguous.',
+  changedCode: 'The source has changed. Linked results out of date', reviewCode: 'Open source to rerun', rerun: 'Rerun locally',
   links: 'Linked results', chooseLink: 'Table or chart to link', linked: 'Linked',
   link: 'Link to this code block', unlink: 'Unlink result', relink: 'Move link to this code block',
   linkBoth: 'Link when inserting code and result together', linkNew: 'Link to this code block',
@@ -35,6 +37,8 @@ const en = {
 };
 const hu: typeof en = {
   hideCode: 'Forráskód elrejtése a publikációban', hideHint: 'A szerkeszthető OMI-fájl megőrzi a kódot és a kapcsolatait. Az eredmények megjelennek a kiadványban.',
+  outdated: 'Nem naprakész', unverified: 'Még nincs ellenőrizve', missingSource: 'A kapcsolt kódblokk hiányzik vagy nem azonosítható egyértelműen.',
+  changedCode: 'A forráskód módosult. Elavult eredmények száma', reviewCode: 'Forrás megnyitása újrafuttatáshoz', rerun: 'Helyi újrafuttatás',
   links: 'Kapcsolt eredmények', chooseLink: 'Kapcsolandó táblázat vagy grafikon', linked: 'Kapcsolt',
   link: 'Kapcsolás ehhez a kódblokkhoz', unlink: 'Kapcsolat megszüntetése', relink: 'Kapcsolat áthelyezése erre a kódblokkra',
   linkBoth: 'Összekapcsolás a kód és az eredmény együttes beszúrásakor', linkNew: 'Kapcsolás ehhez a kódblokkhoz',
@@ -70,6 +74,8 @@ const hu: typeof en = {
 };
 const de: typeof en = {
   hideCode: 'Quellcode in der Veröffentlichung ausblenden', hideHint: 'Die bearbeitbare OMI-Datei behält den Quellcode und seine Verknüpfungen. Ergebnisse bleiben in der Veröffentlichung sichtbar.',
+  outdated: 'Veraltet', unverified: 'Noch nicht überprüft', missingSource: 'Der verknüpfte Codeblock fehlt oder ist nicht eindeutig.',
+  changedCode: 'Der Quellcode wurde geändert. Veraltete Ergebnisse', reviewCode: 'Quellcode zum erneuten Ausführen öffnen', rerun: 'Erneut lokal ausführen',
   links: 'Verknüpfte Ergebnisse', chooseLink: 'Tabelle oder Diagramm zum Verknüpfen', linked: 'Verknüpft',
   link: 'Mit diesem Codeblock verknüpfen', unlink: 'Verknüpfung aufheben', relink: 'Verknüpfung auf diesen Codeblock übertragen',
   linkBoth: 'Beim gemeinsamen Einfügen von Code und Ergebnis verknüpfen', linkNew: 'Mit diesem Codeblock verknüpfen',

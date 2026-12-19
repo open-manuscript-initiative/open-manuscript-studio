@@ -1,6 +1,12 @@
+import { useContext } from 'react';
+import { ReviewCodeContext } from '../../components/code/useCodeEditor';
+import { codeEditorCopy } from '../../i18n/codeEditor';
+import { resultStatus } from '../codeDocument';
+import type { DataVisual } from '../../model/refreshVisualData';
 import { mergeAttributes, Node } from '@tiptap/core';
 import {
   NodeViewWrapper,
+  useEditorState,
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
@@ -13,7 +19,7 @@ import {
   formatCrossReferenceLabel,
 } from '../../model/crossReferences';
 import type { OmiBlock, OmiVisualBlockData } from '../../types/omi';
-import { tCatalog } from '../../i18n';
+import { tCatalog, useTranslation } from '../../i18n';
 
 export const OmiVisualBlockExtension = Node.create({
   name: OMI_VISUAL_NODE,
@@ -47,7 +53,19 @@ export const OmiVisualBlockExtension = Node.create({
   },
 });
 
-function ContinuousVisualBlockView({ node, selected }: NodeViewProps) {
+function LinkedResultStatus({ editor, id, data }: { editor: NodeViewProps['editor']; id: string; data: DataVisual }) {
+  const { locale } = useTranslation();
+  const copy = codeEditorCopy(locale);
+  const review = useContext(ReviewCodeContext);
+  const status = useEditorState({ editor, selector: ({ editor }) => resultStatus(editor.state.doc, data) });
+  if (!status || status === 'current') return null;
+  return <div className="omi-linked-status" data-status={status}>
+    <span role="status">{copy[status]}</span>
+    {review && status !== 'missingSource' && <button type="button" onClick={() => review(id)}>{copy.reviewCode}</button>}
+  </div>;
+}
+
+function ContinuousVisualBlockView({ editor, node, selected }: NodeViewProps) {
   const manuscript = useStudioStore((state) => state.manuscript);
   const blockId = stringAttribute(node.attrs.omiBlockId);
   const location = manuscript.sections
@@ -91,6 +109,8 @@ function ContinuousVisualBlockView({ node, selected }: NodeViewProps) {
               )}
             </div>
           ) : null}
+          {(visual?.kind === 'chart' || visual?.kind === 'table') && visual.sourceCodeBlockId &&
+            <LinkedResultStatus editor={editor} id={blockId} data={visual} />}
           <VisualBlockEditor
             block={block as OmiBlock & { visual: OmiVisualBlockData }}
             sectionId={location.section.id}

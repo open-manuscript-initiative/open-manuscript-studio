@@ -75,11 +75,23 @@ Korábban beszúrt eredményt is összekapcsolhatsz a forrásával.
 2. Válaszd ki a táblázatot vagy grafikont az aktuális tanulmányból. Kattints a **Kapcsolás ehhez a kódblokkhoz** gombra. A kapcsolat mentéséhez nem kell futtatni a kódot, és az adatok változatlanok maradnak.
 3. Módosítsd a kódot, majd indítsd el a **Helyi futtatás** műveletet. Felismerhető táblázatos kimenetnél a Stúdió előre kiválasztja a kapcsolt eredményt. Ellenőrizd az előnézetet, majd a megfelelő frissítőgombbal hagyd jóvá a cserét.
 
-Egy kódblokkhoz több eredmény is tartozhat. Ilyenkor a **Kimenet helye** lista a kézirat sorrendje szerinti első kapcsolt elemet ajánlja fel. A többit a **Kapcsolt** jelölésről ismered fel. Egyszerre csak a kiválasztott elem frissül. Ha új példányt szeretnél, válaszd a **Beszúrás új elemként** lehetőséget.
+Egy kódblokkhoz több eredmény is tartozhat. A **Kimenet helye** lista a figyelmeztetésből megnyitott elemet választja ki. Ha közvetlenül a kódot nyitod meg, a Stúdió először a nem naprakész, majd a még nem ellenőrzött eredmények közül ajánlja fel az elsőt. Ha mindegyik naprakész, a kézirat sorrendje szerinti első kapcsolt elemet választja ki. A többit a **Kapcsolt** jelölésről ismered fel. Egyszerre csak a kiválasztott elem frissül. Ha új példányt szeretnél, válaszd a **Beszúrás új elemként** lehetőséget.
 
 Egy eredménynek egyszerre egy forrása lehet. A **Kapcsolt eredmények** panelen a kapcsolat másik kódblokkhoz rendelhető vagy megszüntethető. A **Kapcsolat megszüntetése** mindkét elemet megőrzi.
 
 A kapcsolatot a Stúdió a kéziratbeli kódblokk azonosítójával menti az `.omi` fájlba. Ha a forrás csak külön fájlban van, a tartós kapcsolathoz előbb szúrd be a kódot a kéziratba. A fájl nevét és elérési útját a Stúdió nem használja az eredmény azonosítására. A kézirat megnyitása nem futtatja a kódot.
+
+#### Miből látom, hogy újra kell futtatni a kódot?
+
+Ha a kéziratban átírod a forrást, a kapcsolt táblázatnál vagy grafikonnál megjelenik a **Nem naprakész** jelzés. A kódszerkesztőben már gépelés közben láthatod, hány eredményt érint a módosítás. A programnyelv váltása is számít. A forrás elrejtése vagy a táblázat formázása nem változtatja meg az állapotot.
+
+1. Az érintett elemnél válaszd a **Forrás megnyitása újrafuttatáshoz** gombot. Ellenőrizd a kódot, majd válaszd a **Helyi újrafuttatás** gombot.
+2. Nézd meg az előnézetet és a kiválasztott célt. A futtatás önmagában még semmit sem ír át a kéziratban.
+3. Ha a kódszerkesztőben is változtattál a forráson, a **Kód és táblázat frissítése** vagy a **Kód és grafikon frissítése** gombbal mentsd együtt a kettőt. Ha csak az eredményt frissíted, a kéziratban maradó eltérő forrás miatt továbbra is láthatod a figyelmeztetést.
+
+A Stúdió minden eredményhez külön menti az utoljára elfogadott kód és programnyelv ellenőrzőösszegét az `.omi` fájlban. Ha visszaállítod azt a kódváltozatot, a jelzés eltűnik. A kézzel létrehozott és a korábbi, ellenőrzőösszeg nélküli kapcsolatok az első jóváhagyott frissítésig **Még nincs ellenőrizve** jelzést kapnak. Hiányzó vagy többször szereplő forrásazonosítónál ellenőrizd a kapcsolatot.
+
+A jelzés a forráskód változását követi. A kézzel módosított adatokat és a külső adatforrások változását nem ellenőrzi. Az ellenőrzőösszeg és a figyelmeztetés kimarad a publikációból.
 
 #### Korábbi eredmény frissítése
 

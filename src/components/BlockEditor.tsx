@@ -1,4 +1,5 @@
-import { useCodeEditor } from './code/useCodeEditor';
+import { linkedSource, refreshTargets } from '../editor/codeDocument';
+import { ReviewCodeContext, useCodeEditor } from './code/useCodeEditor';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   memo,
@@ -1033,6 +1034,17 @@ function BlockEditorComponent({
     );
   }
 
+  function reviewResult(id: string) {
+    if (!editor || editor.isDestroyed || !editor.isEditable) return;
+    const sourceId = refreshTargets(editor.state).find(item => item.id === id)?.data.sourceCodeBlockId;
+    const source = sourceId && linkedSource(editor.state.doc, sourceId);
+    if (!source) return;
+    editor.view.focus();
+    if (editor.commands.setTextSelection(source.pos + 1) && useFormattingStore.getState().target?.editor === editor) {
+      codeEditor.openResult(id);
+    }
+  }
+
   const body = (
     <article
       className={`omi-block-editor${className ? ` ${className}` : ''}`}
@@ -1052,7 +1064,9 @@ function BlockEditorComponent({
       }}
     >
       {codeEditor.dialog}
-      <EditorContent editor={editor} />
+      <ReviewCodeContext.Provider value={continuous && effectiveEditable && capabilities.editStructure && capabilities.editVisualBlocks ? reviewResult : null}>
+        <EditorContent editor={editor} />
+      </ReviewCodeContext.Provider>
 
       {proofreading.activeIssue ? (
         <ProofreadingSuggestionCard

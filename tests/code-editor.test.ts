@@ -6,7 +6,7 @@ import { syntax } from '../src/components/code/codeLanguages.ts';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
-import { codeAtSelection, refreshTargets, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
+import { resultStatus, sourceDigest, codeAtSelection, refreshTargets, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
 import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument, OMI_VISUAL_NODE } from '../src/editor/continuousManuscriptDocument.ts';
 import { renderHtmlArticle } from '../src/services/exportHtml.ts';
 import { renderJatsArticle } from '../src/services/exportJats.ts';
@@ -322,16 +322,20 @@ test('a hidden source and linked chart survive an OMI archive round-trip, a move
   const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(loaded.manuscript!.sections));
   assert.equal(reopened.child(1).attrs.omiHideFromPublication, true);
   assert.equal(reopened.child(1).textContent, 'print(42)');
+  assert.equal(resultStatus(reopened, reopened.lastChild!.attrs.omiVisual), 'current');
   const moved = schema.node('doc', null, [reopened.lastChild!, reopened.firstChild!, reopened.child(1)]);
   const selected = EditorState.create({ doc: moved,
     selection: TextSelection.create(moved, moved.content.size - 1) });
   const edited = selected.apply(codeTransaction(selected, { kind: 'source', language: 'python', text: 'print(1200)' })!);
   const [target] = refreshTargets(edited);
   assert.equal(target?.linked, true);
+  assert.equal(resultStatus(edited.doc, target!.data), 'outdated');
+  assert.equal(resultStatus(selected.doc, target!.data), 'current');
   assert.equal(target?.pos, 0);
   assert.equal(target?.id, pair.doc.lastChild!.attrs.omiBlockId);
   const updated = edited.apply(codeTransaction(edited, { kind: 'output', refreshId: target!.id,
     output: { ...output, cells: [['Year', 'Count'], ['1700', '1200']] } })!);
+  assert.equal(resultStatus(updated.doc, updated.doc.firstChild!.attrs.omiVisual), 'current');
   assert.equal(updated.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, sourceId);
   assert.equal(updated.doc.firstChild!.attrs.omiVisual.cells[1][1], '1200');
   assert.equal(updated.doc.lastChild!.attrs.omiHideFromPublication, true);
@@ -342,7 +346,7 @@ test('a hidden source and linked chart survive an OMI archive round-trip, a move
   assert.match(xml, /fig-type="chart"/);
   for (const text of [html, xml]) {
     assert.match(text, /1200/);
-    assert.doesNotMatch(text, /print\(1200\)|omiHideFromPublication|sourceCodeBlockId/);
+    assert.doesNotMatch(text, /print\(1200\)|omiHideFromPublication|sourceCodeBlockId|sourceCodeDigest/);
   }
 });
 
@@ -359,6 +363,11 @@ test('linking existing results uses the selected source ID, protects other links
   assert.equal(codeTransaction(start, { kind: 'link', targetId: 'missing', enabled: true }), null);
   const next = start.apply(codeTransaction(start, { kind: 'link', targetId: 'new', enabled: true })!);
   assert.deepEqual(linked(next), ['own', 'new']);
+  const data = next.doc.lastChild!.attrs.omiVisual;
+  assert.equal(resultStatus(next.doc, data), 'unverified');
+  assert.equal(resultStatus(next.tr.insertText(' ').doc, data), 'outdated');
+  const unlinked = next.apply(codeTransaction(next, { kind: 'link', targetId: 'new', enabled: false })!);
+  assert.equal(unlinked.doc.lastChild!.attrs.omiVisual.sourceCodeDigest, undefined);
   assert.ok(undo(next, tr => assert.ok(next.apply(tr).doc.eq(start.doc))));
   const moved = next.apply(codeTransaction(next, { kind: 'link', targetId: 'old', enabled: true })!);
   assert.deepEqual(linked(moved), ['old', 'own', 'new']);
@@ -368,6 +377,7 @@ test('linking existing results uses the selected source ID, protects other links
   const duplicate = schema.node('doc', null, [code('b'), code('b'), table('own', 'b')]);
   const ambiguous = EditorState.create({ doc: duplicate });
   assert.deepEqual(linked(ambiguous), []);
+  assert.equal(resultStatus(duplicate, data), 'missingSource');
   assert.equal(codeTransaction(ambiguous, { kind: 'link', targetId: 'own', enabled: true }), null);
   const other = EditorState.create({ doc: schema.node('doc', null, [code('c'), table('own', 'b')]) });
   assert.deepEqual(linked(other), []);
@@ -375,9 +385,10 @@ test('linking existing results uses the selected source ID, protects other links
 
 test('output-only linking requires an embedded source, and guest data cannot create a link', () => {
   const blank = paragraphState(true);
-  const output: OmiTableBlockData = { kind: 'table', cells: [['one']], sourceCodeBlockId: 'untrusted' };
+  const output: OmiTableBlockData = { kind: 'table', cells: [['one']], sourceCodeBlockId: 'untrusted', sourceCodeDigest: 'forged' };
   const detached = blank.apply(codeTransaction(blank, { kind: 'output', output })!);
   assert.equal(detached.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, undefined);
+  assert.equal(detached.doc.firstChild!.attrs.omiVisual.sourceCodeDigest, undefined);
   assert.equal(codeTransaction(blank, { kind: 'output', output, linkSource: true }), null);
   const source = blank.apply(codeTransaction(blank, { kind: 'source', language: 'sql', text: 'SELECT 1' })!);
   const attached = source.apply(codeTransaction(source, { kind: 'output', output, linkSource: true })!);
@@ -404,4 +415,28 @@ test('visibility changes are undoable and never change source text, block IDs, l
   manuscript.sections = projectContinuousManuscriptDocument(shown.doc.toJSON(), []);
   assert.doesNotMatch(manuscript.sections[0]!.blocks[0]!.content, /omiHideFromPublication/);
   assert.match(renderHtmlArticle(manuscript).html, /print\(123\)/);
+});
+
+test('linked results track individual approved runs, including unsaved drafts, undo and language changes', () => {
+  const blank = paragraphState(true);
+  const output: OmiTableBlockData = { kind: 'table', cells: [['1']] };
+  const pair = blank.apply(codeTransaction(blank, { kind: 'both', output, linkSource: true, language: 'sql', text: 'SELECT 1' })!);
+  const selectCode = (state: EditorState) => state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1)));
+  const source = selectCode(pair);
+  const both = selectCode(source.apply(codeTransaction(source, { kind: 'output', output, linkSource: true })!));
+  const statuses = (state: EditorState) => refreshTargets(state).map(item => resultStatus(state.doc, item.data));
+  assert.deepEqual(statuses(both), ['current', 'current']);
+  const hidden = both.apply(codeTransaction(both, { kind: 'visibility', hidden: true })!);
+  assert.deepEqual(statuses(hidden), ['current', 'current']);
+  const edited = hidden.apply(codeTransaction(hidden, { kind: 'source', language: 'sql', text: 'SELECT 2' })!);
+  assert.deepEqual(statuses(edited), ['outdated', 'outdated']);
+  const refreshId = refreshTargets(edited)[1]!.id;
+  const refreshed = edited.apply(codeTransaction(edited, { kind: 'output', output: { ...output, cells: [['2']] }, refreshId })!);
+  assert.deepEqual(statuses(refreshed), ['outdated', 'current']);
+  assert.ok(undo(refreshed, tr => assert.deepEqual(statuses(refreshed.apply(tr)), ['outdated', 'outdated'])));
+  const draft = edited.apply(codeTransaction(edited, { kind: 'output', output, refreshId, runDigest: sourceDigest('sql', 'SELECT 1') })!);
+  assert.deepEqual(statuses(draft), ['outdated', 'outdated']);
+  const reverted = selectCode(draft);
+  assert.deepEqual(statuses(reverted.apply(codeTransaction(reverted, { kind: 'source', language: 'sql', text: 'SELECT 1' })!)), ['current', 'current']);
+  assert.deepEqual(statuses(reverted.apply(codeTransaction(reverted, { kind: 'source', language: 'python', text: 'SELECT 1' })!)), ['outdated', 'outdated']);
 });
