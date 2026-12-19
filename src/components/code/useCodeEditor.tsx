@@ -71,7 +71,7 @@ function captureTarget(append = false): CodeTarget {
         editor.on('destroy', notify);
         return () => { editor.off('transaction', notify); editor.off('destroy', notify); };
       },
-      canRecover: available,
+      canRecover: () => available() === true,
       current: () => !editor.isDestroyed && snapshot.doc.eq(editor.state.doc),
       addDependency(name, entryId) {
         if (append || !available() || !snapshot.doc.eq(editor.state.doc) || !linkedSource(snapshot.doc, entryId)) return null;

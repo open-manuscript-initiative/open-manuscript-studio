@@ -1223,3 +1223,23 @@ test('batch replacement validates every source before dispatch and keeps output 
   assert.equal(next.doc.child(2).attrs.omiSourceName, 'b.py');
   assert.equal(undo(next, tr => assert.ok(next.apply(tr).doc.eq(doc))), true);
 });
+
+test('tab transactions preserve source identities, reject duplicate paths and cannot replace output blocks', () => {
+  const block = (id: string, language = 'javascript') => schema.node('codeBlock',
+    { omiBlockId: id, language, omiHideFromPublication: true, omiSourceName: id + '.js' }, schema.text('old'));
+  const doc = schema.node('doc', null, [block('one'), block('out', 'output'), block('two')]);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1), plugins: [history()] });
+  const a = { id: 'one', name: 'lib/one.ts', source: 'export const x = 1;', language: 'typescript' as const };
+  const b = { id: 'two', name: 'main.ts', source: 'import "./lib/one";', language: 'typescript' as const };
+  for (const invalid of [a, { ...b, name: a.name }, { ...b, name: '../x.ts' }, { ...b, id: 'out' }, { ...b, source: '\0' }]) {
+    assert.equal(codeTransaction(state, { kind: 'tabs', files: [a, invalid] }), null);
+  }
+  const next = state.apply(codeTransaction(state, { kind: 'tabs', files: [b, a] })!);
+  assert.equal(next.doc.child(0).attrs.omiBlockId, 'one');
+  assert.equal(next.doc.child(0).attrs.omiSourceName, a.name);
+  assert.equal(next.doc.child(0).attrs.language, 'typescript');
+  assert.equal(next.doc.child(0).attrs.omiHideFromPublication, true);
+  assert.equal(next.doc.child(1).eq(doc.child(1)), true);
+  assert.equal(next.doc.child(2).textContent, b.source);
+  assert.equal(undo(next, tr => assert.ok(next.apply(tr).doc.eq(doc))), true);
+});
