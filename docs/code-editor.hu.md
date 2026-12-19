@@ -10,6 +10,22 @@ A szerkesztő legfeljebb 2 MiB méretű UTF-8 szövegfájlt nyit meg. Megőrzi a
 
 A kód szerkesztése helyben történik. Megnyitáskor a kód nem indul el. Az önálló fájlt bezárás előtt mentsd el.
 
+## Automatikus kódellenőrzés
+
+Válassz programnyelvet, vagy nyiss meg egy ismert kiterjesztésű fájlt. Az ellenőrzés alapértelmezés szerint be van kapcsolva az önálló szerkesztőben, a kéziratból megnyitott kódblokkban és a Projekt forrásainál is. A Stúdió 450 ezredmásodpercnyi gépelési szünet után a saját eszközödön elemzi a szöveget. A kódot nem futtatja, és nem küldi szerverre.
+
+1. A piros jelzés hibát, a sárga figyelmeztetést mutat. Vidd az egeret a jelölés fölé, vagy nyisd meg a **Kódellenőrzés** panelt. Az eszköztárban a jel mellett a találatok száma látható.
+2. Kattints a lista egyik sorára a kérdéses rész kijelöléséhez. A `2:11` a második sor tizenegyedik oszlopát jelenti. Az **F8** a következő, a **Shift+F8** az előző találathoz lép.
+3. Javításkor a régi jelzések eltűnnek, és az új szöveghez frissülnek. A panelen kikapcsolhatod az **Automatikus ellenőrzés** beállítást a szerkesztő bezárásáig. Az **Ellenőrzés most** gomb ilyenkor is használható.
+
+Például a `SELECT FROM telepulesek` lekérdezésnél a Stúdió jelzi, hogy hiányzik a lekérdezett oszlop. Ha beírod a `SELECT nev FROM telepulesek` utasítást, a szintaktikai jelzés eltűnik. A tábla és az oszlop létezése csak futtatáskor derül ki.
+
+**Szintaktikai ellenőrzés** érhető el Python, JavaScript, TypeScript, JSX, TSX, SQL, Lua, JSON, XML, HTML, CSS, PHP, YAML, C, C++, Java, Go és Rust nyelven. A C és a C++ közös nyelvtant használ. Az SQL-elemző a SQLite szintaxisát vizsgálja, amely verziónként eltérhet. A Lua-ellenőrző 5.3-as nyelvtant használ, így az 5.4-es futtató által elfogadott attribútumokat hibának jelölheti. A nyelvtani elemzés nem teljes típusellenőrzés. A futási és logikai hibák egy része csak kipróbáláskor látható.
+
+**Alapellenőrzés** esetén a Stúdió az összefésülés után bent maradt ütközésjelölőkre és a rejtett írásirány-vezérlő karakterekre figyelmeztet. Ez a többi kódnyelvnél is működik. Egyszerű szövegnél nincs kódellenőrzés.
+
+Az ellenőrzés legfeljebb 256 KiB UTF-8 szöveget vizsgál, és legfeljebb 50 találatot mutat. Ha az elemző nem érhető el, túllépi az öt másodpercet vagy a fájl túl nagy, a panel ezt külön jelzi. A félkész kód is menthető és beilleszthető. A jelölések kizárólag a szerkesztőben láthatók, a forrásfájlba és a kéziratba nem kerülnek bele.
+
 ## Kód a kéziratban
 
 1. Kattints a kívánt bekezdésbe, majd válaszd a **Beszúrás → Kódszerkesztő** menüpontot.

@@ -1,0 +1,147 @@
+import { test, expect, type Page } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+test.beforeEach(async ({ page }) => {
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+});
+
+function controls(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const button = dialog.getByRole('button', { name: /^Code checks/ });
+  const panel = dialog.getByRole('region', { name: 'Code checks' });
+  const code = dialog.locator('.cm-content');
+  const language = dialog.getByLabel('Language', { exact: true });
+  const replace = async (value: string) => {
+    await code.press('Control+a');
+    await page.keyboard.insertText(value);
+  };
+  return { dialog, button, panel, code, language, replace };
+}
+
+test('automatic checks stay local, navigate to the syntax error and clear after correction', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, button, panel, code, language, replace } = controls(page);
+  await expect(dialog).toBeVisible();
+  const sent: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('privateSnippet') || request.postData()?.includes('privateSnippet') ||
+      new URL(request.url()).pathname.endsWith('.wasm')) sent.push(request.url());
+  });
+  await expect(button).toHaveCount(0);
+  await language.selectOption('javascript');
+  await replace('const privateSnippet = 1;\nconst x = ;');
+  await expect(button).toHaveAccessibleName(/Errors 1 Warnings 0/);
+  await expect(dialog.locator('.cm-lintRange-error')).toHaveCount(1);
+  await button.click();
+  const row = panel.getByRole('listitem').first();
+  await expect(row).toContainText('2:11');
+  await row.getByRole('button').click();
+  await expect(code).toBeFocused();
+  await expect(dialog.locator('.code-status')).toContainText('Line 2 · Column 12');
+  await page.keyboard.insertText('42;');
+  await expect(dialog.locator('.cm-lintRange-error')).toHaveCount(0);
+  await expect(panel).toContainText('No issues found');
+  await replace('globalThis.privateSnippet = true;\nthrow Error("never execute");');
+  await expect(button).toHaveAccessibleName(/No issues found/);
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+  expect(await page.evaluate(() => 'privateSnippet' in globalThis)).toBe(false);
+  expect(sent).toEqual([]);
+});
+
+test('manual checks, language changes and file replacement never retain an old report', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, button, panel, code, language, replace } = controls(page);
+  const load = (name: string, value: string) => dialog.locator('input[type=file]').setInputFiles({
+    name, mimeType: 'text/plain', buffer: Buffer.from(value),
+  });
+  await load('input.json', '{"a":1,"a":2}');
+  await button.click();
+  await expect(panel).toContainText('Duplicate JSON key');
+  await expect(dialog.locator('.cm-lintRange-warning')).toHaveCount(1);
+  await code.press('Control+Home');
+  await code.press('F8');
+  await expect(dialog.locator('.code-status')).toContainText('Column 11');
+  await panel.getByLabel('Check automatically').uncheck();
+  await expect(panel).toContainText('Checks off');
+  await expect(dialog.locator('.cm-lintRange-warning')).toHaveCount(0);
+  await load('query.sql', 'SELECT FROM census');
+  await panel.getByRole('button', { name: 'Check now' }).click();
+  await expect(panel).toContainText('between SELECT and FROM');
+  await replace('SELECT 1');
+  await expect(panel).toContainText('Checks off');
+  await panel.getByLabel('Check automatically').check();
+  await expect(panel).toContainText('No issues found');
+  await replace('SELECT FROM test');
+  await language.selectOption('text');
+  await expect(dialog.locator('.cm-lintRange-error')).toHaveCount(0);
+  await expect(button).toHaveCount(0);
+  await language.selectOption('sql');
+  await expect(panel).toContainText('between SELECT and FROM');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test('manuscript snippets can be inserted unfinished and checked again without changing the manuscript', async ({ page }) => {
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  await page.locator('.focus-workspace-switcher-trigger:visible').first().click();
+  await page.getByRole('menuitem', { name: 'Code editor' }).click();
+  const { dialog, button, panel, language, replace } = controls(page);
+  await language.selectOption('python');
+  await replace('if True:\nprint("hello")');
+  await expect(button).toHaveAccessibleName(/Errors 1/);
+  await dialog.getByRole('button', { name: 'Insert into manuscript' }).click();
+  const block = editor.locator('pre code.language-python');
+  await block.dblclick();
+  await button.click();
+  await expect(panel).toContainText('Indent the body');
+  await replace('if True:\n    print("hello")');
+  await expect(panel).toContainText('No issues found');
+  expect(await block.textContent()).toBe('if True:\nprint("hello")');
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  expect(await block.textContent()).toBe('if True:\n    print("hello")');
+});
+
+test('project reports only the latest source after rapid edits and never starts a run', async ({ page }) => {
+  await page.getByRole('button', { name: /^New project/ }).click();
+  const form = page.locator('.omi-project-form');
+  await form.getByLabel('Project name').fill('Queries');
+  await form.getByLabel('First code block').selectOption('sql');
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit source' }).click();
+  const { dialog, button, panel, replace } = controls(page);
+  await button.click();
+  await replace('SELECT FROM');
+  await replace('SELECT 123 AS value');
+  await expect(panel).toContainText('No issues found');
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+  await replace('SELECT FROM');
+  await expect(panel).toContainText('between SELECT and FROM');
+  await expect(dialog.getByRole('button', { name: 'Run locally' })).toBeEnabled();
+});
+
+test('a failed parser cannot report a clean result and can be retried locally', async ({ page }) => {
+  await page.evaluate(() => {
+    const NativeWorker = globalThis.Worker;
+    globalThis.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        if (options?.name === 'omi-code-check') {
+          globalThis.Worker = NativeWorker;
+          throw new Error('test worker unavailable');
+        }
+        super(url, options);
+      }
+    };
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { button, panel, language, replace } = controls(page);
+  await language.selectOption('lua');
+  await replace('if true then print(1)');
+  await button.click();
+  await expect(panel).toContainText('Check unavailable');
+  await panel.getByRole('button', { name: 'Check now' }).click();
+  await expect(panel).toContainText('Close the Lua block');
+});

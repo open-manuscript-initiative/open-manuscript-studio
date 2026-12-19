@@ -6,6 +6,8 @@ import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutt
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
+import { useCodeChecks } from './checks/useCodeChecks';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { compareResult, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
 import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
@@ -89,7 +91,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
         lineNumbers(), highlightActiveLineGutter(), drawSelection(), highlightActiveLine(),
         history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
         syntaxHighlighting(defaultHighlightStyle), search({ top: true }), settings.of([]),
-        keymap.of([...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
+        keymap.of([{ key: 'F8', run: nextDiagnostic, shift: previousDiagnostic }, ...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
         EditorView.updateListener.of(({ state, docChanged, selectionSet }) => {
           if (docChanged) { setDoc(state.doc); setNotice(''); }
           if (selectionSet || docChanged) {
@@ -109,7 +111,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     view.current?.dispatch({ effects: settings.reconfigure([
       EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
       EditorView.contentAttributes.of({ 'aria-label': copy.title, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
-      syntax(language), indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
+      language === 'text' ? [] : lintGutter(), syntax(language), indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
       wrap ? EditorView.lineWrapping : [],
     ]) });
   }, [file, settings, language, indent, wrap, lang, copy.title]);
@@ -120,6 +122,8 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, updatedMetadata]);
+
+  const checks = useCodeChecks(view, doc, language, lang);
 
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata) || window.confirm(copy.confirm));
   const close = () => { if (canDiscard()) onClose(); };
@@ -277,12 +281,14 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
               onChange={event => changeVisibility(event.target.checked)} />
             {copy.hideCode}
           </label>}
+        {checks.control}
         {execution.control}
       </div>
       {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
       {preview?.sourceId && preview.targets.length > 0 &&
         <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
       <div className="code-surface" ref={host} />
+      {checks.panel}
       {execution.panel}
       {notice && <div className="code-inserted" role="status">{notice}</div>}
       {error && <div className="code-error" role="alert">{error}</div>}
