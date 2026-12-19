@@ -1379,3 +1379,61 @@ test('file tabs allow recovery of a parked draft after a concurrent edit and ref
   await tabs.getByRole('button', { name: 'b.py', exact: true }).click();
   await expect(code).toContainText('y = 13');
 });
+
+test('python semantic suggestions and navigation follow a project alias and keep the draft', async ({ page }) => {
+  await createProject(page, [['main.py', 'from lib import Report as R\nr = R()\nr.am'],
+    ['lib.py', 'class Report:\n    def amount(self):\n        return 42']]);
+  const { code, dialog } = controls(page);
+  await code.press('Control+End');
+  await code.press('Control+Space');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^amount$/ }).first().click({ timeout: 15000 });
+  await expect(code).toContainText('r.amount');
+  await code.press('ArrowLeft');
+  await code.press('Shift+F12');
+  const refs = dialog.getByRole('region', { name: 'Find references' });
+  await expect(refs.locator('li')).toHaveCount(2);
+  await code.press('F12');
+  await dialog.getByRole('region', { name: 'Go to definition' }).getByRole('button', { name: /lib.py/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('lib.py');
+  await dialog.getByRole('group', { name: 'Open files' }).getByRole('button', { name: /^main.py/ }).click();
+  await expect(code).toContainText('r.amount');
+});
+
+for (const [main, entry, file, body] of [
+  ['main.py', 'from calc import inc\nfor i in range(3):\n    print(inc(i))', 'calc.py', 'def inc(x):\n    n = x + 1\n    return n'],
+  ['main.ts', 'import {inc} from "./calc";\nfor(let i=0;i<3;i++){\n console.log(inc(i));\n}', 'calc.ts',
+    'export function inc(x: number){\n const n = x + 1;\n return n;\n}'],
+  ['main.lua', 'local inc=require("calc")\nfor i=0,2 do\n print(inc(i))\nend', 'calc.lua',
+    'local function inc(x)\n local n=x+1\n return n\nend\nreturn inc'],
+] as const) {
+  test('cross-file live conditions, stack and watches in ' + main, async ({ page }) => {
+    await createProject(page, [[main, entry], [file, body]]);
+    const trace = controls(page).panel.locator('.code-trace');
+    await trace.locator('summary').click();
+    if (!main.endsWith('.ts') && !await page.evaluate(() => 'Suspending' in WebAssembly)) {
+      await expect(trace).toContainText('JSPI');
+      return;
+    }
+    await trace.getByText('Add breakpoint').click();
+    await trace.getByLabel('Source file').selectOption(file);
+    await trace.getByLabel('Line number', { exact: true }).fill('3');
+    await trace.getByLabel('Watch variables').fill('n, missing');
+    const condition = trace.getByLabel('Condition (optional)');
+    await condition.fill('run()');
+    const run = trace.getByText('Start live debugging');
+    await expect(run).toBeDisabled();
+    await condition.fill('n == 2');
+    await run.click();
+    const stack = trace.getByRole('list', { name: 'Call stack' });
+    await expect(stack).toContainText(file + ':3', { timeout: 15000 });
+    await expect(trace.getByRole('region', { name: 'Watch variables' })).toContainText('n = 2');
+    await expect(trace).toContainText('missing = Unavailable');
+    await stack.getByText(main + ':3', { exact: false }).click();
+    await expect(trace.locator('mark')).toContainText('inc(i)');
+    await condition.fill('n > 2');
+    await trace.getByText('Continue execution').click();
+    await expect(trace.getByRole('region', { name: 'Watch variables' })).toContainText('n = 3');
+    await trace.getByText('Continue execution').click();
+    await expect(trace.getByRole('status')).toContainText('Completed 1 2 3');
+  });
+}
