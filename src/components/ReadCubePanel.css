@@ -1,0 +1,23 @@
+.omi-readcube,
+.omi-readcube-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.omi-readcube-details {
+  padding: .8rem;
+  border: 1px solid var(--omi-editor-border);
+  border-radius: .65rem;
+}
+.omi-readcube-details summary { font-weight: 600; cursor: pointer; }
+.omi-readcube {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .6rem;
+  margin-block: .6rem;
+}
+.omi-readcube-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.omi-readcube select, .omi-readcube input[type="search"] { min-width: 0; max-width: 100%; padding: .4rem; }
+.omi-readcube-list { list-style: none; padding: 0; margin: 0; max-height: 18rem; overflow: auto; }
+.omi-readcube-list li { padding: .5rem; border-bottom: 1px solid var(--omi-editor-border); }
+.omi-readcube-list label { display: flex; align-items: flex-start; gap: .5rem; }
+.omi-readcube-list input[type="checkbox"] { width: auto; flex: none; }

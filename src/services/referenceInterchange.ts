@@ -79,6 +79,11 @@ function parseRis(content: string): ReferenceInterchangeImportResult {
     pushIdentifier(identifiers, 'ris', firstRis(fields, ['ID']));
     pushIdentifier(identifiers, 'doi', normalizeDoi(firstRis(fields, ['DO']) ?? ''));
 
+    const accession = firstRis(fields, ['AN']);
+    if (/^pubmed$/i.test(firstRis(fields, ['DB']) ?? '') && accession && /^\d+$/.test(accession)) {
+      pushIdentifier(identifiers, 'pmid', accession);
+    }
+
     for (const serial of allRis(fields, ['SN'])) {
       const value = serial.trim();
       if (!value) continue;
@@ -640,7 +645,7 @@ function cslDate(value: unknown): string | undefined {
     .join('-');
 }
 
-function interchangeContributor(
+export function interchangeContributor(
   role: OmiBibliographicContributor['role'],
   rawName: string,
 ): OmiBibliographicContributor {

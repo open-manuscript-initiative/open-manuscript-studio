@@ -1,3 +1,5 @@
+import { ReadCubePanel } from './ReadCubePanel';
+import { readCubeCopy } from '../i18n/readCube';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Bot, Cloud, Languages, Link2, ShieldCheck, Sparkles } from 'lucide-react';
@@ -66,6 +68,8 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
   const isPublishing = entry.id === 'ojs' || entry.id === 'omp';
   const isCloudStorage = entry.id === 'cloud-storage';
   const isOmiAgents = entry.id === 'omi-agents';
+  const isReadCube = entry.id === 'readcube';
+  const readCube = readCubeCopy(locale);
   const isReferenceManager = entry.id === 'zotero' || entry.id === 'mendeley';
   const isWebPublishing = entry.id === 'wordpress' || entry.id === 'web-publishing';
   const isTranskribus = entry.id === 'transkribus';
@@ -137,7 +141,7 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
     isPublishing ||
     isWebPublishing ||
     isCloudStorage ||
-    isReferenceManager;
+    isReadCube || isReferenceManager;
 
   async function refreshPublishingConnections() {
     const catalog = await getIntegrationCatalog();
@@ -261,10 +265,10 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
     <article className="omi-integration-card" data-integration={entry.id}>
       <div className="omi-integration-card__header">
         <span className="omi-integration-card__icon" aria-hidden="true">{iconFor(entry.kind)}</span>
-        <div><span className="omi-integration-card__category">{isPressValidation ? pressCopy.category : isTranskribus ? transkribusCopy.category : entry.categoryLabel}</span><h4>{isPressValidation ? pressCopy.title : entry.displayName}</h4></div>
+        <div><span className="omi-integration-card__category">{isPressValidation ? pressCopy.category : isTranskribus ? transkribusCopy.category : isReadCube ? readCube.category : entry.categoryLabel}</span><h4>{isPressValidation ? pressCopy.title : entry.displayName}</h4></div>
         <span className={`omi-integration-status omi-integration-status--${statusClass}`}>{statusLabel}</span>
       </div>
-      <p>{isPressValidation ? pressCopy.description : isTranskribus ? transkribusCopy.description : entry.description}</p>
+      <p>{isPressValidation ? pressCopy.description : isTranskribus ? transkribusCopy.description : isReadCube ? readCube.description : entry.description}</p>
       {!isPressValidation && <Meta label={copy.authentication}>
         {isCloudStorage
           ? <code>{copy.cloudCredentials}</code>
@@ -276,7 +280,7 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
       <div className="omi-integration-card__actions">
         {entry.configurable ? <button type="button" className="studio-menu-primary-action" disabled={!configurableNow} onClick={() => {
           if (configurableNow) { setPressStatus(undefined); setExpanded(value => !value); }
-        }}>{configurableNow ? copy.configure : copy.comingSoon}</button> : null}
+        }}>{isReadCube ? readCube.open : configurableNow ? copy.configure : copy.comingSoon}</button> : null}
       </div>
 
       {isPressValidation && expanded ? <PressValidationSettings locale={locale} onState={setPressStatus} /> : null}
@@ -361,6 +365,7 @@ function IntegrationCard({ entry, locale }: { entry: IntegrationCatalogEntry; lo
         </div>
       ) : null}
 
+      {isReadCube && expanded && <ReadCubePanel locale={locale} />}
       {isReferenceManager && expanded ? (
         <ReferenceManagerSettings
           provider={entry.id as 'zotero' | 'mendeley'}

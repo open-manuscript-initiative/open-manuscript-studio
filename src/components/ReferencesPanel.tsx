@@ -1,3 +1,5 @@
+import { ReadCubePanel } from './ReadCubePanel';
+import { readCubeCopy } from '../i18n/readCube';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Edit3, ExternalLink, Library, Plus, RefreshCw, Save, Search, Settings2, Trash2, Upload } from 'lucide-react';
@@ -415,6 +417,12 @@ export function ReferencesPanel() {
           </button>
         </div>
       </div>
+
+      <details className="omi-readcube-details">
+        <summary>{readCubeCopy(locale).title} · CSV / RIS / BibTeX</summary>
+        <p>{readCubeCopy(locale).description}</p>
+        <ReadCubePanel locale={locale} />
+      </details>
 
       <section className="omi-reference-interchange-note">
         <strong>{interchangeCopy.title}</strong>
