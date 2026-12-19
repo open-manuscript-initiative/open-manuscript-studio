@@ -54,6 +54,16 @@ Pythonban és a fenti négy nyelven a Stúdió figyelmeztet a közvetlenül null
 
 Az előnézet helyben készül, a program futtatása nélkül. Az ellenőrző által felismert közvetlen hivatkozásokra terjed ki. A futás közben összeállított útvonalakat kézzel ellenőrizd. Névütközés, hiányos vizsgálat, nem támogatott hivatkozás vagy 512-nél több csere esetén az együttes mentés le van tiltva. Ha közben megváltozott a Projekt, nyisd meg újra a szerkesztőt.
 
+#### Körkörös függőség követése és javítása
+
+Ha a `main.js` betölti az `a.js` fájlt, az pedig a `b.js` fájlt, amely újra az `a.js` fájlra hivatkozik, a kör az `a.js → b.js → a.js` útvonalon zárul. A helyi futtató hibaüzenete megadja a kört bezáró hivatkozás fájlját és sorszámát is.
+
+1. A **Kódellenőrzés** panelen a figyelmeztetés alatt válaszd a **Függőségi kör megjelenítése** gombot. A lista a kijelölt hivatkozással indul, és a felismert függőségek mentén az egyik legrövidebb visszautat mutatja.
+2. Kattints a lista egyik sorára. A szerkesztő megnyitja a nyíl bal oldalán jelzett fájlt, és kijelöli a hivatkozást a megadott sorban és oszlopban. A **Hivatkozik rá** sor fájlneveire kattintva a körön kívül is az első megfelelő hivatkozáshoz ugorhatsz. Fájlváltás előtt mentsd vagy vond vissza az aktuális vázlat módosításait.
+3. Ha a hivatkozás téves, a **Meglévő fájl használata** listából választhatsz másik forrást, amennyiben van alkalmas fájl. A javítás után ellenőrizd újra a Projektet. Ha ugyanazt a modult több helyen is betöltöd, a következő hivatkozás továbbra is fenntarthatja a kört.
+
+A Stúdió a fájlok közötti hivatkozásokat vizsgálja. A kiválasztott fájlban elérhető függvényeket és a futás eredményét a módosítás után is ellenőrizd.
+
 #### Hibás hivatkozás javítása meglévő fájllal
 
 Ha a Projektben van `calc.js` és `calc.ts` is, az `import { n } from "./calc"` hivatkozás többértelmű. A **Kódellenőrzés** panelen a következőképpen pontosíthatod.

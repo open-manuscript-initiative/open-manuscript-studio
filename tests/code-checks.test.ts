@@ -1,3 +1,4 @@
+import { cyclePath } from '../src/components/code/checks/cyclePath.ts';
 import { repairOptions } from '../src/components/code/checks/referenceEdit.ts';
 import { planRun } from '../src/components/code/runtime/plan.ts';
 import { planRename } from '../src/components/code/checks/rename.ts';
@@ -417,4 +418,59 @@ test('draft repairs exclude external modules, paths, incompatible files, duplica
     assert.deepEqual(analysis[0]!.issues.flatMap(repairOptions(other.files, analysis)), []);
   }
   assert.equal(readReport({ issues: [{ from: 0, to: 1, rule: 'missing', pythonBinding: 'invalid' }], truncated: false }, 1), undefined);
+});
+
+test('cycle paths start at the selected import and take the shortest return path in source order', () => {
+  const input = project(['a.js', 'import "./leaf"; import "./b"; import "./c";'],
+    ['b.js', 'require("./long"); require("./d"); require("./c"); require("./d.js");'],
+    ['c.js', 'import "./a";'], ['d.js', '/* 🧪 */ export * from "./a.js";'],
+    ['long.js', 'import "./d";'], ['leaf.js', ''], ['self.js', 'require("./self");']);
+  const reports = readProject(analyzeProject(input), input.files, false)!;
+  const [b, c] = reports[0]!.issues;
+  const path = cyclePath(reports, 0, b!);
+  assert.deepEqual(path.map(({ source, target }) => [source, target]), [[0, 1], [1, 3], [3, 0]]);
+  assert.deepEqual(path.map(s => input.files[s.source]!.source.slice(s.from, s.to)), ['"./b"', '"./d"', '"./a.js"']);
+  assert.deepEqual(cyclePath(reports, 0, c!).map(step => step.target), [2, 0]);
+  assert.deepEqual(cyclePath(reports, 0, reports[0]!.locations[0]!), []);
+  assert.deepEqual(cyclePath(reports, 0, { from: 0, to: 0 }), []);
+  assert.deepEqual(cyclePath(reports, 6, reports[6]!.issues[0]!).map(step => step.target), [6]);
+});
+
+test('a cycle can traverse a truncated diagnostic list and never relies on invalid worker offsets', () => {
+  const input = project(['a.js', 'import "./b"'], ['b.js', 'import "./absent";'.repeat(issueLimit) + 'import "./a";']);
+  const reports = analyzeProject(input);
+  assert.ok(reports[1]!.truncated);
+  assert.equal(reports[1]!.issues.some(i => i.rule === 'cycle'), false);
+  assert.deepEqual(cyclePath(reports, 0, reports[0]!.issues[0]!).map(s => s.target), [1, 0]);
+  const first = reports[0]!;
+  for (const locations of [undefined, [], [null], [{ from: -1, to: 2 }], [{ from: 4, to: 4 }],
+    [{ from: 1, to: 1.5 }], [{ from: 1, to: 1000 }]]) {
+    assert.equal(readProject([{ ...first, locations }, reports[1]], input.files, false), undefined);
+  }
+  assert.equal(readProject([{ ...first, links: [1, 1], locations: [...first.locations, ...first.locations] },
+    reports[1]], input.files, false), undefined);
+});
+
+test('cycle repair preserves Python binding and skips every source reaching the open file', () => {
+  const input = project(['a.py', 'import b\nprint(b.n)'], ['b.py', 'import c'], ['c.py', 'import a'],
+    ['other.py', 'import b'], ['leaf.py', 'n = 42']);
+  const reports = readProject(analyzeProject(input), input.files, false)!;
+  const choices = repairOptions(input.files, reports)(reports[0]!.issues[0]!);
+  assert.deepEqual(choices, [{ name: 'leaf.py', before: 'b', after: 'leaf as b' }]);
+  input.files[0]!.source = 'import ' + choices[0]!.after + '\nprint(b.n)';
+  assert.deepEqual(analyzeProject(input).flatMap(report => report.issues), []);
+  assert.deepEqual(planRun(input.files).modules.map(module => module.name), ['leaf.py']);
+});
+
+test('cycle navigation covers the full file budget and deduplicates repeated imports', () => {
+  const sources = Array.from({ length: fileLimit }, (_, i): [string, string] => {
+    const next = './unit' + ((i + 1) % fileLimit);
+    return ['unit' + i + '.js', 'import "' + next + '"; require("' + next + '.js");'];
+  });
+  const input = project(...sources);
+  const reports = readProject(analyzeProject(input), input.files, false)!;
+  const path = cyclePath(reports, 0, reports[0]!.issues[0]!);
+  assert.equal(path.length, fileLimit);
+  assert.equal(path.at(-1)!.target, 0);
+  assert.ok(path.every((step, i) => step.source === i && step.from === 7));
 });

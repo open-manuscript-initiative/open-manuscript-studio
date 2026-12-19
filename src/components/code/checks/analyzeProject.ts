@@ -14,7 +14,7 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
   const index = fileIndex(files);
   const edges = files.map(() => new Map<number, Reference>());
   const reports = files.map((file, i) => {
-    const report: FileReport = { issues: [], truncated: false, links: [] };
+    const report: FileReport = { issues: [], truncated: false, links: [], locations: [] };
     const refs: Reference[] = [];
     if (!fits(file.source)) report.status = 'limit';
     else {
@@ -35,6 +35,7 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
       else if (!edges[i]!.has(found[0]!)) edges[i]!.set(found[0]!, ref);
     }
     report.links = [...edges[i]!.keys()];
+    report.locations = [...edges[i]!.values()].map(({ from, to }) => ({ from, to }));
     return report;
   });
   // A file belongs to a cycle precisely when an outgoing edge can reach it.
@@ -45,7 +46,7 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
     const seen = new Set([i]);
     for (const node of seen) for (const parent of inbound[node]!) seen.add(parent);
     for (const [j, ref] of edges[i]!) {
-      if (seen.has(j)) add(report, 'cycle', ref.from, ref.to);
+      if (seen.has(j)) add(report, 'cycle', ref.from, ref.to, ref.pythonBinding);
     }
     report.issues.sort((a, b) => a.from - b.from || a.to - b.to);
   });

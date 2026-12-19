@@ -119,3 +119,20 @@
   background: #185e52;
   color: white;
 }
+.omi-code-editor .code-file-report li .code-cycle > button {
+  width: fit-content;
+  margin: .15rem 0 .4rem;
+  color: #214853;
+  background: #e8f1f3;
+  font-weight: 600;
+}
+.omi-code-editor .code-cycle ol {
+  margin-block: .2rem .55rem;
+  padding-inline-start: .5rem;
+  border-inline-start: 3px solid #8aadb5;
+}
+.omi-code-editor .code-file-report .code-cycle li button {
+  margin: .15rem 0;
+  gap: .25rem .5rem;
+}
+.omi-code-editor .code-cycle button:disabled code { color: inherit; }

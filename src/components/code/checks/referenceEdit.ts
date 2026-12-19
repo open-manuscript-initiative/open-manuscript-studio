@@ -55,7 +55,7 @@ export function repairOptions(files: ProjectFile[], reports: ProjectReport) {
 
   return (issue: Issue): Repair[] => {
     const { from, to, rule, pythonBinding } = issue;
-    if (rule !== 'missing' && !(script && rule === 'ambiguous')) return [];
+    if (rule !== 'missing' && rule !== 'cycle' && !(script && rule === 'ambiguous')) return [];
     // Reuse the same eligibility checks as "Create file". Package names,
     // paths outside the flat Project and escaped literals stay untouched.
     const requested = localReferenceName(file, issue);

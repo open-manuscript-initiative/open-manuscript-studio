@@ -31,7 +31,7 @@ export function severity(rule: Rule) {
     ? 'warning' : 'error';
 }
 
-// Missing Python imports may carry binding information for draft repairs.
+// Python imports may carry binding information for draft repairs.
 // Type checks can attach a bounded explanation and a diagnostic number.
 export function readReport(data: unknown, length: number, types = false): Report | undefined {
   if (!data || typeof data !== 'object') return;
@@ -41,7 +41,7 @@ export function readReport(data: unknown, length: number, types = false): Report
       (types ? typeRules.some(rule => rule === item.rule) && Number.isSafeInteger(item.code) && item.code! > 0 &&
         item.code! <= 99999 && typeof item.detail === 'string' && item.detail.length <= 320
         : !typeRules.some(rule => rule === item.rule) && item.code === undefined && item.detail === undefined) &&
-      (item.pythonBinding === undefined || (!types && item.rule === 'missing' &&
+      (item.pythonBinding === undefined || (!types && (item.rule === 'missing' || item.rule === 'cycle') &&
         (item.pythonBinding === 'implicit' || item.pythonBinding === 'nested'))) &&
       Number.isInteger(item.from) &&
       Number.isInteger(item.to) && item.from >= 0 && item.from <= item.to && item.to <= length)) return;
