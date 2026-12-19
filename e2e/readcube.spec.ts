@@ -35,7 +35,8 @@ for (const width of [1440, 390]) {
     expect(download.suggestedFilename()).toBe('OMI-ReadCube.ris');
     const text = await readFile(await download.path(), 'utf8');
     expect(text).toContain('TI  - Első, mű');
-    expect(text).not.toMatch(/Other work|app.readcube.com/);
+    expect(text).not.toContain('Other work');
+    expect(text).not.toContain('app.readcube.com');
     expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await panel.getByRole('button', { name: 'Close file' }).click();
     await expect(panel.getByRole('checkbox')).toHaveCount(0);
