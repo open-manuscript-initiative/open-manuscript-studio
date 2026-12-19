@@ -243,3 +243,31 @@ A kezdőképernyőn vagy a dokumentummenüben válaszd az **Új projekt** lehet�
 A **Forráskód hozzáadása** gombbal új kódblokkot fűzhetsz a projekt végéhez. A szerkesztőben megadhatod a fájlnevét. A projekt listájából választhatsz a források közül, majd a **Forráskód szerkesztése** gombbal megnyithatod a kijelölt kódot. A listában a sorszám különbözteti meg az azonos nevű blokkokat. Átnevezéskor a kapcsolt eredmények a blokk azonosítója alapján továbbra is a megfelelő forráshoz tartoznak.
 
 A projektet a Stúdió dokumentummentésével egyetlen `.omi` fájlba mentheted a jegyzetekkel, a forrásokkal és az eredményekkel együtt. A kódszerkesztő fájlmentése csak az aktuális forrást menti külön. A blokkok külön futnak, egymás fájljait nem töltik be. A projekt létrehozása nem hoz létre GitHub-tárolót.
+
+### Projekt és GitHub
+
+A Projekt forráskódjai mellett a **GitHub** gombbal egy már létező GitHub.com-tárolóhoz kapcsolódhatsz. A tárolóban legyen legalább egy commit. A Stúdió nem hoz létre tárolót vagy ágat. Érdemes külön munkaágon dolgozni, majd a GitHubon pull requestet nyitni.
+
+1. Add meg a `tulajdonos/tároló` nevet vagy a GitHub-tároló HTTPS-címét. Nyilvános források olvasásához a token mező üresen maradhat.
+2. Privát olvasáshoz vagy mentéshez használj rövid lejáratú, egyetlen tárolóra korlátozott [személyes hozzáférési tokent](https://github.com/settings/personal-access-tokens/new). A **Contents** jogosultság olvasáshoz **Read-only**, mentéshez **Read and write** legyen. A szervezeti jóváhagyás és az ág védelme továbbra is érvényes. A tokent kizárólag a tokenmezőbe írd.
+3. Válassz ágat, vagy írd be a pontos nevét, ha nincs az első száz között. A mappa a tároló gyökeréhez viszonyított útvonal, például `kutatas/elemzes`. A gyökérhez hagyd üresen. Kattints a **Fájlok betöltése** gombra. Új mappát az első sikeres mentés hoz létre.
+4. A cél megjegyzését külön bekapcsolhatod. A tároló neve, az ág és a mappa csak ezen az eszközön, az adott felhasználó és projekt beállításai között marad meg. A **Leválasztás** törli a beállítást. A panel bezárásával a Stúdió elfelejti a tokent. A kapcsolat közvetlenül a készülék és az `api.github.com` között jön létre. Közös szerkesztéskor az átvett kód a projekt többi szerkesztőjéhez is eljut.
+
+#### Kijelölt források
+
+A **Forrásfájlok** nézet a projekt kódblokkjait a kiválasztott mappa közvetlen fájljaival párosítja. Az egyezés alapja a pontos fájlnév. Az ütköző, például csak kis- és nagybetűkben eltérő neveket előbb módosítsd a kódszerkesztőben. A futtatási kimenetek kimaradnak. A publikáláskor rejtett forrás külön kijelölhető, a GitHubon az olvasási jogosultsággal rendelkezők látni fogják.
+
+Jelölj ki fájlokat, majd válaszd a **Kijelöltek összehasonlítása** gombot. Az előnézet mindkét változatot megmutatja, és az elsőtől az utolsó eltérésig kiemeli a különböző szövegrészt. Az azonos tartalmú fájlok kimaradnak a műveletből. Külön jelöld ki az egyik, majd a másik irányban átvinni kívánt fájlokat.
+
+- **Átvétel a projektbe** frissíti a meglévő blokkokat és megtartja az azonosítóikat, a láthatóságot és az eredménykapcsolatokat. Az új forrásokat a projekt végére illeszti, publikáláskor rejtve. A források egy lépésben visszavonhatók. A kód nem fut le magától. A külső kódot futtatás előtt ellenőrizd.
+- **Mentés a GitHubra** a jóváhagyott helyi forrásokat egyetlen commitban menti a megadott üzenettel. Felülíráskor a távoli fájl UTF-8 BOM-ját és sorvégjelét veszi alapul. Ellenőrizd az előnézetet, különösen nyilvános tárolónál. A commit előzményei és a tároló automatizmusai is hozzáférhetnek a feltöltött adatokhoz.
+
+A két irány egyikében sincs automatikus törlés, átnevezés vagy összefésülés. Ha az ág vagy a projekt közben megváltozik, töltsd be újra a fájlokat és ismételd meg az összehasonlítást. Ha mentés közben megszakad a kapcsolat, ellenőrizd a GitHubon a commitokat. A panel bezárása egy már elküldött kérést nem tud visszavonni.
+
+#### Teljes projekt mentése és letöltése
+
+A **Teljes projekt (.omi)** külön művelet. Add meg a fájlnevet, válaszd a **Mentés előkészítése** gombot, majd külön erősítsd meg a teljes csomag elküldését. A csomagban jegyzetek, rejtett források, médiafájlok és korábbi változatok is szerepelhetnek. Bizalmas munkához használj korlátozott hozzáférésű tárolót. A Stúdió ellenőrzi a csomagot, és azonos útvonalon csak ugyanannak a projektnek az ellenőrzött mentését engedi felülírni.
+
+A **Projekt letöltése** az ellenőrzött fájlt a készülékre menti. Külön nyisd meg a Stúdióban. A megnyitott projektet a letöltés érintetlenül hagyja.
+
+Egyszerre legfeljebb 20 UTF-8 forrásfájl választható, egyenként 2 MiB méretig. A teljes művelet vagy az önálló projektcsomag legfeljebb 8 MiB lehet. A mappa legfeljebb nyolc szint mély lehet. A ponttal kezdődő útvonalak, szimbolikus hivatkozások, almodulok és csonka fájllisták nem használhatók. A végrehajthatóként tárolt források csak olvashatók.

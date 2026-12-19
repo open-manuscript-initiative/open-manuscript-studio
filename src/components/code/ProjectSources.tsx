@@ -1,15 +1,18 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
-import { CodeXml, Plus } from 'lucide-react';
+import { CodeXml, GitBranch, Plus } from 'lucide-react';
 import { projectCopy } from '../../i18n/project';
 import { codeFileName, linkedSource, sourceLanguage } from '../../editor/codeDocument';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
 import './ProjectSources.css';
 
+const ProjectGitHub = lazy(() => import('./ProjectGitHub'));
+
 export function ProjectSources({ editor, locale, open, append }: {
   editor: Editor; locale: string; open: () => void; append: () => void;
 }) {
   const copy = projectCopy(locale);
+  const [github, setGithub] = useState(false);
   const [selected, select] = useState('');
   const sources = useEditorState({ editor, selector: ({ editor }) => {
     const entries: { id: string; name: string }[] = [];
@@ -42,5 +45,7 @@ export function ProjectSources({ editor, locale, open, append }: {
       <button type="button" onClick={() => launch(false)}><CodeXml size={16} aria-hidden />{copy.edit}</button>
     </>}
     <button type="button" onClick={() => launch(true)}><Plus size={16} aria-hidden />{copy.add}</button>
+    <button type="button" onClick={() => setGithub(true)}><GitBranch size={16} aria-hidden />GitHub</button>
+    {github && <Suspense fallback={null}><ProjectGitHub editor={editor} locale={locale} close={() => setGithub(false)} /></Suspense>}
   </div>;
 }
