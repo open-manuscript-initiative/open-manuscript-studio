@@ -28,6 +28,7 @@
     "test:extension-manifest": "node --import tsx --test src/integrations/extensionManifestSchema.test.ts",
     "test:profile-saved-documents": "npm run prisma:generate && tsc -p tsconfig.json && node --test --experimental-test-module-mocks ../tests/profile-saved-documents-routes.test.mjs",
     "server:register": "node dist/cli/registerServer.js",
+    "test:readcube": "tsc -p tsconfig.json && node --experimental-test-module-mocks --test ../tests/readcube-enterprise-routes.test.mjs",
     "test:oidc-ssrf": "node --import tsx --test src/integrations/security/oidcMetadataHttp.test.ts",
     "privacy:check": "node --import tsx src/cli/checkPrivacyNotice.ts",
     "privacy:cleanup": "node --import tsx src/cli/cleanupExpiredAuthentication.ts",

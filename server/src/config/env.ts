@@ -205,6 +205,7 @@ const environmentSchema = z.object({
   MENDELEY_CLIENT_ID: z.string().trim().optional(),
   MENDELEY_CLIENT_SECRET: z.string().trim().optional(),
   MENDELEY_REDIRECT_URI: z.string().url().optional(),
+  READCUBE_ENTERPRISE_PROFILE: z.string().trim().optional(),
 
   // Comma-separated built-in module IDs available on this installation.
   STUDIO_ENABLED_MODULES: z.string().default('org.omi.genealogy,org.omi.relationship-networks,org.omi.history-archives,org.omi.religious-texts,org.omi.critical-text-edition,org.omi.palaeography,org.omi.literary-studies,org.omi.corpus-linguistics,org.omi.musicology,org.omi.social-research-methods,org.omi.legal-sources,org.omi.research-reproducibility,org.omi.spatial-research,org.omi.archaeology,org.omi.experimental-laboratory,org.omi.statistical-analysis,org.omi.mathematics,org.omi.psychology,org.omi.medical-sciences')

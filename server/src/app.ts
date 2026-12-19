@@ -67,6 +67,7 @@ import { publicationVenueRouter } from './routes/publicationVenueRoutes.js';
 import { pressValidationConnectionRouter, publicationPdfRouter } from './routes/publicationPdfRoutes.js';
 import { publicationValidationRouter } from './routes/publicationValidationRoutes.js';
 import { referenceManagerRouter } from './routes/referenceManagerRoutes.js';
+import { readCubeRouter } from './routes/readCubeRoutes.js';
 import { reviewManuscriptRouter } from './routes/reviewManuscriptRoutes.js';
 import { editorialConnectorRouter } from './routes/editorialConnectorRoutes.js';
 import { directSubmissionRouter, publicationArtifactRouter } from './routes/directSubmissionRoutes.js';
@@ -186,6 +187,7 @@ if (env.MANUSCRIPT_COLLABORATION_ENABLED) {
 }
 app.use('/api', userIntegrationRouter);
 app.use('/api', referenceManagerRouter);
+app.use('/api', readCubeRouter);
 app.use('/api/v1', transkribusRouter);
 app.use('/api', transkribusRouter); // Legacy compatibility facade.
 app.use('/api', personalReferenceLibraryRouter);

@@ -580,3 +580,29 @@ export async function requestIssueGalley(connectionId: string, input: import('..
   if (!response.ok) throw new Error((await readErrorMessage(response)) ?? `OJS issue galley: HTTP ${response.status}.`);
   return parseJsonResponse<import('../../server/src/contracts/ojsIssuePdfContract').IssuePdfResponse>(response);
 }
+
+export interface ReadCubeConnection {
+  binding: string | null;
+  host: string | null;
+  connected: boolean;
+  connectionId: string | null;
+  checkedAt: string | null;
+}
+
+export async function readCubeConnection(): Promise<ReadCubeConnection> {
+  const response = await fetch(`${API_BASE_URL}/integrations/readcube/enterprise`, {
+    credentials: 'include', cache: 'no-store', headers: integrationHeaders({ Accept: 'application/json' }),
+  });
+  if (!response.ok) throw new Error('unavailable');
+  return parseJsonResponse<ReadCubeConnection>(response);
+}
+
+export async function syncReadCube(binding: string, key?: string): Promise<{ items: unknown[]; connectionId: string; checkedAt: string }> {
+  const response = await fetch(`${API_BASE_URL}/integrations/readcube/enterprise/sync`, {
+    method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error',
+    headers: integrationHeaders({ Accept: 'application/json', 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ binding, key }),
+  });
+  if (!response.ok) throw new Error([403, 409].includes(response.status) ? 'reconnect' : 'failed');
+  return parseJsonResponse(response);
+}
