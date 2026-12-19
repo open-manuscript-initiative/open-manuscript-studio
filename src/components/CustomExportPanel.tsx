@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useMemo, useState } from 'react';
 
@@ -87,16 +88,18 @@ export function CustomExportPanel() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); setTemplates(next); setTemplate(normalized); setNotice(copy.saved);
   };
   const runExport = async () => {
+    if (!await beforePublication(locale)) return;
     setBusy(true); setError(''); setNotice('');
     try {
       useStudioStore.getState().checkpoint('export');
+      const current = useStudioStore.getState().manuscript;
       const normalized = normalizeCustomExportTemplate(template);
       if (normalized.output === 'pdf') {
-        const source = buildCustomPdfSource(manuscript, normalized);
+        const source = buildCustomPdfSource(current, normalized);
         const artifact = await renderPdfArtifact(source.html, source.fileName);
         await saveExportBlob(artifact.blob, source.fileName);
       } else {
-        const result = normalized.output === 'docx' ? buildCustomDocxExport(manuscript, normalized) : buildCustomHtmlExport(manuscript, normalized);
+        const result = normalized.output === 'docx' ? buildCustomDocxExport(current, normalized) : buildCustomHtmlExport(current, normalized);
         await saveExportBlob(result.blob, result.fileName);
       }
     } catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : copy.failed); }

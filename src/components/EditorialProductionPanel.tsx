@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { tCatalog } from '../i18n/translate';
 import type { OmiManuscript } from '../types/omi';
@@ -106,6 +107,7 @@ export function EditorialProductionPanel({
     setOpenedSource(useStudioStore.getState().manuscript);
   }
   async function saveSource() {
+    if (!await beforePublication(locale)) return;
     await externalizeActiveManuscriptAssets();
     useStudioStore.getState().checkpoint('export');
     await send({
@@ -117,6 +119,7 @@ export function EditorialProductionPanel({
   }
   async function buildProof() {
     if (!data?.state) return;
+    if (!await beforePublication(locale, true)) return;
     const manuscript = useStudioStore.getState().manuscript;
     if (manuscript.headRevisionId !== data.state.source.revisionId)
       throw new Error(t.openSourceFirst);

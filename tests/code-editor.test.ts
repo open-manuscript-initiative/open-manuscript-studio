@@ -1,3 +1,4 @@
+import { checkResults, eligible, previewResults, updatedSections } from '../src/components/code/publicationResults.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EditorState as CodeState } from '@codemirror/state';
@@ -15,7 +16,7 @@ import { createInitialVersioningEnvelope, extractManuscriptState } from '../src/
 import { buildOmiContainer } from '../src/services/omiContainer.ts';
 import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import { refreshVisualData } from '../src/model/refreshVisualData.ts';
-import type { OmiTableBlockData, OmiChartBlockData } from '../src/types/omi.ts';
+import type { OmiSection, OmiTableBlockData, OmiChartBlockData } from '../src/types/omi.ts';
 
 const attrs = { omiBlockId: { default: null }, omiSectionId: { default: null } };
 const schema = new Schema({ nodes: {
@@ -439,4 +440,76 @@ test('linked results track individual approved runs, including unsaved drafts, u
   const reverted = selectCode(draft);
   assert.deepEqual(statuses(reverted.apply(codeTransaction(reverted, { kind: 'source', language: 'sql', text: 'SELECT 1' })!)), ['current', 'current']);
   assert.deepEqual(statuses(reverted.apply(codeTransaction(reverted, { kind: 'source', language: 'python', text: 'SELECT 1' })!)), ['outdated', 'outdated']);
+});
+
+function publicationExample(): OmiSection[] {
+  const visual = { sourceCodeBlockId: 'code', sourceCodeDigest: sourceDigest('sql', 'SELECT 1'), cells: [['X', 'Y'], ['A', '1']] };
+  return [{ id: 's1', title: 'Source', blocks: [
+    { type: 'paragraph', id: 'code', content: JSON.stringify({ type: 'doc', content: [{ type: 'codeBlock',
+      attrs: { language: 'sql', omiHideFromPublication: true }, content: [{ type: 'text', text: 'SELECT 2' }] }] }) },
+    { type: 'table', id: 'table', content: '', visual: { ...visual, kind: 'table', caption: 'Data', headerRows: 1 } },
+  ], children: [{ id: 's2', title: 'Charts', blocks: [
+    { type: 'chart', id: 'chart', content: '', visual: { ...visual, kind: 'chart', chartType: 'line', showGrid: false } },
+    { type: 'table', id: 'manual', content: '', visual: { kind: 'table', cells: [['X']] } },
+  ] }] }];
+}
+
+test('publication scans nested results and executes a hidden shared source once, preserving independent settings', async () => {
+  const sections = publicationExample();
+  const results = checkResults(sections);
+  assert.deepEqual(results.map(item => item.status), ['outdated', 'outdated']);
+  let runs = 0;
+  const plans = await previewResults(results, new AbortController().signal, async (language, text) => {
+    runs++;
+    assert.equal(language, 'sql');
+    assert.equal(text, 'SELECT 2');
+    return { status: 'done', output: 'X,Y\nA,2' };
+  }, () => {});
+  assert.equal(runs, 1);
+  const updated = updatedSections(sections, plans)!;
+  assert.deepEqual(checkResults(updated).map(item => item.status), ['current', 'current']);
+  const [table, chart] = checkResults(updated).map(item => item.data);
+  assert.equal(table?.caption, 'Data');
+  assert.equal(chart?.kind === 'chart' && chart.chartType, 'line');
+  assert.equal(chart?.kind === 'chart' && chart.showGrid, false);
+  assert.equal(chart?.cells[1]?.[1], '2');
+  assert.equal(results[0]!.data.cells[1]?.[1], '1');
+  assert.equal(updatedSections(updated, plans), undefined);
+  const changed = publicationExample();
+  changed[0]!.blocks[0]!.content = changed[0]!.blocks[0]!.content.replace('SELECT 2', 'SELECT 3');
+  assert.equal(updatedSections(changed, plans), undefined);
+  assert.deepEqual(checkResults(updatedSections(sections, plans.slice(0, 1))!).map(item => item.status), ['current', 'outdated']);
+});
+
+test('publication never runs missing, ambiguous or current links and distinguishes unverified results', async () => {
+  const sections = publicationExample();
+  const blocks = sections[0]!.blocks;
+  const table = blocks[1]!.visual as OmiTableBlockData;
+  delete table.sourceCodeDigest;
+  assert.equal(checkResults(sections)[0]?.status, 'unverified');
+  table.sourceCodeDigest = sourceDigest('sql', 'SELECT 2');
+  assert.equal(eligible(checkResults(sections)[0]!), false);
+  blocks.push({ ...blocks[0]! });
+  const results = checkResults(sections);
+  assert.ok(results.every(item => item.status === 'missingSource'));
+  assert.deepEqual(await previewResults(results, new AbortController().signal, async () => assert.fail(), () => {}), []);
+  blocks.pop();
+  blocks.shift();
+  assert.ok(checkResults(sections).every(item => item.status === 'missingSource'));
+});
+
+test('publication leaves a selected batch untouched on cancellation, failure or incompatible chart data', async () => {
+  const sections = publicationExample();
+  const results = checkResults(sections);
+  const controller = new AbortController();
+  const run = (status: 'done' | 'failed') => previewResults(results, controller.signal,
+    async () => ({ status, output: 'X,Y\nA,text' }), () => {});
+  const proposals = await run('done');
+  assert.ok('next' in proposals[0]!);
+  assert.ok('error' in proposals[1]!);
+  assert.equal(updatedSections(sections, proposals), undefined);
+  assert.equal(updatedSections(sections, await run('failed')), undefined);
+  controller.abort();
+  await assert.rejects(run('done'), { name: 'AbortError' });
+  assert.equal(checkResults(sections)[0]!.data.cells[1]?.[1], '1');
 });

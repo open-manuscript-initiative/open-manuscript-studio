@@ -9,7 +9,7 @@ export function dimensions(data: DataVisual) {
   return data.cells.length + ' × ' + (data.cells[0]?.length ?? 0);
 }
 
-function description(data: DataVisual) {
+export function description(data: DataVisual) {
   const name = (data.kind === 'chart' && data.title) || data.caption ||
     data.cells[0]?.slice(0, 3).map(cell => cell.slice(0, 36)).join(' · ') || '';
   return name.slice(0, 80) + ' (' + dimensions(data) + ')';

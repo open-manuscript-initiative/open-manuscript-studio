@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { getCatalogSurface } from '../i18n/catalogSurface';
@@ -126,6 +127,7 @@ export function ExportFormatsPanel() {
 
   const run = async (id: Exclude<ExportId, 'custom'>): Promise<void> => {
     if (!isStudioExportAvailable(id, mobile)) return;
+    if (id !== 'omi' && !await beforePublication(locale)) return;
     const generation = ++exportGeneration.current;
     setError('');
     setNotice('');

@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { issueFileLabels } from '../i18n/issuePdf';
 import { prepareFullIssueHtml, prepareFullIssuePdf } from '../app/ojsIssuePdfReturn';
 import { tCatalog } from '../i18n/translate';
@@ -119,6 +120,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
   }
   async function prepare() {
     if (lock.current || pdfLock.current || pageLock.current || !inspectionCurrent || !canPrepare || needsReview) return;
+    if (!await beforePublication(locale, true)) return;
     lock.current = true; setBusy(true); setError(''); invalidate();
     try {
       const source = manuscript, key = layoutKey();
@@ -203,6 +205,7 @@ export function OjsIssuePublicationWorkspace({ style, active, connections }: { s
     <h4>{copy.title}</h4><p>{copy.help}</p><p>{copy.excluded}</p>
     <button type="button" disabled={busy || pageBusy || pdfBusy} onClick={async () => {
       if (lock.current) return;
+      if (!await beforePublication(locale, true)) return;
       lock.current = true; setBusy(true); setError(''); setDownload(undefined);
       const key = layoutKey();
       try {

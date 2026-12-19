@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
 import {
@@ -112,6 +113,7 @@ export function JatsExportPanel() {
   async function downloadJats(): Promise<void> {
     if (!supported || hasBlockingDiagnostics || schemaBusy) return;
 
+    if (!await beforePublication(locale)) return;
     setDownloadError(null);
     publicationProvenanceBudget.assertAvailable();
     checkpoint('export');

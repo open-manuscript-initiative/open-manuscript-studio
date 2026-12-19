@@ -643,7 +643,7 @@ test('stale result opens its source and offers a local rerun without changing th
   await expect(dialog.locator('.code-outdated')).toHaveCount(0);
 });
 
-test('stale result review targets the clicked chart or table even with two links to hidden code', async ({ page }) => {
+async function stalePair(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   const editor = page.locator('.omi-continuous-tiptap-editor').first();
   await editor.click();
@@ -675,6 +675,11 @@ test('stale result review targets the clicked chart or table even with two links
   await expect(dialog.locator('.code-outdated')).toContainText('(2)');
   await dialog.getByRole('button', { name: 'Update code block' }).click();
   await expect(marker).toHaveCount(2);
+  return { editor, marker, dialog, result, destination, code };
+}
+
+test('stale result review targets the clicked chart or table even with two links to hidden code', async ({ page }) => {
+  const { editor, marker, dialog, result, destination, code } = await stalePair(page);
   await marker.last().getByRole('button').click();
   await dialog.getByRole('button', { name: 'Rerun locally' }).click();
   await expect(destination.locator('option:checked')).toContainText('2.');
@@ -686,4 +691,47 @@ test('stale result review targets the clicked chart or table even with two links
   await result.getByRole('button', { name: 'Update chart', exact: true }).click();
   await expect(marker).toHaveCount(0);
   await expect(code).toBeVisible();
+});
+
+test('publication checks linked results, runs a shared source once and exports only confirmed updates', async ({ page }) => {
+  const { editor, marker } = await stalePair(page);
+  await page.getByRole('textbox', { name: 'Document title', exact: true }).fill('Results paper');
+  const menu = page.getByRole('dialog').filter({ has: page.getByRole('navigation', { name: 'Manuscript menu' }) });
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await menu.getByRole('checkbox', { name: 'Show all tools' }).check();
+  await menu.getByRole('button', { name: 'Publication', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Publication tasks' }).getByRole('button', { name: 'Files and export', exact: true }).click();
+  const panel = page.locator('.html-export-panel');
+  const review = page.getByRole('dialog', { name: 'Check linked results' });
+  const start = panel.getByRole('button', { name: /^Export HTML/ });
+  const download = panel.getByRole('button', { name: /^Download document/ });
+  let workers = 0;
+  page.on('worker', worker => { if (worker.url().includes('source.worker')) workers++; });
+  await start.click();
+  await expect(review).toContainText('Out of date (2)');
+  await expect(review.getByRole('checkbox', { checked: true })).toHaveCount(2);
+  expect(workers).toBe(0);
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(download).toHaveCount(0);
+  await expect(marker).toHaveCount(2);
+  await start.click();
+  await review.getByRole('button', { name: 'Rerun selected sources (1)' }).click();
+  await expect(review.locator('.omi-result-preview')).toHaveCount(2);
+  expect(workers).toBe(1);
+  await expect(editor.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('1');
+  await expect(review.locator('td[data-changed=true]')).toHaveText(['3', '3']);
+  await review.getByRole('button', { name: 'Apply updates (2)' }).click();
+  await expect(review).toHaveCount(0);
+  await expect(download).toBeVisible();
+  await expect(marker).toHaveCount(0);
+  await expect(editor.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('3');
+  const pending = page.waitForEvent('download');
+  await download.click();
+  const html = await readFile(await (await pending).path(), 'utf8');
+  expect(html).toMatch(/>3<\//);
+  expect(html).not.toMatch(/SELECT 'A'|sourceCodeDigest|sourceCodeBlockId/);
+  await start.click();
+  await expect(download).toBeVisible();
+  await expect(review).toHaveCount(0);
+  expect(workers).toBe(1);
 });

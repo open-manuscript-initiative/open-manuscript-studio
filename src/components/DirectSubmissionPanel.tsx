@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
@@ -170,6 +171,7 @@ function SubmissionForm({ manuscript }: { manuscript: OmiManuscript }) {
   }
   async function run(action: 'prepare' | 'submit' | 'status') {
     if (busy) return;
+    if (action === 'prepare' && !await beforePublication(locale, true)) return;
     setBusy(true); setError('');
     try {
       let input: SubmissionSnapshot | undefined;

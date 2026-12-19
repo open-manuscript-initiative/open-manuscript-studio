@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { PublicationPageNavigator } from './PublicationPageNavigator';
 import { PublicationObjectStyles } from './PublicationObjectStyles';
 import { PublicationFrameTransforms } from './PublicationFrameTransforms';
@@ -294,6 +295,7 @@ export function PublicationFrameEditor({ publicationStyle, onLayoutIssues, prefl
     onPointerCancel: () => { drag.current = null; dragDraft.current = null; setDraft(null); } };
   async function exportLayout(print: boolean) {
     if (exporting) return;
+    if (!await beforePublication(locale, true)) return;
     const target = print ? window.open('', '_blank') : null;
     if (print && !target) { setMessage('The browser blocked the print window.'); return; }
     if (target) target.opener = null;

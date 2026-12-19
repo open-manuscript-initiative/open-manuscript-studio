@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
 import {
@@ -62,6 +63,7 @@ export function HtmlExportPanel() {
 
   async function downloadHtml(): Promise<void> {
     if (!supported || busy) return;
+    if (!await beforePublication(locale)) return;
     setBusy(true);
     setPackageDiagnostics([]);
     setWebDownload(null);

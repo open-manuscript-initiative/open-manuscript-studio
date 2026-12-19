@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { translateCatalog } from '../i18n/translate';
 import { EditorialProductionPanel } from './EditorialProductionPanel';
@@ -146,6 +147,7 @@ export function NativeEditorialWorkflowPanel() {
 
   async function submitToVenue(): Promise<void> {
     if (!venue?.id || !nativeVenue) return;
+    if (!await beforePublication(locale)) return;
     await run(async () => {
       const submission = await submitNativeEditorialManuscript(
         venue.id,
@@ -158,6 +160,7 @@ export function NativeEditorialWorkflowPanel() {
 
   async function submitRevision(): Promise<void> {
     if (!currentSubmission) return;
+    if (!await beforePublication(locale)) return;
     await run(async () => {
       const submission = await submitNativeEditorialRevision(
         currentSubmission.id,

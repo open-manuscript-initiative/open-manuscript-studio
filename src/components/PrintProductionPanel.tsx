@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
 import './PrintProductionPanel.css';
@@ -116,6 +117,7 @@ export function PrintProductionPanel({ disabled, busy, onBusy, deliver }: {
     if(!/^\d+$/.test(gamutPage)||!Number.isInteger(requestedGamutPage)||requestedGamutPage<1||requestedGamutPage>2000){setError(gamutCopy.gamutPageInvalid);return;}
     try { validatePrintProductionSettings(settings); } catch { setError(c.invalid); return; }
     if (![size.width,size.height].every(n => Number.isFinite(n) && n >= 20 && n <= 1200)) { setError(c.invalid); return; }
+    if (!await beforePublication(locale)) return;
     // Flush existing author edits before capturing the source. Draft press settings
     // remain detached; an idle checkpoint cannot silently discard a long render.
     useStudioStore.getState().checkpoint('export');

@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
@@ -35,6 +36,7 @@ export function OmpChapterStructuredExportPanel({ disabled, onBusy, onPrepared }
   const clear = () => { setOutput(undefined); onPrepared?.(undefined); setError(''); };
   async function prepare() {
     if (lock.current || disabled || !chapter || (!html && !xml)) return;
+    if (!await beforePublication(locale)) return;
     lock.current = true; setBusy(true); onBusy(true); clear();
     try {
       await externalizeActiveManuscriptAssets();

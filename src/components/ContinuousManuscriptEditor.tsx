@@ -1,3 +1,4 @@
+import { registerLocalResultsOwner } from './code/beforePublication';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { translateCatalog } from '../i18n/translate';
@@ -436,6 +437,9 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     [explicitMutationLock, manuscript.id]);
   const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
+  useLayoutEffect(() => !collaborativeOwner && !explicitMutationLock && !workspace?.publicationReader
+    ? registerLocalResultsOwner(manuscript.id) : undefined,
+    [collaborativeOwner, explicitMutationLock, workspace?.publicationReader, manuscript.id, collaborationScope]);
   const [volumeEditing, setVolumeEditing] = useState<{ scope: string; active: boolean } | null>(null);
   const allowWholeVolume = structure.kind === 'volume' && studies.length > 1 && workspace?.publicationAvailable
     && !workspace.publicationReader && !collaborativeOwner && !explicitMutationLock;

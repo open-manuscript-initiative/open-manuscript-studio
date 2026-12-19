@@ -93,6 +93,20 @@ A Stúdió minden eredményhez külön menti az utoljára elfogadott kód és pr
 
 A jelzés a forráskód változását követi. A kézzel módosított adatokat és a külső adatforrások változását nem ellenőrzi. Az ellenőrzőösszeg és a figyelmeztetés kimarad a publikációból.
 
+#### Együttes frissítés publikálás előtt
+
+A Stúdió a publikációs fájlok előállítása, a nyomdai előkészítés és az OJS- vagy OMP-átadás előkészítése előtt átnézi a teljes kéziratot. A kötet többi tanulmányát és a publikációból elrejtett kódblokkokat is ellenőrzi. Az egyszerű `.omi` mentéshez nem kell újrafuttatni a forrásokat.
+
+Ha minden kapcsolt eredmény naprakész, a művelet külön kérdés nélkül folytatódik. Egyébként megnyílik a **Kapcsolt eredmények ellenőrzése** ablak.
+
+1. Nézd át a felsorolt táblázatokat és grafikonokat. A Stúdió előre kijelöli az elavult, futtatható elemeket. A még nem ellenőrzött kapcsolatokat külön jelölheted ki. A hiányzó vagy nem egyértelmű kapcsolatot előbb a kéziratban kell javítani.
+2. A **Forrás megtekintése** alatt ellenőrizd a kódot, különösen másoktól kapott kéziratban. A **Kijelölt források újrafuttatása** gombbal indítsd a számítást. Ha egy kódblokk több eredményhez tartozik, egyszer fut le. A különböző források egymás után futnak a saját eszközödön.
+3. Ellenőrizd az adatok előnézetét és a méretváltozásokat. A Stúdió kiemeli a megváltozott cellákat. A **Frissítések alkalmazása** együtt cseréli a kijelölt adatokat. A kompatibilis formázás megmarad, a kézzel javított értékeket az új futás felülírja.
+
+Ha egy futás hibás, vagy az új adatok nem illenek az eredményhez, a teljes kijelölés változatlan marad. A **Kijelölés módosítása** gombbal kihagyhatod a hibás elemet. Ha marad ellenőrzendő eredmény, a publikálás megáll. A korábban ellenőrzött példányhoz kötött műveleteket, például a teljes lapszám átadásának előkészítését, frissítés után újra kell indítani.
+
+A **Mégse** megszakítja az adott műveletet. A **Folytatás frissítés nélkül** egyszeri döntés, amely megtartja a jelenlegi értékeket és a figyelmeztetéseket. Csak olvasható vagy élő közös szerkesztésben megnyitott kéziratnál az ellenőrzés elérhető, az együttes módosításhoz szerkeszthető helyi példány szükséges.
+
 #### Korábbi eredmény frissítése
 
 1. Kattints duplán a kézirat kódblokkjára. Ha a forrást külön fájlba mentetted, nyisd meg a kódszerkesztőt a kéziratból, majd töltsd be a fájlt.

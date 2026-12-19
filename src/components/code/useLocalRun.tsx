@@ -5,9 +5,8 @@ import type { CodeTarget } from './useCodeEditor';
 import { OutputView } from './OutputView';
 import type { CodeLanguage, CodeOutput } from '../../editor/codeDocument';
 import type { codeEditorCopy } from '../../i18n/codeEditor';
-import { runBoundedLocalWorker, type LocalWorkerPort } from '../../services/boundedLocalWorker';
-import { prepare } from './runtime/prepare';
-import { canRun, decodeResult, maxSource, timeLimit, type Job, type Result } from './runtime/protocol';
+import { runLocalSource } from './runtime/localRun';
+import { canRun, maxSource, type Job, type Result } from './runtime/protocol';
 
 type Status = Result['status'] | 'preparing' | 'running' | 'unavailable' | 'stopped' | 'timeout' | 'tooLarge';
 interface Run {
@@ -44,39 +43,16 @@ export function useLocalRun(
   async function run() {
     if (!canRun(language) || !doc.length || active.current) return;
     if (doc.length > maxSource) return publish('tooLarge');
-    const source = doc.toString();
-    if (new TextEncoder().encode(source).length > maxSource || source.includes('\0')) return publish('tooLarge');
-
     const controller = new AbortController();
     const { signal } = controller;
     active.current = controller;
     publish('preparing');
-    const loading = setTimeout(() => {
-      if (active.current !== controller) return;
-      controller.abort();
-      active.current = null;
-      publish('unavailable');
-    }, 60_000);
     try {
-      const engine = language === 'typescript' ? 'javascript' : language;
-      const module = compiled.current?.language === engine ? compiled.current.module : await prepare(language, signal);
-      signal.throwIfAborted();
-      clearTimeout(loading);
-      // Reuse only compiled instructions. No guest memory survives termination.
-      compiled.current = { language: engine, module };
-      publish('running');
-      const outcome = await runBoundedLocalWorker(
-        () => new Worker(new URL('./runtime/source.worker.ts', import.meta.url),
-          { type: 'module', name: 'omi-local-source' }) as unknown as LocalWorkerPort<Job>,
-        { module, language, source }, decodeResult, timeLimit, signal,
-      );
-      if (signal.aborted) return;
-      if (outcome.status === 'completed') publish(outcome.value.status, outcome.value.output);
-      else publish(outcome.reason === 'timeout' ? 'timeout' : 'unavailable');
+      const result = await runLocalSource(language, doc.toString(), signal, compiled, () => publish('running'));
+      if (!signal.aborted) publish(result.status, 'output' in result ? result.output : '');
     } catch {
       if (!signal.aborted) publish('unavailable');
     } finally {
-      clearTimeout(loading);
       if (active.current === controller) active.current = null;
     }
   }
