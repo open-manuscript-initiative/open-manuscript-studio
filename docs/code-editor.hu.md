@@ -19,6 +19,15 @@ Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Proj
 - Ha egy másik fülön is maradt módosítás, válaszd az **Összes piszkozat alkalmazása** gombot. A frissítés a projekt összes érintett kódblokkját együtt módosítja. A kéziratszerkesztőben egy visszavonással helyreállíthatod a korábbi állapotot. Eredmények beillesztéséhez, projektszintű cseréhez vagy átnevezéshez előbb alkalmazd a piszkozatokat.
 - A **Fájl mentése** csak az aktív fájlt menti külön az eszközödre. A piszkozatok a szerkesztő bezárásáig élnek. Ha közben társszerző módosította a kéziratot, a Stúdió letiltja az elavult módosítások alkalmazását. A nyitott fülekről kimásolhatod a saját szövegedet, majd a szerkesztő újbóli megnyitásával ellenőrizheted a friss változatot.
 
+### Két fájl szerkesztése egyszerre
+
+1. Nyiss meg egy olyan projektforrást, amely mellett legalább egy másik fájl is van. Válaszd a **Szerkesztő felosztása** gombot. Széles képernyőn egymás mellett, keskeny képernyőn egymás alatt jelenik meg a két fájl.
+2. A **Második fájl** listából válaszd ki például a főprogram által importált modult. Mindkét oldalon szerkeszthetsz. A keresés, a **Ctrl+Z**, a **Ctrl+S** és az **Alt+Shift+F** arra az oldalra vonatkozik, ahol éppen gépelsz. A két oldalnak külön visszavonási előzménye van.
+3. A felső eszköztár az elsődleges fájlt kezeli. Az indítófájlt továbbra is a futtatás melletti listában választhatod ki. Ha a második oldalon szeretnél átnevezni vagy hibát keresni, a **Legyen elsődleges** gombbal cseréld fel a két oldalt.
+4. Az **Osztott nézet bezárása** után a második fájl szerkesztőfüle és a piszkozat megmarad. A fájl külön mentése az eszközödre exportál. A kéziratban az **Összes piszkozat alkalmazása** gombbal frissítheted együtt a módosított fájlokat.
+
+A helyi futtatás, az ellenőrzés és a kódkiegészítés a két fájl aktuális tartalmát látja. Például a második oldalon létrehozott Python-függvényt már a projekt módosításainak alkalmazása előtt meghívhatod az első oldalon.
+
 ## Kódformázás
 
 Az **Alt+Shift+F** vagy a **Kód formázása** gomb az aktív fájlt formázza. A módosítást egyetlen **Ctrl+Z** visszavonja. A **Formázás mentéskor** alapértelmezés szerint ki van kapcsolva. Fülenként bekapcsolhatod az adott szerkesztési munkamenetre. Ez a külön fájl mentésekor és a kódblokk közvetlen alkalmazásakor is működik. Közös alkalmazáskor minden piszkozat a saját beállítását használja.
@@ -29,7 +38,9 @@ A formázott fájl és a bemenet legfeljebb 256 KiB lehet. Sikertelen formázás
 
 ## Kódkiegészítés és navigáció
 
-A **Kódkiegészítés** gombbal vagy a **Ctrl+Space** billentyűkkel kérhetsz javaslatot a kurzornál. A javaslatokat a szerkesztő a saját eszközödön állítja össze. A nyelvtől függően a fájlban szereplő szavak, nyelvi elemek és kódrészletek közül választhatsz. JavaScript, TypeScript, JSX és TSX esetén a típusok és a projektből importált elemek is segítik a kiegészítést.
+Az **Automatikus javaslatok** alapértelmezés szerint be van kapcsolva. A Stúdió rövid gépelési szünet után felajánlja az illeszkedő neveket. A projektből származó javaslatokat a név első két karaktere vagy a tagelérő pont után keresi. A nyílbillentyűkkel választhatsz, az **Enter** beilleszti a javaslatot, az **Esc** bezárja a listát. A beállítás mindkét szerkesztőoldalra érvényes az aktuális munkamenetben.
+
+A kapcsoló kikapcsolása után is kérhetsz kézi kiegészítést. A **Kódkiegészítés** gombbal vagy a **Ctrl+Space** billentyűkkel kérhetsz javaslatot a kurzornál. A javaslatokat a szerkesztő a saját eszközödön állítja össze. A nyelvtől függően a fájlban szereplő szavak, nyelvi elemek és kódrészletek közül választhatsz. JavaScript, TypeScript, JSX és TSX esetén a típusok és a projektből importált elemek is segítik a kiegészítést.
 
 Ha például a `math.ts` egy számot visszaadó `sum` függvényt exportál, a `main.ts` fájlban az import után a `sum(2).toF` végén kérj kiegészítést. A listából kiválaszthatod a `toFixed` metódust.
 
@@ -37,13 +48,31 @@ Pythonban az elemző a projektben megadott importokat és álneveket, a függvé
 
 Projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Ezek a műveletek Python-, JavaScript-, TypeScript-, JSX- és TSX-fájlokban érhetők el. A fájlváltás megőrzi a piszkozatot. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
 
+### Függvényparaméterek és dokumentáció
+
+Python, JavaScript, TypeScript, JSX és TSX esetén a függvényhívás nyitó zárójele után megjelenhet a paraméterlista. A kiemelés követi az aktuális argumentumot. Ha a függvényhez Python-dokumentációs szöveg vagy JSDoc-leírás tartozik, azt is elolvashatod. A súgó a helyi elemzővel azonosítható függvényekhez érhető el.
+
+Próbáld ki az alábbi függvényt egy `calc.py` fájlban.
+
+```python
+def combine(first: int, second: int = 0) -> int:
+    """Visszaadja a két szám összegét."""
+    return first + second
+```
+
+A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép. Az azonosító fölé vitt egérrel is kérhetsz információt. A **Ctrl+Shift+Space** kézzel nyitja meg a súgót, az **Esc** bezárja.
+
 ### Azonosító szemantikus átnevezése
 
-1. A mentett JavaScript-, TypeScript-, JSX- vagy TSX-forrásban állj egy változó, függvény vagy más azonosító nevére. Nyomd meg az **F2** billentyűt, vagy válaszd az **Azonosító átnevezése** gombot.
+1. A mentett Python-, JavaScript-, TypeScript-, JSX- vagy TSX-forrásban állj egy változó, függvény vagy más azonosító nevére. Nyomd meg az **F2** billentyűt, vagy válaszd az **Azonosító átnevezése** gombot.
 2. Írd be az új azonosítót, majd válaszd az **Átnevezés előnézete** lehetőséget. Ellenőrizd az érintett sorokat, fájlokat és az elavuló eredmények számát.
 3. Az **Azonosító átnevezésének alkalmazása** gomb egyben frissíti az összetartozó előfordulásokat. A teljes módosítás egy lépésben visszavonható a kéziratban.
 
 A típusellenőrző megkülönbözteti az eltérő hatókörű, azonos nevű változókat, követi az importokat és megőrzi az átnevezett exporthoz tartozó helyi álnevet. Például a `count` export átnevezésekor az `import {count as size}` alakból `import {total as size}` lesz. A megjegyzések és a szövegben szereplő példák kimaradnak. Dinamikusan összeállított neveket külön ellenőrizz.
+
+Pythonban az eredeti név és a helyi álnév külön átnevezhető. Ha a `from calc import combine as add` sorban a `combine` nevet módosítod, a definíció és a hozzá tartozó importok, illetve a `calc.combine` alakú hivatkozások is frissülnek. Az `add` álnév és annak hívásai változatlanok maradnak. Ha az `add` néven nyomsz **F2**-t, az álnév és az ahhoz kötött használatok változnak. Egy paraméter átnevezésekor a felismert név szerinti argumentumok is követik a módosítást.
+
+A Python-elemzés statikus. Szintaktikai hiba, csillagos import, nem egyértelmű névfeloldás vagy nem támogatott hatókör esetén az előnézet leállhat. Ilyen például a `global`, a `nonlocal`, a lambda vagy a listakifejezés saját hatóköre. A szöveges kulcsok, a futás közben létrehozott attribútumok és a projekten kívüli használatok ellenőrzése a szerző feladata.
 
 A Stúdió visszaellenőrzi a javasolt változatban a hivatkozásokat. Névütközés, érvénytelen név, hiányos vizsgálat vagy 300-nál több érintett hely esetén nem kínál részleges átnevezést.
 
@@ -539,6 +568,7 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Keresés és csere a fájlban | Ctrl+F |
 | Keresés és csere a projektben | Ctrl+Shift+F |
 | Kódkiegészítés | Ctrl+Space |
+| Paraméterek és dokumentáció | Ctrl+Shift+Space |
 | Definíció, hivatkozások a projektben | F12, Shift+F12 |
 | Azonosító átnevezése | F2 |
 | Egyszerű töréspont be- és kikapcsolása projektforrásban | F9 |
