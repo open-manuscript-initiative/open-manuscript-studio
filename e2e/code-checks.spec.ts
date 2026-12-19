@@ -350,6 +350,13 @@ test('project result tracks a Python helper and only refreshes the table after c
   await expect(marker).toHaveCount(0);
   await editor.locator('pre code').filter({ hasText: 'count = 41' }).dblclick();
   await replace('count = 42');
+  await dialog.getByLabel('Entry file', { exact: true }).selectOption({ label: 'main.py' });
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(output.locator('table')).toContainText('42', { timeout: 15000 });
+  await expect(output).toContainText('The current file is a dependency');
+  await expect(output.locator('.code-output-actions, .code-destination')).toHaveCount(0);
+  await expect(cell).toHaveValue('41');
+  await expect(marker).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Update code block' }).click();
   await expect(marker).toContainText('Out of date');
   await marker.getByRole('button', { name: 'Open source to rerun' }).click();
@@ -359,4 +366,63 @@ test('project result tracks a Python helper and only refreshes the table after c
   await output.getByRole('button', { name: 'Update table', exact: true }).click();
   await expect(cell).toHaveValue('42');
   await expect(marker).toHaveCount(0);
+});
+
+test('run a chosen entry against an unsaved transitive JSON dependency without redirecting edits', async ({ page }) => {
+  await createProject(page, [
+    ['data.json', '{"x":40}'],
+    ['helper.ts', 'import data from "./data.json"; export const x = data.x;'],
+    ['main.ts', 'import {x} from "./helper"; console.log(x+1)'],
+    ['other.sql', 'SELECT 99 AS n;'],
+  ]);
+  const { dialog, code, replace } = controls(page);
+  const entry = dialog.getByLabel('Entry file', { exact: true });
+  const output = dialog.locator('.code-output');
+  const run = dialog.getByRole('button', { name: 'Run locally' });
+  await expect(run).toBeDisabled();
+  await replace('{"x":41}');
+  await entry.selectOption({ label: 'main.ts' });
+  await expect(output).toHaveCount(0);
+  await code.press('Control+Enter');
+  await expect(output.locator('pre')).toHaveText('42', { timeout: 15000 });
+  await expect(output).toContainText('main.ts');
+  await expect(output).toContainText('The current file is a dependency');
+  await expect(output.getByRole('button', { name: /Insert|Update/ })).toHaveCount(0);
+  await dialog.getByLabel('File name').fill('renamed.json');
+  await expect(output).toHaveCount(0);
+  await run.click();
+  await expect(output).toHaveAttribute('data-state', 'failed');
+  await expect(output).toContainText('data.json');
+  await dialog.getByLabel('File name').fill('data.json');
+  await entry.selectOption({ label: 'other.sql' });
+  await run.click();
+  await expect(output.locator('table')).toContainText('99', { timeout: 15000 });
+  await expect(output).toContainText('outside the dependency chain');
+  await expect(output.locator('.code-output-actions')).toHaveCount(0);
+  await entry.selectOption('');
+  await expect(output).toHaveCount(0);
+  await expect(run).toBeDisabled();
+  await expect(code).toHaveText('{"x":41}');
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  const sources = page.locator('.omi-continuous-tiptap-editor pre code');
+  await expect(sources.first()).toHaveText('{"x":41}');
+  await expect(sources.nth(2)).toContainText('console.log(x+1)');
+});
+
+test('changing the entry cancels a running program and restores normal draft actions', async ({ page }) => {
+  await createProject(page, [
+    ['helper.js', 'console.log("ready")'],
+    ['long.js', 'while (true) {}'],
+  ]);
+  const { dialog, code } = controls(page);
+  const entry = dialog.getByLabel('Entry file', { exact: true });
+  const output = dialog.locator('.code-output');
+  await entry.selectOption({ label: 'long.js' });
+  await code.press('Control+Enter');
+  await expect(output).toHaveAttribute('data-state', 'running', { timeout: 15000 });
+  await entry.selectOption('');
+  await expect(output).toHaveCount(0);
+  await code.press('Control+Enter');
+  await expect(output.locator('pre')).toHaveText('ready');
+  await expect(output.locator('.code-output-actions')).toBeVisible();
 });
