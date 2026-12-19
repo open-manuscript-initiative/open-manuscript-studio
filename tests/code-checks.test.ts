@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyze } from '../src/components/code/checks/analyze.ts';
-import { checkLimit, issueLimit, readReport, severity, supportsSyntax, syntaxLanguages, type SyntaxLanguage } from '../src/components/code/checks/protocol.ts';
+import { readdirSync, readFileSync } from 'node:fs';
+import { createTypeCheck } from '../src/components/code/checks/typeCheck.ts';
+import { combineReports, checkLimit, issueLimit, readReport, severity, supportsSyntax, syntaxLanguages, type SyntaxLanguage } from '../src/components/code/checks/protocol.ts';
 import { runnable } from '../src/components/code/runtime/protocol.ts';
 
 const examples: Record<SyntaxLanguage, [string, string]> = {
@@ -87,4 +89,86 @@ test('limits are explicit and a malformed worker response cannot paint outside t
   }
   assert.equal(readReport({}, 10), undefined);
   assert.equal(readReport(null, 10), undefined);
+});
+
+test('logic warnings examine nested expressions without matching comments, strings or intentional tests', () => {
+  const language = 'typescript';
+  const source = 'function f(x: number) { if (x = 0) { return x / 0; console.log(x) } }';
+  const result = analyze({ source, language });
+  assert.deepEqual(result.issues.map(i => i.rule), ['assignment', 'divideZero', 'unreachable']);
+  assert.ok(result.issues.every(i => severity(i.rule) === 'warning'));
+  assert.equal(source.slice(result.issues[0]!.from, result.issues[0]!.to), 'x = 0');
+  assert.equal(source.slice(result.issues[1]!.from, result.issues[1]!.to), '0');
+  for (const source of ['if (x === 0) f()', 'if ((x = read())) f()', '// x / 0\nconst s = "if (x = 1)";',
+    'function f(x: number) { if (x) return 1; return 2; }', 'while ((row = next())) { print(row) }']) {
+    assert.deepEqual(analyze({ source, language }).issues, []);
+  }
+});
+
+test('Python distinguishes zero divisors from strings, comments and other branches', () => {
+  const language = 'python';
+  const source = 'def f(x):\n    if x:\n        return x // 0\n        # note\n        print(x)\n    return 2';
+  assert.deepEqual(analyze({ language, source }).issues.map(i => i.rule), ['divideZero', 'unreachable']);
+  for (const source of ['# 2 / 0\nprint("x / 0")', 's = "%d" % 0', 'x = 1 / 0.1',
+    'def f(x):\n    if x:\n        return 2\n    return 1']) {
+    assert.deepEqual(analyze({ source, language }).issues, []);
+  }
+});
+
+const lib = new URL('.', import.meta.resolve('typescript'));
+const typeCheck = createTypeCheck(Object.fromEntries(readdirSync(lib)
+  .filter(name => /^lib\.(es5|es201|es202[012]|decorators).*\.d\.ts$/.test(name))
+  .map(name => [name, readFileSync(new URL(name, lib), 'utf8')])));
+
+test('the compiler checks assignment, argument, property, return, null and unknown name errors', () => {
+  for (const [source, expected] of [
+    ['const count: number = "twelve";', 'typeMismatch'],
+    ['function f(s: string) {} f(1);', 'typeMismatch'],
+    ['const a = [1]; a.missing();', 'property'],
+    ['function f(x: number) {} f();', 'arguments'],
+    ['function f(): string {return 1}', 'typeMismatch'],
+    ['function f(x: number | null) {return x.toFixed()}', 'nullish'],
+    ['console.log(undeclaredFixture)', 'unknownName'],
+  ]) {
+    const report = typeCheck({ source, language: 'typescript' });
+    assert.equal(report.issues[0]?.rule, expected, source);
+    assert.deepEqual(readReport(report, source.length, true), report);
+    assert.equal(readReport(report, source.length), undefined);
+  }
+});
+
+test('type checks see the local runtime and standard library but no previous file, network or disk', () => {
+  const language = 'typescript';
+  for (const source of [
+    'const sum = [2,3].reduce((a,b) => a+b); console.log(sum.toFixed());',
+    'const data = new Map<string,number>(); console.table(Array.from(data.entries()));',
+    'async function test() { const n = await Promise.resolve(1); print(n); }',
+    'console.debug(42); console.chart("bar", [["Year", "Count"], [1720, 3]], "Records");',
+    'declare global { interface Array<T> { special(): void } } [1].special();',
+  ]) assert.deepEqual(typeCheck({ language, source }).issues, [], source);
+  assert.equal(typeCheck({ language, source: '[1].special();' }).issues[0]?.rule, 'property');
+  for (const path of ['https://example.invalid/x', './sibling', 'node:fs']) {
+    const report = typeCheck({ language, source: 'import { x } from "' + path + '"; x();' });
+    assert.equal(report.issues[0]?.rule, 'external');
+    assert.equal(severity(report.issues[0]!.rule), 'warning');
+  }
+  assert.throws(() => typeCheck({ language: 'python', source: 'print(1)' }));
+  assert.throws(() => typeCheck({ language, source: 'é'.repeat(checkLimit) }));
+});
+
+test('TSX and JSDoc checks are local and compiler messages and results stay bounded', () => {
+  assert.deepEqual(typeCheck({ language: 'tsx', source: 'const x:JSX.Element = <p>Text</p>' }).issues, []);
+  assert.equal(typeCheck({ language: 'tsx', source: 'const n: number = "x"; const p = <div>{n}</div>' }).issues[0]?.code, 2322);
+  assert.equal(typeCheck({ language: 'javascript', source: '/** @type {number} */\nlet x="no";' }).issues[0]?.code, 2322);
+  const source = Array.from({ length: 60 }, (_, i) => 'const n' + i + ':number = "oops";').join('\n');
+  const report = typeCheck({ language: 'typescript', source });
+  assert.equal(report.issues.length, issueLimit);
+  assert.equal(report.truncated, true);
+  const combined = combineReports(analyze({ language: 'typescript', source: 'debugger;' }), report);
+  assert.equal(combined.issues[0]?.rule, 'debugger');
+  assert.equal(combined.issues.length, issueLimit);
+  assert.equal(combined.truncated, true);
+  for (const invalid of [{ code: -1 }, { detail: 'x'.repeat(321) }, { rule: 'syntax' }, { to: source.length + 1 }]) {
+    assert.equal(readReport({ truncated: false, issues: [{ ...report.issues[0], ...invalid }] }, source.length, true), undefined);
+  }
 });

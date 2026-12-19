@@ -32,11 +32,11 @@
 .omi-code-editor .code-checks button:hover { background: #e8f1f3; }
 .omi-code-editor .code-checks p { color: #545d65; margin: .2rem 0; }
 .omi-code-editor .code-checks ol { list-style: none; padding: 0; margin: .2rem 0; }
-.omi-code-editor .code-checks li button { text-align: start; width: 100%; color: #25282d; }
+.omi-code-editor .code-checks li button { text-align: start; width: 100%; color: #25282d; overflow-wrap: anywhere; }
 .omi-code-editor .code-checks code { color: #275d70; font-weight: bold; }
 .omi-code-editor .cm-lintRange-error { text-decoration: underline wavy #af2538; background-image: none; }
 .omi-code-editor .cm-lintRange-warning { text-decoration: underline wavy #ae6a00; background-image: none; }
-.omi-code-editor .cm-tooltip-lint { max-width: min(32rem, 80vw); }
+.omi-code-editor .cm-tooltip-lint { max-width: min(32rem, 80vw); overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .omi-code-editor .code-checks { padding-inline: .5rem; }
   .omi-code-editor .code-checks > div strong { flex-basis: 100%; }

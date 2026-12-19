@@ -145,3 +145,83 @@ test('a failed parser cannot report a clean result and can be retried locally', 
   await panel.getByRole('button', { name: 'Check now' }).click();
   await expect(panel).toContainText('Close the Lua block');
 });
+
+test('TypeScript checks types locally, updates diagnostics and isolates external modules', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { button, panel, language, replace, dialog } = controls(page);
+  await expect(dialog).toBeVisible();
+  const sent: string[] = [];
+  page.on('request', req => {
+    if (req.url().includes('privateSnippet') || req.postData()?.includes('privateSnippet') ||
+      req.url().includes('example.invalid') || new URL(req.url()).pathname.endsWith('.wasm')) sent.push(req.url());
+  });
+  await language.selectOption('typescript');
+  await replace('const privateSnippet: number = "42";');
+  await button.click();
+  await expect(panel.getByLabel('Check types')).toBeChecked();
+  await expect(panel).toContainText('TS2322', { timeout: 12000 });
+  await expect(panel).toContainText("Type 'string' is not assignable to type 'number'");
+  await panel.getByRole('listitem').first().getByRole('button').click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 1 · Column 21');
+  await replace('const privateSnippet: number = 42;\nconsole.log(privateSnippet.toFixed(2));');
+  await expect(panel).toContainText('No issues found');
+  await replace('import { data } from "https://example.invalid/table";\nconsole.log(data)');
+  await expect(panel).toContainText('TS2307');
+  await expect(panel).toContainText('Errors 0 · Warnings 1');
+  await replace('const x: number = ;');
+  await expect(panel).toContainText('Correct the syntax');
+  await expect(panel).not.toContainText('TS2307');
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
+test('JavaScript logic warnings are independent of opt-in JSDoc type checking', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { button, panel, language, replace } = controls(page);
+  await language.selectOption('javascript');
+  await replace('/** @type {number} */\nlet x = "no";\nif (x = 0) console.log(1 / 0);');
+  await button.click();
+  const types = panel.getByLabel('Check types');
+  await expect(types).not.toBeChecked();
+  await expect(panel).toContainText('Errors 0 · Warnings 2');
+  await expect(panel).toContainText('assigns a value');
+  await expect(panel).toContainText('divisor is zero');
+  await types.check();
+  await expect(panel).toContainText('TS2322', { timeout: 12000 });
+  await expect(panel).toContainText('Errors 1 · Warnings 2');
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await types.uncheck();
+  await expect(panel).toContainText('Errors 0 · Warnings 2');
+  await expect(panel).not.toContainText('TS2322');
+  await language.selectOption('python');
+  await replace('def result():\n    return 12\n    print(1)');
+  await expect(types).toHaveCount(0);
+  await expect(panel).toContainText('cannot run');
+});
+
+test('an unavailable type worker keeps logic warnings and the retry checks only the latest source', async ({ page }) => {
+  await page.evaluate(() => {
+    const NativeWorker = globalThis.Worker;
+    globalThis.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        if (options?.name === 'omi-type-check') {
+          globalThis.Worker = NativeWorker;
+          throw new Error('test type worker unavailable');
+        }
+        super(url, options);
+      }
+    };
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { button, panel, language, replace } = controls(page);
+  await language.selectOption('typescript');
+  await replace('const n: string = 42 / 0;');
+  await button.click();
+  await expect(panel).toContainText('Type checking unavailable');
+  await expect(panel).toContainText('divisor is zero');
+  await panel.getByRole('button', { name: 'Check now' }).click();
+  await expect(panel).toContainText('TS2322', { timeout: 12000 });
+  await replace('const n = 1;');
+  await expect(panel).toContainText('No issues found');
+});

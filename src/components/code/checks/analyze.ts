@@ -13,6 +13,7 @@ import { parser as cpp } from '@lezer/cpp';
 import { parser as rust } from '@lezer/rust';
 import { parser as go } from '@lezer/go';
 import { parser as java } from '@lezer/java';
+import { checkLogic, checkPythonLogic } from './logic';
 import { checkLimit, issueLimit, supportsSyntax, type CheckInput, type Issue, type Report, type Rule } from './protocol';
 
 const grammars = { python, json, xml, html, css, php, yaml, c: cpp, cpp, rust, go, java };
@@ -41,9 +42,7 @@ function checkScript(language: string, source: string, add: Add) {
         : language === 'typescript' ? ['typescript'] : [],
     });
     for (const error of ast.errors ?? []) scriptError(error, source, add);
-    for (const node of ast.program.body) {
-      if (node.type === 'DebuggerStatement' && node.start != null) add('debugger', node.start, node.start + 8);
-    }
+    if (!ast.errors?.length) checkLogic(ast.program, add);
   } catch (error) {
     if (!(error instanceof SyntaxError) || !('pos' in error)) throw error;
     scriptError(error as ParseError, source, add);
@@ -97,6 +96,7 @@ function checkGrammar(language: Grammar, source: string, add: Add) {
         previous = node.from;
         return false;
       }
+      if (language === 'python') checkPythonLogic(node, source, add);
       if (language !== 'json') return;
       if (node.name === 'Object') keys.push(new Set());
       if (node.name === 'PropertyName') {
