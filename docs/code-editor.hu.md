@@ -10,6 +10,17 @@ A szerkesztő legfeljebb 2 MiB méretű UTF-8 szövegfájlt nyit meg. Megőrzi a
 
 A kód szerkesztése helyben történik. Megnyitáskor a kód nem indul el. Az önálló fájlt bezárás előtt mentsd el.
 
+## Helyi mentés és helyreállítás
+
+A **Helyi automatikus mentés** alapértelmezés szerint be van kapcsolva. A Stúdió 650 ezredmásodperces gépelési szünet után, valamint a lap elrejtésekor megpróbálja elmenteni az aktuális piszkozatokat. A **Helyben mentve** jelzés az eszközön lévő ideiglenes másolatra vonatkozik. A projektfájl, a kézirat és a GitHub tartalma ettől változatlan marad.
+
+1. Váratlan bezárás után ugyanazzal a felhasználóval, ugyanabban a böngészőprofilban nyisd meg ismét a kódszerkesztőt. Projekt esetén nyisd meg ugyanazt a projektet, kéziratba ágyazott kódnál ugyanazt a blokkot.
+2. Nyisd le a **Helyi piszkozatok** sort. A dátum és a fájlnevek alapján ellenőrizd a mentést. Az önálló szerkesztőben különösen figyelj a fájlnévre, mert ott az alkalmazás nem ismeri az eredeti lemezútvonalat.
+3. A **Piszkozatok helyreállítása** a szöveget, a fájlnevet és a nyelvet hozza vissza. A többi érintett projektfájl külön fülön érhető el. Ellenőrzés után alkalmazd a módosításokat vagy mentsd külön a fájlokat.
+4. Ha az eredeti fájlok valamelyike megváltozott, a közös visszaállítás le van tiltva. A mentett szöveget kimásolhatod és kézzel összevetheted a frissebb forrással. A **Másolat törlése** gombbal eltávolíthatod a felajánlott mentést.
+
+A mentés a böngésző vagy az alkalmazás helyi tárhelyén, olvasható szövegként marad meg. A Stúdió felhasználónként és dokumentumonként különíti el a másolatokat. Közös eszközön vagy érzékeny forrásoknál kapcsold ki a helyi mentést. A kikapcsolás az aktuális munkamenet másolatát törli, a korábban felajánlott példányokat külön törölheted. Szabályos bezáráskor, illetve a változtatások elvetésekor az aktuális ideiglenes példány törlődik. A hét napnál régebbi mentések a következő ellenőrzéskor törlődnek. Ha a tárhely megtelt vagy nem elérhető, a szerkesztő figyelmeztet. A legutolsó gépelés, a visszavonási előzmények, a töréspontok és az eredeti fájl bájtszintű formázása elveszhetnek. A tartós mentéshez továbbra is mentsd el a fájlt vagy a projektet.
+
 ## Projektfájlok és szerkesztőfülek
 
 Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Projektfájlok** gombbal nyithatod meg a mappafát. Válassz egy forrást az új fül megnyitásához. A fülek az útvonalat mutatják. Keskeny kijelzőn oldalra görgetheted a fülsort.
@@ -17,7 +28,7 @@ Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Proj
 - A ponttal jelölt füleken még nem alkalmazott módosítás van. Fájlváltáskor megmarad a szöveg, a kijelölés, a behúzás és a saját visszavonási előzmény. A fájlváltás megszakítja az aktív futtatást és a hibakeresést.
 - A helyi futtatás, a projektellenőrzés és a keresés a megnyitott fülek piszkozatait használja. Ha például megváltoztatod a `lib/count.ts` fájlt, a `main.ts` fülön indított program már az új változatot tölti be.
 - Ha egy másik fülön is maradt módosítás, válaszd az **Összes piszkozat alkalmazása** gombot. A frissítés a projekt összes érintett kódblokkját együtt módosítja. A kéziratszerkesztőben egy visszavonással helyreállíthatod a korábbi állapotot. Eredmények beillesztéséhez, projektszintű cseréhez vagy átnevezéshez előbb alkalmazd a piszkozatokat.
-- A **Fájl mentése** csak az aktív fájlt menti külön az eszközödre. A piszkozatok a szerkesztő bezárásáig élnek. Ha közben társszerző módosította a kéziratot, a Stúdió letiltja az elavult módosítások alkalmazását. A nyitott fülekről kimásolhatod a saját szövegedet, majd a szerkesztő újbóli megnyitásával ellenőrizheted a friss változatot.
+- A **Fájl mentése** csak az aktív fájlt menti külön az eszközödre. Szabályos bezárás előtt alkalmazd a megőrzendő piszkozatokat. Ha közben társszerző módosította a kéziratot, a Stúdió letiltja az elavult módosítások alkalmazását. A nyitott fülekről kimásolhatod a saját szövegedet, majd a szerkesztő újbóli megnyitásával ellenőrizheted a friss változatot.
 
 ### Két fájl szerkesztése egyszerre
 
@@ -78,6 +89,22 @@ def combine(first: int, second: int = 0) -> int:
 
 A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép. Az azonosító fölé vitt egérrel is kérhetsz információt. A **Ctrl+Shift+Space** kézzel nyitja meg a súgót, az **Esc** bezárja.
 
+### Automatikus import és gyorsjavítások
+
+Python-, JavaScript-, TypeScript-, JSX- és TSX-projektforrásoknál a kiegészítő a többi fájlban elérhető, egyértelműen azonosítható neveket is felajánlja. Például írd be az `incr` betűket, majd válaszd ki az `increase` javaslatot, amely mellett megjelenik a `from calc import increase` sor. A szerkesztő együtt szúrja be az importot és a nevet. A **Ctrl+Z** mindkettőt visszavonja. Az elemző a projektben lévő forrásokból dolgozik, külső csomagot nem telepít. Ha több modul is kínálja ugyanazt a nevet, válaszd ki kézzel a megfelelő importot.
+
+A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például egy hiányzó helyi importot vagy egy Python-blokk hiányzó kettőspontját tudja beilleszteni, illetve a `true` alakot `True` értékre javíthatja. A módosítás a piszkozatba kerül.
+
+### Kifejezés kiemelése és függvény áthelyezése
+
+1. Jelöld ki például a `return n + 1` sorban az `n + 1` kifejezést. Egyetlen sorban megadott, teljes visszatérési kifejezést vagy egyszerű értékadás jobb oldalát válaszd ki.
+2. Nyomd meg a **Ctrl+.** billentyűket, majd válaszd a **Változó kiemelése** vagy a **Függvény kiemelése** gombot. Adj meg egy még nem használt nevet. A helyi függvény a környező hatókör változóit használja.
+3. Nézd át a beszúrást és a cserét, majd válaszd a **Refaktorálás alkalmazása** gombot. A módosítást egyetlen visszavonással törölheted.
+
+A **Függvény áthelyezése** művelethez előbb alkalmazd a nyitott piszkozatokat. Vidd a kurzort egy önálló, modulszintű függvénybe, és válassz egy azonos nyelvű, import nélküli projektfájlt. Az előnézet megmutatja a forrás- és célfájl változásait, valamint az érintett eredmények számát. Az eredeti modul importálja a függvényt, a névvel exportált JavaScript- és TypeScript-függvényt újra exportálja. A két fájl módosítása együtt vonható vissza a kéziratban.
+
+Az eszköz bizonytalan hatókör, külső változó, névütközés vagy nem támogatott szerkezet esetén kihagyhatja a javaslatot. Ellenőrizd a modulok betöltési sorrendjét és mellékhatásait, majd futtasd a projektteszteket. Az előnézet nem indítja el a kódot.
+
 ### Azonosító szemantikus átnevezése
 
 1. A mentett Python-, JavaScript-, TypeScript-, JSX- vagy TSX-forrásban állj egy változó, függvény vagy más azonosító nevére. Nyomd meg az **F2** billentyűt, vagy válaszd az **Azonosító átnevezése** gombot.
@@ -118,6 +145,12 @@ Például a `SELECT FROM telepulesek` lekérdezésnél a Stúdió jelzi, hogy hi
 Az ellenőrzés fájlonként legfeljebb 256 KiB UTF-8 szöveget vizsgál, és fájlonként legfeljebb 50 találatot mutat. A szintaktikai és a típusellenőrzés külön-külön legfeljebb öt másodpercig futhat. Ha valamelyik elemző nem érhető el, lejár az idő vagy a fájl túl nagy, a panel ezt külön jelzi. A félkész kód is menthető és beilleszthető. A jelölések kizárólag a szerkesztőben láthatók, a forrásfájlba és a kéziratba nem kerülnek bele.
 
 ### Típusok és logikai hibák
+
+A **Típusellenőrzés · Python** alapértelmezés szerint aktív. Az ellenőrző az egyszerű beépített típusokat, a típusjelöléseket, a felismert visszatérési típusokat, valamint a helyi importokkal és álnevekkel elért függvények paramétereit vizsgálja. Jelzi az eltérő értékadást, visszatérési típust és argumentumtípust, továbbá az egyszerű hívások hiányzó, váratlan vagy ismételt argumentumait.
+
+Például az `ev: int = "1720"` sorban az ellenőrző `str → int` eltérést jelez. A hiba mellett felajánlott javításra kattintva az érték számmá alakítható. A kezdő nullás azonosítóknál, például a `"001"` szövegnél nem ajánl automatikus átalakítást.
+
+Az elemző a konténerek külső típusát ismeri. Az elemek típusait, az összetett típusuniókat, a dinamikusan létrejövő értékeket, a dekorátorok hatásait és a külső csomagokat nem ellenőrzi teljes körűen. A bizonytalan következtetéseket kihagyhatja.
 
 A **Kódellenőrzés** panelen a **Típusellenőrzés** TypeScript és TSX esetén alapból aktív. JavaScript és JSX esetén külön bekapcsolhatod, ilyenkor az ellenőrző a JSDoc típusjelöléseket is figyelembe veszi. A két nyelvpár beállítását a szerkesztő bezárásáig külön kezeli.
 
@@ -587,6 +620,7 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Keresés és csere a fájlban | Ctrl+F |
 | Keresés és csere a projektben | Ctrl+Shift+F |
 | Kódkiegészítés | Ctrl+Space |
+| Gyorsjavítás és refaktorálás | Ctrl+. |
 | Paraméterek és dokumentáció | Ctrl+Shift+Space |
 | Definíció, hivatkozások a projektben | F12, Shift+F12 |
 | Azonosító átnevezése | F2 |
