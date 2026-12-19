@@ -1232,8 +1232,12 @@ test('project search preserves queries, protects drafts and blocks stale replace
   await expect(dialog.getByLabel('File name')).toHaveValue('two.js');
   await expect(search.getByLabel('Find text')).toHaveValue('let');
   await replace('let y = 3');
-  await expect(search.getByRole('button', { name: /one.js/ })).toBeDisabled();
-  await expect(search).toContainText('Apply the draft');
+  await expect(search).toContainText('Apply the drafts');
+  await search.getByRole('button', { name: /one.js/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('one.js');
+  await expect(search.getByRole('button', { name: 'Preview replacement' })).toHaveCount(0);
+  await search.getByRole('button', { name: /two.js/ }).click();
+  await expect(dialog.locator('.cm-content')).toContainText('let y = 3');
   await replace('let x = 2');
   await search.getByRole('button', { name: 'Preview replacement' }).click();
   await search.getByLabel('Replace with').fill('const');
@@ -1394,6 +1398,10 @@ test('python semantic suggestions and navigation follow a project alias and keep
   await expect(refs.locator('li')).toHaveCount(2);
   await code.press('F12');
   await dialog.getByRole('region', { name: 'Go to definition' }).getByRole('button', { name: /lib.py/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('lib.py');
+  await dialog.getByRole('button', { name: 'Navigate back' }).click();
+  await expect(code).toContainText('r.amount');
+  await dialog.getByRole('button', { name: 'Navigate forward' }).click();
   await expect(dialog.getByLabel('File name')).toHaveValue('lib.py');
   await dialog.getByRole('group', { name: 'Open files' }).getByRole('button', { name: /^main.py/ }).click();
   await expect(code).toContainText('r.amount');
@@ -1654,4 +1662,102 @@ test('split secondary pane completes against live primary drafts and restores hi
   const second = await bottom.boundingBox();
   expect(second!.y).toBeGreaterThan(first!.y);
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
+test('quick navigation filters project symbols and goes back and forward across a draft', async ({ page }) => {
+  await createProject(page, [['main.py', 'print(1)'], ['lib/calc.py', 'class Report:\n    def calculate(self): pass'],
+    ['other.ts', 'class Other { calculate() {} }']]);
+  const { dialog, code, replace } = controls(page);
+  await replace('print(1)\n# draft');
+  await code.press('Control+End');
+  await code.press('Control+Alt+o');
+  const box = page.getByRole('dialog', { name: 'Quick navigation' });
+  const input = box.getByRole('combobox');
+  await input.fill('calculate');
+  await expect(box.getByRole('option')).toHaveCount(2);
+  await input.press('ArrowDown');
+  await expect(box.getByRole('option', { selected: true })).toContainText('Other.calculate');
+  await input.fill('report.calc lib/');
+  await expect(box.getByRole('option')).toContainText('lib/calc.py:2');
+  await input.press('Enter');
+  await expect(dialog.getByLabel('File name')).toHaveValue('lib/calc.py');
+  await expect(dialog).toContainText('Line 2 · Column 18');
+  await code.press('Control+Alt+ArrowLeft');
+  await expect(code).toContainText('# draft');
+  await expect(dialog).toContainText('Line 2 · Column 8');
+  await dialog.getByRole('button', { name: 'Navigate forward' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('lib/calc.py');
+  await page.keyboard.type('renamed');
+  await expect(code).toContainText('def renamed(self)');
+  await code.press('Control+z');
+  await expect(code).toContainText('def calculate(self)');
+});
+
+test('quick navigation supports paths, rejects nonexistent positions and cancels on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [['app.ts', 'const start = 1;'], ['src/numbers.ts', 'const x = 1;\nexport const answer = 42;']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+p');
+  const box = page.getByRole('dialog', { name: 'Quick navigation' });
+  const input = box.getByRole('combobox');
+  await input.fill('numbers:99');
+  await input.press('Enter');
+  await expect(box).toContainText('No such line or column');
+  expect(await box.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await input.fill('src/ num:2:8');
+  await input.press('Enter');
+  await expect(dialog.getByLabel('File name')).toHaveValue('src/numbers.ts');
+  await expect(dialog).toContainText('Line 2 · Column 8');
+  await dialog.getByRole('button', { name: 'Quick navigation' }).click();
+  await input.press('Escape');
+  await expect(box).toHaveCount(0);
+  await expect(code).toBeFocused();
+  await code.press('Control+p');
+  await input.fill(':1:3');
+  await input.press('Enter');
+  await expect(dialog).toContainText('Line 1 · Column 3');
+  await code.press('Control+Alt+ArrowLeft');
+  await expect(dialog).toContainText('Line 2 · Column 8');
+});
+
+test('file outline sees the live split draft and navigation follows edits in the other pane', async ({ page }) => {
+  await createProject(page, [['a.ts', 'export function first() {}'], ['b.ts', 'export const original = () => 1;']]);
+  const { dialog, button } = controls(page);
+  await button.click();
+  await dialog.getByRole('button', { name: 'Split editor', exact: true }).click();
+  const first = dialog.getByRole('region', { name: 'Primary editor' }).locator('.cm-content');
+  const second = dialog.getByRole('region', { name: 'Secondary editor' }).locator('.cm-content');
+  await second.press('Control+a');
+  await page.keyboard.insertText('export const edited = () => 2;');
+  await first.press('Control+End');
+  await first.press('Control+Shift+o');
+  const box = page.getByRole('dialog', { name: 'Quick navigation' });
+  await expect(box.getByRole('option')).toHaveCount(1);
+  await expect(box.getByRole('option')).toContainText('first');
+  await box.getByRole('button', { name: 'Project symbols' }).click();
+  await box.getByRole('option', { name: /edited/ }).click();
+  await expect(first).toContainText('edited');
+  await second.press('Control+Home');
+  await page.keyboard.insertText('// inserted\n');
+  await dialog.getByRole('button', { name: 'Navigate back' }).click();
+  await expect(first).toContainText('inserted');
+  await expect(dialog).toContainText('Line 2 · Column 27');
+  await expect(second).toContainText('edited');
+});
+
+test('quick navigation refuses a stale location after a concurrent manuscript edit', async ({ page }) => {
+  await createProject(page, [['a.py', 'print(1)'], ['b.py', 'def calculate(): pass']]);
+  const { dialog, replace, code } = controls(page);
+  await replace('# unsaved');
+  await code.press('Control+Alt+o');
+  const match = page.getByRole('option', { name: /calculate/ });
+  await expect(match).toBeVisible();
+  await page.locator('.omi-continuous-tiptap-editor').first().evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('remote');
+  });
+  await match.click();
+  await expect(dialog.locator('.code-error')).toBeVisible();
+  await expect(code).toContainText('# unsaved');
+  await expect(dialog.getByRole('button', { name: 'Navigate back' })).toBeDisabled();
 });

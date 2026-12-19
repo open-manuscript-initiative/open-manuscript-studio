@@ -1,3 +1,5 @@
+import { outline } from '../src/components/code/checks/outline.ts';
+import { choices, emptyTrail, lineOffset, mapTrail, readOutline, remember } from '../src/components/code/navigation.ts';
 import { ChangeSet, Text } from '@codemirror/state';
 import { newSession, forgetFile, remapLines, toggleLine } from '../src/components/code/checks/breakpoints.ts';
 import { pythonSymbols } from '../src/components/code/checks/pythonSymbols.ts';
@@ -717,4 +719,50 @@ test('parameter help resolves imported signatures, nested calls, keyword positio
   const info = typeCheck.symbols({ files: ts.files, mode: 'info', position: ts.files[0]!.source.indexOf('sum(') });
   assert.ok(info && 'hint' in info);
   assert.match(info.hint.prefix, /sum/);
+});
+
+test('project outline lists real nested declarations and preserves qualified names, offsets and lines', () => {
+  const { files } = project(['lib.py', '# def fake():\nclass Mérés:\n    @staticmethod\n    def érték():\n        def inner(): pass\n        return "class Fake:"'],
+    ['ui.tsx', 'interface Props { render(): void }\nexport const Card = () => <b/>;\nclass A { render(){} }'],
+    ['main.js', '/* function hidden() {} */\nexport function outer() { function fn(){} }'],
+    ['data.txt', 'def text(): pass']);
+  const result = outline(files)!;
+  assert.equal(result.partial, false);
+  assert.deepEqual(result.items.map(r => [r.kind, r.owner, files[r.index]!.source.slice(r.from, r.to), r.line]), [
+    ['class', '', 'Mérés', 2], ['method', 'Mérés', 'érték', 4], ['function', 'Mérés.érték', 'inner', 5],
+    ['type', '', 'Props', 1], ['method', 'Props', 'render', 1], ['function', '', 'Card', 2],
+    ['class', '', 'A', 3], ['method', 'A', 'render', 3], ['function', '', 'outer', 2], ['function', 'outer', 'fn', 2],
+  ]);
+  assert.equal(choices(files, result, 'mérés.ÉR lib')[0]?.title, 'érték');
+  assert.equal(choices(files, result, 'render ui').length, 2);
+  assert.equal(readOutline(result, files), result);
+  assert.equal(readOutline({ ...result, items: [{ ...result.items[0], to: 9999 }] }, files), undefined);
+  assert.equal(outline(project(['bad.py', 'def bad(:']).files)?.partial, true);
+  assert.equal(outline(project(['big.js', ' '.repeat(checkLimit + 1)]).files)?.partial, true);
+});
+
+test('quick navigation ranks exact file names and checks one-based line and column targets', () => {
+  const { files } = project(['long/other-calc.py', ''], ['src/calc.py', 'first\nsecond\n']);
+  assert.deepEqual(choices(files, undefined, 'calc.py:2:3')[0], { title: 'src/calc.py', index: 1, line: 2, column: 3 });
+  assert.equal(choices(files, undefined, ':1').length, 1);
+  const source = files[1]!.source;
+  assert.equal(lineOffset(source, 2, 3), 8);
+  assert.equal(lineOffset(source, 3, 1), source.length);
+  for (const [line, col] of [[1, 0], [1, 7], [0, 1], [4, 1], [1e30, 2]] as const) {
+    assert.equal(lineOffset(source, line, col), undefined);
+  }
+});
+
+test('navigation trail tracks both panes, limits history and clears forward destinations after branching', () => {
+  const a = { id: 'a', from: 3, to: 6 }, b = { id: 'b', from: 0, to: 0 };
+  const trail = remember(remember(emptyTrail(), a), b, 'back');
+  assert.deepEqual(trail.forward, [b]);
+  const next = remember(trail, a, 'forward');
+  const moved = mapTrail(next, 'a', ChangeSet.of({ from: 3, insert: '++' }, 7));
+  assert.deepEqual(moved.back, [{ ...a, from: 5, to: 8 }]);
+  assert.deepEqual(mapTrail(moved, 'a'), emptyTrail());
+  let history = remember(trail, b);
+  assert.equal(history.forward.length, 0);
+  for (let i = 0; i < 80; i++) history = remember(history, a);
+  assert.equal(history.back.length, 60);
 });
