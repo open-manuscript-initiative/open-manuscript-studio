@@ -7,7 +7,7 @@ import { linkedSource } from '../../editor/codeDocument';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { githubCopy } from '../../i18n/projectGitHub';
 import { fileCountLimit, github, GitHubError, safePart, type Failure, type Listing, type Repository } from '../../integrations/github/client';
-import { changedRange, pullSources, reviewSources, sourcePairs, type Review } from '../../integrations/github/sources';
+import { changedRange, pullSources, resolveSources, reviewSources, sourcePairs, type Review } from '../../integrations/github/sources';
 import { destinationFor } from '../../integrations/github/destination';
 import { inspectProject, packageProject } from '../../integrations/github/projectPackage';
 import { saveExportBlob } from '../../services/exportFileDelivery';
@@ -48,11 +48,15 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const [backup, prepare] = useState<Backup>();
   const [approved, approve] = useState(false);
   const [message, describe] = useState('');
+  const [workBranch, setWorkBranch] = useState('');
+  const [base, setBase] = useState('');
+  const [title, setTitle] = useState('');
+  const [edits, setEdits] = useState(new Map<string, string>());
   const target = snapshot?.target;
   const api = connection?.api;
   const changes = reviews?.filter(item => !item.same) ?? [];
   const canPull = changes.length > 0 && changes.every(item => item.remote);
-  const canPush = api?.authenticated && (backup || (changes.length > 0 && changes.every(item => item.local && !item.remote?.executable)));
+  const canPush = !edits.size && api?.authenticated && (backup || (changes.length > 0 && changes.every(item => item.local && !item.remote?.executable)));
   const existing = target?.files.find(item => item.name === name);
 
   useLayoutEffect(() => {
@@ -65,9 +69,11 @@ export default function ProjectGitHub({ editor, locale, close }: {
   }, [owner, editor, id, user, close]);
 
   function resetReview() {
+    setEdits(new Map());
     review(undefined); prepare(undefined); approve(false); describe(''); fail(undefined);
   }
   function resetFiles() {
+    setWorkBranch(''); setTitle(''); setBase('');
     resetReview(); select([]); show(undefined); report(''); link(''); setFull(false);
   }
   function disconnect() {
@@ -114,7 +120,32 @@ export default function ProjectGitHub({ editor, locale, close }: {
       }
     }
     check();
+    setBase(target.repo.branch === branch ? '' : target.repo.branch);
     show({ target, check, sources: sourcePairs(doc, target) });
+  }
+  async function createBranch() {
+    if (!snapshot || !connection) return;
+    setSending(true);
+    await connection.api.createBranch(snapshot.target, workBranch, snapshot.check);
+    connect({ ...connection, repo: { ...connection.repo, branches: [...connection.repo.branches, workBranch] } });
+    resetFiles();
+    setBranch(workBranch);
+    report(copy.created + ' · ' + workBranch);
+  }
+  async function openPull() {
+    if (!snapshot || !api) return;
+    setSending(true);
+    const url = await api.openPull(snapshot.target, base, title, snapshot.check);
+    resetFiles();
+    report(copy.opened);
+    link(url);
+  }
+  function edit(name: string, text?: string) {
+    const next = new Map(edits);
+    if (text === undefined) next.delete(name);
+    else next.set(name, text);
+    setEdits(next);
+    approve(false);
   }
   async function compare() {
     if (!snapshot || !api) return;
@@ -128,12 +159,13 @@ export default function ProjectGitHub({ editor, locale, close }: {
     if (!snapshot || !api || !canPull || !approved) return;
     await api.ensureCurrent(snapshot.target);
     snapshot.check();
-    const tr = pullSources(editor.state, changes);
+    const resolved = resolveSources(changes, edits);
+    const tr = pullSources(editor.state, resolved);
     editor.view.dispatch(tr);
     // The structure plugin can append normalizing transactions. Verify
     // the imported sources instead of comparing unrelated paragraph attrs.
     const expected = sourcePairs(tr.doc, snapshot.target).pairs;
-    for (const change of changes) {
+    for (const change of resolved) {
       const node = expected.find(pair => pair.name === change.name)?.local?.node;
       const actual = node && linkedSource(editor.state.doc, node.attrs.omiBlockId)?.node;
       if (!actual || actual.textContent !== change.text ||
@@ -211,6 +243,23 @@ export default function ProjectGitHub({ editor, locale, close }: {
             if (preference.save(event.target.checked ? target : undefined)) remember(preference.read());
             else report(copy.storage);
           }} />{copy.remember}</label>
+        {api?.authenticated && !reviews && !backup && <details className="github-branches">
+          <summary>{copy.branches}</summary>
+          <div className="row">
+            <label>{copy.newBranch}<input value={workBranch} autoCapitalize="none" maxLength={255}
+              onChange={event => setWorkBranch(event.target.value)} /></label>
+            <button disabled={!workBranch || workBranch === branch} onClick={() => void run(createBranch)}>{copy.createBranch}</button>
+          </div>
+          <p>{branch} · {target.head.slice(0, 10)} → {workBranch}</p>
+          <p>{copy.pullHint}</p>
+          <div className="row">
+            <label>{copy.base}<input list="omi-gh-branches" value={base} autoCapitalize="none"
+              onChange={event => setBase(event.target.value)} /></label>
+            <label>{copy.pullTitle}<input value={title} maxLength={200} onChange={event => setTitle(event.target.value)} /></label>
+          </div>
+          <p>{branch} → {base}</p>
+          <button disabled={!title.trim() || !base || base === branch} onClick={() => void run(openPull)}>{copy.openPull}</button>
+        </details>}
         {target.folders.length > 0 && <div className="row">
           <label><select aria-label={copy.folder + " /"} value="" onChange={e => {
             resetFiles(); setFolder([folder, e.target.value].filter(Boolean).join('/'));
@@ -261,6 +310,17 @@ export default function ProjectGitHub({ editor, locale, close }: {
                 return <div key={i}><small>{i ? copy.remote : copy.local}</small>
                   <pre>{before}<mark>{diff}</mark>{after}</pre></div>;
               })}</div>}
+              {canPull && !item.same && local !== undefined && remote !== undefined &&
+                (edits.has(item.name) ? <>
+                  <label>{copy.resolution} · {item.name}
+                    <textarea rows={7} spellCheck={false} value={edits.get(item.name)}
+                      onChange={event => edit(item.name, event.target.value)} />
+                  </label>
+                  <button onClick={() => edit(item.name, local)}>{copy.local}</button>
+                  <button onClick={() => edit(item.name, remote)}>{copy.remote}</button>
+                  <button onClick={() => edit(item.name)}>{copy.cancelEdit}</button>
+                  <p>{copy.editHint}</p>
+                </> : <button onClick={() => edit(item.name, local)}>{copy.resolve}</button>)}
             </section>;
           })}
         </>}

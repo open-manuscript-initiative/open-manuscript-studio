@@ -64,6 +64,20 @@ export async function reviewSources(pairs: Pair[], read: (file: RemoteFile) => P
   return reviews;
 }
 
+// Resolutions are applied to the editable project first. Publishing a resolved
+// version requires a fresh comparison and explicit approval of the new bytes.
+export function resolveSources(changes: Review[], edits: ReadonlyMap<string, string>) {
+  let total = 0;
+  return changes.map(item => {
+    const text = edits.get(item.name) ?? item.text;
+    if (text === undefined || manuscriptOutput(text) !== text || text.includes('\0')) throw new GitHubError('invalid');
+    const size = new TextEncoder().encode(text).length;
+    total += size;
+    if (size > codeLimit || total > batchLimit) throw new GitHubError('limit');
+    return { ...item, text, same: text === item.local?.node.textContent };
+  });
+}
+
 // One history entry. Existing source IDs, hidden flags and linked visuals stay
 // in place. Newly imported code starts hidden and is never executed here.
 export function pullSources(state: EditorState, reviews: Review[]) {

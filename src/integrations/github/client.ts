@@ -199,5 +199,30 @@ export function github(token: string, signal: AbortSignal) {
     requireValue(oid(result) && result !== listing.head, 'unknown');
     return result;
   }
-  return { repository, list, read, ensureCurrent, commit, authenticated: !!token };
+  async function createBranch(listing: Listing, name: string, check: () => void) {
+    requireValue(token, 'denied');
+    encodedBranch(name);
+    requireValue(name !== listing.branch && !listing.repo.branches.includes(name));
+    await ensureCurrent(listing);
+    check();
+    const ref = 'refs/heads/' + name;
+    const created = record(await request('/repos/' + listing.repo.name + '/git/refs', 256 * 1024,
+      JSON.stringify({ ref, sha: listing.head })));
+    requireValue(created.ref === ref && record(created.object).sha === listing.head, 'unknown');
+  }
+
+  async function openPull(listing: Listing, base: string, title: string, check: () => void) {
+    requireValue(token, 'denied');
+    requireValue(base !== listing.branch && title.trim() && title.length <= 200 && !/[\r\n]/.test(title));
+    const destination = await reference(listing.repo, base);
+    requireValue(destination.head !== listing.head);
+    await ensureCurrent(listing);
+    check();
+    const pull = record(await request('/repos/' + listing.repo.name + '/pulls', 1024 * 1024,
+      JSON.stringify({ base, head: listing.branch, title: title.trim() })));
+    requireValue(typeof pull.number === 'number' && Number.isSafeInteger(pull.number) && pull.number > 0 &&
+      record(pull.head).ref === listing.branch && record(pull.base).ref === base, 'unknown');
+    return 'https://github.com/' + listing.repo.name + '/pull/' + pull.number;
+  }
+  return { repository, list, read, ensureCurrent, commit, createBranch, openPull, authenticated: !!token };
 }

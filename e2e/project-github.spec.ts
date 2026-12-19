@@ -140,3 +140,54 @@ test('GitHub full backup requires separate consent and downloads a verified OMI 
   expect((await ready).suggestedFilename()).toBe('project.omi');
   expect(state.writes).toHaveLength(1);
 });
+
+test('manual resolution is applied locally, resets confirmation and needs a fresh review for push', async ({ page }) => {
+  const { state, connect, modal, button } = await project(page);
+  await connect();
+  await modal.getByLabel(/main.sql/).check();
+  await button('Compare selection (1)').click();
+  await button('Resolve differences').click();
+  await modal.getByLabel(/I reviewed/).check();
+  await modal.getByLabel(/Combined source/).fill('SELECT 42 AS Total');
+  await expect(button('Apply to project')).toBeDisabled();
+  await expect(button('Commit to GitHub')).toHaveCount(0);
+  await modal.getByLabel(/I reviewed/).check();
+  await button('Apply to project').click();
+  await expect(modal.getByRole('status')).toContainText('Sources updated');
+  await button('Close').click();
+  await expect(page.locator('.omi-continuous-tiptap-editor pre code').first()).toContainText('SELECT 42');
+  expect(state.writes).toEqual([]);
+});
+
+test('GitHub branch and pull creation use reviewed heads and explicit separate actions', async ({ page }) => {
+  const { connect, modal, button } = await project(page);
+  const calls: unknown[] = [];
+  await page.route('https://api.github.com/repos/team/census/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname.replace('/repos/team/census', '');
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (path === '/git/refs' || path === '/pulls') {
+      calls.push(req.postDataJSON());
+      return route.fulfill({ headers, json: path === '/git/refs'
+        ? { ref: 'refs/heads/feature', object: { sha: head } }
+        : { number: 7, head: { ref: 'feature' }, base: { ref: 'work/code' } } });
+    }
+    if (path === '/git/ref/heads/feature') return route.fulfill({ headers,
+      json: { object: { sha: oid, type: 'commit' }, node_id: 'NEW', ref: 'refs/heads/feature' } });
+    if (path === '/git/commits/' + oid) return route.fulfill({ headers, json: { sha: oid, tree: { sha: tree } } });
+    return route.fallback();
+  });
+  await connect();
+  await modal.locator('summary').click();
+  await modal.getByLabel('New branch name').fill('feature');
+  await button('Create branch').click();
+  await expect(modal.getByRole('status')).toContainText('Branch created');
+  expect(calls).toEqual([{ ref: 'refs/heads/feature', sha: head }]);
+  await button('Load files').click();
+  await modal.locator('summary').click();
+  await modal.getByLabel('Pull request title').fill('New analysis');
+  await button('Open pull request').click();
+  await expect(modal.getByRole('link')).toHaveAttribute('href', 'https://github.com/team/census/pull/7');
+  expect(calls[1]).toEqual({ base: 'work/code', head: 'feature', title: 'New analysis' });
+});

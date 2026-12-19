@@ -50,3 +50,10 @@
   min-height: 2.5rem; border-radius: .4rem; font: 13px/1.45 monospace; background: #f0f6f7; color: #233642;
 }
 .omi-github mark { background: #ffe6a9; color: inherit; }
+.omi-github .github-branches { width: 100%; }
+.omi-github .github-branches summary { cursor: pointer; font-weight: 600; }
+.omi-github .github-branches p { margin: .5rem 0; }
+.omi-github textarea {
+  display: block; width: 100%; box-sizing: border-box; resize: vertical; font: 14px/1.45 monospace;
+  color: #233642; background: #fff; padding: .6rem; border: 1px solid #adbec6; border-radius: .4rem;
+}
