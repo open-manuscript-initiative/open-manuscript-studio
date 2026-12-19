@@ -15,7 +15,7 @@ import { syntax } from '../src/components/code/codeLanguages.ts';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
-import { resultStatus, sourceDigest, codeAtSelection, refreshTargets, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
+import { matchesRunSources, resultStatus, sourceDigest, codeAtSelection, refreshTargets, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
 import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument, OMI_VISUAL_NODE } from '../src/editor/continuousManuscriptDocument.ts';
 import { renderHtmlArticle } from '../src/services/exportHtml.ts';
 import { renderJatsArticle } from '../src/services/exportJats.ts';
@@ -1051,5 +1051,21 @@ test('shared project batch verifies imported code against the live Yjs document 
         assert.deepEqual(data.sourceCodeInputs, changed ? undefined : ['data.sql']);
       }
     } finally { writer.dispose(); document.destroy(); }
+  }
+});
+
+test('reviewing a run requires an exact project snapshot with the same entry and unique IDs', () => {
+  const main = { id: 'm', name: 'main.py', language: 'python' as const, source: 'import calc' };
+  const helper = { id: 'c', name: 'calc.py', language: 'python' as const, source: 'n=42' };
+  const other = { ...helper, name: 'other.py', id: 'o' };
+  const files = [main, helper, other];
+  assert.ok(matchesRunSources(files, [main, other, { ...helper }]));
+  assert.ok(!matchesRunSources([], []));
+  assert.ok(!matchesRunSources(files, [helper, main, other]));
+  assert.ok(!matchesRunSources(files, [main, helper]));
+  assert.ok(!matchesRunSources(files, [main, helper, helper]));
+  assert.ok(!matchesRunSources([main, helper, helper], files));
+  for (const change of [{ id: 'copy' }, { name: 'renamed.py' }, { language: 'lua' as const }, { source: 'n=43' }]) {
+    assert.ok(!matchesRunSources(files, [main, { ...helper, ...change }, other]));
   }
 });

@@ -84,11 +84,12 @@ test('Insert menu keeps unsaved work on cancel and blocks stale manuscript chang
   await dialog.getByRole('button', { name: 'Run locally' }).click();
   const insertOutput = dialog.getByRole('button', { name: 'Insert output', exact: true });
   await expect(insertOutput).toBeVisible();
-  await page.evaluate(async () => {
-    const path = '/src/editor/useFormattingEditor.ts';
-    const { useFormattingStore } = await import(path);
-    useFormattingStore.getState().target.editor.commands.insertContent('Concurrent edit');
+  // Exercise the mounted editor in both the Vite dev server and the built app.
+  await editor.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('Concurrent edit');
   });
+  await expect(editor).toContainText('Concurrent edit');
   await insertOutput.click();
   await expect(dialog.getByRole('alert')).toContainText('manuscript');
   await dialog.getByRole('button', { name: 'Insert into manuscript' }).click();

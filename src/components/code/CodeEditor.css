@@ -222,4 +222,25 @@
 .omi-code-editor .code-entry select { min-width: 0; max-width: min(16rem, 35vw); text-overflow: ellipsis; }
 .omi-code-editor .code-entry + :is(.code-run-action, .code-stop) { margin-inline-start: 0; }
 .omi-code-editor .code-output:has(.code-run-preview) { max-height: 48dvh; overflow-y: auto; }
-.omi-code-editor .code-run-preview { padding: .3rem .85rem; background: #e8f1f3; color: #214853; }
+.omi-code-editor .code-run-preview {
+  padding: .3rem .85rem;
+  background: #e8f1f3;
+  color: #214853;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+.omi-code-editor .code-run-preview span { flex: 1 1 18rem; color: inherit; }
+.omi-code-editor .code-run-preview button {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .4rem .65rem;
+  border-radius: .35rem;
+  background: #185e52;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+}
+.omi-code-editor .code-run-preview button svg { flex-shrink: 0; }

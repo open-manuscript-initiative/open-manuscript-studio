@@ -129,6 +129,20 @@ export function entryFirst(files: SourceUnit[], id: string) {
   return entry ? [entry, ...files.filter(file => file !== entry)] : undefined;
 }
 
+// A preview is reusable only for the same entry and the exact same sources.
+// The draft was first in the editor, so the order of the other files may differ.
+export function matchesRunSources(expected: readonly SourceUnit[], actual: readonly SourceUnit[]) {
+  if (!expected.length || expected.length !== actual.length || expected[0]!.id !== actual[0]!.id) return false;
+  const byId = new Map(actual.map(file => [file.id, file]));
+  if (byId.size !== actual.length) return false;
+  return expected.every(({ id, name, language, source }) => {
+    const file = byId.get(id);
+    if (!id || !file) return false;
+    byId.delete(id);
+    return file.name === name && file.language === language && file.source === source;
+  });
+}
+
 export type ResultStatus = 'current' | 'outdated' | 'unverified' | 'missingSource';
 export function compareResult(data: DataVisual, digest: string): ResultStatus {
   const saved = data.sourceCodeDigest;
