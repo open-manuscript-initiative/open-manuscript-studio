@@ -70,7 +70,9 @@ export default defineConfig({
   // and discard an unapplied draft.
   optimizeDeps: { include: [
     'opentype.js', 'paper/dist/paper-core.js', 'clipper-lib', '@babel/parser', 'luaparse', 'sqlite3-parser',
-    '@bjorn3/browser_wasi_shim', 'quickjs-wasi', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-asyncify/ffi', 'sucrase', 'typescript', '@codemirror/streamparser',
+    '@bjorn3/browser_wasi_shim', 'quickjs-wasi', 'quickjs-emscripten-core', 'node-diff3',
+    '@jitl/quickjs-wasmfile-release-asyncify/ffi', '@jitl/quickjs-wasmfile-release-asyncify/emscripten-module',
+    'sucrase', 'typescript', '@codemirror/streamparser',
     '@lezer/python', '@lezer/json', '@lezer/xml', '@lezer/html', '@lezer/css', '@lezer/php',
     '@lezer/cpp', '@lezer/java', '@lezer/go', '@lezer/rust', '@lezer/yaml',
   ] },
