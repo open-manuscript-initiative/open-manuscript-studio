@@ -1437,3 +1437,100 @@ for (const [main, entry, file, body] of [
     await expect(trace.getByRole('status')).toContainText('Completed 1 2 3');
   });
 }
+
+test('debug controls step over and out across files, highlight the stop and run to the cursor once', async ({ page }) => {
+  await createProject(page, [['main.ts', 'import {inc} from "./calc";\nlet n=1;\nn=inc(n);\nn=inc(n);\nn++;\nn++;\nconsole.log(n);'],
+    ['calc.ts', 'export function inc(x:number){\n const result=x+1;\n return result;\n}']]);
+  const { dialog, code, panel } = controls(page);
+  const trace = panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  await code.press('Control+Home');
+  await code.press('ArrowDown');
+  await code.press('ArrowDown');
+  await code.press('F9');
+  await expect(trace.getByLabel('Breakpoints')).toHaveValue('3');
+  await trace.getByLabel('Watch variables').fill('n');
+  await trace.getByText('Start live debugging').click();
+  const status = trace.getByRole('status');
+  const current = dialog.locator('.code-paused-line');
+  await expect(status).toContainText('3 · main.ts', { timeout: 15000 });
+  await expect(current).toHaveText('n=inc(n);');
+  await expect(trace.getByText('Step out', { exact: true })).toBeDisabled();
+  await trace.getByText('Step over', { exact: true }).click();
+  await expect(status).toContainText('4 · main.ts');
+  await expect(trace.locator('ins')).toHaveText('2');
+  await expect(trace.locator('del')).toHaveText('1');
+  await trace.getByText('Execute next step').click();
+  await expect(status).toContainText('2 · calc.ts');
+  await expect(current).toHaveCount(0);
+  await trace.getByText('Step out', { exact: true }).click();
+  await expect(status).toContainText('5 · main.ts');
+  await code.press('Control+End');
+  await trace.getByText('Run to cursor').click();
+  await expect(status).toContainText('7 · main.ts');
+  await expect(current).toHaveText('console.log(n);');
+  await expect(trace.getByLabel('Breakpoints')).toHaveValue('3');
+  await trace.getByText('Continue execution').click();
+  await expect(status).toContainText('Completed 5');
+  await expect(current).toHaveCount(0);
+});
+
+test('debug gutter follows edits and keeps stops in a parked module when starting another tab', async ({ page }) => {
+  await createProject(page, [['calc.js', 'export function twice(n){\n return n*2;\n}'],
+    ['main.js', 'import {twice} from "./calc";\nconsole.log(twice(21));']]);
+  const { dialog, code, panel } = controls(page);
+  const trace = panel.locator('.code-trace');
+  const dots = dialog.locator('.code-break-gutter .code-break-dot:visible');
+  await expect(dots).toHaveCount(3);
+  await dots.nth(1).click();
+  await expect(dots.nth(1)).toHaveClass(/is-stop/);
+  await code.press('Control+Home');
+  await code.press('Enter');
+  await expect(dots.nth(2)).toHaveClass(/is-stop/);
+  await trace.locator('summary').click();
+  await expect(trace.getByLabel('Breakpoints')).toHaveValue('3');
+  await trace.getByLabel('Watch variables').fill('n');
+  await dialog.getByRole('button', { name: 'Project files', exact: true }).click();
+  await dialog.getByRole('navigation', { name: 'Project files' }).getByRole('button', { name: 'main.js' }).click();
+  await trace.locator('summary').click();
+  await expect(trace.getByLabel('Watch variables')).toHaveValue('n');
+  await expect(trace).toContainText('calc.js:3');
+  await trace.getByText('Start live debugging').click();
+  await expect(trace.getByRole('status')).toContainText('3 · calc.js', { timeout: 15000 });
+  await expect(trace.getByRole('region', { name: 'Watch variables' })).toContainText('n = 21');
+  await trace.getByText('Clear all breakpoints').click();
+  await trace.getByText('Continue execution').click();
+  await expect(trace.getByRole('status')).toContainText('Completed 42');
+  await dialog.getByRole('group', { name: 'Open files' }).getByRole('button', { name: /^calc.js/ }).click();
+  await expect(dialog.locator('.code-break-dot.is-stop')).toHaveCount(0);
+  await expect(code).toContainText('return n*2;');
+});
+
+test('a conditional breakpoint interrupts step over and an unrelated program starts at its first step', async ({ page }) => {
+  await createProject(page, [['main.js', 'import {twice} from "./calc";\nlet n=twice(21);\nconsole.log(n);'],
+    ['calc.js', 'export function twice(n){\n return n*2;\n}'], ['other.js', 'let n=4;\nconsole.log(n);']]);
+  const { dialog, panel } = controls(page);
+  const trace = panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  await trace.getByLabel('Breakpoints').fill('2');
+  await trace.getByText('Add breakpoint').click();
+  await trace.getByLabel('Source file').selectOption('calc.js');
+  await trace.getByLabel('Line number', { exact: true }).fill('2');
+  await trace.getByLabel('Condition (optional)').fill('n == 21');
+  await trace.getByText('Start live debugging').click();
+  const status = trace.getByRole('status');
+  await expect(status).toContainText('2 · main.js', { timeout: 15000 });
+  await trace.getByText('Step over', { exact: true }).click();
+  await expect(status).toContainText('2 · calc.js');
+  await trace.getByText('Continue execution').click();
+  await expect(status).toContainText('Completed 42');
+  await dialog.getByRole('button', { name: 'Project files', exact: true }).click();
+  await dialog.getByRole('navigation', { name: 'Project files' }).getByRole('button', { name: 'other.js' }).click();
+  await trace.locator('summary').click();
+  await trace.getByText('Start live debugging').click();
+  await expect(status).toContainText('1 · other.js', { timeout: 15000 });
+  await trace.getByRole('button', { name: 'Stop', exact: true }).click();
+  await dialog.getByRole('group', { name: 'Open files' }).getByRole('button', { name: 'main.js', exact: true }).click();
+  await trace.locator('summary').click();
+  await expect(trace.getByLabel('Condition (optional)')).toHaveValue('n == 21');
+});

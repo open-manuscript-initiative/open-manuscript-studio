@@ -1,4 +1,4 @@
-import { decodePoint, lineLimits, matchesStop, settings, type Point } from '../src/components/code/runtime/debugFrames.ts';
+import { decodePoint, shouldPause, lineLimits, matchesStop, settings, type Point } from '../src/components/code/runtime/debugFrames.ts';
 import { languageForFile } from '../src/model/codeFiles.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -323,5 +323,25 @@ test('cross-file live hooks keep module and caller lines, including CommonJS and
     assert.equal(frames.length, 1, name);
     assert.deepEqual(frames[0].stack.map(f => [f.file, f.line]), [[lib, 3], [name, 2]]);
     assert.equal(new Map(frames[0].locals).get('label'), 'A\nB');
+  }
+});
+
+test('stepping respects depth, exact cursor location and nested conditional stops', () => {
+  const caller = { file: 'main.py', name: 'main', line: 3 };
+  const fn = { file: 'calc.py', name: 'recurse', line: 3 };
+  const inner: Point = { stack: [fn, fn, caller], locals: [['x', 2]] };
+  const same: Point = { stack: [fn, caller], locals: [] };
+  const outer: Point = { stack: [caller], locals: [] };
+  assert.ok(shouldPause(inner, [], 'into', 2));
+  assert.equal(shouldPause(inner, [], 'over', 2), false);
+  assert.ok(shouldPause(same, [], 'over', 2));
+  assert.equal(shouldPause(same, [], 'out', 2), false);
+  assert.ok(shouldPause(outer, [], 'out', 2));
+  assert.equal(shouldPause(inner, [], caller, 2), false);
+  assert.ok(shouldPause(outer, [], caller, 2));
+  const stop = { ...fn, condition: { key: 'x', op: '==', value: 2 } };
+  for (const mode of ['over', 'out', 'continue', caller] as const) {
+    assert.ok(shouldPause(inner, [stop], mode, 2));
+    assert.equal(shouldPause({ ...inner, locals: [] }, [stop], mode, 2), false);
   }
 });

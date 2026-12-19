@@ -1,3 +1,5 @@
+import { ChangeSet, Text } from '@codemirror/state';
+import { newSession, forgetFile, remapLines, toggleLine } from '../src/components/code/checks/breakpoints.ts';
 import { pythonSymbols } from '../src/components/code/checks/pythonSymbols.ts';
 import { readCases, matchesOutput } from '../src/components/code/checks/projectCases.ts';
 import { dependencyImpact } from '../src/components/code/checks/dependencyImpact.ts';
@@ -628,4 +630,26 @@ test('Python completion filters imported names and understands annotated contain
     const { files } = project(['main.py', source], ['lib.py', 'class Report: pass\nreport=Report()']);
     assert.deepEqual(pythonSymbols({ files, mode: 'complete', position: source.length }), { names }, source);
   }
+});
+
+test('debug markers track edits by source ID and drop deleted statements without resetting watches', () => {
+  const start = newSession();
+  start.watch = 'x';
+  start.rows = [{ id: 'a', line: 2, condition: 'x == 1' }, { id: 'b', line: 1, condition: '' }];
+  const marked = toggleLine(toggleLine(start, 'a', 2), 'b', 1);
+  assert.equal(start.lines.size, 0);
+  const doc = Text.of(['f()', 'g()', 'h()']);
+  const add = ChangeSet.of({ from: 4, insert: 'x=1\n' }, doc.length);
+  const after = add.apply(doc);
+  const moved = remapLines(marked, 'a', doc, after, add);
+  assert.deepEqual([...moved.lines], [['a', '3'], ['b', '1']]);
+  assert.deepEqual(moved.rows[0], { id: 'a', line: 3, condition: 'x == 1' });
+  assert.deepEqual(remapLines(moved, 'a', after, doc, add.invert(doc)), marked);
+  const format = ChangeSet.of({ from: 0, to: doc.length, insert: 'f();\ng();\nh();' }, doc.length);
+  assert.deepEqual(remapLines(marked, 'a', doc, format.apply(doc), format), marked);
+  const remove = ChangeSet.of({ from: 4, to: 8 }, doc.length);
+  const deleted = remapLines(marked, 'a', doc, remove.apply(doc), remove);
+  assert.deepEqual(deleted, forgetFile(marked, 'a'));
+  assert.equal(deleted.watch, 'x');
+  assert.equal(toggleLine(deleted, 'b', 1).lines.size, 0);
 });
