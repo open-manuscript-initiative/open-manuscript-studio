@@ -1,6 +1,6 @@
 const en = {
   title: 'ReadCube', category: 'Reference managers', open: 'Open ReadCube tools',
-  description: 'Search an exported ReadCube library on this device. Only the references you add become part of the manuscript.',
+  description: 'Search a local export or check a ReadCube Enterprise library for changes. Review references before adding them.',
   help: 'In ReadCube, choose Export to from the library or list menu. Open the CSV, RIS or BibTeX file here. To transfer references back, import the saved RIS file in ReadCube.',
   choose: 'Open ReadCube file', clear: 'Close file', search: 'Search by title, author or identifier',
   matches: 'Results', skipped: 'Skipped without a title', selected: 'Selected', select: 'Select this page',
@@ -13,7 +13,7 @@ const en = {
 };
 const hu: typeof en = {
   title: 'ReadCube', category: 'Hivatkozáskezelők', open: 'ReadCube-eszközök megnyitása',
-  description: 'A ReadCube-ból exportált könyvtárban ezen az eszközön kereshetsz. Csak a hozzáadott tételek kerülnek a kéziratba.',
+  description: 'Kereshetsz az exportált fájlban, vagy lekérheted az Enterprise-könyvtár változásait. Csak a jóváhagyott tételek kerülnek a kéziratba.',
   help: 'A ReadCube könyvtárának vagy listájának menüjében válaszd az Export to lehetőséget. Nyisd meg itt a CSV-, RIS- vagy BibTeX-fájlt. A visszavitelhez importáld a mentett RIS-fájlt a ReadCube-ban.',
   choose: 'ReadCube-fájl megnyitása', clear: 'Fájl bezárása', search: 'Keresés cím, szerző vagy azonosító alapján',
   matches: 'Találatok', skipped: 'Cím nélkül kihagyva', selected: 'Kijelölve', select: 'Az oldal kijelölése',
@@ -26,7 +26,7 @@ const hu: typeof en = {
 };
 const de: typeof en = {
   title: 'ReadCube', category: 'Literaturverwaltung', open: 'ReadCube-Werkzeuge öffnen',
-  description: 'Durchsuchen Sie die exportierte ReadCube-Bibliothek lokal. Nur hinzugefügte Einträge gelangen ins Manuskript.',
+  description: 'Durchsuchen Sie lokale Exporte oder prüfen Sie Änderungen in der Enterprise-Bibliothek vor der Übernahme.',
   help: 'Wählen Sie in ReadCube im Menü der Bibliothek oder Liste Export to. Öffnen Sie hier die CSV-, RIS- oder BibTeX-Datei. Importieren Sie die gespeicherte RIS-Datei in ReadCube, um Einträge zurückzuübertragen.',
   choose: 'ReadCube-Datei öffnen', clear: 'Datei schließen', search: 'Nach Titel, Autor oder Kennung suchen',
   matches: 'Treffer', skipped: 'Ohne Titel übersprungen', selected: 'Ausgewählt', select: 'Seite auswählen',
@@ -40,4 +40,44 @@ const de: typeof en = {
 
 export function readCubeCopy(locale: string) {
   return locale === 'hu' ? hu : locale === 'de' ? de : en;
+}
+
+const enterpriseEn = {
+  title: 'ReadCube Enterprise API', help: 'Fetch library metadata and review changes before applying them. The remote library stays unchanged.',
+  inactive: 'This server has no active Enterprise API profile. File exchange remains available.',
+  key: 'Personal Enterprise API key or token', connect: 'Connect and fetch', sync: 'Check for changes',
+  disconnect: 'Disconnect', checked: 'Last fetch', loading: 'Connecting…', empty: 'The library is empty.',
+  failed: 'Could not load the library. Check the connection and server configuration.',
+  denied: 'Access denied or connection changed. Check your Enterprise access and reconnect.',
+  new: 'New', update: 'Update', unchanged: 'Unchanged', conflict: 'Identifier conflict',
+  previous: 'Current', proposed: 'Proposed', apply: 'Apply selected changes', close: 'Close preview',
+  stale: 'The manuscript changed. Fetch the library again before applying changes.',
+  applied: 'Changes applied', changed: 'Show new and changed records only', saved: 'The server stores your key encrypted after a successful fetch.',
+};
+const enterpriseHu: typeof enterpriseEn = {
+  title: 'ReadCube Enterprise API', help: 'Töltsd le a könyvtár adatait, majd ellenőrizd a változásokat. A ReadCube-könyvtár változatlan marad.',
+  inactive: 'Ezen a szerveren nincs aktív Enterprise API-beállítás. A fájlcsere továbbra is használható.',
+  key: 'Személyes Enterprise API-kulcs vagy token', connect: 'Kapcsolódás és lekérés', sync: 'Változások keresése',
+  disconnect: 'Leválasztás', checked: 'Utolsó lekérés', loading: 'Kapcsolódás…', empty: 'A könyvtár üres.',
+  failed: 'A könyvtár lekérése sikertelen. Ellenőrizd a kapcsolatot és a szerverbeállításokat.',
+  denied: 'A hozzáférés megszűnt vagy a kapcsolat megváltozott. Ellenőrizd az Enterprise-jogosultságot és kapcsolódj újra.',
+  new: 'Új', update: 'Frissítés', unchanged: 'Változatlan', conflict: 'Azonosítóütközés',
+  previous: 'Jelenlegi', proposed: 'Javasolt', apply: 'Kijelölt módosítások alkalmazása', close: 'Előnézet bezárása',
+  stale: 'A kézirat megváltozott. A módosítások előtt kérd le újra a könyvtárat.',
+  applied: 'Alkalmazott változások', changed: 'Csak az új és módosult tételek', saved: 'Sikeres lekérés után a szerver titkosítva tárolja a kulcsot.',
+};
+const enterpriseDe: typeof enterpriseEn = {
+  title: 'ReadCube Enterprise API', help: 'Bibliotheksdaten abrufen und Änderungen vor der Übernahme prüfen. Die externe Bibliothek bleibt unverändert.',
+  inactive: 'Auf diesem Server ist kein Enterprise-API-Profil aktiv. Der Dateiaustausch ist weiterhin verfügbar.',
+  key: 'Persönlicher Enterprise-API-Schlüssel oder Token', connect: 'Verbinden und abrufen', sync: 'Änderungen suchen',
+  disconnect: 'Trennen', checked: 'Letzter Abruf', loading: 'Verbindung wird hergestellt…', empty: 'Die Bibliothek ist leer.',
+  failed: 'Abruf fehlgeschlagen. Prüfen Sie Verbindung und Serverkonfiguration.',
+  denied: 'Zugriff verweigert oder Verbindung geändert. Prüfen Sie den Enterprise-Zugang und verbinden Sie sich erneut.',
+  new: 'Neu', update: 'Aktualisieren', unchanged: 'Unverändert', conflict: 'Kennungskonflikt',
+  previous: 'Aktuell', proposed: 'Vorschlag', apply: 'Auswahl übernehmen', close: 'Vorschau schließen',
+  stale: 'Das Manuskript wurde geändert. Rufen Sie die Bibliothek vor der Übernahme erneut ab.',
+  applied: 'Änderungen übernommen', changed: 'Nur neue und geänderte Einträge', saved: 'Nach erfolgreichem Abruf speichert der Server den Schlüssel verschlüsselt.',
+};
+export function readCubeEnterpriseCopy(locale: string) {
+  return locale === 'hu' ? enterpriseHu : locale === 'de' ? enterpriseDe : enterpriseEn;
 }

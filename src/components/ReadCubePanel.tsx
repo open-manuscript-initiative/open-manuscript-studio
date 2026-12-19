@@ -1,3 +1,4 @@
+import { ReadCubeEnterprise } from './ReadCubeEnterprise';
 import { useMemo, useRef, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
 import { stageAddBibliographicRecords } from '../app/citationActions';
@@ -86,6 +87,7 @@ function LibraryView({ locale }: { locale: string }) {
 
   return (
     <section className="omi-readcube" aria-label={copy.title}>
+      <ReadCubeEnterprise locale={locale} />
       <p>{copy.help}</p>
       <input hidden ref={input} type="file" accept=".ris,.bib,.bibtex,.csv,text/csv,application/x-research-info-systems,application/x-bibtex"
         aria-label={copy.choose} onChange={event => {

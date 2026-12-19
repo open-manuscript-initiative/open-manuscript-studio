@@ -1,12 +1,13 @@
+import { previewReadCubeSync, readCubeRecords } from '../src/services/readCubeSync.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { integrationCatalog } from '../src/integrations/registry.ts';
 import { createBibliographicRecord, getBibliographicIdentifier } from '../src/model/citations.ts';
 import { exportReadCubeRis, parseReadCubeLibrary, searchReadCube } from '../src/services/readCube.ts';
 
-test('ReadCube is a local reference manager without a server secret or account', () => {
+test('ReadCube keeps local exchange available alongside optional personal API access', () => {
   const descriptor = integrationCatalog.find(item => item.id === 'readcube');
-  assert.deepEqual(descriptor?.authenticationModes, ['none']);
+  assert.deepEqual(descriptor?.authenticationModes, ['none', 'user_api_key']);
   assert.deepEqual(descriptor?.permissions, ['references.read']);
   assert.equal(descriptor?.requiresServerSecret, false);
   assert.equal(descriptor?.status, 'available');
@@ -73,4 +74,36 @@ test('RIS metadata round trip cannot inject records or disclose private IDs', ()
   assert.equal(getBibliographicIdentifier(first, 'doi'), '10.1000/test');
   assert.equal(getBibliographicIdentifier(first, 'pmid'), '12345');
   assert.equal(getBibliographicIdentifier(first, 'issn'), '1234-5678');
+});
+
+test('Enterprise sync preserves OMI identity and local-only metadata across repeated pulls', () => {
+  const local = createBibliographicRecord({ title: 'Old', publisher: 'Local press',
+    identifiers: [{ scheme: 'doi', value: '10.1000/ABC' }, { scheme: 'local', value: 'keep' }] });
+  const raw = [{ id: 'a'.repeat(64), title: 'New', DOI: 'https://doi.org/10.1000/abc',
+    author: [{ family: 'Minta', given: 'Éva' }], type: 'article-journal' }];
+  const [change] = previewReadCubeSync([local], readCubeRecords(raw));
+  assert.equal(change.kind, 'update');
+  assert.equal(change.record.id, local.id);
+  assert.equal(change.record.publisher, 'Local press');
+  assert.equal(getBibliographicIdentifier(change.record, 'local'), 'keep');
+  assert.equal(getBibliographicIdentifier(change.record, 'readcube'), raw[0].id);
+  assert.equal(local.title, 'Old');
+  assert.equal(previewReadCubeSync([change.record], readCubeRecords(raw))[0].kind, 'unchanged');
+  assert.deepEqual(previewReadCubeSync([change.record], []), []);
+});
+
+test('same external identity refreshes without a DOI and ambiguous or differing DOI links are blocked', () => {
+  const raw = { id: 'a'.repeat(64), title: 'Book', type: 'book' };
+  const local = readCubeRecords([raw]);
+  const [change] = previewReadCubeSync(local, readCubeRecords([{ ...raw, title: 'New book' }]));
+  assert.equal(change.kind, 'update');
+  assert.equal(change.record.id, local[0].id);
+  assert.equal(previewReadCubeSync([], local)[0].kind, 'new');
+  const linked = readCubeRecords([{ ...raw, DOI: '10.1000/first' }]);
+  assert.equal(previewReadCubeSync(linked, readCubeRecords([{ ...raw, DOI: '10.1000/other' }]))[0].kind, 'conflict');
+  const ambiguous = readCubeRecords(['b', 'c'].map(c => ({ ...raw, id: c.repeat(64), DOI: '10.1000/first' })));
+  assert.deepEqual(previewReadCubeSync([], ambiguous).map(c => c.kind), ['conflict', 'conflict']);
+  assert.equal(previewReadCubeSync(ambiguous, linked)[0].kind, 'conflict');
+  assert.throws(() => readCubeRecords([raw, raw]));
+  assert.throws(() => readCubeRecords([{ title: 'Missing ID' }]));
 });

@@ -185,11 +185,11 @@ export const integrationCatalog: IntegrationCatalogEntry[] = [
   },
   {
     id: 'readcube', kind: 'scholarly-service', displayName: 'ReadCube',
-    description: 'Search an exported ReadCube library locally and transfer references via RIS.',
+    description: 'Open local ReadCube exports or review changes from a configured Enterprise library.',
     categoryLabel: 'Reference managers',
     permissions: permissions('references.read'),
-    authenticationModes: auth('none'), preferredAuthenticationMode: 'none',
-    requiresServerSecret: false, supportsPerUserAuthentication: false,
+    authenticationModes: auth('none', 'user_api_key'), preferredAuthenticationMode: 'none',
+    requiresServerSecret: false, supportsPerUserAuthentication: true,
     supportsMultipleConnections: false, configurable: true, status: 'available',
   },
   {
