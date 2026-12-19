@@ -1534,3 +1534,115 @@ test('a conditional breakpoint interrupts step over and an unrelated program sta
   await trace.locator('summary').click();
   await expect(trace.getByLabel('Condition (optional)')).toHaveValue('n == 21');
 });
+
+test('Python F2 checks capture and renames a project declaration with independent import aliases', async ({ page }) => {
+  await createProject(page, [['lib.py', 'count = 42\nused = 3'], ['main.py', 'from lib import count as size\nprint(size) # count'],
+    ['reader.py', 'import lib\nprint(lib.count, "count")']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Home');
+  await code.press('F2');
+  const panel = dialog.getByRole('region', { name: 'Rename symbol' });
+  await panel.getByLabel('New identifier').fill('used');
+  await panel.getByText('Preview rename').click();
+  await expect(panel).toContainText('Cannot verify');
+  await panel.getByLabel('New identifier').fill('total');
+  await panel.getByText('Preview rename').click();
+  await expect(panel).toContainText('Files to change · 3');
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const blocks = editor.locator('pre code');
+  await expect(blocks.first()).toContainText('count = 42');
+  await panel.getByText('Apply symbol rename').click();
+  await expect(blocks.first()).toContainText('total = 42');
+  await expect(blocks.nth(1)).toContainText('from lib import total as size\nprint(size) # count');
+  await expect(blocks.nth(2)).toContainText('print(lib.total, "count")');
+  await editor.press('Control+z');
+  await expect(blocks.nth(2)).toContainText('lib.count');
+  await expect(blocks.first()).toContainText('count = 42');
+});
+
+for (const [main, entry, lib, body] of [
+  ['main.py', 'import calc\ncalc.', 'calc.py', 'def combine(first: int, second: int):\n    """Add both values."""\n    return first+second'],
+  ['main.ts', 'import * as calc from "./calc";\ncalc.', 'calc.ts', '/** Add both values. */\nexport function combine(first:number, second:number){return first+second}'],
+] as const) {
+  test('typing offers project completions, parameter help and docs in ' + main, async ({ page }) => {
+    await createProject(page, [[main, entry], [lib, body]]);
+    const { dialog, code } = controls(page);
+    await code.press('Control+End');
+    await page.keyboard.type('com');
+    const item = dialog.locator('.cm-completionLabel').filter({ hasText: /^combine$/ });
+    await item.first().click({ timeout: 15000 });
+    await expect(code).toContainText('calc.combine');
+    await page.keyboard.type('(');
+    const help = dialog.locator('.code-function-help');
+    await expect(help).toContainText('Add both values.', { timeout: 15000 });
+    await expect(help.locator('strong')).toContainText('first');
+    await page.keyboard.type('1, ');
+    await expect(help.locator('strong')).toContainText('second', { timeout: 15000 });
+    await code.press('Escape');
+    await expect(help).toHaveCount(0);
+    await dialog.getByLabel('Automatic suggestions').uncheck();
+    await code.press('Control+Shift+Space');
+    await expect(help.locator('strong')).toContainText('second', { timeout: 15000 });
+  });
+}
+
+test('split panes edit distinct files, run both drafts, swap and keep independent undo history', async ({ page }) => {
+  await createProject(page, [['main.js', 'import {n} from "./data"; console.log(n);'], ['data.js', 'export const n = 1;']]);
+  const { dialog } = controls(page);
+  const split = dialog.getByRole('button', { name: 'Split editor', exact: true });
+  await split.click();
+  const left = dialog.getByRole('region', { name: 'Primary editor' }).locator('.cm-content');
+  const right = dialog.getByRole('region', { name: 'Secondary editor' }).locator('.cm-content');
+  await expect(right).toContainText('n = 1');
+  await right.press('Control+a');
+  await page.keyboard.insertText('export const n = 40;');
+  await left.press('Control+a');
+  await page.keyboard.insertText('import {n} from "./data"; console.log(n+2);');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.locator('.code-output pre')).toHaveText('42', { timeout: 15000 });
+  await dialog.getByRole('button', { name: 'Make primary' }).click();
+  await expect(left).toContainText('n = 40');
+  await expect(right).toContainText('n+2');
+  await left.press('Control+z');
+  await expect(left).toContainText('n = 1');
+  await expect(right).toContainText('n+2');
+  await left.press('Control+Shift+z');
+  await right.press('Control+z');
+  await expect(right).toContainText('log(n);');
+  await right.press('Control+Shift+z');
+  await dialog.getByRole('button', { name: 'Close split' }).click();
+  await expect(right).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Apply all drafts (2)' }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await expect(editor.locator('pre code').first()).toContainText('n+2');
+  await expect(editor.locator('pre code').nth(1)).toContainText('n = 40');
+  await editor.press('Control+z');
+  await expect(editor.locator('pre code').nth(1)).toContainText('n = 1');
+});
+
+test('split secondary pane completes against live primary drafts and restores hidden files on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [['calc.py', 'def old(): pass'], ['app.py', 'import calc\ncalc.'], ['other.py', 'n = 1']]);
+  const { dialog, button } = controls(page);
+  await button.click();
+  await dialog.getByRole('button', { name: 'Split editor', exact: true }).click();
+  const top = dialog.getByRole('region', { name: 'Primary editor' }).locator('.cm-content');
+  const bottom = dialog.getByRole('region', { name: 'Secondary editor' }).locator('.cm-content');
+  await top.press('Control+a');
+  await page.keyboard.insertText('def fresh_name(x: int):\n    """A fresh function."""\n    return x');
+  await bottom.press('Control+End');
+  await page.keyboard.type('fre');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^fresh_name$/ }).first().click({ timeout: 15000 });
+  await page.keyboard.type('(');
+  await expect(dialog.locator('.code-function-help')).toContainText('A fresh function.');
+  await bottom.press('Escape');
+  await page.keyboard.type('4');
+  await dialog.getByLabel('Secondary file', { exact: true }).selectOption({ label: 'other.py' });
+  await expect(bottom).toContainText('n = 1');
+  await dialog.getByLabel('Secondary file', { exact: true }).selectOption({ label: 'app.py' });
+  await expect(bottom).toContainText('calc.fresh_name(4)');
+  const first = await top.boundingBox();
+  const second = await bottom.boundingBox();
+  expect(second!.y).toBeGreaterThan(first!.y);
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});

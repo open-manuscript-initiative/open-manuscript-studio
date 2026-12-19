@@ -653,3 +653,68 @@ test('debug markers track edits by source ID and drop deleted statements without
   assert.equal(deleted.watch, 'x');
   assert.equal(toggleLine(deleted, 'b', 1).lines.size, 0);
 });
+
+test('Python rename follows module-qualified calls, keyword parameters, alias boundaries and nested scopes', () => {
+  const { files } = project(['p/lib.py', 'def count(value):\n    return value+1\n'],
+    ['p/a.py', 'from .lib import count as measure\nprint(measure(value=1))  # count'],
+    ['main.py', 'import p.lib as lib\nprint(lib.count(value=2))\ndef local(count):\n    return count'],
+    ['consumer.py', 'from p.lib import count\nprint(count(2), "count")']);
+  function rename(position: number, next: string, units = files) {
+    const plan = pythonSymbols({ mode: 'rename', files: units, position, next });
+    assert.ok(plan && 'edits' in plan);
+    const result = units.map(f => f.source);
+    for (const { index, from, to, after } of [...plan.edits].reverse()) {
+      result[index] = result[index]!.slice(0, from) + after + result[index]!.slice(to);
+    }
+    return result;
+  }
+  const scoped = project(['lib.py', 'x = 0\ndef a():\n    n, x = 1, 2\n    return x\ndef b():\n    with f() as x: return x\nprint(x)']);
+  assert.equal(rename(0, 'outer', scoped.files)[0], 'outer = 0\ndef a():\n    n, x = 1, 2\n    return x\ndef b():\n    with f() as x: return x\nprint(outer)');
+  const changed = rename(5, 'összeg');
+  assert.equal(changed[0], 'def összeg(value):\n    return value+1\n');
+  assert.equal(changed[1], 'from .lib import összeg as measure\nprint(measure(value=1))  # count');
+  assert.equal(changed[2], 'import p.lib as lib\nprint(lib.összeg(value=2))\ndef local(count):\n    return count');
+  assert.equal(changed[3], 'from p.lib import összeg\nprint(összeg(2), "count")');
+  const params = rename(11, 'amount');
+  assert.match(params[0]!, /return amount/);
+  assert.match(params[1]!, /measure\(amount=1/);
+  assert.match(params[2]!, /lib.count\(amount=2/);
+  const alias = rename(files[1]!.source.indexOf('measure'), 'read', [files[1]!, files[0]!]);
+  assert.equal(alias[0], 'from .lib import count as read\nprint(read(value=1))  # count');
+  assert.equal(alias[1], files[0]!.source);
+});
+
+test('Python rename rejects collisions, unsafe scopes and incomplete or oversized rename plans', () => {
+  const { files } = project(['lib.py', 'x = 1\ntaken = 3'], ['main.py', 'from lib import x\ndef read(hidden):\n    return x + hidden']);
+  for (const next of ['x', 'taken', 'hidden', 'class', 'two words', 'a.b', '__init__', 'x\n', 'x'.repeat(129)]) {
+    assert.equal(pythonSymbols({ mode: 'rename', files, next, position: 0 }), undefined, next);
+  }
+  for (const source of ['from lib import *', 'from lib import x\nprint(', 'from lib import x\nprint(x, missing)',
+    'from lib import x\n' + 'print(x)\n'.repeat(300)]) {
+    const units = project(['lib.py', 'x=1'], ['other.py', source]).files;
+    assert.equal(pythonSymbols({ mode: 'rename', files: units, next: 'missing', position: 0 }), undefined, source);
+  }
+});
+
+test('parameter help resolves imported signatures, nested calls, keyword positions and plain text documentation', () => {
+  const ctor = project(['main.py', 'from lib import Entry\nEntry(1, '],
+    ['lib.py', 'class Entry:\n    def __init__(self, x, /, y): pass']);
+  const instance = pythonSymbols({ files: ctor.files, mode: 'signature', position: ctor.files[0]!.source.length });
+  assert.ok(instance && 'hint' in instance);
+  assert.equal(instance.hint.parameters[instance.hint.active], 'y');
+  const py = project(['main.py', 'from lib import f\nf(max(1,2), b='],
+    ['lib.py', 'def f(a: int, b: int = 0) -> int:\n    """Add <b>numbers</b>."""\n    return a+b']);
+  const help = pythonSymbols({ files: py.files, mode: 'signature', position: py.files[0]!.source.length });
+  assert.deepEqual(help, { hint: { prefix: 'def f(', parameters: ['a: int', 'b: int = 0'], active: 1,
+    suffix: ') -> int', documentation: 'Add <b>numbers</b>.' } });
+  const ts = project(['main.ts', 'import {sum} from "./lib"; sum(1, '],
+    ['lib.ts', '/** Total value */\nexport function sum(first:number, second:number){return first+second}']);
+  const signature = typeCheck.symbols({ files: ts.files, mode: 'signature', position: ts.files[0]!.source.length });
+  assert.ok(signature && 'hint' in signature);
+  assert.equal(signature.hint.active, 1);
+  assert.equal(signature.hint.documentation, 'Total value');
+  assert.match(signature.hint.parameters[1]!, /second/);
+  const info = typeCheck.symbols({ files: ts.files, mode: 'info', position: ts.files[0]!.source.indexOf('sum(') });
+  assert.ok(info && 'hint' in info);
+  assert.match(info.hint.prefix, /sum/);
+});
