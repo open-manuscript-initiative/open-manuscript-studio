@@ -27,7 +27,6 @@ export function planRun(files: ProjectFile[]): RunPlan {
   function visit(i: number) {
     if (done.has(i)) return;
     const file = files[i]!;
-    if (visiting.has(i)) throw new Error('Circular dependency: ' + [...visiting, i].map(n => files[n]!.name).join(' → '));
     if (index.lookup(file.name).length !== 1) throw new Error('Duplicate file name: ' + file.name);
     if (!fits(file.source) || file.source.includes('\0') || /[\p{Cc}/\\]/u.test(file.name)) {
       throw new Error('Invalid or oversized project source: ' + file.name);
@@ -56,6 +55,11 @@ export function planRun(files: ProjectFile[]): RunPlan {
         throw new Error(location() + ' — missing or external dependency: ' + key);
       }
       const j = matches[0]!;
+      if (visiting.has(j)) {
+        const path = [...visiting, j];
+        const loop = path.slice(path.indexOf(j)).map(n => files[n]!.name).join(' → ');
+        throw new Error(location() + ' — Circular dependency: ' + loop);
+      }
       bindings.set(key, files[j]!);
       visit(j);
     }

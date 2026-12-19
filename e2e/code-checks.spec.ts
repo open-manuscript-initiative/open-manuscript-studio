@@ -834,3 +834,62 @@ test('navigate to a broken SQL include and preview the repaired draft without ch
   await expect(sources).toHaveCount(2);
   await expect(sources.last()).toContainText('typo.sql');
 });
+
+test('follow the precise cycle through three files and run a repair without saving it', async ({ page }) => {
+  await createProject(page, [
+    ['first.js', 'import "./second"; console.log(42);'],
+    ['second.js', '// helper\nimport "./third";'],
+    ['third.js', '// closing edge\n\nimport "./first";'],
+    ['leaf.js', 'export const x = 1;'],
+  ]);
+  const { dialog, panel, code } = controls(page);
+  const first = panel.locator('.code-file-report').first();
+  await first.getByRole('button', { name: 'Show cycle' }).click();
+  const steps = panel.getByRole('list', { name: 'Show cycle' }).getByRole('button');
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(0)).toContainText('first.js:1:8');
+  await expect(steps.nth(1)).toContainText('second.js:2:8');
+  await expect(steps.nth(2)).toContainText('third.js:3:8');
+  await expect(steps.nth(2)).toContainText('→ first.js');
+  await steps.nth(2).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('third.js');
+  await expect(dialog.locator('.code-status')).toContainText('Line 3 · Column 17');
+  const picker = first.getByRole('combobox', { name: /Use existing file/ });
+  await expect(picker.locator('option')).toHaveText(['Use existing file', 'leaf.js']);
+  await picker.selectOption('leaf.js');
+  await first.getByRole('button', { name: 'Apply to draft' }).click();
+  await expect(code).toContainText('import "./leaf"');
+  await expect(panel).toContainText('No issues found', { timeout: 12000 });
+  await expect(panel.locator('.code-cycle')).toHaveCount(0);
+  await dialog.getByLabel('Entry file', { exact: true }).selectOption({ label: 'first.js' });
+  await code.press('Control+Enter');
+  await expect(dialog.locator('.code-output pre')).toHaveText('42', { timeout: 15000 });
+  await expect(page.locator('.omi-continuous-tiptap-editor pre code').nth(2)).toContainText('import "./first"');
+});
+
+test('cycle trace on mobile respects unsaved edits and Used by selects the first import', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [
+    ['a.py', 'import b'],
+    ['b.py', '# source\nimport a\nimport a as again'],
+  ]);
+  const { dialog, panel, code, replace } = controls(page);
+  const active = panel.locator('.code-file-report').first();
+  await active.getByRole('button', { name: 'Show cycle' }).click();
+  const steps = panel.getByRole('list', { name: 'Show cycle' }).getByRole('button');
+  await expect(steps).toHaveCount(2);
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await active.getByRole('button', { name: 'Hide cycle' }).click();
+  await expect(steps).toHaveCount(0);
+  await replace('# draft\nimport b');
+  await active.getByRole('button', { name: 'Show cycle' }).click();
+  await expect(steps.first()).toBeEnabled();
+  await expect(steps.last()).toBeDisabled();
+  await steps.first().click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 2 · Column 9');
+  await code.press('Control+z');
+  await expect(code).not.toContainText('# draft');
+  await active.locator('div').filter({ hasText: /^Used by/ }).getByRole('button', { name: 'b.py' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('b.py');
+  await expect(dialog.locator('.code-status')).toContainText('Line 2 · Column 9');
+});

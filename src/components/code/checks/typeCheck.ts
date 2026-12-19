@@ -75,7 +75,7 @@ export function createTypeCheck(declarations: Record<string, string>) {
     }, host);
 
     return files.map((item, i) => {
-      const report: FileReport = { issues: [], truncated: false, links: [] };
+      const report: FileReport = { issues: [], truncated: false, links: [], locations: [] };
       const path = paths[i];
       if (!path || item.language === 'json') return report;
       const file = program.getSourceFile(path);

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { repairOptions, type Repair } from './referenceEdit';
+import { cyclePath } from './cyclePath';
 import { Text } from '@codemirror/state';
 import { projectFiles } from '../../../editor/codeDocument';
 import type { checkCopy } from '../../../i18n/codeChecks';
@@ -83,17 +84,31 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
   repair: ApplyRepair;
   settings: Pick<CheckFocus, 'auto' | 'typed' | 'js'>; jump: (pos: { from: number; to: number }) => void;
 }) {
+  const [trace, setTrace] = useState<{ file: number; from: number; to: number }>();
+  const path = useMemo(() => {
+    if (!trace) return [];
+    return cyclePath(reports, trace.file, trace).map(step => {
+      const prefix = files[step.source]!.source.slice(0, step.from);
+      const line = 1 + (prefix.match(/\n/g)?.length ?? 0);
+      const column = step.from - prefix.lastIndexOf('\n');
+      return { ...step, line, column };
+    });
+  }, [files, reports, trace]);
   const options = useMemo(() => {
     const issues = reports[0]!.issues;
-    if (!issues.some(item => item.rule === 'missing' || item.rule === 'ambiguous')) return [];
+    if (!issues.some(item => item.rule === 'missing' || item.rule === 'ambiguous' || item.rule === 'cycle')) return [];
     return issues.map(repairOptions(files, reports));
   }, [files, reports]);
   const go = (i: number, pos = { from: 0, to: 0 }) => {
     if (i === 0) jump(pos);
     else if (!review.draft && !review.busy) review.navigate(files[i]!.id, { ...settings, from: pos.from, to: pos.to });
   };
-  const names = (indexes: number[]) => indexes.map(i => <button type="button" key={i}
-    disabled={i !== 0 && (review.draft || review.busy)} onClick={() => go(i)}>{files[i]!.name}</button>);
+  const names = (indexes: number[], target?: number) => indexes.map(i => {
+    const report = reports[i]!;
+    const pos = target === undefined ? undefined : report.locations[report.links.indexOf(target)];
+    return <button type="button" key={i} disabled={i !== 0 && (review.draft || review.busy)}
+      onClick={() => go(i, pos)}>{files[i]!.name}</button>;
+  });
   return <div className="code-project-review">
     <strong>{copy.files} ({files.length})</strong>
     {review.draft && files.length > 1 && <span>{copy.draft}</span>}
@@ -108,10 +123,11 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
           {report.truncated && <span>{copy.truncated}</span>}
         </div>
         {!!report.links.length && <div>{copy.links} {names(report.links)}</div>}
-        {!!usedBy.length && <div>{copy.usedBy} {names(usedBy)}</div>}
+        {!!usedBy.length && <div>{copy.usedBy} {names(usedBy, i)}</div>}
         {text && <ol>{report.issues.map((item, index) => {
           const line = text.lineAt(item.from);
           const error = severity(item.rule) === 'error';
+          const expanded = trace?.file === i && trace.from === item.from && trace.to === item.to;
           const name = review.sourceId && files.length < fileLimit && missingSourceName(file, item);
           return <li key={index}><button type="button" onClick={() => go(i, item)}
             disabled={i !== 0 && (review.draft || review.busy)}>
@@ -119,6 +135,21 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
             <code>{line.number}:{item.from - line.from + 1}</code>
             {message(copy, item)}
           </button>
+          {item.rule === 'cycle' && <div className="code-cycle">
+            <button type="button" aria-expanded={expanded}
+              onClick={() => setTrace(expanded ? undefined : { file: i, from: item.from, to: item.to })}>
+              {expanded ? copy.hideCycle : copy.showCycle}
+            </button>
+            {expanded && <ol aria-label={copy.showCycle}>
+              {path.map(step => <li key={step.source}>
+                <button type="button" disabled={step.source !== 0 && (review.draft || review.busy)}
+                  onClick={() => go(step.source, step)}>
+                  <code>{files[step.source]!.name}:{step.line}:{step.column}</code>
+                  <span>→ {files[step.target]!.name}</span>
+                </button>
+              </li>)}
+            </ol>}
+          </div>}
           {name && <button className="code-create-source" type="button" disabled={review.draft || review.busy}
             onClick={() => review.create(name, file.id, { ...settings, from: 0, to: 0 })}>
             {copy.createSource} · {name}

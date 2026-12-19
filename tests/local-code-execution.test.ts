@@ -173,3 +173,12 @@ test('SQLite includes execute once in order in a fresh database and abort on fai
     assert.doesNotMatch(failed.output, /\n42/);
   }
 });
+
+test('local cycle errors report the closing line and omit the entry path leading to the cycle', async () => {
+  const result = await runProject(['main.js', 'import "./init";'], ['init.js', 'import "./a";'],
+    ['a.js', 'import "./b";'], ['b.js', '// closes the loop\nrequire("./a");']);
+  assert.equal(result.status, 'failed');
+  assert.match(result.output, /b\.js:2 — Circular dependency: a\.js → b\.js → a\.js/);
+  const self = await runProject(['main.js', 'require("./main");']);
+  assert.match(self.output, /main\.js:1 — Circular dependency: main\.js → main\.js/);
+});

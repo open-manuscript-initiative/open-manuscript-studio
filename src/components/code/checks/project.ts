@@ -4,7 +4,9 @@ import { checkLimit, readReport, type CheckInput, type Report, type Issue } from
 
 export type ProjectFile = CheckInput & { name: string };
 export type ProjectInput = { files: ProjectFile[]; typed: boolean; js: boolean };
-export type FileReport = Report & { links: number[]; status?: 'limit' | 'unavailable' | 'typeSkipped' | 'typeFailed' };
+export type LinkRange = Pick<Issue, 'from' | 'to'>;
+// One location per distinct dependency, in the same order as links.
+export type FileReport = Report & { links: number[]; locations: LinkRange[]; status?: 'limit' | 'unavailable' | 'typeSkipped' | 'typeFailed' };
 export type ProjectReport = FileReport[];
 export const projectLimit = 4 * 1024 * 1024;
 export const fileLimit = 256;
@@ -64,9 +66,13 @@ export function readProject(value: unknown, files: ProjectFile[], types: boolean
   for (const [i, entry] of value.entries()) {
     const report = readReport(entry, files[i]!.source.length, types);
     if (!report || !Array.isArray(entry.links) || entry.links.length > files.length ||
-      !entry.links.every((index: number) => Number.isInteger(index) && index >= 0 && index < files.length)
-      || (entry.status !== undefined && !['limit', 'unavailable', 'typeFailed'].includes(entry.status))) return;
-    reports.push({ ...report, links: entry.links, ...(entry.status ? { status: entry.status } : {}) });
+      !entry.links.every((index: number) => Number.isInteger(index) && index >= 0 && index < files.length) ||
+      new Set(entry.links).size !== entry.links.length || !Array.isArray(entry.locations) ||
+      entry.locations.length !== entry.links.length || !entry.locations.every((range: LinkRange) =>
+        range && Number.isInteger(range.from) && Number.isInteger(range.to) &&
+        range.from >= 0 && range.from < range.to && range.to <= files[i]!.source.length) ||
+      (entry.status !== undefined && !['limit', 'unavailable', 'typeFailed'].includes(entry.status))) return;
+    reports.push({ ...report, links: entry.links, locations: entry.locations, ...(entry.status ? { status: entry.status } : {}) });
   }
   return reports;
 }
