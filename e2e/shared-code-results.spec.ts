@@ -1,0 +1,155 @@
+import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import * as Y from 'yjs';
+import * as encoding from 'lib0/encoding';
+import * as decoding from 'lib0/decoding';
+import * as sync from 'y-protocols/sync';
+import { writeAuthenticated } from '@hocuspocus/common';
+import { installMockStudioApi } from './support/mockStudioApi';
+
+function seed() {
+  const doc = new Y.Doc();
+  function block(name: string, id: string, text?: string, attrs: Record<string, unknown> = {}) {
+    const node = new Y.XmlElement(name);
+    doc.getXmlFragment('section-one').push([node]);
+    node.setAttribute('omiBlockId', id);
+    node.setAttribute('omiSectionId', 'section-one');
+    node.setAttribute('omiBlockType', name === 'heading' ? 'heading' : 'paragraph');
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value as string);
+    if (text) node.push([new Y.XmlText(text)]);
+  }
+  block('heading', 'heading', 'Introduction', { level: 1 });
+  block('codeBlock', 'source', "SELECT 'A' AS Name, 3 AS Total", { language: 'sql', omiHideFromPublication: true });
+  for (const kind of ['table', 'chart']) {
+    block('omiVisualBlock', kind, undefined, { omiBlockType: kind, omiAnchorId: kind, omiVisual: {
+      kind, cells: [['Name', 'Total'], ['A', '1']], sourceCodeBlockId: 'source', sourceCodeDigest: 'a'.repeat(64),
+      ...(kind === 'chart' ? { chartType: 'line', showLegend: false } : { headerRows: 1 }),
+    } });
+  }
+  block('paragraph', 'block-one', 'Test paragraph.');
+  return doc;
+}
+
+// The browser runs the real Hocuspocus provider and TipTap binding. The fixture
+// relays binary Yjs updates and can delay server acknowledgement independently.
+async function join(page: Page, room: Y.Doc, role: 'EDITOR' | 'VIEWER' | 'AUTHOR') {
+  const file = await readFile(new URL('./fixtures/shared-manuscript.omi', import.meta.url));
+  await installMockStudioApi(page, { authenticated: true, workflowRole: 'researcher', collaboration: {
+    enabled: true, packageBase64: file.toString('base64'),
+    invitation: { email: 'editor@example.test', role, documentId: 'manuscript-test', documentTitle: 'Shared', status: 'pending' },
+  } });
+  await page.route('**/api/collaboration/documents/*/access', route => route.fulfill({ json: {
+    members: [{ userId: 'user:e2e-editor', role, displayName: 'Editor' }], invitations: [],
+  } }));
+  await page.route('**/api/collaboration/documents/*/connection-ticket', route => route.fulfill({ json: { ticket: {
+    documentId: 'manuscript-test', role, webSocketPath: '/collaboration/ws', token: 'test',
+    expiresAt: new Date(Date.now() + 120000).toISOString(),
+  } } }));
+  const state = { writes: 0, delay: false, acknowledge: () => {} };
+  await page.routeWebSocket(/\/collaboration\/ws/, socket => {
+    let name = '';
+    function reply(kind: number, write: (out: encoding.Encoder) => void) {
+      const out = encoding.createEncoder();
+      encoding.writeVarString(out, name);
+      encoding.writeVarUint(out, kind);
+      write(out);
+      socket.send(Buffer.from(encoding.toUint8Array(out)));
+    }
+    function broadcast(bytes: Uint8Array, from: unknown) {
+      if (name && from !== socket) reply(0, out => sync.writeUpdate(out, bytes));
+    }
+    room.on('update', broadcast);
+    socket.onClose(() => room.off('update', broadcast));
+    socket.onMessage(bytes => {
+      if (typeof bytes === 'string') return;
+      const input = decoding.createDecoder(bytes);
+      name = decoding.readVarString(input);
+      const kind = decoding.readVarUint(input);
+      if (kind === 2) reply(2, out => writeAuthenticated(out, role === 'VIEWER' ? 'readonly' : 'read-write'));
+      if (kind !== 0) return;
+      const type = decoding.readVarUint(input);
+      if (type === sync.messageYjsSyncStep1) {
+        reply(0, out => sync.writeSyncStep2(out, room));
+      } else if (type === sync.messageYjsUpdate && role !== 'VIEWER') {
+        Y.applyUpdate(room, decoding.readVarUint8Array(input), socket);
+        state.writes++;
+      }
+      const ack = () => reply(8, out => encoding.writeVarInt(out, 1));
+      if (state.delay) state.acknowledge = ack;
+      else ack();
+    });
+  });
+  await page.goto('/?collaborationInvite=one-time-invitation-token');
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page.locator('.omi-linked-status')).toHaveCount(2, { timeout: 15000 });
+  return state;
+}
+
+async function start(page: Page) {
+  const menu = page.getByRole('dialog').filter({ has: page.getByRole('navigation', { name: 'Manuscript menu' }) });
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await menu.getByRole('checkbox', { name: 'Show all tools' }).check();
+  await menu.getByRole('button', { name: 'Publication', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Publication tasks' }).getByRole('button', { name: 'Files and export', exact: true }).click();
+  await page.locator('.html-export-panel').getByRole('button', { name: /^Export HTML/ }).click();
+  return page.getByRole('dialog', { name: 'Check linked results' });
+}
+
+test('shared batch updates both peers in one message and waits for acknowledgement before exporting', async ({ page, browser }) => {
+  const room = seed();
+  const peer = await browser.newPage();
+  try {
+    const client = await join(page, room, 'EDITOR');
+    const other = await join(peer, room, 'AUTHOR');
+    const review = await start(page);
+    await review.getByRole('button', { name: 'Rerun selected sources (1)' }).click();
+    await expect(review.locator('.omi-result-preview')).toHaveCount(2);
+    const previous = client.writes;
+    const remoteWrites = other.writes;
+    client.delay = true;
+    await review.getByRole('button', { name: 'Apply updates (2)' }).click();
+    await expect(review).toContainText('Waiting for the shared document');
+    await expect(peer.locator('.omi-linked-status')).toHaveCount(0);
+    await expect(peer.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('3');
+    await expect(peer.locator('.omi-chart-block svg[data-chart-type="line"]')).toBeVisible();
+    expect(client.writes - previous).toBe(1);
+    expect(other.writes).toBe(remoteWrites);
+    const download = page.locator('.html-export-panel').getByRole('button', { name: /^Download document/ });
+    await expect(download).toHaveCount(0);
+    client.acknowledge();
+    await expect(download).toBeVisible();
+    await expect(page.locator('.omi-linked-status')).toHaveCount(0);
+  } finally { await peer.close(); room.destroy(); }
+});
+
+test('a concurrent source change invalidates the entire shared preview', async ({ page }) => {
+  const room = seed();
+  try {
+    const client = await join(page, room, 'AUTHOR');
+    const review = await start(page);
+    await review.getByRole('button', { name: 'Rerun selected sources (1)' }).click();
+    await expect(review.locator('.omi-result-preview')).toHaveCount(2);
+    const previous = client.writes;
+    const source = room.getXmlFragment('section-one').get(1) as Y.XmlElement;
+    const code = source.get(0) as Y.XmlText;
+    code.insert(code.length, ' /* peer edit */');
+    await expect(page.locator('pre code.language-sql')).toContainText('peer edit');
+    await review.getByRole('button', { name: 'Apply updates (2)' }).click();
+    await expect(review).toContainText('manuscript or permission changed');
+    await expect(page.locator('.omi-linked-status')).toHaveCount(2);
+    await expect(page.locator('.html-export-panel').getByRole('button', { name: /^Download document/ })).toHaveCount(0);
+    expect(client.writes).toBe(previous);
+  } finally { room.destroy(); }
+});
+
+test('viewers can check linked results without rerunning or writing to the shared document', async ({ page }) => {
+  const room = seed();
+  try {
+    const client = await join(page, room, 'VIEWER');
+    const review = await start(page);
+    await expect(review).toContainText('Out of date (2)');
+    await expect(review.getByRole('checkbox', { checked: true })).toHaveCount(0);
+    await expect(review.getByRole('button', { name: /Rerun selected/ })).toHaveCount(0);
+    expect(client.writes).toBe(0);
+  } finally { room.destroy(); }
+});

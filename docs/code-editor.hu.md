@@ -105,7 +105,15 @@ Ha minden kapcsolt eredmény naprakész, a művelet külön kérdés nélkül fo
 
 Ha egy futás hibás, vagy az új adatok nem illenek az eredményhez, a teljes kijelölés változatlan marad. A **Kijelölés módosítása** gombbal kihagyhatod a hibás elemet. Ha marad ellenőrzendő eredmény, a publikálás megáll. A korábban ellenőrzött példányhoz kötött műveleteket, például a teljes lapszám átadásának előkészítését, frissítés után újra kell indítani.
 
-A **Mégse** megszakítja az adott műveletet. A **Folytatás frissítés nélkül** egyszeri döntés, amely megtartja a jelenlegi értékeket és a figyelmeztetéseket. Csak olvasható vagy élő közös szerkesztésben megnyitott kéziratnál az ellenőrzés elérhető, az együttes módosításhoz szerkeszthető helyi példány szükséges.
+A **Mégse** megszakítja az adott műveletet. A **Folytatás frissítés nélkül** egyszeri döntés, amely megtartja a jelenlegi értékeket és a figyelmeztetéseket.
+
+#### Eredmények közös szerkesztésben
+
+A tulajdonos, a szerkesztő és az írási jogosultságú szerző szinkronizált kapcsolat mellett ugyanitt frissítheti egyszerre a kijelölt eredményeket. A megtekintő ellenőrizheti az állapotukat. Az elfogadásra váró, csak olvasható munkamenetben az együttes frissítés nem érhető el.
+
+A kód a frissítést kezdeményező eszközön fut. A többi szerkesztő a jóváhagyott adatokat egy közös módosításként kapja meg, akkor is, ha az elemek több tanulmányban vannak. Náluk a kód nem indul el.
+
+Ha az előnézet megnyitása óta a közös kézirat változott, indítsd újra az ellenőrzést. A Stúdió a régi előnézettel nem írja felül az időközben beérkezett módosításokat. A publikálás megvárja a szinkronizálás visszaigazolását. Ha a kapcsolat a jóváhagyás után megszakad, a helyi példány már mutathatja az új adatokat. Ellenőrizd a közös kéziratot újracsatlakozás után, mielőtt újra publikálnál.
 
 #### Korábbi eredmény frissítése
 

@@ -513,3 +513,51 @@ test('publication leaves a selected batch untouched on cancellation, failure or 
   await assert.rejects(run('done'), { name: 'AbortError' });
   assert.equal(checkResults(sections)[0]!.data.cells[1]?.[1], '1');
 });
+
+test('shared publication refuses an entire batch on a missing target, permission loss or disconnect', async () => {
+  const Y = await import('yjs');
+  const { watchSharedResults, sharedRefreshPending } = await import('../src/components/code/sharedResults.ts');
+  const items = checkResults(publicationExample());
+  const proposals = await previewResults(items, new AbortController().signal,
+    async () => ({ status: 'done', output: 'X,Y\nA,2' }), () => {});
+  const document = new Y.Doc();
+  const root = document.getXmlFragment('root');
+  const code = new Y.XmlElement('codeBlock');
+  root.push([code]);
+  code.setAttribute('omiBlockId', 'code');
+  code.setAttribute('language', 'sql');
+  code.push([new Y.XmlText('SELECT 2')]);
+  const nodes = items.map(item => {
+    const node = new Y.XmlElement('omiVisualBlock');
+    root.push([node]);
+    node.setAttribute('omiBlockId', item.id);
+    node.setAttribute('omiVisual', item.data);
+    return node;
+  });
+  const provider = { isAuthenticated: true, authorizedScope: 'read-write', synced: true, hasUnsyncedChanges: false };
+  let allowed = true;
+  const session = { document, roots: ['root'], provider, mayWrite: () => allowed };
+  const writer = watchSharedResults(session);
+  try {
+    allowed = false;
+    assert.equal(await writer.apply(proposals, () => true), 'changed');
+    allowed = true;
+    provider.authorizedScope = 'readonly';
+    assert.equal(await writer.apply(proposals, () => true), 'changed');
+    provider.authorizedScope = 'read-write';
+    assert.equal(await writer.apply(proposals, () => false), 'changed');
+    provider.hasUnsyncedChanges = true;
+    assert.equal(await writer.apply(proposals, () => true), 'changed');
+    provider.hasUnsyncedChanges = false;
+    const missing = proposals.map((plan, index) => index ? { ...plan, item: { ...plan.item, id: 'deleted' } } : plan);
+    assert.equal(await writer.apply(missing, () => true), 'changed');
+    assert.deepEqual(nodes.map(node => node.getAttribute('omiVisual')), items.map(item => item.data));
+    document.once('update', () => { provider.synced = false; provider.hasUnsyncedChanges = true; });
+    assert.equal(await writer.apply(proposals, () => true), 'unconfirmed');
+    assert.equal(sharedRefreshPending(session), true);
+    provider.synced = true;
+    assert.equal(sharedRefreshPending(session), true);
+    provider.hasUnsyncedChanges = false;
+    assert.equal(sharedRefreshPending(session), false);
+  } finally { writer.dispose(); document.destroy(); }
+});

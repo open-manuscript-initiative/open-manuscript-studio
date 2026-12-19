@@ -319,3 +319,66 @@ test('production collaboration converges under bounded multi-client document loa
     snapshots.clear();
   }
 });
+
+test('shared result refresh reaches a second client and persistence across two study fragments', { timeout: 30000 }, async () => {
+  await import('./register-ts-extension-loader.mjs');
+  const { watchSharedResults } = await import('../src/components/code/sharedResults.ts');
+  const { sourceDigest } = await import('../src/editor/codeDocument.ts');
+  const { previewResults } = await import('../src/components/code/publicationResults.ts');
+  members.clear();
+  snapshots.clear();
+  members.set('a', { userId: 'owner', role: 'OWNER' });
+  members.set('b', { userId: 'editor', role: 'EDITOR' });
+  const roots = ['study-one', 'study-two'];
+  const clients = [];
+  const server = await service.startCollaborationServer();
+  try {
+    const url = 'ws://127.0.0.1:' + server.httpServer.address().port + '/collaboration/ws';
+    const a = openClient(url, 'a'), b = openClient(url, 'b');
+    clients.push(a, b);
+    await until(() => a.ready() && b.ready(), 'both providers ready');
+    const items = roots.map((root, index) => {
+      const fragment = a.document.getXmlFragment(root);
+      const code = new Y.XmlElement('codeBlock'), result = new Y.XmlElement('omiVisualBlock');
+      fragment.insert(0, [code, result]);
+      const text = 'SELECT ' + (index + 2);
+      const source = { id: root + '-code', language: 'sql', text, digest: sourceDigest('sql', text) };
+      code.setAttribute('omiBlockId', source.id);
+      code.setAttribute('language', source.language);
+      code.push([new Y.XmlText(text)]);
+      const data = { kind: 'table', headerRows: 1, cells: [['Count'], ['1']], sourceCodeBlockId: source.id,
+        sourceCodeDigest: sourceDigest('sql', 'SELECT 1') };
+      const id = root + '-result';
+      result.setAttribute('omiBlockId', id);
+      result.setAttribute('omiVisual', data);
+      return { id, source, data, status: 'outdated', section: root };
+    });
+    const values = doc => roots.map(root => doc.getXmlFragment(root).get(1)?.getAttribute('omiVisual')?.cells[1][0]);
+    await until(() => !a.provider.hasUnsyncedChanges && !b.provider.hasUnsyncedChanges &&
+      values(b.document).join() === '1,1', 'both fragments synchronized');
+    const updates = [];
+    a.document.on('update', () => updates.push(values(a.document)));
+    const session = { document: b.document, provider: b.provider, roots, mayWrite: b.ready };
+    const batch = watchSharedResults(session);
+    const proposals = await previewResults(items, new AbortController().signal,
+      async (_, sql) => ({ status: 'done', output: 'Count\n' + sql.slice(-1) }), () => {});
+    assert.equal(await batch.apply(proposals, () => true), 'applied');
+    batch.dispose();
+    await until(() => values(a.document).join() === '2,3', 'batch received by owner');
+    assert.deepEqual(updates, [['2', '3']]);
+    await until(() => {
+      const snapshot = snapshots.get(room);
+      if (!snapshot) return false;
+      const doc = new Y.Doc();
+      try {
+        Y.applyUpdate(doc, snapshot);
+        return values(doc).join() === '2,3';
+      } finally { doc.destroy(); }
+    }, 'batch persisted in shared snapshot');
+  } finally {
+    for (const client of clients) client.close();
+    await service.stopCollaborationServer(server);
+    members.clear();
+    snapshots.clear();
+  }
+});

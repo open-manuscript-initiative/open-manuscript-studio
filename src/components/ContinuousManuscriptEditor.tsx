@@ -1,4 +1,5 @@
-import { registerLocalResultsOwner } from './code/beforePublication';
+import { sharedRefreshPending } from './code/sharedResults';
+import { registerResultsOwner } from './code/beforePublication';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { translateCatalog } from '../i18n/translate';
@@ -87,6 +88,7 @@ interface CollaborationSession {
   document: Y.Doc;
   scope: string;
   explicitAcceptance: boolean;
+  mayRefreshResults: () => boolean;
   readAcceptanceEvidence: () => Omit<CollaborationAcceptanceContext, 'manuscript' | 'pendingChangeSet'> | null;
   editable: boolean;
   provider: HocuspocusProvider;
@@ -437,9 +439,6 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     [explicitMutationLock, manuscript.id]);
   const collaborativeOwner = Boolean(collaborationPending || collaborationSession || collaborationAccess?.members.some(member => member.userId === currentUser?.id));
   useLayoutEffect(() => collaborativeOwner ? registerCollaborativeAuthoring() : undefined, [collaborativeOwner]);
-  useLayoutEffect(() => !collaborativeOwner && !explicitMutationLock && !workspace?.publicationReader
-    ? registerLocalResultsOwner(manuscript.id) : undefined,
-    [collaborativeOwner, explicitMutationLock, workspace?.publicationReader, manuscript.id, collaborationScope]);
   const [volumeEditing, setVolumeEditing] = useState<{ scope: string; active: boolean } | null>(null);
   const allowWholeVolume = structure.kind === 'volume' && studies.length > 1 && workspace?.publicationAvailable
     && !workspace.publicationReader && !collaborativeOwner && !explicitMutationLock;
@@ -452,6 +451,19 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [collaborationStatus, setCollaborationStatus] = useState('');
   const [transportFeedback, setTransportFeedback] = useState<{ scope: string; phase: CollaborationTransportPhase } | null>(null);
   const transportPhase = transportFeedback?.scope === collaborationScope ? transportFeedback.phase : null;
+  const resultRoots = JSON.stringify(studies.map(study => study.rootSectionId));
+  useLayoutEffect(() => {
+    if (explicitMutationLock || workspace?.publicationReader) return;
+    if (!collaborativeOwner) return registerResultsOwner(manuscript.id);
+    if (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'shared' ||
+        !collaborationSession || collaborationSession.explicitAcceptance) return;
+    return registerResultsOwner(manuscript.id, {
+      document: collaborationSession.document, provider: collaborationSession.provider,
+      roots: JSON.parse(resultRoots) as string[],
+      mayWrite: () => collaborationSession.editable && transportPhase === 'synchronized' && collaborationSession.mayRefreshResults(),
+    });
+  }, [collaborativeOwner, explicitMutationLock, workspace?.publicationReader, manuscript.id,
+    collaborationScope, collaborationSession, collaborationProbe, transportPhase, resultRoots]);
   const acceptanceInFlight = useRef(false);
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [acceptanceResult, setAcceptanceResult] = useState<{ scope: string; success: boolean } | null>(null);
@@ -618,6 +630,9 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         // their legacy behavior; never silently strand edits in a hidden CRDT.
         const explicitAcceptance = explicitAcceptanceRequested;
         owned = { document, provider, scope, explicitAcceptance, editable: !explicitAcceptance && member.role !== 'VIEWER',
+          mayRefreshResults: () => current() && !explicitAcceptance && authenticated &&
+            latestTicket.documentId === manuscript.id && Date.parse(latestTicket.expiresAt) > Date.now() &&
+            (latestTicket.role === 'OWNER' || latestTicket.role === 'EDITOR' || latestTicket.role === 'AUTHOR'),
           readAcceptanceEvidence: () => current() && latestTicket.documentId === manuscript.id
             ? readCollaborationAcceptanceEvidence({ accountId: currentUser.id, tabId: collaborationTabId,
                 manuscriptId: manuscript.id, document, synchronized: provider.synced, authenticated,
@@ -650,6 +665,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
           const current = useStudioStore.getState().manuscript;
           const packaged = await buildOmiContainer(current);
           if (cancelled || current.id !== manuscript.id || useStudioStore.getState().manuscript !== current || !packaged.validForExport) return;
+          if (sharedRefreshPending(collaborationSession)) return;
           await publishSharedManuscriptPackage({
             documentId: current.id,
             packageVersion: OMI_CONTAINER_VERSION,
