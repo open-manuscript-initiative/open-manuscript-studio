@@ -184,6 +184,15 @@ export const integrationCatalog: IntegrationCatalogEntry[] = [
     status: 'available',
   },
   {
+    id: 'readcube', kind: 'scholarly-service', displayName: 'ReadCube',
+    description: 'Open local ReadCube exports or review changes from a configured Enterprise library.',
+    categoryLabel: 'Reference managers',
+    permissions: permissions('references.read'),
+    authenticationModes: auth('none', 'user_api_key'), preferredAuthenticationMode: 'none',
+    requiresServerSecret: false, supportsPerUserAuthentication: true,
+    supportsMultipleConnections: false, configurable: true, status: 'available',
+  },
+  {
     id: 'orcid',
     kind: 'identity',
     displayName: 'ORCID',
