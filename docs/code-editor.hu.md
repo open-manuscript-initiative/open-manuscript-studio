@@ -45,6 +45,15 @@ Pythonban és a fenti négy nyelven a Stúdió figyelmeztet a közvetlenül null
 3. Kattints egy fájlnévre a megnyitásához, vagy egy találatra a megfelelő sor kijelöléséhez. Az F8 az éppen szerkesztett fájlon belül léptet. A vázlatot a fájlváltás előtt illeszd be a Projektbe vagy frissítsd a kódblokkot. A helyi fájl letöltése önmagában nem frissíti a Projektet.
 4. A Stúdió gépeléskor a nyitott fájl és a fájlnév aktuális változatát veszi figyelembe. A többi forrást a Projektből olvassa. Így egy függvény átírásának hatását már a változtatás elfogadása előtt láthatod. Ha közben egy társszerző módosítja a dokumentumot, a korábbi jelentés eltűnik. Mentsd el a vázlatot, majd nyisd meg újra a szerkesztőt.
 
+#### Forrásfájl átnevezése a hivatkozásokkal együtt
+
+1. Nyisd meg a Projekt egyik meglévő forrásfájlját. Írd át a nevét, a kiterjesztés és a programozási nyelv maradjon változatlan.
+2. Válaszd az **Átnevezés áttekintése** gombot. Az előnézet fájlonként megmutatja a sorszámot, a régi hivatkozást és a javasolt módosítást. Ha például a `calc.py` új neve `totals.py`, az `import calc` sorból `import totals as calc` lesz. A `calc.count` kifejezés így továbbra is használható.
+3. Az **Átnevezés és hivatkozások frissítése** a megnyitott vázlatot és a felsorolt módosításokat együtt menti. A kéziratban egyetlen visszavonással visszaállíthatod az eredeti állapotot. Ha nincs frissítendő hivatkozás, a **Kódblokk frissítése** gombbal mentheted a megnyitott fájlt. Ez a gomb mindig csak az aktuális fájlt módosítja.
+4. Az érintett táblázatok és diagramok megőrzik a korábbi eredményt. Futtasd újra az indítófájlt, majd ellenőrizd az eredményt a frissítés jóváhagyása előtt.
+
+Az előnézet helyben készül, a program futtatása nélkül. Az ellenőrző által felismert közvetlen hivatkozásokra terjed ki. A futás közben összeállított útvonalakat kézzel ellenőrizd. Névütközés, hiányos vizsgálat, nem támogatott hivatkozás vagy 512-nél több csere esetén az együttes mentés le van tiltva. Ha közben megváltozott a Projekt, nyisd meg újra a szerkesztőt.
+
 #### Hiányzó helyi fájl létrehozása
 
 Ha a `main.ts` fájlban szerepel az `import { duplaz } from "./szamitas"` sor, de a hozzá tartozó fájl még hiányzik, kövesd az alábbi lépéseket.

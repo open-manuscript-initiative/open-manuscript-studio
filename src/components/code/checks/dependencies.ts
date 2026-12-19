@@ -1,8 +1,15 @@
+import type { fileIndex } from '../../../model/codeFiles';
 import type { Node } from '@babel/types';
 import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common';
 
-export type Reference = { typeOnly?: boolean; commonJS?: boolean; from: number; to: number; name: string; kind: 'script' | 'file' | 'module' | 'relative' };
+export type Reference = { pythonBinding?: 'implicit' | 'nested'; typeOnly?: boolean; commonJS?: boolean; from: number; to: number; name: string; kind: 'script' | 'file' | 'module' | 'relative' };
 export type Collect = (ref: Reference) => void;
+
+export function resolveReference(index: ReturnType<typeof fileIndex>, language: string, ref: Reference) {
+  if (ref.kind === 'script') return index.script(ref.name);
+  const local = ref.name.replace(/^(?:\.\/)+/, '');
+  return index.lookup(language === 'html' || language === 'css' ? local.split(/[?#]/, 1)[0]! : local);
+}
 
 export function scriptReference(node: Node, collect: Collect) {
   const literal = node.type === 'ImportDeclaration' || node.type === 'ExportNamedDeclaration' ||
@@ -44,7 +51,8 @@ export function grammarReference(language: string, ref: SyntaxNodeRef, source: s
     const start = nodes.findIndex(n => n.name === 'import');
     if (start < 0) return;
     const relative = from && nodes[1]?.name === '.';
-    const imported = (node: SyntaxNode) => collect({ from: node.from, to: node.to,
+    const imported = (node: SyntaxNode, bind = false) => collect({ from: node.from, to: node.to,
+      pythonBinding: node.nextSibling?.name === '.' ? 'nested' : bind && node.nextSibling?.name !== 'as' ? 'implicit' : undefined,
       name: text(node) + '.py', kind: relative ? 'relative' : 'module' });
     if (from && start > 1) {
       const module = nodes.slice(1, start).find(n => n.name === 'VariableName');
@@ -52,7 +60,7 @@ export function grammarReference(language: string, ref: SyntaxNodeRef, source: s
     }
     for (let i = start + 1; i < nodes.length; i++) {
       const item = nodes[i]!;
-      if (item.name === 'VariableName' && ['import', ',', '('].includes(nodes[i - 1]!.name)) imported(item);
+      if (item.name === 'VariableName' && ['import', ',', '('].includes(nodes[i - 1]!.name)) imported(item, true);
     }
   } else if ((language === 'cpp' || language === 'c') && ref.name === 'PreprocDirective' &&
     ref.node.firstChild?.name === '#include') file(ref.node.getChild('String'));

@@ -7,6 +7,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
+import { RenameReview } from './checks/RenameReview';
 import { useCodeChecks } from './checks/useCodeChecks';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { compareResult, entryFirst, matchesRunSources, type SourceUnit, projectFiles, runDigest, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
@@ -348,6 +349,14 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
         {execution.selector}
         {execution.control}
       </div>
+      {workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
+        language === initial.language && doc.length > 0 &&
+        <RenameReview files={project} previous={initial.file.name} lang={lang} workspace={workspace} busy={busy}
+          apply={edits => {
+            if (destination.apply({ kind: 'rename', id: sourceId, previous: initial.file.name, name: sourceName,
+              text: doc.toString(), edits })) onClose();
+            else setError(copy.stale);
+          }} />}
       {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
       {preview?.sourceId && preview.targets.length > 0 &&
         <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}

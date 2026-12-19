@@ -1,3 +1,5 @@
+import { planRename } from '../src/components/code/checks/rename.ts';
+import { readRename } from '../src/model/codeRename.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyzeProject } from '../src/components/code/checks/analyzeProject.ts';
@@ -308,4 +310,55 @@ test('missing file actions exclude packages, paths, ambiguous modules and unsafe
     assert.ok(issues.length);
     for (const issue of issues) assert.equal(missingSourceName(input.files[0]!, issue), undefined);
   }
+});
+
+test('rename follows aliases and type-only imports without touching comments or ordinary strings', () => {
+  const input = project(['total.ts', 'export const x = 1;'],
+    ['consumer.ts', 'import type {X} from "./calc"; export {x} from "./calc.js"; const s = "./calc"; // import "./calc"'],
+    ['node.js', "const a = require('./calc.ts'); import('./calc');"]);
+  const report = planRename(input.files, 'calc.ts');
+  assert.ok(Array.isArray(report));
+  assert.deepEqual(report.map(edit => edit.after), ['"./total"', '"./total.js"', "'./total.ts'", "'./total'"]);
+  assert.deepEqual(readRename(report, input.files), report);
+  const first = report[0]!;
+  for (const bad of [[first, first], [...report].reverse(), [{ ...first, before: 'stale' }],
+    [{ ...first, after: '\n' }], [{ ...first, to: 9999 }], [{ ...first, index: -1 }]]) {
+    assert.equal(readRename(bad, input.files), undefined);
+  }
+});
+
+test('rename avoids ambiguous shortcuts and refuses collisions, captured requests and incomplete scans', () => {
+  const changed = planRename(project(['new.ts', ''], ['new.js', ''], ['main.ts', 'import "./old";']).files, 'old.ts');
+  assert.ok(Array.isArray(changed));
+  assert.equal(changed[0]!.after, '"./new.ts"');
+  for (const input of [
+    project(['new.ts', ''], ['new.ts', '']),
+    project(['new.ts', ''], ['old.ts', '']),
+    project(['new.ts', ''], ['main.js', 'require("./new")']),
+    project(['new.ts', ''], ['main.js', 'require("./old")'], ['old.js', '']),
+    project(['new.ts', ''], ['main.js', 'require("./new")'], ['new.js', '']),
+  ]) assert.equal(planRename(input.files, 'old.ts'), 'conflict');
+  assert.equal(planRename(project(['x.ts', ''], ['main.ts', 'import {']).files, 'a.ts'), 'incomplete');
+  assert.equal(planRename(project(['x.ts', ''], ['main.ts', 'import "./a";'.repeat(513)]).files, 'a.ts'), 'incomplete');
+  assert.equal(planRename(project(['sub/x.ts', '']).files, 'a.ts'), 'unsupported');
+  assert.equal(planRename(project(['a.js', '']).files, 'a.ts'), 'unsupported');
+});
+
+test('rename preserves Python bindings, existing aliases, SQL directives, Lua and HTML suffixes', () => {
+  for (const [file, previous, importer, source, expected] of [
+    ['totals.py', 'calc.py', 'main.py', 'import calc\nimport calc as c\nfrom .calc import n\nfrom . import calc',
+      ['totals as calc', 'totals', 'totals', 'totals as calc']],
+    ['total.lua', 'calc.lua', 'main.lua', 'require "calc"; require("./calc.lua")', ['"total"', '"./total.lua"']],
+    ['schema.sql', 'init.sql', 'main.sql', '-- omi:include ./init.sql\nSELECT 1;', ['./schema.sql']],
+    ['total.js', 'calc.js', 'view.html', '<script src="./calc.js?v=3"></script>', ['"./total.js?v=3"']],
+    ['chart.css', 'old.css', 'view.css', '@import "old.css";', ['"chart.css"']],
+  ] as const) {
+    const report = planRename(project([file, ''], [importer, source]).files, previous);
+    assert.ok(Array.isArray(report), String(report) + ' ' + file);
+    assert.deepEqual(report.map(edit => edit.after), expected);
+  }
+  for (const name of ['some-name.py', 'class.py']) {
+    assert.equal(planRename(project([name, ''], ['main.py', 'import calc']).files, 'calc.py'), 'unsupported');
+  }
+  assert.equal(planRename(project(['totals.py', ''], ['main.py', 'import calc.extra']).files, 'calc.py'), 'unsupported');
 });

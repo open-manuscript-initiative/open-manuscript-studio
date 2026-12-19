@@ -1,3 +1,4 @@
+import { readRename, validRename, type RenameEdit } from '../model/codeRename';
 import { recordResult } from '../model/resultHistory';
 import type { Node } from '@tiptap/pm/model';
 import { sha256HexSync } from '../model/stateDigest';
@@ -189,6 +190,7 @@ export function selectedVisual(state: EditorState) {
 }
 
 export type CodeInsertion =
+  | { kind: 'rename'; id: string; previous: string; name: string; text: string; edits: RenameEdit[] }
   | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
   | { kind: 'source'; appendId?: string; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean }
@@ -204,6 +206,32 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
   if (append && (insertion.kind === 'visibility' || insertion.kind === 'link' ||
       ('refreshId' in insertion && insertion.refreshId !== undefined))) return null;
   if (!type || (!append && !selected && (!$from.depth || !$to.depth))) return null;
+  if (insertion.kind === 'rename') {
+    const { id, previous, name, text, edits } = insertion;
+    if (append || !id || selectedSourceId(state) !== id || !text || text.includes('\0') || !validRename(previous, name)) return null;
+    const files = entryFirst(projectFiles(state.doc), id);
+    if (!files || files[0]!.name !== previous || fileIndex(files).lookup(previous).length !== 1) return null;
+    const draft = { ...files[0]!, name, source: text };
+    files[0] = draft;
+    if (fileIndex(files).lookup(name).length !== 1 || !Array.isArray(readRename(edits, files))) return null;
+
+    // Apply edits backwards within each block. Map the original position through
+    // earlier steps so that importers can be on either side of the current file.
+    const tr = closeHistory(state.tr);
+    const target = linkedSource(state.doc, id)!;
+    tr.setNodeAttribute(target.pos, 'omiSourceName', name);
+    if (text !== target.node.textContent) tr.insertText(text, target.pos + 1, target.pos + 1 + target.node.content.size);
+    for (let n = edits.length - 1; n >= 0; n--) {
+      const edit = edits[n]!;
+      const owner = linkedSource(state.doc, files[edit.index]!.id);
+      if (!owner) return null;
+      const pos = tr.mapping.map(owner.pos) + 1;
+      if (tr.doc.textBetween(pos + edit.from, pos + edit.to) !== edit.before) return null;
+      tr.insertText(edit.after, pos + edit.from, pos + edit.to);
+    }
+    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(target.pos) + 1));
+    return tr.scrollIntoView();
+  }
   if (insertion.kind === 'visibility') {
     const source = codeAtSelection(state);
     if (!source || source.attrs.language === 'output' || (source.attrs.omiHideFromPublication === true) === insertion.hidden) return null;
