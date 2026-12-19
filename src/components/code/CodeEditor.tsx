@@ -1,3 +1,4 @@
+import { canFormat, formatSources, type FormatJob } from './checks/format';
 import { SymbolRenamePanel, type RenameLookup } from './checks/SymbolRenamePanel';
 import { SourceTabs } from './SourceTabs';
 import { editorTools } from '../../i18n/editorTools';
@@ -9,10 +10,10 @@ import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
-import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
 import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
@@ -51,7 +52,7 @@ interface Props {
 
 type BufferState = {
   file: ReturnType<typeof sourceFile>; language: CodeLanguage; name: string; saved: Text; doc: Text;
-  indent: string; wrap: boolean; draft: boolean; invalid: boolean; unit: SourceUnit;
+  indent: string; autoFormat: boolean; wrap: boolean; draft: boolean; invalid: boolean; unit: SourceUnit;
   snapshot: ReturnType<EditorState['toJSON']>; scroll: number; left: number;
 };
 type Tabs = { order: string[]; parked: Map<string, BufferState> };
@@ -78,6 +79,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   const [name, setName] = useState(restored?.name ?? file.name);
   const [language, setLanguage] = useState(restored?.language ?? initial.language);
   const [indent, setIndent] = useState(restored?.indent ?? '  ');
+  const [autoFormat, setAutoFormat] = useState(restored?.autoFormat ?? false);
   const [wrap, setWrap] = useState(restored?.wrap ?? false);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const [doc, setDoc] = useState(restored?.doc ?? file.doc);
@@ -233,7 +235,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       const parked = new Map(tabs.parked);
       const order = tabs.order.filter(item => !discard || item !== sourceId);
       if (discard) parked.delete(sourceId);
-      else parked.set(sourceId, { file, language, name, saved, doc, indent, wrap, draft, invalid: !!invalidPath,
+      else parked.set(sourceId, { file, language, name, saved, doc, indent, autoFormat, wrap, draft, invalid: !!invalidPath,
         unit: project[0]!, snapshot: editor.state.toJSON({ history: historyField }),
         scroll: editor.scrollDOM.scrollTop, left: editor.scrollDOM.scrollLeft });
       if (!order.includes(id)) order.push(id);
@@ -260,10 +262,57 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     parked.delete(id);
     setTabs({ order, parked });
   }
-  function applyTabs() {
+  // The formatter works on immutable copies. Reject the entire result when
+  // typing, switching files or a remote edit invalidates its input.
+  async function formatted(jobs: FormatJob[]) {
+    const editor = view.current;
+    const before = editor?.state.doc;
+    if (!before || !editor || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await formatSources(jobs);
+      if (view.current !== editor || editor.state.doc !== before || (workspace && !workspace.current())) {
+        setError(tools.changed);
+        return;
+      }
+      if (!result) setError(tools.failed);
+      return result;
+    } finally { setBusy(false); }
+  }
+  async function formatCurrent() {
+    const result = await formatted([{ language, source: doc.toString(), name, indent }]);
+    const editor = view.current;
+    if (!result || !editor) return;
+    const text = result[0]!;
+    if (text !== editor.state.doc.toString()) {
+      const head = editor.state.selection.main.head;
+      const line = editor.state.doc.lineAt(head);
+      const next = Text.of(text.split('\n'));
+      const row = next.line(Math.min(line.number, next.lines));
+      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: next },
+        selection: { anchor: Math.min(row.to, row.from + head - line.from) },
+        annotations: isolateHistory.of('full'), scrollIntoView: true });
+    }
+    setNotice(tools.formatted);
+    return editor.state.doc;
+  }
+  async function applyTabs() {
     if (!workspace?.current()) return setError(copy.stale);
     if (invalidPath || [...pending].some(id => tabs.parked.get(id)?.invalid)) return setError(tools.invalid);
     const files = project!.filter(item => changed.has(item.id));
+    const jobs = files.flatMap(unit => {
+      const prefs = unit.id === sourceId ? { autoFormat, indent } : tabs.parked.get(unit.id);
+      return prefs?.autoFormat && canFormat(unit.language) ? [{ ...unit, indent: prefs.indent }] : [];
+    });
+    if (jobs.length) {
+      const result = await formatted(jobs);
+      if (!result) return;
+      jobs.forEach((job, i) => {
+        const index = files.findIndex(file => file.id === job.id);
+        files[index] = { ...files[index]!, source: result[i]! };
+      });
+    }
     if (destination?.apply({ kind: 'tabs', files })) onClose();
     else setError(tools.invalid);
   }
@@ -273,6 +322,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   const reset = (next: typeof file) => {
     setNotice('');
     execution.resetEntry();
+    setAutoFormat(false);
     setFile(next);
     setDoc(next.doc);
     setSaved(next.doc);
@@ -297,12 +347,14 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
 
   async function save() {
     if (busy) return;
+    const saving = autoFormat && canFormat(language) ? await formatCurrent() : doc;
+    if (!saving) return;
     setBusy(true);
     setError('');
     try {
-      const content = (file.bom ? '\uFEFF' : '') + doc.sliceString(0, doc.length, file.eol);
+      const content = (file.bom ? '\uFEFF' : '') + saving.sliceString(0, saving.length, file.eol);
       const result = await saveExportText(content, codeFileName(name, language), 'text/plain;charset=utf-8');
-      if (result.saved) { setSaved(doc); setExported(true); }
+      if (result.saved) { setSaved(saving); setExported(true); }
     } catch { setError(copy.saveFailed); }
     finally { setBusy(false); }
   }
@@ -349,9 +401,9 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     setDestination(destination.recapture());
   }
 
-  function applySource() {
+  function applySource(text = doc.toString()) {
     if (invalidPath) return false;
-    return destination?.apply({ kind: 'source', appendId, text: doc.toString(), language, sourceName, hideFromPublication });
+    return destination?.apply({ kind: 'source', appendId, text, language, sourceName, hideFromPublication });
   }
 
   function reviewAtEntry(sources: SourceUnit[], output: string, inputs: string[]) {
@@ -373,8 +425,11 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     onNavigate({ ...next, reviewedRun: { output, inputs } }, { ...checks.settings, from: 0, to: 0 });
   }
 
-  function apply() {
-    if (applySource()) onClose();
+  async function apply() {
+    if (busy) return;
+    const saving = autoFormat && canFormat(language) ? await formatCurrent() : doc;
+    if (!saving) return;
+    if (applySource(saving.toString())) onClose();
     else setError(copy.stale);
   }
 
@@ -382,6 +437,13 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
       onCancel={event => { event.preventDefault(); close(); }}
       onKeyDownCapture={event => {
+        if (event.altKey && event.shiftKey && event.key.toLowerCase() === 'f' && canFormat(language) &&
+            !event.nativeEvent.isComposing && host.current?.contains(event.target as Node)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!busy && !event.repeat) void formatCurrent();
+          return;
+        }
         if (!event.nativeEvent.isComposing && !event.altKey && searchEnabled) {
           const find = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f';
           if (find || (symbolsEnabled && ['F12', 'F2'].includes(event.key) && host.current?.contains(event.target as Node))) {
@@ -425,12 +487,12 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
           onClick={() => { if (canDiscard()) reset(sourceFile('source.txt')); }}><FilePlus2 /></button>
         <button type="button" aria-label={copy.open} title={copy.open} disabled={busy}
           onClick={() => input.current?.click()}><FolderOpen /><span>{copy.open}</span></button>
-        <input className="code-name" aria-invalid={!!invalidPath} title={destination?.project ? projectTools(lang).path : undefined} aria-label={copy.filename} value={name} onChange={event => {
+        <input disabled={busy} className="code-name" aria-invalid={!!invalidPath} title={destination?.project ? projectTools(lang).path : undefined} aria-label={copy.filename} value={name} onChange={event => {
           const next = event.target.value;
           setName(next);
           if (languageForFile(next) !== 'text' || next.endsWith('.txt')) setLanguage(languageForFile(next));
         }} />
-        <select aria-label={copy.language} value={language} onChange={event => {
+        <select disabled={busy} aria-label={copy.language} value={language} onChange={event => {
           const next = event.target.value as CodeLanguage;
           setLanguage(next);
           if (file.name === initial.file.name && name === codeFileName('source', language)) {
@@ -460,7 +522,13 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
           <button type="button" title={labels.references + ' (Shift+F12)'} aria-label={labels.references}
             onClick={() => inspect('references')}><ListTree /></button>
         </>}
-        <select aria-label={copy.indent} value={indent} onChange={event => setIndent(event.target.value)}>
+        {canFormat(language) && <>
+          <button type="button" aria-label={tools.format} title={tools.format + ' (Alt+Shift+F)'}
+            disabled={busy || !doc.length} onClick={() => void formatCurrent()}><AlignLeft /></button>
+          <label><input type="checkbox" checked={autoFormat} disabled={busy}
+            onChange={event => setAutoFormat(event.target.checked)} />{tools.auto}</label>
+        </>}
+        <select disabled={busy} aria-label={copy.indent} value={indent} onChange={event => setIndent(event.target.value)}>
           <option value="  ">2 {copy.spaces}</option><option value="    ">4 {copy.spaces}</option>
           <option value={'\t'}>{copy.tab}</option>
         </select>

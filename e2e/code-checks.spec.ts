@@ -1336,3 +1336,23 @@ test('F2 previews semantic edits, refuses a name collision and preserves aliases
   await expect(sources.nth(1)).toContainText('count as size');
   await expect(sources.first()).toContainText('count = 42');
 });
+
+test('format-on-save respects each tab and a malformed draft prevents the entire batch', async ({ page }) => {
+  await createProject(page, [['a.ts', 'let n = 1;'], ['b.json', '{}']]);
+  const { dialog, replace } = controls(page);
+  await replace('let n:number=5');
+  await dialog.getByLabel('Format on save').check();
+  await dialog.getByRole('button', { name: 'Project files', exact: true }).click();
+  await dialog.getByRole('navigation').getByRole('button', { name: 'b.json' }).click();
+  await expect(dialog.getByLabel('Format on save')).not.toBeChecked();
+  await replace('{"a":}');
+  await dialog.getByLabel('Format on save').check();
+  const sources = page.locator('.omi-continuous-tiptap-editor').first().locator('pre code');
+  await dialog.getByRole('button', { name: 'Apply all drafts (2)' }).click();
+  await expect(dialog.locator('.code-error')).toContainText('Formatting failed');
+  await expect(sources.first()).toHaveText('let n = 1;');
+  await replace('{"a":5}');
+  await dialog.getByRole('button', { name: 'Apply all drafts (2)' }).click();
+  await expect(sources.first()).toContainText('let n: number = 5;');
+  await expect(sources.nth(1)).toContainText('"a": 5');
+});

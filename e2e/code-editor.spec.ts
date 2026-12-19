@@ -797,3 +797,56 @@ test('new project without a starter can be cancelled or created on a narrow scre
   await modal.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('.omi-continuous-tiptap-editor pre')).toHaveCount(0);
 });
+
+test('local formatting supports typed scripts and markup, respects undo and leaves invalid input unchanged', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const code = dialog.locator('.cm-content');
+  const incoming: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('privateFormatProbe') || request.postData()?.includes('privateFormatProbe')) incoming.push(request.url());
+  });
+  const replace = async (value: string) => {
+    await code.press('Control+a');
+    await page.keyboard.insertText(value);
+  };
+  for (const [language, raw, part] of [
+    ['typescript', 'const privateFormatProbe:number=42', 'privateFormatProbe: number = 42;'],
+    ['javascript', 'const n=4+3', 'n = 4 + 3;'],
+    ['jsx', 'const a=<p>ok</p>', 'a = <p>ok</p>;'],
+    ['tsx', 'const a:JSX.Element=<p>ok</p>', 'a: JSX.Element = <p>ok</p>;'],
+    ['json', '{"n":42}', '"n": 42'],
+    ['css', 'p{color:red}', 'color: red;'],
+    ['html', '<div><p>ok</p></div>', '<p>ok</p>'],
+    ['markdown', '#    Title', '# Title'],
+    ['yaml', 'key:    value', 'key: value'],
+  ] as const) {
+    await dialog.getByLabel('Language', { exact: true }).selectOption(language);
+    await replace(raw);
+    await code.press('Alt+Shift+f');
+    await expect(dialog.locator('.code-inserted')).toHaveText('Code formatted.', { timeout: 16000 });
+    await expect(code).toContainText(part);
+    await code.press('Control+z');
+    await expect(code).toHaveText(raw);
+  }
+  expect(incoming).toEqual([]);
+  await dialog.getByLabel('Language', { exact: true }).selectOption('json');
+  await replace('{"x": }');
+  await dialog.getByRole('button', { name: 'Format code' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Formatting failed');
+  await expect(code).toHaveText('{"x": }');
+});
+
+test('opt-in Python formatting on save preserves BOM and CRLF and can be undone', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const buffer = Buffer.from('\uFEFFdef f(x,y):\r\n return x+y\r\n');
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'example.py', mimeType: 'text/plain', buffer });
+  await expect(dialog.getByLabel('Format on save')).not.toBeChecked();
+  await dialog.getByLabel('Format on save').check();
+  const download = page.waitForEvent('download', { timeout: 18000 });
+  await dialog.getByRole('button', { name: 'Save file' }).click();
+  expect(await readFile(await (await download).path())).toEqual(Buffer.from('\uFEFFdef f(x, y):\r\n  return x + y\r\n'));
+  await dialog.locator('.cm-content').press('Control+z');
+  await expect(dialog.locator('.cm-content')).toContainText('return x+y');
+});
