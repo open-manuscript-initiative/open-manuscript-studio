@@ -49,6 +49,7 @@ export function functionHelp(filesFor: (state: EditorState) => ProjectFile[], au
     view: EditorView;
     timer?: ReturnType<typeof setTimeout>;
     active?: AbortController;
+    hovering = false;
     constructor(view: EditorView) { this.view = view; }
     cancel() {
       clearTimeout(this.timer);
@@ -70,13 +71,16 @@ export function functionHelp(filesFor: (state: EditorState) => ProjectFile[], au
       }
     }
     async request(position: number, mode: 'info' | 'signature', hover = false) {
-      if (hover && (this.active || this.timer)) return null;
+      // CodeMirror retries a pending hover when diagnostics arrive. Let that
+      // request supersede an earlier hover, but never interrupt a signature.
+      if (hover && (this.timer || (this.active && !this.hovering))) return null;
       this.cancel();
       const { view } = this;
       const { state } = view;
       const files = filesFor(state);
       if (!withinBudget(files)) return null;
       const session = new CheckSession(true);
+      this.hovering = hover;
       this.active = new AbortController();
       const { signal } = this.active;
       try {

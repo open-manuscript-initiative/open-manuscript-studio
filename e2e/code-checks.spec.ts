@@ -1564,6 +1564,15 @@ for (const [main, entry, lib, body] of [
   ['main.py', 'import calc\ncalc.', 'calc.py', 'def combine(first: int, second: int):\n    """Add both values."""\n    return first+second'],
   ['main.ts', 'import * as calc from "./calc";\ncalc.', 'calc.ts', '/** Add both values. */\nexport function combine(first:number, second:number){return first+second}'],
 ] as const) {
+  test('hover resolves imported documentation during the initial project check in ' + main, async ({ page }) => {
+    await createProject(page, [[main, entry + 'combine(40, 2)'], [lib, body]]);
+    const { dialog, button, code } = controls(page);
+    await button.click();
+    // The second line starts with calc.combine in both languages.
+    await code.locator('.cm-line').nth(1).hover({ position: { x: 75, y: 9 } });
+    await expect(dialog.locator('.code-function-help')).toContainText('Add both values.', { timeout: 15000 });
+  });
+
   test('typing offers project completions, parameter help and docs in ' + main, async ({ page }) => {
     await createProject(page, [[main, entry], [lib, body]]);
     const { dialog, code } = controls(page);
