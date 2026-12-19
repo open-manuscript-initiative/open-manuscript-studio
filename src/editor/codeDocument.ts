@@ -1,3 +1,4 @@
+import { hitLimit, type SourceChange } from '../model/projectSearch';
 import { readRename, validRename, type RenameEdit } from '../model/codeRename';
 import { recordResult } from '../model/resultHistory';
 import type { Node } from '@tiptap/pm/model';
@@ -224,6 +225,7 @@ export function selectedVisual(state: EditorState) {
 }
 
 export type CodeInsertion =
+  | { kind: 'replaceSources'; changes: SourceChange[] }
   | { kind: 'rename'; id: string; previous: string; name: string; text: string; edits: RenameEdit[] }
   | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
@@ -240,6 +242,21 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
   if (append && (insertion.kind === 'visibility' || insertion.kind === 'link' ||
       ('refreshId' in insertion && insertion.refreshId !== undefined))) return null;
   if (!type || (!append && !selected && (!$from.depth || !$to.depth))) return null;
+  if (insertion.kind === 'replaceSources') {
+    const { changes } = insertion;
+    if (append || !selectedSourceId(state) || !changes.length || changes.length > hitLimit) return null;
+    const seen = new Set<string>();
+    const tr = closeHistory(state.tr);
+    for (const { id, before, after } of changes) {
+      const file = linkedSource(state.doc, id);
+      if (!file || seen.has(id) || file.node.textContent !== before || before === after ||
+          after.includes('\0') || new TextEncoder().encode(after).length > codeLimit) return null;
+      seen.add(id);
+      const start = tr.mapping.map(file.pos) + 1;
+      tr.insertText(after, start, start + file.node.content.size);
+    }
+    return tr;
+  }
   if (insertion.kind === 'rename') {
     const { id, previous, name, text, edits } = insertion;
     if (append || !id || selectedSourceId(state) !== id || !text || text.includes('\0') || !validRename(previous, name)) return null;

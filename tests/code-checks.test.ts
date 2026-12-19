@@ -550,3 +550,19 @@ test('pinned dependencies and lock changes participate in the project graph', ()
   input.files[0]!.source = '{"packages":{"stats":"2.0.0"}}';
   assert.ok(analyzeProject(input)[1]!.issues.some(i => i.rule === 'missing'));
 });
+
+test('symbol navigation follows aliases and excludes a shadowed name, string and comment', () => {
+  const source = 'import {sum as total} from "./lib";\nconst n = total(1);\n// total\nfunction f(total: string) { return total }';
+  const files = [{ name: 'src/main.ts', source, language: 'typescript' as const },
+    { name: 'src/lib.ts', source: 'export function sum(n: number) { return n + 1 }', language: 'typescript' as const }];
+  const position = source.indexOf('total(1)') + 1;
+  const definition = typeCheck.symbols({ files, position, mode: 'definition' });
+  assert.deepEqual(definition, { hits: [{ index: 1, from: 16, to: 19 }], truncated: false });
+  const result = typeCheck.symbols({ files, position, mode: 'references' });
+  assert.ok('hits' in result);
+  assert.ok(result.hits.some(hit => hit.index === 0 && hit.from === position - 1));
+  assert.ok(result.hits.every(hit => hit.index !== 0 || hit.from < source.indexOf('//')));
+  files[0]!.source = 'import {sum} from "./lib";\nsum(2).toF';
+  const complete = typeCheck.symbols({ files, position: files[0]!.source.length, mode: 'complete' });
+  assert.ok('names' in complete && complete.names.includes('toFixed'));
+});

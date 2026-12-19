@@ -1,13 +1,17 @@
+import { searchCopy } from '../../i18n/sourceSearch';
+import { SourceSearch, type Lookup } from './checks/SourceSearch';
+import { scripts } from './checks/project';
+import { completions } from './checks/complete';
 import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CodeXml, FilePlus2, FolderOpen, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
 import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
 import { RenameReview } from './checks/RenameReview';
 import { useCodeChecks } from './checks/useCodeChecks';
@@ -43,7 +47,7 @@ interface Props {
 }
 
 export default function CodeEditor({ target, locale, onClose, checksFocus, onNavigate }: Props) {
-  const lang = locale.toLowerCase().split('-')[0];
+  const lang = locale.toLowerCase().split('-')[0] ?? 'en';
   const copy = codeEditorCopy(lang);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -75,6 +79,25 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
     { id: sourceId ?? appendId ?? '', name: sourceName, source: doc.toString(), language },
     ...projectFiles(workspace.doc).filter(file => file.id !== sourceId),
   ] : undefined, [doc, language, workspace, sourceName, sourceId, appendId]);
+  const [lookup, explore] = useState<Lookup | undefined>(() => checksFocus?.find ?
+    { mode: 'find', options: checksFocus.find } : undefined);
+  const [revision, advance] = useState(0);
+  const labels = searchCopy(lang);
+  const searchEnabled = !!(sourceId && project && workspace && destination);
+  const symbolsEnabled = searchEnabled && scripts.includes(language);
+  const suggests = useMemo(() => completions(language, workspace ?
+    projectFiles(workspace.doc).filter(file => file.id !== sourceId) : [], sourceName ?? 'source'),
+    [workspace, sourceId, sourceName, language]);
+  function inspect(mode: Lookup['mode']) {
+    const state = view.current?.state;
+    if (!state || !project || !searchEnabled || busy) return;
+    const { from, to } = state.selection.main;
+    if (mode === 'find') {
+      const selection = to - from <= 256 ? state.sliceDoc(from, to) : '';
+      explore({ mode, options: { query: selection.includes('\n') ? '' : selection, exact: false, word: false } });
+    } else if (symbolsEnabled) explore({ mode, position: from, files: project });
+    advance(value => value + 1);
+  }
   const hasLinks = destination?.targets.some(item => item.linked);
   const digest = useMemo(() => hasLinks ? sourceDigest(language, doc.toString()) : undefined, [doc, language, hasLinks]);
   const preview = useMemo(() => {
@@ -133,10 +156,10 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
     view.current?.dispatch({ effects: settings.reconfigure([
       EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
       EditorView.contentAttributes.of({ 'aria-label': copy.title, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
-      language === 'text' ? [] : lintGutter(), syntax(language), indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
+      language === 'text' ? [] : lintGutter(), syntax(language), suggests, indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
       wrap ? EditorView.lineWrapping : [],
     ]) });
-  }, [file, settings, language, indent, wrap, lang, copy.title]);
+  }, [file, settings, language, indent, wrap, lang, copy.title, suggests]);
 
   useEffect(() => {
     if (!dirty && !updatedMetadata) return;
@@ -283,6 +306,15 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
     <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
       onCancel={event => { event.preventDefault(); close(); }}
       onKeyDownCapture={event => {
+        if (!event.nativeEvent.isComposing && !event.altKey && searchEnabled) {
+          const find = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f';
+          if (find || (symbolsEnabled && event.key === 'F12' && host.current?.contains(event.target as Node))) {
+            event.preventDefault();
+            event.stopPropagation();
+            inspect(find ? 'find' : event.shiftKey ? 'references' : 'definition');
+            return;
+          }
+        }
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing
             && !event.altKey && !event.shiftKey && host.current?.contains(event.target as Node)) {
           event.preventDefault();
@@ -338,6 +370,16 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
         {([[copy.undo, undo, Undo2], [copy.redo, redo, Redo2], [copy.search, openSearchPanel, Search]] as const)
           .map(([title, action, Icon]) => <button key={title} type="button" title={title} aria-label={title}
             onClick={() => { if (view.current) { view.current.focus(); action(view.current); } }}><Icon /></button>)}
+        <button type="button" aria-label={labels.complete} title={labels.complete + ' (Ctrl+Space)'}
+          onClick={() => { if (view.current) { view.current.focus(); startCompletion(view.current); } }}><WandSparkles /></button>
+        {searchEnabled && <button type="button" title={labels.search + ' (Ctrl+Shift+F)'} aria-label={labels.search}
+          aria-pressed={lookup?.mode === 'find'} onClick={() => lookup?.mode === 'find' ? explore(undefined) : inspect('find')}><Files /></button>}
+        {symbolsEnabled && <>
+          <button type="button" title={labels.definition + ' (F12)'} aria-label={labels.definition}
+            onClick={() => inspect('definition')}><MapPin /></button>
+          <button type="button" title={labels.references + ' (Shift+F12)'} aria-label={labels.references}
+            onClick={() => inspect('references')}><ListTree /></button>
+        </>}
         <select aria-label={copy.indent} value={indent} onChange={event => setIndent(event.target.value)}>
           <option value="  ">2 {copy.spaces}</option><option value="    ">4 {copy.spaces}</option>
           <option value={'\t'}>{copy.tab}</option>
@@ -366,6 +408,22 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
       {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
       {preview?.sourceId && preview.targets.length > 0 &&
         <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
+      {searchEnabled && lookup && <SourceSearch key={revision} files={project} lang={lang} workspace={workspace}
+        lookup={lookup} busy={busy} draft={draft} close={() => { explore(undefined); view.current?.focus(); }}
+        jump={({ index, from, to }, find) => {
+          if (!index) {
+            view.current?.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+            view.current?.focus();
+          } else if (!draft) {
+            const next = workspace.select(project[index]!.id);
+            if (next) onNavigate(next, { ...checks.settings, open: false, from, to, find });
+            else setError(copy.stale);
+          }
+        }}
+        apply={changes => {
+          if (!draft && destination.apply({ kind: 'replaceSources', changes })) onClose();
+          else setError(copy.stale);
+        }} />}
       <div className="code-surface" ref={host} />
       {checks.panel}
       {execution.panel}

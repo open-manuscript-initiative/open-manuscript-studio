@@ -1,3 +1,4 @@
+import { findSources, hitLimit, previewChanges } from '../src/model/projectSearch.ts';
 import { assembled, reconcile, type Conflict } from '../src/integrations/github/threeWay.ts';
 import { github, GitHubError, parseRepo, sourceFile, type Listing } from '../src/integrations/github/client.ts';
 import { pullSources, reviewSources, sourcePairs } from '../src/integrations/github/sources.ts';
@@ -1190,4 +1191,35 @@ test('add/add, edit/delete, empty files and oversized diff regions are explicit'
   }
   assert.deepEqual(reconcile('before', 'before', null), []);
   assert.deepEqual(reconcile('before', 'before', ''), ['']);
+});
+
+test('source search preserves Unicode offsets and literal syntax and refuses unsafe replacement ranges', () => {
+  const files = [{ id: 'a', source: '😀Őrs Őrség őrs _őrs $őrs a.b a+b' }];
+  const find = (query: string, word = false) => findSources(files, { query, word, exact: false }).hits;
+  assert.deepEqual(find('Őrs', true), [{ index: 0, from: 2, to: 5 }, { index: 0, from: 12, to: 15 }]);
+  assert.equal(find('a.b').length, 1);
+  assert.equal(find('a+b').length, 1);
+  assert.equal(previewChanges(files, find('a.b'), '$&')![0]!.after, '😀Őrs Őrség őrs _őrs $őrs $& a+b');
+  assert.equal(previewChanges(files, find('Őrs', true).reverse(), ''), undefined);
+  const hits = findSources([{ id: 'b', source: 'x'.repeat(hitLimit + 1) }], { query: 'x', word: false, exact: true });
+  assert.equal(hits.truncated, true);
+  assert.equal(hits.hits.length, hitLimit);
+});
+
+test('batch replacement validates every source before dispatch and keeps output and hidden metadata intact', () => {
+  const block = (id: string, language: string) => schema.node('codeBlock',
+    { omiBlockId: id, language, omiHideFromPublication: true, omiSourceName: id + '.py' }, schema.text('old'));
+  const doc = schema.node('doc', null, [block('a', 'python'), block('out', 'output'), block('b', 'python')]);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1), plugins: [history()] });
+  const a = { id: 'a', before: 'old', after: 'updated' }, b = { id: 'b', before: 'old', after: '' };
+  for (const invalid of [a, { ...b, before: 'stale' }, { ...b, id: 'out' }, { ...b, after: '\0' }]) {
+    assert.equal(codeTransaction(state, { kind: 'replaceSources', changes: [a, invalid] }), null);
+  }
+  const next = state.apply(codeTransaction(state, { kind: 'replaceSources', changes: [a, b] })!);
+  assert.equal(next.doc.child(0).textContent, 'updated');
+  assert.equal(next.doc.child(0).attrs.omiHideFromPublication, true);
+  assert.equal(next.doc.child(1).eq(doc.child(1)), true);
+  assert.equal(next.doc.child(2).textContent, '');
+  assert.equal(next.doc.child(2).attrs.omiSourceName, 'b.py');
+  assert.equal(undo(next, tr => assert.ok(next.apply(tr).doc.eq(doc))), true);
 });

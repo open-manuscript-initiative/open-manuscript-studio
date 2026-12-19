@@ -1,9 +1,11 @@
+import { hitLimit, type SearchReport } from '../../../model/projectSearch';
+import type { SymbolRequest, Suggestions } from './symbols';
 import { fileIndex, fits, isTyped, withinBudget, type FileReport, type ProjectInput } from './project';
 import ts from 'typescript';
 import { issueLimit, type CheckInput, type Report, type TypeRule } from './protocol';
 
 import { scriptKey } from '../../../model/codeFiles';
-const names = { javascript: 'js', typescript: 'ts', jsx: 'jsx', tsx: 'tsx' };
+const namesByLanguage = { javascript: 'js', typescript: 'ts', jsx: 'jsx', tsx: 'tsx' };
 const runtime = [
   'declare const console: { log(...args: unknown[]): void; info(...args: unknown[]): void;',
   '  warn(...args: unknown[]): void; error(...args: unknown[]): void; debug(...args: unknown[]): void;',
@@ -36,14 +38,13 @@ export function createTypeCheck(declarations: Record<string, string>) {
   if (!libs.has('lib.es5.d.ts') || !libs.has('lib.es2022.d.ts')) throw new Error('Missing standard declarations');
   libs.set('studio.d.ts', ts.createSourceFile('studio.d.ts', runtime, ts.ScriptTarget.ES2022, true));
 
-  function project(input: ProjectInput, standalone = false): FileReport[] {
-    const { files } = input;
+  function prepare(files: ProjectInput['files'], standalone = false) {
     if (!withinBudget(files)) throw new RangeError();
     const index = fileIndex(files);
     const entries = new Map<string, string>();
     const paths = files.map(({ language, source }, i) => {
-      if ((!Object.hasOwn(names, language) && language !== 'json') || !fits(source)) return;
-      const suffix = language === 'json' ? 'json' : names[language as keyof typeof names];
+      if ((!Object.hasOwn(namesByLanguage, language) && language !== 'json') || !fits(source)) return;
+      const suffix = language === 'json' ? 'json' : namesByLanguage[language as keyof typeof namesByLanguage];
       const path = 'unit' + i + '.' + suffix;
       entries.set(path, source);
       return path;
@@ -70,13 +71,57 @@ export function createTypeCheck(declarations: Record<string, string>) {
       resolveTypeReferenceDirectives: refs => refs.map(() => undefined),
       writeFile: () => { throw new Error('Unexpected compiler output'); },
     };
-    const program = ts.createProgram([...entries.keys(), ...libs.keys()], {
+    const options: ts.CompilerOptions = {
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
       noEmit: true, noResolve: true, noLib: true, types: [], skipLibCheck: true, strict: true,
       allowJs: true, checkJs: true, allowImportingTsExtensions: true, resolveJsonModule: true,
       jsx: ts.JsxEmit.Preserve, moduleDetection: ts.ModuleDetectionKind.Force,
-    }, host);
+    };
+    return { names: [...entries.keys(), ...libs.keys()], paths, options, host };
+  }
 
+  function symbols({ files, position, mode }: SymbolRequest): SearchReport | Suggestions {
+    const { names, paths, options, host } = prepare(files);
+    const path = paths[0];
+    if (!path || position < 0 || position > files[0]!.source.length ||
+        files.some((file, i) => Object.hasOwn(namesByLanguage, file.language) && !paths[i])) throw new RangeError();
+    // Same closed, in-memory compiler host as the type checker. No automatic
+    // package discovery or edits from completion entries.
+    const service = ts.createLanguageService({
+      getCurrentDirectory: host.getCurrentDirectory, getDefaultLibFileName: host.getDefaultLibFileName,
+      readFile: host.readFile, fileExists: host.fileExists, resolveModuleNames: host.resolveModuleNames,
+      resolveTypeReferenceDirectives: host.resolveTypeReferenceDirectives, getCompilationSettings: () => options, getScriptFileNames: () => names,
+      getScriptVersion: () => '1', getScriptSnapshot: name => {
+        const source = host.readFile(name);
+        return source === undefined ? undefined : ts.ScriptSnapshot.fromString(source);
+      },
+    });
+    try {
+      if (mode === 'complete') {
+        const result = service.getCompletionsAtPosition(path, position, { includeCompletionsForModuleExports: false });
+        const prefix = files[0]!.source.slice(Math.max(0, position - 128), position).match(/[\p{ID_Continue}$]*$/u)![0].toLowerCase();
+        const names = (result?.entries ?? []).filter(entry => !entry.hasAction && !entry.source &&
+          entry.name.length <= 128 && /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(entry.name) &&
+          entry.name.toLowerCase().startsWith(prefix)).slice(0, hitLimit).map(entry => entry.name);
+        return { names };
+      }
+      const spans = mode === 'definition' ? service.getDefinitionAtPosition(path, position)
+        : service.getReferencesAtPosition(path, position);
+      const report: SearchReport = { hits: [], truncated: false };
+      for (const { fileName, textSpan } of spans ?? []) {
+        const index = paths.indexOf(fileName.replace(/^\//, ''));
+        if (index < 0) continue;
+        if (report.hits.length === hitLimit) { report.truncated = true; break; }
+        report.hits.push({ index, from: textSpan.start, to: textSpan.start + textSpan.length });
+      }
+      return report;
+    } finally { service.dispose(); }
+  }
+
+  function project(input: ProjectInput, standalone = false): FileReport[] {
+    const { files } = input;
+    const { names, paths, options, host } = prepare(files, standalone);
+    const program = ts.createProgram(names, options, host);
     return files.map((item, i) => {
       const report: FileReport = { issues: [], truncated: false, links: [], locations: [] };
       const path = paths[i];
@@ -106,9 +151,9 @@ export function createTypeCheck(declarations: Record<string, string>) {
   }
 
   function check(input: CheckInput): Report {
-    if (!Object.hasOwn(names, input.language) || !fits(input.source)) throw new RangeError();
+    if (!Object.hasOwn(namesByLanguage, input.language) || !fits(input.source)) throw new RangeError();
     const { issues, truncated } = project({ files: [{ ...input, name: 'source' }], typed: true, js: true }, true)[0]!;
     return { issues, truncated };
   }
-  return Object.assign(check, { project });
+  return Object.assign(check, { project, symbols });
 }

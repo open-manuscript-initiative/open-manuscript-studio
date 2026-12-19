@@ -1191,3 +1191,80 @@ for (const [file, body] of [['app.py', 'x = 42\nprint(x)'], ['app.lua', 'local x
     await expect(trace.getByRole('status')).toHaveText('Stopped');
   });
 }
+
+test('project search previews literal replacements, accepts individual hits and undoes both files together', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [['lib/a.py', 'név = 1\nprint(név)'], ['b.py', 'Név = 2\nnév2 = 3']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  await search.getByLabel('Find text').fill('név');
+  await expect(search.locator('li')).toHaveCount(4);
+  await search.getByLabel('Whole word').check();
+  await expect(search.locator('li')).toHaveCount(3);
+  await search.getByLabel('Match case').check();
+  await expect(search.locator('li')).toHaveCount(2);
+  await search.getByLabel('Match case').uncheck();
+  await search.getByRole('button', { name: 'Preview replacement' }).click();
+  await search.getByLabel('Replace with').fill('adat');
+  await search.getByLabel('lib/a.py · 2:7').uncheck();
+  await expect(search).toContainText('Files to change · 2');
+  expect(await search.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const sources = editor.locator('pre code');
+  await expect(sources.first()).toContainText('név = 1');
+  await search.getByRole('button', { name: 'Apply selected replacements' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(sources.first()).toHaveText('adat = 1\nprint(név)');
+  await expect(sources.nth(1)).toHaveText('adat = 2\nnév2 = 3');
+  await editor.press('Control+z');
+  await expect(sources.first()).toContainText('név = 1');
+  await expect(sources.nth(1)).toContainText('Név = 2');
+});
+
+test('project search preserves queries, protects drafts and blocks stale replacement previews', async ({ page }) => {
+  await createProject(page, [['one.js', 'let x = 1'], ['two.js', 'let x = 2']]);
+  const { dialog, replace } = controls(page);
+  await dialog.getByRole('button', { name: 'Search project' }).click();
+  const search = dialog.locator('.code-search');
+  await search.getByLabel('Find text').fill('let');
+  await search.getByRole('button', { name: /two.js/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('two.js');
+  await expect(search.getByLabel('Find text')).toHaveValue('let');
+  await replace('let y = 3');
+  await expect(search.getByRole('button', { name: /one.js/ })).toBeDisabled();
+  await expect(search).toContainText('Apply the draft');
+  await replace('let x = 2');
+  await search.getByRole('button', { name: 'Preview replacement' }).click();
+  await search.getByLabel('Replace with').fill('const');
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('concurrent');
+  });
+  await expect(search).toContainText('project changed');
+  await expect(search.getByRole('button', { name: 'Apply selected replacements' })).toHaveCount(0);
+  await expect(editor.locator('pre code').first()).toHaveText('let x = 1');
+});
+
+test('symbol lookup distinguishes local bindings and offers typed members from the imported function', async ({ page }) => {
+  const source = 'import {sum} from "./math";\n// sum\nsum(2).toF';
+  await createProject(page, [['main.ts', source], ['math.ts', 'export function sum(n: number) { return n + 1 }']]);
+  const { code, dialog } = controls(page);
+  await code.press('Control+End');
+  await code.press('Control+Space');
+  const item = dialog.locator('.cm-completionLabel').filter({ hasText: /^toFixed$/ });
+  await expect(item.first()).toBeVisible({ timeout: 15000 });
+  await code.press('Escape');
+  await code.press('Home');
+  await code.press('ArrowRight');
+  await code.press('Shift+F12');
+  const refs = dialog.getByRole('region', { name: 'Find references' });
+  await expect(refs).toContainText('math.ts', { timeout: 15000 });
+  await expect(refs).not.toContainText('main.ts · 2:');
+  await code.press('F12');
+  const defs = dialog.getByRole('region', { name: 'Go to definition' });
+  await defs.getByRole('button', { name: /math.ts/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('math.ts');
+  await expect(dialog.locator('.code-status')).toContainText('Column 20');
+});

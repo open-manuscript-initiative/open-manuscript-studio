@@ -1,3 +1,4 @@
+import { readSymbols, type SymbolRequest } from './symbols';
 import { readRename } from '../../../model/codeRename';
 import { readProject, type ProjectFile, type ProjectInput } from './project';
 import { readReport, type CheckInput, type Report } from './protocol';
@@ -27,7 +28,11 @@ export class CheckSession {
     return this.request({ files, previous }, signal, data => readRename(data, files));
   }
 
-  private request<T>(input: CheckInput | ProjectInput | { files: ProjectFile[]; previous: string }, signal: AbortSignal,
+  symbols(input: SymbolRequest, signal: AbortSignal) {
+    return this.request(input, signal, data => readSymbols(data, input));
+  }
+
+  private request<T>(input: SymbolRequest | CheckInput | ProjectInput | { files: ProjectFile[]; previous: string }, signal: AbortSignal,
     read: (data: unknown) => T | undefined): Promise<T | undefined> {
     return new Promise(resolve => {
       if (signal.aborted) { resolve(undefined); return; }

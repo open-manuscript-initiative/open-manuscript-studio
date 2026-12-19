@@ -1,0 +1,120 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { X } from 'lucide-react';
+import { previewResultStatus, type SourceUnit } from '../../../editor/codeDocument';
+import { searchCopy } from '../../../i18n/sourceSearch';
+import { findSources, previewChanges, type FindOptions, type Location, type SearchReport, type SourceChange } from '../../../model/projectSearch';
+import type { CodeTarget } from '../useCodeEditor';
+import { withinBudget } from './project';
+import { CheckSession } from './workerSession';
+
+export type Lookup = { mode: 'find'; options: FindOptions } |
+  { mode: 'definition' | 'references'; position: number; files: SourceUnit[] };
+
+type Props = {
+  files: SourceUnit[]; lang: string; workspace: NonNullable<NonNullable<CodeTarget>['workspace']>;
+  lookup: Lookup; busy: boolean; draft: boolean; close: () => void;
+  jump: (hit: Location, find?: FindOptions) => void; apply: (changes: SourceChange[]) => void;
+};
+
+// Calculate line and column in one forward scan per file, including for
+// symbols returned in a different order by the language service.
+function rows(files: SourceUnit[], report: SearchReport) {
+  let index = -1, offset = 0, line = 1, start = 0;
+  return [...report.hits].sort((a, b) => a.index - b.index || a.from - b.from).map(hit => {
+    if (index !== hit.index) { index = hit.index; offset = start = 0; line = 1; }
+    const { source, name } = files[index]!;
+    while (offset < hit.from) {
+      if (source[offset++] === '\n') { start = offset; line++; }
+    }
+    const label = name + ' · ' + line + ':' + (hit.from - start + 1);
+    const before = source.slice(Math.max(start, hit.from - 48), hit.from);
+    const after = source.slice(hit.to, hit.to + 48).split('\n')[0];
+    return { hit, label, before, match: source.slice(hit.from, hit.to), after };
+  });
+}
+
+export function SourceSearch({ files, lang, workspace, lookup, draft, busy, close, jump, apply }: Props) {
+  const copy = searchCopy(lang);
+  const input = useRef<HTMLInputElement>(null);
+  const current = useSyncExternalStore(workspace.subscribe, workspace.current);
+  const available = useMemo(() => withinBudget(files), [files]);
+  const [options, setOptions] = useState<FindOptions>(lookup.mode === 'find' ? lookup.options :
+    { query: '', word: false, exact: false });
+  const [symbols, setSymbols] = useState<SearchReport | null>();
+  const [replace, setReplace] = useState(false);
+  const [replacement, setReplacement] = useState('');
+  const [excluded, exclude] = useState(new Set<number>());
+  const literal = lookup.mode === 'find';
+  const stale = !current || (!literal && lookup.files !== files);
+  useEffect(() => { input.current?.select(); }, []);
+  useEffect(() => {
+    if (lookup.mode === 'find' || stale || !available) return;
+    const controller = new AbortController();
+    const session = new CheckSession(true);
+    session.symbols(lookup, controller.signal).then(result => {
+      if (!controller.signal.aborted) setSymbols(result && 'hits' in result ? result : null);
+      session.dispose();
+    });
+    return () => { controller.abort(); session.dispose(); };
+  }, [lookup, stale, available]);
+  const report = useMemo(() => literal && available ? findSources(files, options) : symbols,
+    [literal, available, files, options, symbols]);
+  const matches = useMemo(() => report ? rows(files, report) : [], [files, report]);
+  const canReplace = !!(literal && !draft && !stale && report && !report.truncated && matches.length);
+  const preview = replace && canReplace;
+  const changes = useMemo(() => {
+    if (!preview) return [];
+    return previewChanges(files, matches.filter((_, i) => !excluded.has(i)).map(m => m.hit), replacement);
+  }, [preview, files, matches, excluded, replacement]);
+  const impact = useMemo(() => {
+    if (!changes?.length) return 0;
+    const byId = new Map(changes.map(item => [item.id, item.after]));
+    const edited = files.map(file => byId.has(file.id) ? { ...file, source: byId.get(file.id)! } : file);
+    if (!withinBudget(edited)) return;
+    return previewResultStatus(files, edited, workspace.results ?? []).filter(r =>
+      r.before !== 'outdated' && r.after === 'outdated').length;
+  }, [changes, files, workspace]);
+  function update(patch: Partial<FindOptions>) {
+    setOptions({ ...options, ...patch }); exclude(new Set()); setReplace(false);
+  }
+  const title = lookup.mode === 'find' ? copy.search : copy[lookup.mode];
+  return <section className="code-search" aria-label={title}>
+    <div>
+      <strong>{title}</strong>
+      {literal && <>
+        <input ref={input} aria-label={copy.query} placeholder={copy.query} value={options.query} maxLength={256}
+          onChange={event => update({ query: event.target.value })} />
+        <label><input type="checkbox" checked={options.exact} onChange={() => update({ exact: !options.exact })} />{copy.exact}</label>
+        <label><input type="checkbox" checked={options.word} onChange={() => update({ word: !options.word })} />{copy.word}</label>
+      </>}
+      <span role="status">{stale ? copy.stale : !available ? copy.size : report === null ? copy.failed :
+        !report ? copy.loading : copy.matches + ' · ' + matches.length + (report.truncated ? '+ ' + copy.limit : '')}</span>
+      {canReplace && <button type="button" aria-expanded={preview} onClick={() => setReplace(!replace)}>{copy.replace}</button>}
+      <button type="button" aria-label={copy.close} onClick={close}><X /></button>
+    </div>
+    {!stale && draft && <p>{copy.draft}</p>}
+    {preview && <div>
+      <input aria-label={copy.replacement} placeholder={copy.replacement} value={replacement} maxLength={1024}
+        onChange={event => setReplacement(event.target.value)} />
+      <label><input type="checkbox" checked={!excluded.size} onChange={() =>
+        exclude(excluded.size ? new Set() : new Set(matches.keys()))} />{copy.select}</label>
+      {changes && impact !== undefined ? <span>{copy.changes} · {changes.length} · {copy.results} · {impact}</span> : copy.size}
+      <button type="button" className="code-replace" disabled={busy || !changes?.length || impact === undefined}
+        onClick={() => changes && apply(changes)}>{copy.apply}</button>
+      <small>{copy.review}</small>
+    </div>}
+    {!stale && matches.length > 0 && <ol>{matches.map(({ hit, label, before, match, after }, i) =>
+      <li key={i}>
+        {preview && <input type="checkbox" aria-label={label} checked={!excluded.has(i)} onChange={() => {
+          const next = new Set(excluded);
+          if (!next.delete(i)) next.add(i);
+          exclude(next);
+        }} />}
+        <button type="button" disabled={busy || (draft && hit.index !== 0)}
+          onClick={() => jump(hit, literal ? options : undefined)}>
+          <b>{label}</b> <code>{before}<mark>{match}</mark>{after}</code>
+          {preview && !excluded.has(i) && <code> → {replacement ? <ins>{replacement}</ins> : copy.remove}</code>}
+        </button>
+      </li>)}</ol>}
+  </section>;
+}

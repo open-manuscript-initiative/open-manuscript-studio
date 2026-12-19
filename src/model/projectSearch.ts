@@ -1,0 +1,53 @@
+import { codeLimit } from './codeFiles';
+
+export type FindOptions = { query: string; exact: boolean; word: boolean };
+export type Location = { index: number; from: number; to: number };
+export type SearchReport = { hits: Location[]; truncated: boolean };
+export const hitLimit = 300;
+type Source = { id: string; source: string };
+export type SourceChange = { id: string; before: string; after: string };
+
+// Escape all metacharacters. Match offsets are UTF-16 offsets in the original
+// text even when case folding would change the length of the search key.
+export function findSources(files: Source[], options: FindOptions): SearchReport {
+  const hits: Location[] = [];
+  if (!options.query || options.query.length > 256) return { hits, truncated: false };
+  const literal = options.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const identifier = '[\\p{ID_Continue}$]';
+  const pattern = new RegExp(options.word ? '(?<!' + identifier + ')' + literal + '(?!' + identifier + ')' : literal,
+    options.exact ? 'gu' : 'giu');
+  for (const [index, file] of files.entries()) {
+    for (const match of file.source.matchAll(pattern)) {
+      if (hits.length === hitLimit) return { hits, truncated: true };
+      hits.push({ index, from: match.index, to: match.index + match[0].length });
+    }
+  }
+  return { hits, truncated: false };
+}
+
+export function previewChanges(files: Source[], hits: Location[], replacement: string): SourceChange[] | undefined {
+  if (hits.length > hitLimit || replacement.length > 1024 || replacement.includes('\0')) return;
+  const groups = new Map<number, Location[]>();
+  for (const hit of hits) {
+    const group = groups.get(hit.index) ?? [];
+    group.push(hit);
+    groups.set(hit.index, group);
+  }
+  const changes: SourceChange[] = [];
+  for (const [index, group] of groups) {
+    const file = files[index];
+    if (!file) return;
+    let cursor = 0;
+    let after = '';
+    for (const { from, to } of group) {
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < cursor || to <= from || to > file.source.length) return;
+      after += file.source.slice(cursor, from) + replacement;
+      cursor = to;
+    }
+    after += file.source.slice(cursor);
+    if (after === file.source) continue;
+    if (new TextEncoder().encode(after).length > codeLimit) return;
+    changes.push({ id: file.id, before: file.source, after });
+  }
+  return changes;
+}

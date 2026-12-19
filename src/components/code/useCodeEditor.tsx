@@ -1,3 +1,4 @@
+import type { FindOptions } from '../../model/projectSearch';
 import { activeSharedResults } from './beforePublication';
 import { sharedWritable } from './sharedResults';
 import { createContext, lazy, Suspense, useState } from 'react';
@@ -11,7 +12,7 @@ export const ReviewCodeContext = createContext<((resultId: string) => void) | nu
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-export type CheckFocus = { open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
+export type CheckFocus = { find?: FindOptions; open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
 export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
@@ -89,11 +90,12 @@ function captureTarget(append = false): CodeTarget {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
       const visual = insertion.kind === 'link' || ('output' in insertion && typeof insertion.output !== 'string');
       if (visual && !canInsertVisual()) return false;
-      if (insertion.kind === 'rename' && !project) return false;
-      if ((visual || insertion.kind === 'rename') && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
+      const batch = insertion.kind === 'rename' || insertion.kind === 'replaceSources';
+      if (batch && !project) return false;
+      if ((visual || batch) && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
       const tr = codeTransaction(snapshot, insertion, shared?.actor, append);
       if (!tr) return false;
-      if (insertion.kind === 'link' || insertion.kind === 'visibility' || insertion.kind === 'rename') {
+      if (insertion.kind === 'link' || insertion.kind === 'visibility' || batch) {
         editor.view.dispatch(tr);
         return tr.doc.eq(editor.state.doc);
       }

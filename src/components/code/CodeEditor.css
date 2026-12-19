@@ -244,3 +244,43 @@
   font-weight: 600;
 }
 .omi-code-editor .code-run-preview button svg { flex-shrink: 0; }
+
+.omi-code-editor .code-search {
+  max-height: 34dvh;
+  overflow: auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid #d5d9de;
+  background: #faf8f6;
+  font-size: 13px;
+}
+.omi-code-editor .code-search :is(div, label, li) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.omi-code-editor .code-search div { flex-wrap: wrap; margin-block: 4px; }
+.omi-code-editor .code-search :is(button, input:not([type=checkbox])) {
+  border: 1px solid #d5d9de;
+  border-radius: 5px;
+  padding: 5px 8px;
+  min-height: 32px;
+  background: white;
+  color: #275d70;
+  font: inherit;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.omi-code-editor .code-search button { cursor: pointer; }
+.omi-code-editor .code-search .code-replace { background: #6d2130; color: white; }
+.omi-code-editor .code-search ol { margin: 0; padding: 0; list-style: none; }
+.omi-code-editor .code-search li button {
+  text-align: left;
+  flex: 1;
+  background: transparent;
+  border-color: transparent;
+  overflow-wrap: anywhere;
+}
+.omi-code-editor .code-search li button:hover { background: #e7eef1; }
+.omi-code-editor .code-search code { white-space: pre-wrap; color: #25282d; }
+.omi-code-editor .code-search mark { background: #ffe2a8; }
+.omi-code-editor .code-search ins { color: #135338; background: #dbf5e1; }
