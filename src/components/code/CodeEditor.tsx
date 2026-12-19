@@ -1,3 +1,4 @@
+import { SymbolRenamePanel, type RenameLookup } from './checks/SymbolRenamePanel';
 import { SourceTabs } from './SourceTabs';
 import { editorTools } from '../../i18n/editorTools';
 import { searchCopy } from '../../i18n/sourceSearch';
@@ -8,7 +9,7 @@ import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -103,7 +104,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     { id: sourceId ?? appendId ?? '', name: sourceName, source: doc.toString(), language },
     ...openFiles!.filter(file => file.id !== sourceId),
   ] : undefined, [doc, language, workspace, sourceName, sourceId, appendId, openFiles]);
-  const [lookup, explore] = useState<Lookup | undefined>(() => checksFocus?.find ?
+  const [lookup, explore] = useState<Lookup | RenameLookup | undefined>(() => checksFocus?.find ?
     { mode: 'find', options: checksFocus.find } : undefined);
   const [revision, advance] = useState(0);
   const labels = searchCopy(lang);
@@ -112,7 +113,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   const suggests = useMemo(() => completions(language, openFiles ?
     openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? 'source'),
     [openFiles, sourceId, sourceName, language]);
-  function inspect(mode: Lookup['mode']) {
+  function inspect(mode: Lookup['mode'] | 'rename') {
     const state = view.current?.state;
     if (!state || !project || !searchEnabled || busy) return;
     const { from, to } = state.selection.main;
@@ -383,10 +384,10 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       onKeyDownCapture={event => {
         if (!event.nativeEvent.isComposing && !event.altKey && searchEnabled) {
           const find = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f';
-          if (find || (symbolsEnabled && event.key === 'F12' && host.current?.contains(event.target as Node))) {
+          if (find || (symbolsEnabled && ['F12', 'F2'].includes(event.key) && host.current?.contains(event.target as Node))) {
             event.preventDefault();
             event.stopPropagation();
-            inspect(find ? 'find' : event.shiftKey ? 'references' : 'definition');
+            inspect(find ? 'find' : event.key === 'F2' ? 'rename' : event.shiftKey ? 'references' : 'definition');
             return;
           }
         }
@@ -452,6 +453,8 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         {searchEnabled && <button type="button" title={labels.search + ' (Ctrl+Shift+F)'} aria-label={labels.search}
           aria-pressed={lookup?.mode === 'find'} onClick={() => lookup?.mode === 'find' ? explore(undefined) : inspect('find')}><Files /></button>}
         {symbolsEnabled && <>
+          <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
+            onClick={() => inspect('rename')}><PencilLine /></button>
           <button type="button" title={labels.definition + ' (F12)'} aria-label={labels.definition}
             onClick={() => inspect('definition')}><MapPin /></button>
           <button type="button" title={labels.references + ' (Shift+F12)'} aria-label={labels.references}
@@ -485,7 +488,14 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
       {preview?.sourceId && preview.targets.length > 0 &&
         <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
-      {searchEnabled && lookup && <SourceSearch key={revision} files={project} lang={lang} workspace={workspace}
+      {searchEnabled && lookup?.mode === 'rename' && <SymbolRenamePanel key={revision} files={project} lang={lang}
+        workspace={workspace} lookup={lookup} busy={busy} draft={draft || otherDrafts}
+        close={() => { explore(undefined); view.current?.focus(); }}
+        apply={changes => {
+          if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
+          else setError(copy.stale);
+        }} />}
+      {searchEnabled && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision} files={project} lang={lang} workspace={workspace}
         lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
         jump={({ index, from, to }, find) => {
           if (!index) {

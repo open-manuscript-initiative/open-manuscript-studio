@@ -25,9 +25,9 @@ export function findSources(files: Source[], options: FindOptions): SearchReport
   return { hits, truncated: false };
 }
 
-export function previewChanges(files: Source[], hits: Location[], replacement: string): SourceChange[] | undefined {
-  if (hits.length > hitLimit || replacement.length > 1024 || replacement.includes('\0')) return;
-  const groups = new Map<number, Location[]>();
+export function previewChanges<T extends Location>(files: Source[], hits: T[], replacement: string | ((hit: T) => string)): SourceChange[] | undefined {
+  if (hits.length > hitLimit) return;
+  const groups = new Map<number, T[]>();
   for (const hit of hits) {
     const group = groups.get(hit.index) ?? [];
     group.push(hit);
@@ -39,9 +39,12 @@ export function previewChanges(files: Source[], hits: Location[], replacement: s
     if (!file) return;
     let cursor = 0;
     let after = '';
-    for (const { from, to } of group) {
+    for (const hit of group) {
+      const { from, to } = hit;
+      const text = typeof replacement === 'string' ? replacement : replacement(hit);
+      if (text.length > 1024 || text.includes('\0')) return;
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < cursor || to <= from || to > file.source.length) return;
-      after += file.source.slice(cursor, from) + replacement;
+      after += file.source.slice(cursor, from) + text;
       cursor = to;
     }
     after += file.source.slice(cursor);

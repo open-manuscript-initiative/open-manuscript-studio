@@ -1,10 +1,20 @@
+import type { RenamePlan } from './symbolRename';
 import { hitLimit, type SearchReport } from '../../../model/projectSearch';
 import type { ProjectFile } from './project';
 
-export type SymbolRequest = { files: ProjectFile[]; position: number; mode: 'definition' | 'references' | 'complete' };
+export type SymbolRequest = { files: ProjectFile[]; position: number; } & ({ mode: 'definition' | 'references' | 'complete' } | { mode: 'rename'; next: string });
 export type Suggestions = { names: string[] };
-export function readSymbols(data: unknown, request: SymbolRequest): SearchReport | Suggestions | undefined {
+export function readSymbols(data: unknown, request: SymbolRequest): SearchReport | Suggestions | RenamePlan | undefined {
   if (!data || typeof data !== 'object') return;
+  if (request.mode === 'rename') {
+    if (!('edits' in data) || !Array.isArray(data.edits) || !data.edits.length || data.edits.length > hitLimit) return;
+    for (const edit of data.edits) {
+      if (!edit || !Number.isInteger(edit.index) || !request.files[edit.index] || !Number.isInteger(edit.from) ||
+          !Number.isInteger(edit.to) || edit.from < 0 || edit.to <= edit.from || edit.to > request.files[edit.index]!.source.length ||
+          typeof edit.after !== 'string' || !edit.after.includes(request.next) || edit.after.length > 1024) return;
+    }
+    return { edits: data.edits };
+  }
   if (request.mode === 'complete') {
     if ('names' in data && Array.isArray(data.names) && data.names.length <= hitLimit &&
         data.names.every(item => typeof item === 'string' && item.length <= 128)) return { names: data.names };

@@ -566,3 +566,28 @@ test('symbol navigation follows aliases and excludes a shadowed name, string and
   const complete = typeCheck.symbols({ files, position: files[0]!.source.length, mode: 'complete' });
   assert.ok('names' in complete && complete.names.includes('toFixed'));
 });
+
+test('semantic rename follows exports without touching unrelated bindings, comments, strings or shorthand keys', () => {
+  const files = [
+    { name: 'lib.ts', language: 'typescript' as const, source: 'export const count = 42; const obj = { count };' },
+    { name: 'main.ts', language: 'typescript' as const, source: 'import {count} from "./lib"; print(count); // count\nfunction f(count: string) { return "count" + count }' },
+    { name: 'other.ts', language: 'typescript' as const, source: 'import {count as size} from "./lib"; print(size);' },
+  ];
+  const result = typeCheck.symbols({ files, position: 14, mode: 'rename', next: 'total' });
+  assert.ok('edits' in result);
+  const updated = files.map(f => f.source);
+  for (const { index, from, to, after } of [...result.edits].reverse()) {
+    updated[index] = updated[index]!.slice(0, from) + after + updated[index]!.slice(to);
+  }
+  assert.equal(updated[0], 'export const total = 42; const obj = { count: total };');
+  assert.equal(updated[1], 'import {total} from "./lib"; print(total); // count\nfunction f(count: string) { return "count" + count }');
+  assert.equal(updated[2], 'import {total as size} from "./lib"; print(size);');
+});
+
+test('semantic rename refuses reserved words, duplicate bindings and silent variable capture', () => {
+  const source = 'const count = 3; const taken = 2; function f(other: number) { return count + other }';
+  for (const next of ['class', 'a.b', 'taken', 'other', 'count']) {
+    assert.throws(() => typeCheck.symbols({ files: [{ name: 'a.ts', language: 'typescript', source }],
+      mode: 'rename', position: 7, next }), RangeError, next);
+  }
+});

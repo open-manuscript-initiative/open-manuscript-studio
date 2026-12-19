@@ -1,3 +1,4 @@
+import { renameSymbol, type RenamePlan } from './symbolRename';
 import { hitLimit, type SearchReport } from '../../../model/projectSearch';
 import type { SymbolRequest, Suggestions } from './symbols';
 import { fileIndex, fits, isTyped, withinBudget, type FileReport, type ProjectInput } from './project';
@@ -80,10 +81,10 @@ export function createTypeCheck(declarations: Record<string, string>) {
     return { names: [...entries.keys(), ...libs.keys()], paths, options, host };
   }
 
-  function symbols({ files, position, mode }: SymbolRequest): SearchReport | Suggestions {
+  function languageService(files: ProjectInput['files']) {
     const { names, paths, options, host } = prepare(files);
     const path = paths[0];
-    if (!path || position < 0 || position > files[0]!.source.length ||
+    if (!path ||
         files.some((file, i) => Object.hasOwn(namesByLanguage, file.language) && !paths[i])) throw new RangeError();
     // Same closed, in-memory compiler host as the type checker. No automatic
     // package discovery or edits from completion entries.
@@ -96,7 +97,16 @@ export function createTypeCheck(declarations: Record<string, string>) {
         return source === undefined ? undefined : ts.ScriptSnapshot.fromString(source);
       },
     });
+    return { paths, service };
+  }
+
+  function symbols(request: SymbolRequest): SearchReport | Suggestions | RenamePlan {
+    const { files, position, mode } = request;
+    if (position < 0 || position > files[0]!.source.length) throw new RangeError();
+    const { paths, service } = languageService(files);
+    const path = paths[0]!;
     try {
+      if (mode === 'rename') return renameSymbol(files, { paths, service }, position, request.next, languageService);
       if (mode === 'complete') {
         const result = service.getCompletionsAtPosition(path, position, { includeCompletionsForModuleExports: false });
         const prefix = files[0]!.source.slice(Math.max(0, position - 128), position).match(/[\p{ID_Continue}$]*$/u)![0].toLowerCase();

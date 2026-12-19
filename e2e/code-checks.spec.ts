@@ -1311,3 +1311,28 @@ test('file tabs protect a parked draft when closing on mobile', async ({ page })
   await expect(code).toContainText('n = 42');
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+test('F2 previews semantic edits, refuses a name collision and preserves aliases in one undoable change', async ({ page }) => {
+  await createProject(page, [['lib.ts', 'export const count = 42; const used = 3;'],
+    ['entry.ts', 'import {count as size} from "./lib"; print(size); // count']]);
+  const { dialog, code } = controls(page);
+  await code.press('Home');
+  for (let i = 0; i < 14; i++) await code.press('ArrowRight');
+  await code.press('F2');
+  const panel = dialog.getByRole('region', { name: 'Rename symbol' });
+  await panel.getByLabel('New identifier').fill('used');
+  await panel.getByRole('button', { name: 'Preview rename' }).click();
+  await expect(panel).toContainText('Cannot verify', { timeout: 15000 });
+  await panel.getByLabel('New identifier').fill('total');
+  await panel.getByRole('button', { name: 'Preview rename' }).click();
+  await expect(panel).toContainText('Files to change · 2', { timeout: 15000 });
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const sources = editor.locator('pre code');
+  await expect(sources.first()).toContainText('count = 42');
+  await panel.getByRole('button', { name: 'Apply symbol rename' }).click();
+  await expect(sources.first()).toContainText('total = 42');
+  await expect(sources.nth(1)).toHaveText('import {total as size} from "./lib"; print(size); // count');
+  await editor.press('Control+z');
+  await expect(sources.nth(1)).toContainText('count as size');
+  await expect(sources.first()).toContainText('count = 42');
+});
