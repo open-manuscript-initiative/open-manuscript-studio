@@ -1,6 +1,6 @@
 import { readResultHistory, recordResult } from '../../model/resultHistory';
 import type { JSONContent } from '@tiptap/core';
-import { compareResult, sourceDigest, sourceLanguage, type CodeLanguage, type ResultStatus } from '../../editor/codeDocument';
+import { compareResult, entryFirst, codeFileName, runDigest, type SourceUnit, sourceDigest, sourceLanguage, type CodeLanguage, type ResultStatus } from '../../editor/codeDocument';
 import { walkManuscriptStructure, mapManuscriptBlocks } from '../../model/manuscriptTreeTraversal';
 import { refreshVisualData, type DataVisual } from '../../model/refreshVisualData';
 import type { OmiBlock, OmiSection } from '../../types/omi';
@@ -13,6 +13,8 @@ interface Source {
   language: CodeLanguage;
   text: string;
   digest: string;
+  name: string;
+  project?: SourceUnit[];
 }
 
 export interface CheckedResult {
@@ -32,13 +34,15 @@ function readSource(block: OmiBlock): Source | undefined {
         node.content?.some(part => part.type !== 'text' || typeof part.text !== 'string')) return;
     const language = sourceLanguage(node.attrs?.language);
     const text = (node.content ?? []).map(part => part.text).join('');
-    return { id: block.id, language, text, digest: sourceDigest(language, text) };
+    const raw = node.attrs?.omiSourceName;
+    const name = codeFileName(typeof raw === 'string' ? raw : 'source', language);
+    return { id: block.id, name, language, text, digest: sourceDigest(language, text) };
   } catch { return; }
 }
 
 // Scan the editable manuscript before publication strips hidden sources and link
 // metadata. In a volume the active editor can contain just one of many studies.
-export function checkResults(sections: readonly OmiSection[]): CheckedResult[] {
+export function checkResults(sections: readonly OmiSection[], project = false): CheckedResult[] {
   const blocks = new Map<string, OmiBlock | undefined>();
   const linked: Array<{ id: string; section: string; data: DataVisual }> = [];
   for (const item of walkManuscriptStructure(sections)) {
@@ -50,12 +54,25 @@ export function checkResults(sections: readonly OmiSection[]): CheckedResult[] {
     }
   }
   const sources = new Map<string, Source | undefined>();
+  if (project && linked.length) {
+    const files: SourceUnit[] = [];
+    for (const [id, block] of blocks) {
+      if (!block) continue;
+      const source = readSource(block);
+      sources.set(id, source);
+      if (source) files.push({ id, name: source.name, language: source.language, source: source.text });
+    }
+    for (const { data } of linked) {
+      const source = sources.get(data.sourceCodeBlockId!);
+      if (source && !source.project) source.project = entryFirst(files, source.id);
+    }
+  }
   return linked.map(item => {
     const id = item.data.sourceCodeBlockId!;
     const block = blocks.get(id);
     if (block && !sources.has(id)) sources.set(id, readSource(block));
     const source = item.id && blocks.get(item.id) ? sources.get(id) : undefined;
-    return { ...item, source, status: source ? compareResult(item.data, source.digest) : 'missingSource' };
+    return { ...item, source, status: source ? compareResult(item.data, runDigest(source.digest, item.data.sourceCodeInputs, source.project)) : 'missingSource' };
   });
 }
 
@@ -70,7 +87,7 @@ export type Proposal = { item: CheckedResult } & (
 
 export async function previewResults(
   selected: CheckedResult[], signal: AbortSignal,
-  run: (language: Runnable, source: string) => Promise<LocalOutcome>,
+  run: (language: Runnable, source: string, project?: SourceUnit[]) => Promise<LocalOutcome>,
   progress: (completed: number, total: number) => void,
 ) {
   const groups = new Map<Source['id'], CheckedResult[]>();
@@ -84,10 +101,10 @@ export async function previewResults(
   let completed = 0;
   for (const group of groups.values()) {
     signal.throwIfAborted();
-    const { text, language, digest } = group[0]!.source!;
+    const { text, language, digest, project } = group[0]!.source!;
     if (!canRun(language)) continue;
     progress(completed++, groups.size);
-    const outcome = await run(language, text);
+    const outcome = await run(language, text, project);
     signal.throwIfAborted();
     const data = outcome.status === 'done' ? readDataOutput(outcome.output, language) : undefined;
     for (const item of group) {
@@ -98,7 +115,14 @@ export async function previewResults(
       const incoming = item.data.kind === 'chart'
         ? chartResult(data, data.header, item.data.chartType) : tableResult(data, data.header);
       const next = incoming && refreshVisualData(item.data, incoming);
-      proposals.push(next ? { item, next: { ...next, sourceCodeDigest: digest } } : { item, error: 'conflict' });
+      if (!next || outcome.status !== 'done') {
+        proposals.push({ item, error: 'conflict' });
+        continue;
+      }
+      next.sourceCodeDigest = runDigest(digest, outcome.inputs, project);
+      if (outcome.inputs?.length) next.sourceCodeInputs = outcome.inputs;
+      else delete next.sourceCodeInputs;
+      proposals.push({ item, next });
     }
   }
   return proposals;
@@ -122,6 +146,8 @@ export function restoredResult(data: DataVisual, index: number, actor: string) {
       !chartResult({ cells, header: true }, true, data.chartType))) return;
   const next = refreshVisualData(data, { ...data, cells });
   if (!next) return;
+  if (version.sourceCodeInputs) next.sourceCodeInputs = version.sourceCodeInputs;
+  else delete next.sourceCodeInputs;
   if (version.sourceCodeDigest) next.sourceCodeDigest = version.sourceCodeDigest;
   else delete next.sourceCodeDigest;
   return recordResult(data, next, actor, 'restored');
@@ -131,13 +157,15 @@ export function restoredResult(data: DataVisual, index: number, actor: string) {
 // while the user was reviewing the previews. Never apply a partial transaction.
 export function updatedSections(sections: readonly OmiSection[], proposals: Proposal[]) {
   if (!proposals.length) return;
-  const live = new Map(checkResults(sections).map(item => [item.id, item]));
+  const live = new Map(checkResults(sections, !!proposals[0]?.item.source?.project).map(item => [item.id, item]));
   const updates = new Map<string, DataVisual>();
   for (const proposal of proposals) {
     const { item } = proposal;
     const current = live.get(item.id);
     if (!('next' in proposal) || !current?.source || current.source.digest !== item.source?.digest ||
-        current.source.id !== item.source.id || updates.has(item.id) || !eligible(current) ||
+        current.source.id !== item.source.id ||
+        proposal.next.sourceCodeDigest !== runDigest(current.source.digest, proposal.next.sourceCodeInputs, current.source.project) ||
+        updates.has(item.id) || !eligible(current) ||
         JSON.stringify(current.data) !== JSON.stringify(item.data)) return;
     updates.set(item.id, proposal.next);
   }

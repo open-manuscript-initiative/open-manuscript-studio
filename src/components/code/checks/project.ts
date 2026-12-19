@@ -1,3 +1,4 @@
+export { fileIndex } from '../../../model/codeFiles';
 import { checkLimit, readReport, type CheckInput, type Report } from './protocol';
 
 export type ProjectFile = CheckInput & { name: string };
@@ -38,30 +39,4 @@ export function readProject(value: unknown, files: ProjectFile[], types: boolean
     reports.push({ ...report, links: entry.links, ...(entry.status ? { status: entry.status } : {}) });
   }
   return reports;
-}
-
-// Project source names are flat. Never normalize paths through the OS, use a
-// package resolver, or choose an arbitrary file when a name is ambiguous.
-export function fileIndex(files: ProjectFile[]) {
-  const names = new Map<string, number[]>();
-  files.forEach(({ name }, i) => {
-    const key = name.normalize();
-    const matches = names.get(key) ?? [];
-    matches.push(i);
-    names.set(key, matches);
-  });
-  const lookup = (name: string) => names.get(name.normalize()) ?? [];
-  function script(specifier: string) {
-    if (!specifier.startsWith('./')) return [];
-    const key = specifier.replace(/^(?:\.\/)+/, '');
-    if (key.includes('/') || key.includes('\\')) return [];
-    const exact = lookup(key);
-    if (exact.length) return exact;
-    // ES modules commonly spell the emitted .js extension in a TypeScript import.
-    if (/\.mjs$/.test(key)) return lookup(key.slice(0, -4) + '.mts');
-    if (/\.cjs$/.test(key)) return lookup(key.slice(0, -4) + '.cts');
-    if (/\.jsx?$/.test(key)) return ['.ts', '.tsx'].flatMap(ext => lookup(key.replace(/\.jsx?$/, ext)));
-    return ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.json'].flatMap(ext => lookup(key + ext));
-  }
-  return { lookup, script };
 }

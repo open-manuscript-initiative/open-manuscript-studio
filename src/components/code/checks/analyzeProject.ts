@@ -29,7 +29,8 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
       const { name, kind, from, to } = ref;
       const script = kind === 'script';
       const optional = kind === 'module' || (script && !name.startsWith('.'));
-      const key = name.replace(/^(?:\.\/)+/, '').split(/[?#]/, 1)[0]!;
+      const path = name.replace(/^(?:\.\/)+/, '');
+      const key = file.language === 'html' || file.language === 'css' ? path.split(/[?#]/, 1)[0]! : path;
       const found = script ? index.script(name) : index.lookup(key);
       if (!found.length) add(report, optional ? 'outside' : 'missing', from, to);
       else if (found.length > 1) add(report, 'ambiguous', from, to);

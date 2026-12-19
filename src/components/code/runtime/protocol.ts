@@ -1,3 +1,5 @@
+import { validInputs } from '../../../model/codeFiles';
+import type { ProjectFile } from '../checks/project';
 import type { CodeLanguage } from '../../../editor/codeDocument';
 
 export const runnable = ['javascript', 'typescript', 'python', 'lua', 'sql'] as const satisfies readonly CodeLanguage[];
@@ -7,14 +9,15 @@ export const canRun = (language: CodeLanguage): language is Runnable => runnable
 export const maxSource = 256 * 1024;
 export const maxOutput = 64 * 1024;
 export const timeLimit = 5000;
-export type Job = { language: Runnable; source: string; module: WebAssembly.Module };
-export type Result = { status: 'done' | 'failed' | 'overflow'; output: string };
+export type Job = { project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
+export type Result = { status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
 
 export function decodeResult(data: unknown): Result | undefined {
   if (!data || typeof data !== 'object') return;
-  const { status, output } = data as Partial<Result>;
+  const { status, output, inputs } = data as Partial<Result>;
   if ((status === 'done' || status === 'failed' || status === 'overflow') &&
-      typeof output === 'string' && output.length <= maxOutput) return { status, output };
+      typeof output === 'string' && output.length <= maxOutput &&
+    (inputs === undefined || (status === 'done' && validInputs(inputs)))) return { status, output, ...(inputs ? { inputs } : {}) };
 }
 
 // These pinned command-line WASM binaries each declare one private, growable

@@ -1,3 +1,4 @@
+import { sqlIncludes } from './sqlIncludes';
 import { grammarReference, type Collect } from './dependencies';
 import { parse as parseScript, type ParseError } from '@babel/parser';
 import { parse as parseSql } from 'sqlite3-parser';
@@ -153,6 +154,7 @@ export function analyze({ language, source }: CheckInput, collect?: Collect): Re
         case 'javascript': case 'typescript': case 'jsx': case 'tsx': checkScript(language, source, add, collect); break;
         case 'lua': checkLua(source, add, collect); break;
         case 'sql': {
+          if (collect) sqlIncludes(source, collect);
           const result = parseSql(source);
           if (result.status === 'error') for (const { span, hints } of result.errors) {
             const hint = hints?.[0]?.message ?? '';

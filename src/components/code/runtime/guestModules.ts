@@ -1,0 +1,157 @@
+import { EvalFlags, JSException, type QuickJS } from 'quickjs-wasi';
+import { transform } from 'sucrase';
+import type { ProjectFile } from '../checks/project';
+import type { RunPlan } from './plan';
+
+function script(file: ProjectFile, common = false) {
+  const { name, language, source } = file;
+  try {
+    if (language === 'json') {
+      JSON.parse(source);
+      return (common ? 'module.exports = ' : 'export default ') + 'JSON.parse(' + JSON.stringify(source) + ');';
+    }
+    const transforms: ('typescript' | 'imports')[] = [];
+    if (language === 'typescript') transforms.push('typescript');
+    if (common) transforms.push('imports');
+    return transforms.length ? transform(source, { filePath: name, transforms }).code : source;
+  } catch (error) {
+    throw new Error(name + ': ' + (error instanceof Error ? error.message : 'Invalid module'), { cause: error });
+  }
+}
+
+export function moduleLoader(plan: RunPlan) {
+  const modules = new Map(plan.modules.map(file => [file.name, file]));
+  return {
+    normalize(_base: string, key: string) {
+      const file = plan.bindings.get(key);
+      if (!file) throw new Error('Unresolved project import: ' + key);
+      return file.name;
+    },
+    load(name: string) {
+      const file = modules.get(name);
+      if (!file) throw new Error('Missing project module: ' + name);
+      return script(file);
+    },
+  };
+}
+
+export async function runScript(vm: QuickJS, plan: RunPlan) {
+  if (plan.commonJS) {
+    // All factories, module objects and caches live inside QuickJS. No host
+    // require, native functions or source evaluation in the browser realm.
+    const factories = vm.evalCode('Object.create(null)');
+    try {
+      for (const file of [...plan.modules, plan.entry]) {
+        const factory = vm.evalCode('(function(module,exports,require){' + script(file, true) + '\n})', file.name);
+        vm.setProp(factories, file.name, factory);
+        factory.dispose();
+      }
+      vm.setProp(vm.global, '__factories', factories);
+    } finally { factories.dispose(); }
+    const keys = [...plan.bindings].map(([key, file]) => [key, file.name]);
+    vm.evalCode(`((factories, keys, entry) => {
+      delete globalThis.__factories;
+      const names = new Map(keys), cache = new Map();
+      function require(key) {
+        if (!names.has(key)) throw new Error('Unresolved project import: ' + key);
+        return load(names.get(key));
+      }
+      function load(name) {
+        if (cache.has(name)) return cache.get(name).exports;
+        const module = { exports: {} };
+        cache.set(name, module);
+        factories[name](module, module.exports, require);
+        return module.exports;
+      }
+      load(entry);
+    })(__factories, ${JSON.stringify(keys)}, ${JSON.stringify(plan.entry.name)})`, 'project.cjs').dispose();
+    vm.executePendingJobs();
+    return;
+  }
+  const promise = vm.evalCode(script(plan.entry), plan.entry.name, EvalFlags.TYPE_MODULE);
+  try {
+    vm.executePendingJobs();
+    if (promise.promiseState === 0) throw new Error(plan.entry.name + ': unsettled module promise');
+    const result = await vm.resolvePromise(promise);
+    if ('error' in result) throw new JSException(result.error);
+    result.value.dispose();
+  } finally { promise.dispose(); }
+}
+
+// Transfer project text as data. The finder handles only explicitly supplied
+// flat modules. The isolated interpreter retains its bundled standard library.
+export const pythonProject = `
+import importlib.util
+entry, source, modules = json.loads(sys.stdin.buffer.read())
+class ProjectLoader:
+    def find_spec(self, fullname, path=None, target=None):
+        key = fullname.removeprefix("_omi_project.")
+        if key in modules:
+            return importlib.util.spec_from_loader(fullname, self, origin=modules[key][0])
+    def create_module(self, spec):
+        return None
+    def exec_module(self, module):
+        key = module.__name__.removeprefix("_omi_project.")
+        filename, text = modules[key]
+        module.__file__ = filename
+        module.__package__ = "_omi_project"
+        sys.modules[key] = sys.modules["_omi_project." + key] = module
+        exec(compile(text, filename, "exec"), module.__dict__)
+package = types.ModuleType("_omi_project")
+package.__path__ = []
+sys.modules["_omi_project"] = package
+for key in modules:
+    if key in sys.modules or key in sys.builtin_module_names:
+        raise ImportError("Reserved module name: " + key)
+sys.meta_path.insert(0, ProjectLoader())
+sys.argv[0] = main.__file__ = entry
+main.__package__ = "_omi_project"
+exec(compile(source, entry, "exec"), main.__dict__)
+`;
+
+export function pythonInput(plan: RunPlan) {
+  const modules = Object.create(null) as Record<string, string[]>;
+  for (const file of plan.modules) modules[file.name.replace(/\.py$/i, '')] = [file.name, file.source];
+  return JSON.stringify([plan.entry.name, plan.entry.source, modules]);
+}
+
+// A byte-length framed stdin stream keeps filenames and bodies out of the
+// bootstrap program, including quotes, Unicode and arbitrary newlines.
+export function luaInput(plan: RunPlan) {
+  const encoder = new TextEncoder();
+  const pack = (value: string) => encoder.encode(value).length + '\n' + value;
+  return [...plan.modules, plan.entry].map(file => pack(file.name) + pack(file.source)).join('');
+}
+
+export const luaProject = String.raw`
+local function read()
+  local size = io.read("*l")
+  if not size then return end
+  if size == "0" then return "" end
+  return assert(io.read(tonumber(size)))
+end
+local function report(message)
+  io.stderr:write(debug.traceback(tostring(message), 2), "\n")
+  io.stderr:flush()
+end
+local function run()
+  local entry
+  while true do
+    local name = read()
+    if not name then break end
+    local body = read()
+    local key = name:gsub("%.lua$", "")
+    entry = assert(load(body, "@" .. name, "t"))
+    package.preload[key] = entry
+  end
+  package.path, package.cpath = "", ""
+  local original = require
+  function require(key)
+    local name = key:gsub("^%./", ""):gsub("%.lua$", "")
+    if not package.preload[name] and not package.loaded[name] then error("Missing Lua module: " .. key) end
+    return original(name)
+  end
+  entry()
+end
+if not xpcall(run, report) then os.exit(1) end
+`;

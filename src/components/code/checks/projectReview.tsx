@@ -1,5 +1,5 @@
 import { Text } from '@codemirror/state';
-import { codeFileName, linkedSource, sourceLanguage } from '../../../editor/codeDocument';
+import { projectFiles } from '../../../editor/codeDocument';
 import type { checkCopy } from '../../../i18n/codeChecks';
 import type { CheckFocus, CodeTarget } from '../useCodeEditor';
 import { combineReports, severity, supportsSyntax, type Issue } from './protocol';
@@ -21,19 +21,9 @@ type Unit = ProjectFile & { id: string };
 // The edited file is always index zero. IDs are used only for navigation,
 // never as compiler paths or substitutes for an ambiguous file name.
 export function siblings(workspace: Review['workspace'], sourceId?: string) {
-  const sources: Unit[] = [];
-  let size = 0;
   if (!workspace) return;
-  const { doc } = workspace;
-  doc.forEach((node, pos) => {
-    const { omiBlockId: id, omiSourceName } = node.attrs;
-    if (node.type.name !== 'codeBlock' || id === sourceId || linkedSource(doc, id)?.pos !== pos) return;
-    size += node.content.size;
-    if (size > projectLimit || sources.length >= fileLimit) return;
-    const language = sourceLanguage(node.attrs.language);
-    const name = codeFileName(typeof omiSourceName === 'string' ? omiSourceName : 'source', language);
-    sources.push({ id, name, language, source: node.textContent });
-  });
+  const sources = projectFiles(workspace.doc).filter(file => file.id !== sourceId);
+  const size = sources.reduce((sum, file) => sum + file.source.length, 0);
   return size > projectLimit || sources.length >= fileLimit ? 'projectLimit' : sources;
 }
 

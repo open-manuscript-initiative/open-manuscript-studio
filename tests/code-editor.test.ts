@@ -955,3 +955,101 @@ test('GitHub walks pinned folder trees without following symlinks or accepting t
   truncated = true;
   await assert.rejects(api.list(ghRepo, 'main', 'src'), { code: 'limit' });
 });
+
+test('project batch refresh fingerprints only the imported files and guards newer revisions', async () => {
+  const sections = publicationExample();
+  const blocks = sections[0]!.blocks;
+  const source = (id: string, name: string, text: string) => ({
+    ...blocks[0]!, id, content: JSON.stringify({ type: 'doc', content: [{ type: 'codeBlock',
+      attrs: { language: 'sql', omiSourceName: name, omiHideFromPublication: true },
+      content: [{ type: 'text', text }] }] }),
+  });
+  blocks[0] = source('code', 'main.sql', '-- omi:include data.sql\nSELECT * FROM t;');
+  blocks.push(source('helper', 'data.sql', 'CREATE TABLE t AS SELECT 42 AS x;'), source('other', 'unused.sql', 'SELECT 99;'));
+  const signal = new AbortController().signal;
+  const checked = checkResults(sections, true);
+  let count = 0;
+  const plans = await previewResults(checked, signal, async (_language, text, files) => {
+    count++;
+    assert.equal(files![0]!.source, text);
+    assert.deepEqual(files!.map(f => f.name), ['main.sql', 'data.sql', 'unused.sql']);
+    return { status: 'done', output: 'X,Y\nA,42', inputs: ['data.sql'] };
+  }, () => {});
+  assert.equal(count, 1);
+  const updated = updatedSections(sections, approvedResults(plans, 'First'))!;
+  assert.deepEqual(checkResults(updated, true).map(r => r.status), ['current', 'current']);
+  const changed = structuredClone(sections);
+  changed[0]!.blocks[2]!.content = changed[0]!.blocks[2]!.content.replace('42', '43');
+  assert.equal(updatedSections(changed, plans), undefined);
+  updated[0]!.blocks[3]!.content = updated[0]!.blocks[3]!.content.replace('99', '42');
+  assert.deepEqual(checkResults(updated, true).map(r => r.status), ['current', 'current']);
+  updated[0]!.blocks[2]!.content = changed[0]!.blocks[2]!.content;
+  const stale = checkResults(updated, true);
+  assert.deepEqual(stale.map(r => r.status), ['outdated', 'outdated']);
+  const next = await previewResults(stale, signal, async () =>
+    ({ status: 'done', output: 'X,Y\nA,43', inputs: ['data.sql'] }), () => {});
+  const refreshed = updatedSections(updated, approvedResults(next, 'Second'))!;
+  const manuscript = createBlankManuscript({ kind: 'project', title: 'Linked', locale: 'hu',
+    author: { displayName: 'Author', email: 'author@example.test' } });
+  manuscript.sections = refreshed;
+  const state = extractManuscriptState(manuscript);
+  const archive = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Multi-file', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(archive.validForExport, JSON.stringify(archive.diagnostics));
+  const loaded = await inspectOmiContainer(archive.bytes);
+  assert.ok(loaded.validForImport, JSON.stringify(loaded.diagnostics));
+  const saved = loaded.manuscript!;
+  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(saved).sections), /sourceCodeInputs|data\.sql|sourceCodeDigest/);
+  for (const item of checkResults(saved.sections, true)) {
+    assert.equal(item.status, 'current');
+    assert.deepEqual(item.data.sourceCodeInputs, ['data.sql']);
+    const old = restoredResult(item.data, 0, 'Third')!;
+    assert.deepEqual(old.sourceCodeInputs, ['data.sql']);
+    assert.equal(old.cells[1]![1], '42');
+  }
+});
+
+test('shared project batch verifies imported code against the live Yjs document before writing either visual', async () => {
+  const Y = await import('yjs');
+  const { watchSharedResults } = await import('../src/components/code/sharedResults.ts');
+  const sections = publicationExample();
+  const blocks = sections[0]!.blocks;
+  const source = (id: string, text: string) => ({
+    ...blocks[0]!, id, content: JSON.stringify({ type: 'doc', content: [{ type: 'codeBlock',
+      attrs: { language: 'sql', omiSourceName: id + '.sql' }, content: [{ type: 'text', text }] }] }),
+  });
+  blocks[0] = source('code', '-- omi:include data.sql\nSELECT * FROM t;');
+  blocks.push(source('data', 'CREATE TABLE t AS SELECT 42 AS x;'));
+  const items = checkResults(sections, true);
+  const plans = await previewResults(items, new AbortController().signal,
+    async () => ({ status: 'done', output: 'X,Y\nA,42', inputs: ['data.sql'] }), () => {});
+  for (const changed of [true, false]) {
+    const document = new Y.Doc();
+    const root = document.getXmlFragment('project');
+    for (const file of items[0]!.source!.project!) {
+      const code = new Y.XmlElement('codeBlock');
+      root.push([code]);
+      code.setAttribute('omiBlockId', file.id);
+      code.setAttribute('omiSourceName', file.name);
+      code.setAttribute('language', file.language);
+      code.push([new Y.XmlText(changed && file.id === 'data' ? 'SELECT 9' : file.source)]);
+    }
+    const nodes = items.map(item => {
+      const node = new Y.XmlElement('omiVisualBlock');
+      root.push([node]);
+      node.setAttribute('omiBlockId', item.id);
+      node.setAttribute('omiVisual', item.data);
+      return node;
+    });
+    const provider = { isAuthenticated: true, authorizedScope: 'read-write', synced: true, hasUnsyncedChanges: false };
+    const writer = watchSharedResults({ actor: 'Editor', document, roots: ['project'], provider, mayWrite: () => true });
+    try {
+      assert.equal(await writer.apply(approvedResults(plans, 'Editor'), () => true), changed ? 'changed' : 'applied');
+      for (const node of nodes) {
+        const data = node.getAttribute('omiVisual') as unknown as OmiTableBlockData;
+        assert.equal(data.cells[1]![1], changed ? '1' : '42');
+        assert.deepEqual(data.sourceCodeInputs, changed ? undefined : ['data.sql']);
+      }
+    } finally { writer.dispose(); document.destroy(); }
+  }
+});

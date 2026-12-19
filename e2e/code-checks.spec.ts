@@ -299,3 +299,64 @@ test('project follows unsaved renames, flags cycles and never fetches package or
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(sent).toEqual([]);
 });
+
+test('project runs the open draft with transitive TS and JSON imports and isolates failed modules', async ({ page }) => {
+  const sent: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('example.invalid') || request.postData()?.includes('projectRunProbe')) sent.push(request.url());
+  });
+  await createProject(page, [
+    ['main.ts', 'import {sum} from "./math.js"; console.log(sum(1))'],
+    ['math.ts', 'import cfg from "./data.json"; export function sum(x:number) { return cfg.start + x; }'],
+    ['data.json', '{"start":40}'],
+    ['unrelated.ts', 'throw Error("unrelated")'],
+  ]);
+  const { dialog, replace, code } = controls(page);
+  const output = dialog.getByRole('region', { name: 'Local output' });
+  await expect(output).toHaveCount(0);
+  await replace('import {sum} from "./math.js"; console.log("projectRunProbe", sum(2));');
+  await code.press('Control+Enter');
+  await expect(output).toHaveAttribute('data-state', 'done', { timeout: 15000 });
+  await expect(output.locator('pre')).toHaveText('projectRunProbe 42');
+  await expect(output).toContainText('./data.json');
+  await expect(output).toContainText('./math.js');
+  const run = dialog.getByRole('button', { name: 'Run locally' });
+  await replace('import "https://example.invalid/module.js"; console.log("skipped");');
+  await expect(output).toHaveCount(0);
+  await run.click();
+  await expect(output).toHaveAttribute('data-state', 'failed');
+  await expect(output).toContainText('main.ts:1');
+  await expect(output.getByRole('button', { name: /Insert/ })).toHaveCount(0);
+  await replace('import {sum} from "./math"; console.log(sum(7));');
+  await run.click();
+  await expect(output.locator('pre')).toHaveText('47');
+  expect(sent).toEqual([]);
+});
+
+test('project result tracks a Python helper and only refreshes the table after confirmation', async ({ page }) => {
+  await createProject(page, [
+    ['main.py', 'from calc import count\nimport omi\nomi.table([["Name", "Total"], ["A", count]])'],
+    ['calc.py', 'count = 41'],
+  ]);
+  const { dialog, replace } = controls(page);
+  const output = dialog.getByRole('region', { name: 'Local output' });
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(output).toHaveAttribute('data-state', 'done', { timeout: 15000 });
+  await output.getByRole('button', { name: 'Insert code and table' }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const cell = editor.locator('.omi-visual-block--table td textarea').nth(1);
+  const marker = editor.locator('.omi-linked-status');
+  await expect(cell).toHaveValue('41');
+  await expect(marker).toHaveCount(0);
+  await editor.locator('pre code').filter({ hasText: 'count = 41' }).dblclick();
+  await replace('count = 42');
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  await expect(marker).toContainText('Out of date');
+  await marker.getByRole('button', { name: 'Open source to rerun' }).click();
+  await dialog.getByRole('button', { name: 'Rerun locally' }).click();
+  await expect(output.locator('table')).toContainText('42', { timeout: 15000 });
+  await expect(cell).toHaveValue('41');
+  await output.getByRole('button', { name: 'Update table', exact: true }).click();
+  await expect(cell).toHaveValue('42');
+  await expect(marker).toHaveCount(0);
+});

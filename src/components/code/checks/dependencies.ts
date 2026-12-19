@@ -1,7 +1,7 @@
 import type { Node } from '@babel/types';
 import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common';
 
-export type Reference = { from: number; to: number; name: string; kind: 'script' | 'file' | 'module' | 'relative' };
+export type Reference = { typeOnly?: boolean; commonJS?: boolean; from: number; to: number; name: string; kind: 'script' | 'file' | 'module' | 'relative' };
 export type Collect = (ref: Reference) => void;
 
 export function scriptReference(node: Node, collect: Collect) {
@@ -12,7 +12,13 @@ export function scriptReference(node: Node, collect: Collect) {
     : node.type === 'CallExpression' && (node.callee.type === 'Import' ||
       (node.callee.type === 'Identifier' && node.callee.name === 'require')) ? node.arguments[0] : null;
   if (literal?.type === 'StringLiteral' && literal.start != null && literal.end != null) {
-    collect({ from: literal.start, to: literal.end, name: literal.value, kind: 'script' });
+    const typeOnly = node.type === 'TSImportType' ||
+      (node.type === 'ImportDeclaration' && (node.importKind === 'type' || (node.specifiers.length > 0 &&
+        node.specifiers.every(s => s.type === 'ImportSpecifier' && s.importKind === 'type')))) ||
+      ((node.type === 'ExportNamedDeclaration' || node.type === 'ExportAllDeclaration') && node.exportKind === 'type');
+    const commonJS = node.type === 'TSExternalModuleReference' ||
+      (node.type === 'CallExpression' && node.callee.type === 'Identifier');
+    collect({ from: literal.start, to: literal.end, name: literal.value, kind: 'script', typeOnly, commonJS });
   }
 }
 

@@ -37,7 +37,7 @@ export async function restoreSharedResult(id: string, data: DataVisual, index: n
       activeSharedResults(manuscript.id) === shared && !isExplicitAcceptanceMutationBlocked(manuscript.id) && canEdit();
   };
   if (!shared || !editable() || !sharedWritable(shared)) return 'changed';
-  const item = checkResults(manuscript.sections).find(result => result.id === id);
+  const item = checkResults(manuscript.sections, manuscript.documentStructure?.kind === 'project').find(result => result.id === id);
   if (!item?.source || JSON.stringify(item.data) !== JSON.stringify(data)) return 'changed';
   const watch = watchSharedResults(shared);
   try {
@@ -55,7 +55,7 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
     window.alert(publicationResultsCopy(locale).unconfirmed);
     return false;
   }
-  const results = checkResults(manuscript.sections);
+  const results = checkResults(manuscript.sections, manuscript.documentStructure?.kind === 'project');
   if (!results.some(item => item.status !== 'current')) return true;
 
   const watch = shared && watchSharedResults(shared);
@@ -84,7 +84,7 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
     // Mounted Yjs bindings already project the transaction. Only mirror
     // confirmed values for deferred studies that still hold the old data.
     const { sections } = useStudioStore.getState().manuscript;
-    const live = new Map(checkResults(sections).map(item => [item.id, item]));
+    const live = new Map(checkResults(sections, manuscript.documentStructure?.kind === 'project').map(item => [item.id, item]));
     const deferred: Proposal[] = [];
     for (const plan of proposals) {
       const current = live.get(plan.item.id);

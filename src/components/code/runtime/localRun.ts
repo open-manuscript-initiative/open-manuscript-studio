@@ -1,3 +1,4 @@
+import { withinBudget } from '../checks/project';
 import { runBoundedLocalWorker, type LocalWorkerPort } from '../../../services/boundedLocalWorker';
 import { prepare } from './prepare';
 import { decodeResult, maxSource, timeLimit, type Job, type Result, type Runnable } from './protocol';
@@ -7,10 +8,10 @@ export type ModuleCache = { current: Pick<Job, 'language' | 'module'> | null };
 
 // Reuse only compiled instructions. Every execution gets a fresh bounded worker.
 export async function runLocalSource(
-  language: Runnable, source: string, signal: AbortSignal, cache: ModuleCache, started?: () => void,
+  language: Runnable, source: string, signal: AbortSignal, cache: ModuleCache, started?: () => void, project?: Job['project'],
 ): Promise<LocalOutcome> {
   signal.throwIfAborted();
-  if (source.length > maxSource || new TextEncoder().encode(source).length > maxSource || source.includes('\0')) {
+  if ((project && !withinBudget(project)) || source.length > maxSource || new TextEncoder().encode(source).length > maxSource || source.includes('\0')) {
     return { status: 'tooLarge' };
   }
   const loading = new AbortController();
@@ -27,7 +28,7 @@ export async function runLocalSource(
     const outcome = await runBoundedLocalWorker(
       () => new Worker(new URL('./source.worker.ts', import.meta.url),
         { type: 'module', name: 'omi-local-source' }) as unknown as LocalWorkerPort<Job>,
-      { module, language, source }, decodeResult, timeLimit, signal,
+      { module, language, source, project }, decodeResult, timeLimit, signal,
     );
     return outcome.status === 'completed' ? outcome.value
       : { status: outcome.reason === 'timeout' ? 'timeout' : 'unavailable' };
