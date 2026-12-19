@@ -3,8 +3,8 @@ import { projectTools } from '../../../i18n/projectTools';
 import type { Point } from '../runtime/debugFrames';
 import type { ProjectFile } from './project';
 
-export function DebugStack({ point, files, lang, watches, jump }: {
-  point: Point; files: ProjectFile[]; lang: string; watches: string[];
+export function DebugStack({ previous, point, files, lang, watches, jump }: {
+  previous?: Point; point: Point; files: ProjectFile[]; lang: string; watches: string[];
   jump: (pos: { from: number; to: number }) => void;
 }) {
   const copy = projectTools(lang);
@@ -13,11 +13,18 @@ export function DebugStack({ point, files, lang, watches, jump }: {
   const source = files.find(item => item.name === file)!.source;
   const lines = source.split('\n');
   const start = Math.max(0, line - 3);
+  const before = new Map(previous?.locals);
   const values = new Map(point.locals);
   return <div className="code-stack">
     {!!watches.length && <section aria-label={copy.watches}>
       <strong>{copy.watches}</strong>
-      {watches.map(name => <div key={name}><code>{name} = {JSON.stringify(values.get(name)) ?? copy.missingValue}</code></div>)}
+      {watches.map(name => {
+        const current = JSON.stringify(values.get(name)) ?? copy.missingValue;
+        const changed = previous && before.get(name) !== values.get(name);
+        return <div key={name}><code>{name} = {changed ? <ins>{current}</ins> : current}</code>
+          {changed && <small> · {copy.previousValue} <del>{JSON.stringify(before.get(name)) ?? copy.missingValue}</del></small>}
+        </div>;
+      })}
     </section>}
     <strong>{copy.stack}</strong>
     <ol aria-label={copy.stack}>{point.stack.map((item, index) =>

@@ -76,3 +76,15 @@ export function decodePoint(row: string, limits: Map<string, number>) {
   try { return readPoint(JSON.parse(row.slice(5)), limits); }
   catch { return; }
 }
+
+export type Advance = 'into' | 'over' | 'out' | 'continue' | { file: string; line: number };
+
+// Use the depth at the last suspension, not the last event. A real breakpoint
+// inside a callee still wins over step-over, step-out or run-to-cursor.
+export function shouldPause(point: Point, stops: Stop[], advance: Advance, depth: number) {
+  if (advance === 'into' || matchesStop(point, stops)) return true;
+  if (advance === 'over') return point.stack.length <= depth;
+  if (advance === 'out') return point.stack.length < depth;
+  if (advance === 'continue') return false;
+  return point.stack[0]!.file === advance.file && point.stack[0]!.line === advance.line;
+}

@@ -3,9 +3,9 @@ import { withinBudget, type ProjectFile } from '../checks/project';
 import type { LocalOutcome } from './localRun';
 import { prepare } from './prepare';
 import { canRun, decodeResult, timeLimit } from './protocol';
-import { lineLimits, readPoint, type Settings, type Point, type Stop } from './debugFrames';
+import { lineLimits, readPoint, type Settings, type Advance, type Point, type Stop } from './debugFrames';
 
-export type LiveFrame = Point & { resume: (step: boolean, stops: Stop[]) => void };
+export type LiveFrame = Point & { resume: (step: Advance, stops: Stop[]) => void };
 const unavailable = { status: 'unavailable' } as const;
 
 export async function liveRun(files: ProjectFile[], settings: Settings, signal: AbortSignal,

@@ -202,3 +202,13 @@
 @media (max-width: 600px) {
   .omi-code-editor .code-debug-options > div { grid-template-columns: minmax(0, 1fr) 4.5rem; }
 }
+
+.omi-code-editor .code-break-gutter .cm-gutterElement { cursor: pointer; padding-inline: 3px; }
+.omi-code-editor .code-break-dot {
+  display: inline-block; vertical-align: middle; width: 10px; height: 10px;
+  border-radius: 50%; border: 1px solid transparent; box-sizing: border-box;
+}
+.omi-code-editor .code-break-gutter .cm-gutterElement:hover .code-break-dot { border-color: #b42338; }
+.omi-code-editor .code-break-dot.is-stop { background: #b42338; }
+.omi-code-editor .code-break-dot.is-rule { border: 2px solid #b42338; transform: rotate(45deg); border-radius: 2px; }
+.omi-code-editor .cm-line.code-paused-line { background-color: #fff0bc; box-shadow: inset 3px 0 #b87500; }

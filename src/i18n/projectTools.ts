@@ -1,4 +1,12 @@
 const en = {
+  depthLimit: 'At 32 visible frames, step over and step out are unavailable.',
+  toggleStop: 'Toggle a line breakpoint in the gutter or with F9',
+  clearStops: 'Clear all breakpoints',
+  otherStops: 'Line stops in other files',
+  over: 'Step over',
+  out: 'Step out',
+  toCursor: 'Run to cursor',
+  previousValue: 'Previous stop',
   addStop: 'Add breakpoint',
   stopFile: 'Source file',
   stopLine: 'Line number',
@@ -41,6 +49,14 @@ const en = {
   none: 'Clear selection',
 };
 const hu: typeof en = {
+  depthLimit: 'A verem elérte a 32 látható hívást. Az átlépés és a hívóhoz való visszatérés itt nem érhető el.',
+  toggleStop: 'Soronkénti töréspont váltása a margón vagy az F9 billentyűvel',
+  clearStops: 'Összes töréspont törlése',
+  otherStops: 'Más fájlokban megjelölt sorok',
+  over: 'Hívás átlépése',
+  out: 'Kilépés a hívóhoz',
+  toCursor: 'Futtatás a kurzorig',
+  previousValue: 'Előző megállás',
   addStop: 'Töréspont hozzáadása',
   stopFile: 'Forrásfájl',
   stopLine: 'Sorszám',
@@ -83,6 +99,14 @@ const hu: typeof en = {
   none: 'Kijelölés törlése',
 };
 const de: typeof en = {
+  depthLimit: 'Bei 32 sichtbaren Einträgen sind Überspringen und Funktion verlassen nicht verfügbar.',
+  toggleStop: 'Zeilenhaltepunkt am Rand oder mit F9 umschalten',
+  clearStops: 'Alle Haltepunkte entfernen',
+  otherStops: 'Markierte Zeilen in anderen Dateien',
+  over: 'Überspringen',
+  out: 'Funktion verlassen',
+  toCursor: 'Bis zum Cursor ausführen',
+  previousValue: 'Letzter Halt',
   addStop: 'Haltepunkt hinzufügen',
   stopFile: 'Quelldatei',
   stopLine: 'Zeilennummer',

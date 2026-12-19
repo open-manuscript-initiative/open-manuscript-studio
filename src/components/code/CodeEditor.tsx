@@ -1,3 +1,5 @@
+import { debugGutter } from './checks/debugGutter';
+import { newSession, forgetFile, type DebugSession } from './checks/breakpoints';
 import { canFormat, formatSources, type FormatJob } from './checks/format';
 import { SymbolRenamePanel, type RenameLookup } from './checks/SymbolRenamePanel';
 import { SourceTabs } from './SourceTabs';
@@ -60,11 +62,14 @@ type Tabs = { order: string[]; parked: Map<string, BufferState> };
 export default function CodeEditor(props: Props) {
   const id = props.target?.sourceId;
   const [tabs, setTabs] = useState<Tabs>(() => ({ order: id ? [id] : [], parked: new Map() }));
-  return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} tabs={tabs} setTabs={setTabs} />;
+  const [markers, setMarkers] = useState(newSession);
+  const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
+  return <EditorBuffer debug={debug} key={id ?? props.target?.newSource?.id} {...props} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs }:
-  Props & { tabs: Tabs; setTabs: (value: Tabs) => void }) {
+function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, debug }:
+  Props & { debug: DebugSession; tabs: Tabs; setTabs: (value: Tabs) => void }) {
+  const [, setMarkers] = debug;
   const [restored] = useState(() => target?.sourceId ? tabs.parked.get(target.sourceId) : undefined);
   const [expanded, expand] = useState(false);
   const lang = locale.toLowerCase().split('-')[0] ?? 'en';
@@ -177,6 +182,9 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       : EditorState.create({ doc: file.doc, extensions });
     const editor = new EditorView({ parent: host.current!, state });
     if (tab) {
+      // fromJSON recreates Text. Checks and navigation guard against stale
+      // results by comparing identity with the mounted editor's document.
+      setDoc(state.doc);
       const head = state.selection.main.head;
       const line = state.doc.lineAt(head);
       setCursor({ line: line.number, column: head - line.from + 1 });
@@ -193,9 +201,10 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
       EditorView.contentAttributes.of({ 'aria-label': copy.title, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       language === 'text' ? [] : lintGutter(), syntax(language), suggests, indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
+      sourceId && canRun(language) && language !== 'sql' ? debugGutter(sourceId, debug, projectTools(lang).toggleStop) : [],
       wrap ? EditorView.lineWrapping : [],
     ]) });
-  }, [file, settings, language, indent, wrap, lang, copy.title, suggests]);
+  }, [file, settings, language, indent, wrap, lang, copy.title, suggests, sourceId, debug]);
 
   useEffect(() => {
     if (!dirty && !updatedMetadata && !otherDrafts && !(sourceId && draft)) return;
@@ -211,7 +220,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       effects: EditorView.scrollIntoView(checksFocus.from, { y: 'center' }) });
   }, [checksFocus, file, initial, restored]);
 
-  const checks = useCodeChecks(view, doc, language, lang, {
+  const checks = useCodeChecks(view, doc, language, lang, debug, {
     workspace: destination?.workspace, sourceId: destination?.sourceId, name: sourceName,
     openFiles, draft: draft || otherDrafts, focus: checksFocus, busy, targets: workspace?.results,
     entryId: execution.entryId, selectEntry: execution.selectEntry,
@@ -237,13 +246,18 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         (next.workspace?.doc.eq(workspace!.doc) || next === tabs.parked.get(id)?.target)) {
       const parked = new Map(tabs.parked);
       const order = tabs.order.filter(item => !discard || item !== sourceId);
-      if (discard) parked.delete(sourceId);
-      else parked.set(sourceId, { target: destination, file, language, name, saved, doc, indent, autoFormat, wrap, draft, invalid: !!invalidPath,
+      if (discard) {
+        parked.delete(sourceId);
+        setMarkers(prev => forgetFile(prev, sourceId));
+      } else parked.set(sourceId, { target: destination, file, language, name, saved, doc, indent, autoFormat, wrap, draft, invalid: !!invalidPath,
         unit: project[0]!, snapshot: editor.state.toJSON({ history: historyField }),
         scroll: editor.scrollDOM.scrollTop, left: editor.scrollDOM.scrollLeft });
       if (!order.includes(id)) order.push(id);
       setTabs({ parked, order });
-    } else setTabs({ order: id ? [id] : [], parked: new Map() });
+    } else {
+      setMarkers(newSession());
+      setTabs({ order: id ? [id] : [], parked: new Map() });
+    }
     navigate(next, focus);
   }
   function switchTab(id: string, discard = false) {
@@ -266,6 +280,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     }
     const parked = new Map(tabs.parked);
     parked.delete(id);
+    setMarkers(prev => forgetFile(prev, id));
     setTabs({ order, parked });
   }
   // The formatter works on immutable copies. Reject the entire result when
@@ -328,6 +343,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   const reset = (next: typeof file) => {
     setNotice('');
     execution.resetEntry();
+    if (sourceId) setMarkers(prev => forgetFile(prev, sourceId));
     setAutoFormat(false);
     setFile(next);
     setDoc(next.doc);

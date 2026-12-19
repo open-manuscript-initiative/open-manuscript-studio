@@ -1,3 +1,4 @@
+import type { DebugSession } from './breakpoints';
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import { CircleAlert, CircleOff, ListChecks, LoaderCircle, TriangleAlert, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
@@ -28,7 +29,7 @@ const subscribeNone = () => () => {};
 const current = () => true;
 const delay = 450;
 
-export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, language: CodeLanguage, lang: string, review: Review) {
+export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, language: CodeLanguage, lang: string, debug: DebugSession, review: Review) {
   const copy = checkCopy(lang);
   const { workspace, sourceId, name, focus } = review;
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
@@ -164,7 +165,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
         {!project && typeof result === 'object' && result.truncated && <strong>{copy.truncated}</strong>}
       </> : summary}</div>
       {project && <TrialRun {...project} review={review} lang={lang} />}
-      {project && <TracePanel files={project.files} lang={lang} busy={review.busy} jump={jump} />}
+      {project && <TracePanel debug={debug} view={view} {...project} lang={lang} busy={review.busy} jump={jump} />}
       {project && <PackageList files={project.files} lang={lang} />}
       {project && <ProjectTests files={project.files} lang={lang} busy={review.busy} />}
       <ResultImpact files={project?.files} review={review} lang={lang} />

@@ -1,6 +1,6 @@
 import { execute, type Pause } from './execute';
 import { liveScript } from './liveScript';
-import { decodePoint, lineLimits, matchesStop, type Point, type Settings } from './debugFrames';
+import { decodePoint, lineLimits, shouldPause, type Advance, type Point, type Settings } from './debugFrames';
 import type { Job, Result } from './protocol';
 
 const scope = self as unknown as {
@@ -14,17 +14,19 @@ scope.onmessage = async ({ data }: MessageEvent<{ job: Job; settings: Settings }
   const limits = lineLimits(job.project!);
   let stops = settings.stops;
   job.priority = [...new Set([...settings.watches, ...stops.flatMap(s => s.condition ? [s.condition.key] : [])])];
-  let single = !stops.length;
+  let advance: Advance = stops.length ? 'continue' : 'into';
+  let depth = 0;
   let sequence = 0;
   const pause: Pause = row => {
     const point = decodePoint(row, limits);
-    if (!point || (!single && !matchesStop(point, stops))) return;
+    if (!point || !shouldPause(point, stops, advance, depth)) return;
     return new Promise<void>(resume => {
       scope.onmessage = ({ data: command }) => {
         if (command.sequence !== sequence) return;
         scope.onmessage = null;
         stops = command.stops;
-        single = command.step;
+        depth = point.stack.length;
+        advance = command.step;
         resume();
       };
       scope.postMessage({ point, sequence: ++sequence });
