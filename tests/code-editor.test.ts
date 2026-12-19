@@ -725,3 +725,17 @@ test('an ambiguous or blank key in either version reports the row and produces n
     }
   }
 });
+
+test('autosave preserves ProseMirror equality for linked results without optional labels', () => {
+  const data = readDataOutput('Year,Count\n1700,42\n', 'sql')!;
+  const initial = paragraphState(true);
+  for (const output of [tableResult(data, true), chartResult(data, true, 'line')!, chartResult(data, true, 'scatter')!]) {
+    const pair = initial.apply(codeTransaction(initial, { kind: 'both', output, linkSource: true,
+      hideFromPublication: true, language: 'sql', text: 'SELECT 1700, 42' })!);
+    const persisted = schema.nodeFromJSON(JSON.parse(JSON.stringify(pair.doc.toJSON())));
+    assert.ok(pair.doc.eq(persisted), output.kind);
+  }
+  const labeled = chartResult({ ...data, title: 'Years', caption: 'Data' }, true, 'bar')!;
+  assert.equal(labeled.title, 'Years');
+  assert.equal(labeled.caption, 'Data');
+});

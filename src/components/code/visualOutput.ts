@@ -79,8 +79,14 @@ export function readDataOutput(output: string, language: CodeLanguage): DataOutp
   }
 }
 
+// ProseMirror distinguishes an absent attribute from one set to undefined.
+// Use the JSON shape up front so autosave cannot invalidate an open editor.
+function resultCaption(data: DataOutput) {
+  return data.caption === undefined ? {} : { caption: data.caption };
+}
+
 export function tableResult(data: DataOutput, header: boolean): OmiTableBlockData {
-  return { kind: 'table', headerRows: header ? 1 : 0, cells: data.cells, caption: data.caption };
+  return { kind: 'table', headerRows: header ? 1 : 0, cells: data.cells, ...resultCaption(data) };
 }
 
 export function chartResult(data: DataOutput, header: boolean, type: OmiChartType): OmiChartBlockData | undefined {
@@ -93,13 +99,14 @@ export function chartResult(data: DataOutput, header: boolean, type: OmiChartTyp
   if (type === 'pie' || type === 'donut') {
     if (width !== 2 || rows.some(row => parseChartNumber(row[1]!) < 0) || !rows.some(row => parseChartNumber(row[1]!) > 0)) return;
   }
+  const labels = { ...resultCaption(data), ...(data.title === undefined ? {} : { title: data.title }) };
   if (type === 'scatter') {
     // Studio uses a label column followed by X and Y.
     if (width === 2 && rows.every(row => numeric(row[0]!)) && cells.length * 3 <= MAX_TABLE_CELLS) {
       return { kind: 'chart', chartType: type, cells: cells.map((row, i) => [i ? String(i) : '', ...row]),
-        title: data.title, caption: data.caption };
+        ...labels };
     }
     if (width !== 3) return;
   }
-  return { kind: 'chart', chartType: type, cells, title: data.title, caption: data.caption };
+  return { kind: 'chart', chartType: type, cells, ...labels };
 }
