@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Play, Square, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
 import type { CodeTarget } from './useCodeEditor';
 import { OutputView } from './OutputView';
-import type { CodeLanguage, CodeOutput } from '../../editor/codeDocument';
+import { entryFirst, type SourceUnit, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
 import type { codeEditorCopy } from '../../i18n/codeEditor';
+import { fileIndex } from '../../model/codeFiles';
 import { runLocalSource } from './runtime/localRun';
 import { canRun, maxSource, type Job, type Result } from './runtime/protocol';
 
@@ -21,12 +22,21 @@ interface Run {
 }
 
 export function useLocalRun(
-  doc: Text, language: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
+  doc: Text, draftLanguage: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
   locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) => void,
-  destination?: CodeTarget, rerun = false, project?: Job['project'],
+  destination?: CodeTarget, rerun = false, files?: SourceUnit[],
 ) {
+  // Keep the draft first for editing and result links. Only the worker snapshot
+  // is reordered. Choose by block ID so a rename cannot redirect a run.
+  const [entryId, chooseEntry] = useState('');
+  const project = useMemo(() => files && entryId ? entryFirst(files, entryId) : files, [files, entryId]);
+  const entry = project?.[0];
+  const preview = !!entryId;
+  const language = entry?.language ?? draftLanguage;
+  const length = entry?.source.length ?? doc.length;
   const workspace = destination?.workspace;
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
+  const ready = !stale && (!preview || !!entry) && canRun(language) && length > 0;
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);
   const [last, setLast] = useState<Run>();
@@ -48,14 +58,14 @@ export function useLocalRun(
   }
 
   async function run() {
-    if (stale || !canRun(language) || !doc.length || active.current) return;
-    if (doc.length > maxSource) return publish('tooLarge');
+    if (!ready || active.current) return;
+    if (length > maxSource) return publish('tooLarge');
     const controller = new AbortController();
     const { signal } = controller;
     active.current = controller;
     publish('preparing');
     try {
-      const result = await runLocalSource(language, doc.toString(), signal, compiled, () => publish('running'), project);
+      const result = await runLocalSource(language, entry?.source ?? doc.toString(), signal, compiled, () => publish('running'), project);
       if (!signal.aborted) publish(result.status, 'output' in result ? result.output : '', 'inputs' in result ? result.inputs : undefined);
     } catch {
       if (!signal.aborted) publish('unavailable');
@@ -64,11 +74,31 @@ export function useLocalRun(
     }
   }
 
-  const action = rerun ? copy.rerun : copy.run;
+  const options = useMemo(() => files?.filter((file, i) => i > 0 && canRun(file.language)), [files]);
+  const usesDraft = useMemo(() => {
+    if (!preview || !project || !files || !result?.inputs) return false;
+    const index = fileIndex(project);
+    const resolve = language === 'javascript' || language === 'typescript' ? index.script : index.lookup;
+    return result.inputs.some(key => {
+      const match = resolve(key);
+      return match.length === 1 && project[match[0]!] === files[0];
+    });
+  }, [files, language, preview, project, result]);
+  const action = rerun && !preview ? copy.rerun : copy.run;
   const title = stale ? copy.stale : canRun(language)
-    ? (project ? copy.projectRun + ' · ' + project[0]!.name : action) + ' (Ctrl/⌘ + Enter)' : copy.supported;
+    ? (entry ? copy.projectRun + ' · ' + entry.name : action) + ' (Ctrl/⌘ + Enter)' : copy.supported;
   return {
     run,
+    resetEntry: () => chooseEntry(''),
+    preview,
+    selector: files && !!options?.length && <label className="code-entry">
+      {copy.entry}
+      <select aria-label={copy.entry} disabled={stale} value={entryId} title={entry?.name}
+        onChange={event => chooseEntry(event.target.value)}>
+        <option value="">{copy.currentFile} · {files[0]!.name}</option>
+        {options.map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
+      </select>
+    </label>,
     clear: () => setLast(undefined),
     control: running ? (
       <button type="button" className="code-stop" aria-label={copy.stop} title={copy.stop} onClick={stop}>
@@ -76,22 +106,26 @@ export function useLocalRun(
       </button>
     ) : (
       <div className="code-run-action" title={title}>
-        <button type="button" className="code-run" aria-label={action} disabled={stale || !canRun(language) || !doc.length}
+        <button type="button" className="code-run" aria-label={action} disabled={!ready}
           onClick={() => void run()}><Play aria-hidden="true" size={16} />{action}</button>
       </div>
     ),
     panel: result && (
       <section className="code-output" aria-label={copy.output} data-state={result.status}>
         <div>
-          <strong>{copy.output}{project && ' · ' + project[0]!.name}</strong>
+          <strong>{copy.output}{entry && ' · ' + entry.name}</strong>
           <span role="status">{copy[result.status]}</span>
           {!running && <button type="button" aria-label={copy.clearOutput} title={copy.clearOutput}
             onClick={() => setLast(undefined)}><X size={16} /></button>}
         </div>
+        {preview && result.status === 'done' && <small className="code-run-preview">
+          {usesDraft ? copy.included : copy.unused} {copy.previewRun}
+        </small>}
         {!!result.inputs?.length && <small className="code-run-inputs">{copy.runInputs} · {result.inputs.join(', ')}</small>}
         {result.status === 'done' && result.output.trim()
           ? <OutputView output={result.output} language={language} locale={locale} copy={copy}
-              insert={insertOutput && ((output, both, id, link) => insertOutput(output, both, id, link, result.inputs))} destination={destination} />
+              insert={!preview && insertOutput ? (output, both, id, link) => insertOutput(output, both, id, link, result.inputs) : undefined}
+              destination={preview ? undefined : destination} />
           : result.output && <pre tabIndex={0}>{result.output}</pre>}
       </section>
     ),

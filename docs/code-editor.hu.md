@@ -98,7 +98,11 @@ A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, 
 
 ### Több fájl futtatása a Projektben
 
-A megnyitott forrásfájl a program belépési pontja. A **Helyi futtatás** gombbal vagy a **Ctrl+Enter** billentyűvel indíthatod. A Stúdió a szerkesztőben lévő legfrissebb változatot és az általa hivatkozott projektfájlokat használja. A különálló programok érintetlenek maradnak. A függőségeket a **Projekt ellenőrzése** gombbal előre áttekintheted. A futtató akkor is megkeresi őket, ha az automatikus kódellenőrzést kikapcsoltad.
+Alapértelmezés szerint a megnyitott fájlból indul a program. Ha van másik futtatható forrás a Projektben, az **Indítófájl** listából választhatod ki. A választás csak a megnyitott szerkesztőben érvényes, és önmagában nem indít futtatást. A **Helyi futtatás** gombbal vagy a **Ctrl+Enter** billentyűvel indíthatod.
+
+A Stúdió az indítófájlból kiindulva követi a közvetlen és közvetett hivatkozásokat. Az éppen szerkesztett fájlt az aktuális nevével és tartalmával veszi figyelembe, akkor is, ha még nem alkalmaztad a módosításokat. A különálló programok érintetlenek maradnak. A függőségeket a **Projekt ellenőrzése** gombbal előre áttekintheted. A futtató akkor is megkeresi őket, ha az automatikus kódellenőrzést kikapcsoltad.
+
+Ha másik fájlt indítasz, a **Helyi kimenet** panelen előnézetet kapsz. A panel jelzi, hogy az aktuális fájl szerepel-e a program függőségei között. Az indítófájl váltása megszakítja a futó programot és törli a korábbi kimenetet. A szerkesztett szöveg megmarad.
 
 #### Kipróbálható példa két Python-fájllal
 
@@ -119,7 +123,9 @@ A megnyitott forrásfájl a program belépési pontja. A **Helyi futtatás** gom
    omi.chart("bar", adatok, "Fennmaradt iratok")
    ```
 
-3. A grafikonon a 42-es érték jelenik meg. A kódot és a grafikont együtt is beillesztheted. Ha később módosítod a `szamitas.py` függvényét, és frissíted a kódblokkot, a grafikon elavultként jelenik meg. Az újrafuttatáshoz a Stúdió a `main.py` fájlt nyitja meg.
+3. A grafikonon a 42-es érték jelenik meg. Illeszd be együtt a kódot és a grafikont.
+4. Nyisd meg a `szamitas.py` fájlt, és cseréld a függvény törzsét a `return sum(adatok) + 1` sorra. Válaszd a `main.py` fájlt az **Indítófájl** listában, és nyomd meg a **Ctrl+Enter** billentyűkombinációt. Az előnézetben 43 jelenik meg. A kéziratban továbbra is 42 látható.
+5. A véglegesítéshez frissítsd a `szamitas.py` kódblokkját. A grafikon most elavultként jelenik meg. A jelzésből nyisd meg a `main.py` fájlt, futtasd újra, majd hagyd jóvá a grafikon frissítését. Így a grafikon a főprogramhoz kapcsolódik.
 
 #### Melyik fájl hogyan tölthető be?
 

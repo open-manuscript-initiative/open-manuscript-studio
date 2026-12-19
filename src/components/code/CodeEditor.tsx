@@ -152,6 +152,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   const close = () => { if (canDiscard()) onClose(); };
   const reset = (next: typeof file) => {
     setNotice('');
+    execution.resetEntry();
     setFile(next);
     setDoc(next.doc);
     setSaved(next.doc);
@@ -256,7 +257,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
       }}>
       <div className="code-title">
         <CodeXml aria-hidden="true" /><strong>{copy.title}</strong>
-        <span>{project && project.length > 1 && canRun(language) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
+        <span>{project && project.length > 1 && (execution.preview || canRun(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
       </div>
       <div className="code-tools">
@@ -305,6 +306,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
             {copy.hideCode}
           </label>}
         {checks.control}
+        {execution.selector}
         {execution.control}
       </div>
       {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
