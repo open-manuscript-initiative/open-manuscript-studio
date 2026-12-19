@@ -324,7 +324,7 @@ test('shared result refresh reaches a second client and persistence across two s
   await import('./register-ts-extension-loader.mjs');
   const { watchSharedResults } = await import('../src/components/code/sharedResults.ts');
   const { sourceDigest } = await import('../src/editor/codeDocument.ts');
-  const { previewResults } = await import('../src/components/code/publicationResults.ts');
+  const { approvedResults, previewResults } = await import('../src/components/code/publicationResults.ts');
   members.clear();
   snapshots.clear();
   members.set('a', { userId: 'owner', role: 'OWNER' });
@@ -358,11 +358,11 @@ test('shared result refresh reaches a second client and persistence across two s
       values(b.document).join() === '1,1', 'both fragments synchronized');
     const updates = [];
     a.document.on('update', () => updates.push(values(a.document)));
-    const session = { document: b.document, provider: b.provider, roots, mayWrite: b.ready };
+    const session = { actor: 'Editor', document: b.document, provider: b.provider, roots, mayWrite: b.ready };
     const batch = watchSharedResults(session);
     const proposals = await previewResults(items, new AbortController().signal,
       async (_, sql) => ({ status: 'done', output: 'Count\n' + sql.slice(-1) }), () => {});
-    assert.equal(await batch.apply(proposals, () => true), 'applied');
+    assert.equal(await batch.apply(approvedResults(proposals, session.actor), () => true), 'applied');
     batch.dispose();
     await until(() => values(a.document).join() === '2,3', 'batch received by owner');
     assert.deepEqual(updates, [['2', '3']]);
@@ -375,6 +375,27 @@ test('shared result refresh reaches a second client and persistence across two s
         return values(doc).join() === '2,3';
       } finally { doc.destroy(); }
     }, 'batch persisted in shared snapshot');
+    const data = doc => doc.getXmlFragment(roots[0]).get(1).getAttribute('omiVisual');
+    const current = { ...items[0], data: data(a.document), status: 'current' };
+    assert.equal(current.data.resultHistory.current.actor, 'Editor');
+    const restore = watchSharedResults({ actor: 'Owner', document: a.document, provider: a.provider, roots, mayWrite: a.ready });
+    try {
+      assert.equal(await restore.restore(current, 0, () => true), 'applied');
+      assert.equal(await restore.restore(current, 0, () => true), 'changed');
+      await until(() => values(b.document).join() === '1,3', 'single restore received by editor');
+      const history = data(b.document).resultHistory;
+      assert.equal(history.current.actor, 'Owner');
+      assert.equal(history.current.action, 'restored');
+      assert.equal(history.previous[0].change.actor, 'Editor');
+      assert.equal(data(b.document).sourceCodeDigest, items[0].data.sourceCodeDigest);
+      await until(() => {
+        const doc = new Y.Doc();
+        try {
+          Y.applyUpdate(doc, snapshots.get(room));
+          return values(doc).join() === '1,3' && data(doc).resultHistory.previous[0].cells[1][0] === '2';
+        } finally { doc.destroy(); }
+      }, 'restored result and history persisted');
+    } finally { restore.dispose(); }
   } finally {
     for (const client of clients) client.close();
     await service.stopCollaborationServer(server);

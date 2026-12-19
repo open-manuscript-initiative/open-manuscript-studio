@@ -1,3 +1,4 @@
+import { recordResult } from '../model/resultHistory';
 import type { Node } from '@tiptap/pm/model';
 import { sha256HexSync } from '../model/stateDigest';
 import { type EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
@@ -151,7 +152,7 @@ export type CodeInsertion =
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
 // Never interpret source as HTML, and never replace a selection containing notes or citations.
-export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
+export function codeTransaction(state: EditorState, insertion: CodeInsertion, actor?: string) {
   const { $from, $to } = state.selection;
   const type = state.schema.nodes.codeBlock;
   const selected = selectedVisual(state);
@@ -166,6 +167,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
     const target = refreshTargets(state).find(item => item.id === insertion.targetId);
     if (!sourceId || !target || target.linked === insertion.enabled) return null;
     const data = { ...target.data };
+    delete data.resultHistory;
     if (insertion.enabled) {
       data.sourceCodeBlockId = sourceId;
       data.sourceCodeDigest = 'linked:' + blockDigest($from.parent);
@@ -221,7 +223,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
       const pos = tr.mapping.map(target.pos);
       const node = tr.doc.nodeAt(pos);
       if (node?.attrs.omiBlockId !== target.id) return null;
-      tr.setNodeMarkup(pos, undefined, { ...node.attrs, omiVisual: data });
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, omiVisual: recordResult(target.data, data, actor) });
       tr.setSelection(NodeSelection.create(tr.doc, pos));
       return tr.scrollIntoView();
     }
@@ -247,7 +249,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
       }
       const node = visual.createChecked({
         omiBlockId: id, omiAnchorId: id, omiBlockType: output.kind,
-        omiSectionId: (selected ?? $to.node(1)).attrs.omiSectionId, omiVisual: data,
+        omiSectionId: (selected ?? $to.node(1)).attrs.omiSectionId, omiVisual: recordResult(undefined, data, actor, 'created'),
       });
       tr.replaceWith(start, end, node);
       tr.setSelection(NodeSelection.create(tr.doc, start));

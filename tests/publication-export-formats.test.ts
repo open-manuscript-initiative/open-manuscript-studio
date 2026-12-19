@@ -572,13 +572,15 @@ test('publication formats omit source bytes while retaining the linked result an
   section.blocks = [
     { id: 'hidden-code', type: 'paragraph', content: doc(code(true)) },
     { id: 'result', type: 'table', content: '', visual: { kind: 'table', sourceCodeBlockId: 'hidden-code', sourceCodeDigest: 'PrivateCodeDigest',
+      resultHistory: { current: { actor: 'PrivateEditorName', action: 'updated', at: '2026-01-01T10:00:00.000Z' },
+        previous: [{ cells: [['PrivatePastValue']] }] },
       headerRows: 1, cells: [['Category', 'Total'], ['Letters', '597']] } },
     { id: 'mixed', type: 'paragraph', content: doc(code(true), code(false)) },
   ];
   const before = JSON.stringify(manuscript);
   const projected = publicPublicationManuscript(manuscript);
   assert.deepEqual(projected.sections[0]!.blocks.map(block => block.id), ['result', 'mixed']);
-  assert.doesNotMatch(JSON.stringify(projected.sections), /OmitSourceMarker|sourceCodeBlockId|PrivateCodeDigest|sourceCodeDigest/);
+  assert.doesNotMatch(JSON.stringify(projected.sections), /OmitSourceMarker|sourceCodeBlockId|PrivateCodeDigest|sourceCodeDigest|PrivateEditorName|PrivatePastValue|resultHistory/);
   const zipText = (bytes: Uint8Array) => [...readStoreZipEntries(bytes).values()]
     .map(entry => new TextDecoder().decode(entry)).join('\n');
   const outputs = {
@@ -589,7 +591,7 @@ test('publication formats omit source bytes while retaining the linked result an
     mif: buildMifExport(manuscript).text, sla: buildSlaExport(manuscript).text, xtg: buildXtgExport(manuscript).text,
   };
   for (const [format, output] of Object.entries(outputs)) {
-    assert.doesNotMatch(output, /OmitSourceMarker|sourceCodeBlockId|PrivateCodeDigest|sourceCodeDigest/, format);
+    assert.doesNotMatch(output, /OmitSourceMarker|sourceCodeBlockId|PrivateCodeDigest|sourceCodeDigest|PrivateEditorName|PrivatePastValue|resultHistory/, format);
     assert.match(output, /VisibleListing/, format);
     assert.match(output, /Letters/, format);
   }

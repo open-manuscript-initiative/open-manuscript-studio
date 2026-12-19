@@ -1,3 +1,5 @@
+import { ResultAttribution } from './ResultHistory';
+import { readResultHistory } from '../../model/resultHistory';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ApplyOutcome } from './sharedResults';
@@ -114,6 +116,7 @@ function ResultsDialog({ locale, results, valid, editable, shared, commit, resta
           const plan = plans.get(item);
           const title = visual[item.data.kind] + ' — ' + description(item.data);
           const source = item.source;
+          const change = readResultHistory(item.data)?.current;
           return <li key={index}>
             <label>
               <input type="checkbox" checked={selected.has(item) && canEdit}
@@ -128,6 +131,7 @@ function ResultsDialog({ locale, results, valid, editable, shared, commit, resta
             </label>
             <div>{item.section && item.section + ' · '}{item.status !== 'current' && code[item.status]}
               {source && !eligible(item) && ' · ' + copy.unsupported}</div>
+            {change && <small><ResultAttribution change={change} locale={locale} /></small>}
             {source && <details>
               <summary>{copy.source} · {source.language}</summary>
               <pre>{source.text}</pre>

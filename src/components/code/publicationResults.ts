@@ -1,3 +1,4 @@
+import { readResultHistory, recordResult } from '../../model/resultHistory';
 import type { JSONContent } from '@tiptap/core';
 import { compareResult, sourceDigest, sourceLanguage, type CodeLanguage, type ResultStatus } from '../../editor/codeDocument';
 import { walkManuscriptStructure, mapManuscriptBlocks } from '../../model/manuscriptTreeTraversal';
@@ -101,6 +102,29 @@ export async function previewResults(
     }
   }
   return proposals;
+}
+
+// Only approved results get an author and timestamp. A batch has one time
+// across every study, including those without a mounted editor.
+export function approvedResults(plans: Proposal[], actor?: string): Proposal[] {
+  const at = new Date().toISOString();
+  return plans.map(plan => 'next' in plan
+    ? { item: plan.item, next: recordResult(plan.item.data, plan.next, actor, 'updated', at) } : plan);
+}
+
+export function restoredResult(data: DataVisual, index: number, actor: string) {
+  const version = readResultHistory(data)?.previous[index];
+  if (!version || !Number.isInteger(index) || index < 0) return;
+  const { cells } = version;
+  // A scatter chart must already contain the label, X and Y columns.
+  // Restoring an existing version must not synthesize labels or reshape data.
+  if (data.kind === 'chart' && ((data.chartType === 'scatter' && cells[0]!.length !== 3) ||
+      !chartResult({ cells, header: true }, true, data.chartType))) return;
+  const next = refreshVisualData(data, { ...data, cells });
+  if (!next) return;
+  if (version.sourceCodeDigest) next.sourceCodeDigest = version.sourceCodeDigest;
+  else delete next.sourceCodeDigest;
+  return recordResult(data, next, actor, 'restored');
 }
 
 // Reject the whole selection if a source, link, value or formatting changed

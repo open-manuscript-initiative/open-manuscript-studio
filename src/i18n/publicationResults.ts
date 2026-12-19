@@ -1,4 +1,5 @@
 const en = {
+  tooLarge: 'This update is too large to synchronize. Select fewer results.',
   title: 'Check linked results', current: 'Up to date', checked: 'Checked',
   about: 'Review the sources before running them. Each selected code block runs once on this device.',
   choose: 'Rerun selected sources', apply: 'Apply updates', cancel: 'Cancel', skip: 'Continue without updating',
@@ -15,6 +16,7 @@ const en = {
   back: 'Change selection', stop: 'Stop', ready: 'Ready to update', progress: 'Running source',
 };
 const hu: typeof en = {
+  tooLarge: 'A módosítás túl nagy a szinkronizáláshoz. Válassz kevesebb eredményt.',
   title: 'Kapcsolt eredmények ellenőrzése', current: 'Naprakész', checked: 'Ellenőrizve',
   about: 'Futtatás előtt nézd át a forrásokat. Minden kijelölt kódblokk egyszer fut le ezen az eszközön.',
   choose: 'Kijelölt források újrafuttatása', apply: 'Frissítések alkalmazása', cancel: 'Mégse', skip: 'Folytatás frissítés nélkül',
@@ -31,6 +33,7 @@ const hu: typeof en = {
   back: 'Kijelölés módosítása', stop: 'Leállítás', ready: 'Frissíthető', progress: 'Forrás futtatása',
 };
 const de: typeof en = {
+  tooLarge: 'Die Änderung ist zu groß für die Synchronisierung. Wählen Sie weniger Ergebnisse aus.',
   title: 'Verknüpfte Ergebnisse prüfen', current: 'Aktuell', checked: 'Geprüft',
   about: 'Prüfen Sie die Quellen. Jeder ausgewählte Codeblock wird einmal auf diesem Gerät ausgeführt.',
   choose: 'Ausgewählte Quellen erneut ausführen', apply: 'Aktualisierungen übernehmen', cancel: 'Abbrechen', skip: 'Ohne Aktualisierung fortfahren',

@@ -1104,3 +1104,19 @@
 @media print {
   .omi-continuous-visual .omi-linked-status { display: none; }
 }
+
+.omi-continuous-visual .omi-linked-history {
+  margin-block: 4px 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid #6c93b0;
+  font: 400 13px/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.omi-linked-history summary { cursor: pointer; font-weight: 600; }
+.omi-linked-history ol { padding-inline-start: 20px; max-height: 22rem; overflow: auto; }
+.omi-linked-history li { padding-block: 6px; border-bottom: 1px solid #8894a640; }
+.omi-linked-history button { margin: 4px 8px 4px 0; font: inherit; }
+.omi-history-preview { background: #8894a615; padding: 4px 8px; font-variant-numeric: tabular-nums; }
+@media print {
+  .omi-continuous-visual .omi-linked-history { display: none; }
+}

@@ -1,4 +1,5 @@
-import { checkResults, eligible, previewResults, updatedSections } from '../src/components/code/publicationResults.ts';
+import { readResultHistory, recordResult } from '../src/model/resultHistory.ts';
+import { approvedResults, restoredResult, checkResults, eligible, previewResults, updatedSections } from '../src/components/code/publicationResults.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EditorState as CodeState } from '@codemirror/state';
@@ -307,7 +308,7 @@ test('a hidden source and linked chart survive an OMI archive round-trip, a move
   const data = readDataOutput('Year,Count\n1700,42\n', 'python')!;
   const output = chartResult(data, true, 'bar')!;
   const pair = original.apply(codeTransaction(original, { kind: 'both', output, linkSource: true, hideFromPublication: true,
-    language: 'python', text: 'print(42)' })!);
+    language: 'python', text: 'print(42)' }, 'First editor')!);
   const sourceId = pair.doc.child(1).attrs.omiBlockId;
   assert.ok(sourceId);
   assert.notEqual(sourceId, 'original');
@@ -321,6 +322,7 @@ test('a hidden source and linked chart survive an OMI archive round-trip, a move
   const loaded = await inspectOmiContainer(archive.bytes);
   assert.equal(loaded.validForImport, true, JSON.stringify(loaded.diagnostics));
   const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(loaded.manuscript!.sections));
+  assert.equal(reopened.lastChild!.attrs.omiVisual.resultHistory.current.actor, 'First editor');
   assert.equal(reopened.child(1).attrs.omiHideFromPublication, true);
   assert.equal(reopened.child(1).textContent, 'print(42)');
   assert.equal(resultStatus(reopened, reopened.lastChild!.attrs.omiVisual), 'current');
@@ -335,7 +337,11 @@ test('a hidden source and linked chart survive an OMI archive round-trip, a move
   assert.equal(target?.pos, 0);
   assert.equal(target?.id, pair.doc.lastChild!.attrs.omiBlockId);
   const updated = edited.apply(codeTransaction(edited, { kind: 'output', refreshId: target!.id,
-    output: { ...output, cells: [['Year', 'Count'], ['1700', '1200']] } })!);
+    output: { ...output, cells: [['Year', 'Count'], ['1700', '1200']] } }, 'Second editor')!);
+  const versions = readResultHistory(updated.doc.firstChild!.attrs.omiVisual)!;
+  assert.equal(versions.current?.actor, 'Second editor');
+  assert.equal(versions.previous[0]?.change?.actor, 'First editor');
+  assert.equal(versions.previous[0]?.change?.action, 'created');
   assert.equal(resultStatus(updated.doc, updated.doc.firstChild!.attrs.omiVisual), 'current');
   assert.equal(updated.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, sourceId);
   assert.equal(updated.doc.firstChild!.attrs.omiVisual.cells[1][1], '1200');
@@ -347,7 +353,7 @@ test('a hidden source and linked chart survive an OMI archive round-trip, a move
   assert.match(xml, /fig-type="chart"/);
   for (const text of [html, xml]) {
     assert.match(text, /1200/);
-    assert.doesNotMatch(text, /print\(1200\)|omiHideFromPublication|sourceCodeBlockId|sourceCodeDigest/);
+    assert.doesNotMatch(text, /print\(1200\)|omiHideFromPublication|sourceCodeBlockId|sourceCodeDigest|First editor|Second editor|resultHistory/);
   }
 });
 
@@ -386,7 +392,8 @@ test('linking existing results uses the selected source ID, protects other links
 
 test('output-only linking requires an embedded source, and guest data cannot create a link', () => {
   const blank = paragraphState(true);
-  const output: OmiTableBlockData = { kind: 'table', cells: [['one']], sourceCodeBlockId: 'untrusted', sourceCodeDigest: 'forged' };
+  const output: OmiTableBlockData = { kind: 'table', cells: [['one']], sourceCodeBlockId: 'untrusted', sourceCodeDigest: 'forged',
+    resultHistory: { previous: [{ cells: [['injected']] }] } };
   const detached = blank.apply(codeTransaction(blank, { kind: 'output', output })!);
   assert.equal(detached.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, undefined);
   assert.equal(detached.doc.firstChild!.attrs.omiVisual.sourceCodeDigest, undefined);
@@ -394,6 +401,7 @@ test('output-only linking requires an embedded source, and guest data cannot cre
   const source = blank.apply(codeTransaction(blank, { kind: 'source', language: 'sql', text: 'SELECT 1' })!);
   const attached = source.apply(codeTransaction(source, { kind: 'output', output, linkSource: true })!);
   assert.equal(attached.doc.lastChild!.attrs.omiVisual.sourceCodeBlockId, 'original');
+  assert.equal(attached.doc.lastChild!.attrs.omiVisual.resultHistory, undefined);
   assert.ok(source.doc.firstChild!.eq(attached.doc.firstChild!));
 });
 
@@ -536,7 +544,7 @@ test('shared publication refuses an entire batch on a missing target, permission
   });
   const provider = { isAuthenticated: true, authorizedScope: 'read-write', synced: true, hasUnsyncedChanges: false };
   let allowed = true;
-  const session = { document, roots: ['root'], provider, mayWrite: () => allowed };
+  const session = { actor: 'Editor', document, roots: ['root'], provider, mayWrite: () => allowed };
   const writer = watchSharedResults(session);
   try {
     allowed = false;
@@ -549,6 +557,9 @@ test('shared publication refuses an entire batch on a missing target, permission
     provider.hasUnsyncedChanges = true;
     assert.equal(await writer.apply(proposals, () => true), 'changed');
     provider.hasUnsyncedChanges = false;
+    const oversized = proposals.map((plan, index) => !index && 'next' in plan
+      ? { ...plan, next: { ...plan.next, caption: 'x'.repeat(7 * 1024 * 1024) } } : plan);
+    assert.equal(await writer.apply(oversized, () => true), 'tooLarge');
     const missing = proposals.map((plan, index) => index ? { ...plan, item: { ...plan.item, id: 'deleted' } } : plan);
     assert.equal(await writer.apply(missing, () => true), 'changed');
     assert.deepEqual(nodes.map(node => node.getAttribute('omiVisual')), items.map(item => item.data));
@@ -560,4 +571,64 @@ test('shared publication refuses an entire batch on a missing target, permission
     provider.hasUnsyncedChanges = false;
     assert.equal(sharedRefreshPending(session), false);
   } finally { writer.dispose(); document.destroy(); }
+});
+
+test('approved batch shares a timestamp and restoring any version keeps current layout and original digest', async () => {
+  const sections = publicationExample();
+  const items = checkResults(sections);
+  const preview = await previewResults(items, new AbortController().signal,
+    async () => ({ status: 'done', output: 'X,Y\nA,2' }), () => {});
+  const updated = checkResults(updatedSections(sections, approvedResults(preview, 'Anna'))!);
+  assert.ok(updated[0]!.data.resultHistory?.current?.at);
+  assert.equal(updated[0]!.data.resultHistory?.current?.at, updated[1]!.data.resultHistory?.current?.at);
+  for (const [i, item] of updated.entries()) {
+    assert.equal(items[i]!.data.resultHistory, undefined);
+    const styled = { ...item.data, caption: 'Current caption', cells: [['X', 'Y'], ['A', '7']] };
+    const restored = restoredResult(styled, 0, 'Béla')!;
+    assert.equal(restored.caption, 'Current caption');
+    assert.equal(restored.sourceCodeDigest, items[i]!.data.sourceCodeDigest);
+    assert.deepEqual(restored.cells, items[i]!.data.cells);
+    assert.equal(restored.resultHistory!.previous[0]!.change!.actor, 'Anna');
+    assert.deepEqual(restoredResult(restored, 0, 'Anna')!.cells, styled.cells);
+    assert.deepEqual(restoredResult(restored, 1, 'Anna')!.cells, items[i]!.data.cells);
+    assert.equal(restoredResult(restored, 2, 'Anna'), undefined);
+    assert.equal(restoredResult({ ...restored, sourceCodeBlockId: undefined }, 0, 'Anna'), undefined);
+  }
+});
+
+test('history limits, malformed snapshots and incompatible chart data are handled without code execution', () => {
+  let data = checkResults(publicationExample())[0]!.data;
+  for (let i = 0; i < 13; i++) data = recordResult(data, { ...data, cells: [[String(i)]] }, 'Editor');
+  assert.equal(data.resultHistory!.previous.length, 10);
+  assert.deepEqual(restoredResult(data, 9, 'Author')!.cells, [['2']]);
+  const large = recordResult({ ...data, cells: [['x'.repeat(512 * 1024)]] }, data, 'Editor');
+  assert.equal(large.resultHistory!.previous.length, 0);
+  const chart = checkResults(publicationExample())[1]!.data;
+  for (const cells of [[], [null], [['a'], ['b', 'c']], [['x','y'], ['a','invalid']]]) {
+    const bad = { ...chart, resultHistory: { previous: [{ cells }] } } as OmiChartBlockData;
+    assert.equal(restoredResult(bad, 0, 'Author'), undefined);
+  }
+  assert.equal(readResultHistory({ ...data, resultHistory: { previous: [],
+    current: { at: 'bad', action: 'created', actor: 'A' } } }), undefined);
+});
+
+test('editable OMI saves the older cells and attribution and can restore them after reopening', async () => {
+  const manuscript = createTestManuscript();
+  const sections = publicationExample();
+  const preview = await previewResults(checkResults(sections), new AbortController().signal,
+    async () => ({ status: 'done', output: 'X,Y\nA,2' }), () => {});
+  manuscript.sections = updatedSections(sections, approvedResults(preview, 'First editor'))!;
+  const state = extractManuscriptState(manuscript);
+  const envelope = createInitialVersioningEnvelope(state, { summary: 'Shared results', timestamp: state.updatedAt, completeness: 'complete' });
+  const archive = await buildOmiContainer({ ...state, ...envelope });
+  assert.equal(archive.validForExport, true, JSON.stringify(archive.diagnostics));
+  const loaded = await inspectOmiContainer(archive.bytes);
+  assert.equal(loaded.validForImport, true, JSON.stringify(loaded.diagnostics));
+  const items = checkResults(loaded.manuscript!.sections);
+  assert.equal(items.length, 2);
+  for (const { data } of items) {
+    assert.equal(data.resultHistory?.current?.actor, 'First editor');
+    assert.equal(data.cells[1]![1], '2');
+    assert.equal(restoredResult(data, 0, 'Next editor')!.cells[1]![1], '1');
+  }
 });

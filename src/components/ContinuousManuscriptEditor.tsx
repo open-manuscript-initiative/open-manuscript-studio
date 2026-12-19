@@ -456,14 +456,15 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     if (explicitMutationLock || workspace?.publicationReader) return;
     if (!collaborativeOwner) return registerResultsOwner(manuscript.id);
     if (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'shared' ||
-        !collaborationSession || collaborationSession.explicitAcceptance) return;
+        !currentUser || !collaborationSession || collaborationSession.explicitAcceptance) return;
     return registerResultsOwner(manuscript.id, {
+      actor: currentUser.profile.fullName?.trim() || currentUser.id,
       document: collaborationSession.document, provider: collaborationSession.provider,
       roots: JSON.parse(resultRoots) as string[],
       mayWrite: () => collaborationSession.editable && transportPhase === 'synchronized' && collaborationSession.mayRefreshResults(),
     });
   }, [collaborativeOwner, explicitMutationLock, workspace?.publicationReader, manuscript.id,
-    collaborationScope, collaborationSession, collaborationProbe, transportPhase, resultRoots]);
+    collaborationScope, collaborationSession, collaborationProbe, transportPhase, resultRoots, currentUser]);
   const acceptanceInFlight = useRef(false);
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [acceptanceResult, setAcceptanceResult] = useState<{ scope: string; success: boolean } | null>(null);

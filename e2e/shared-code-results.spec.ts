@@ -34,12 +34,13 @@ function seed() {
 // relays binary Yjs updates and can delay server acknowledgement independently.
 async function join(page: Page, room: Y.Doc, role: 'EDITOR' | 'VIEWER' | 'AUTHOR') {
   const file = await readFile(new URL('./fixtures/shared-manuscript.omi', import.meta.url));
-  await installMockStudioApi(page, { authenticated: true, workflowRole: 'researcher', collaboration: {
+  const identity = { id: 'user:' + role, fullName: 'Test ' + role };
+  await installMockStudioApi(page, { identity, authenticated: true, workflowRole: 'researcher', collaboration: {
     enabled: true, packageBase64: file.toString('base64'),
     invitation: { email: 'editor@example.test', role, documentId: 'manuscript-test', documentTitle: 'Shared', status: 'pending' },
   } });
   await page.route('**/api/collaboration/documents/*/access', route => route.fulfill({ json: {
-    members: [{ userId: 'user:e2e-editor', role, displayName: 'Editor' }], invitations: [],
+    members: [{ userId: identity.id, role, displayName: identity.fullName }], invitations: [],
   } }));
   await page.route('**/api/collaboration/documents/*/connection-ticket', route => route.fulfill({ json: { ticket: {
     documentId: 'manuscript-test', role, webSocketPath: '/collaboration/ws', token: 'test',
@@ -116,9 +117,39 @@ test('shared batch updates both peers in one message and waits for acknowledgeme
     expect(other.writes).toBe(remoteWrites);
     const download = page.locator('.html-export-panel').getByRole('button', { name: /^Download document/ });
     await expect(download).toHaveCount(0);
+    client.delay = false;
     client.acknowledge();
     await expect(download).toBeVisible();
     await expect(page.locator('.omi-linked-status')).toHaveCount(0);
+    const history = peer.locator('.omi-linked-history');
+    await expect(history).toHaveCount(2);
+    await expect(history.first()).toContainText('Updated by Test EDITOR');
+    const at = await history.first().locator('time').getAttribute('datetime');
+    expect(new Date(at!).toISOString()).toBe(at);
+    await expect(history.last().locator('time')).toHaveAttribute('datetime', at!);
+    const table = peer.locator('[data-block-id="table"] .omi-linked-history');
+    await table.locator('summary').click();
+    await expect(table).toContainText('No editor or time recorded');
+    await table.getByRole('button', { name: 'Restore this result' }).click();
+    await table.getByRole('button', { name: 'Cancel' }).click();
+    expect(other.writes).toBe(remoteWrites);
+    await table.getByRole('button', { name: 'Restore this result' }).click();
+    await table.getByRole('button', { name: 'Confirm restore' }).click();
+    await expect(page.locator('[data-block-id="table"] .omi-linked-history')).toContainText('Restored by Test AUTHOR');
+    await expect(page.locator('.omi-linked-status')).toHaveCount(1);
+    await expect(peer.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('1');
+    const root = room.getXmlFragment('section-one');
+    expect((root.get(3) as Y.XmlElement).getAttribute('omiVisual')).toMatchObject({
+      cells: [['Name', 'Total'], ['A', '3']], showLegend: false,
+    });
+    expect((root.get(1) as Y.XmlElement).getAttribute('omiHideFromPublication')).toBe(true);
+    expect(other.writes - remoteWrites).toBe(1);
+    if (!await table.locator('details[open]').count()) await table.locator('summary').click();
+    await expect(table.locator('li').first()).toContainText('Updated by Test EDITOR');
+    await table.getByRole('button', { name: 'Restore this result' }).first().click();
+    await table.getByRole('button', { name: 'Confirm restore' }).click();
+    await expect(page.locator('.omi-linked-status')).toHaveCount(0);
+    await expect(peer.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('3');
   } finally { await peer.close(); room.destroy(); }
 });
 
@@ -151,5 +182,54 @@ test('viewers can check linked results without rerunning or writing to the share
     await expect(review.getByRole('checkbox', { checked: true })).toHaveCount(0);
     await expect(review.getByRole('button', { name: /Rerun selected/ })).toHaveCount(0);
     expect(client.writes).toBe(0);
+  } finally { room.destroy(); }
+});
+
+test('single chart refresh keeps a readable history for a viewer and only the editor can restore', async ({ page, browser }) => {
+  const room = seed();
+  const viewer = await browser.newPage();
+  try {
+    await join(page, room, 'EDITOR');
+    const observer = await join(viewer, room, 'VIEWER');
+    await page.locator('[data-block-id="chart"] .omi-linked-status button').click();
+    const dialog = page.getByRole('dialog', { name: 'Code editor' });
+    await dialog.getByRole('button', { name: 'Rerun locally' }).click();
+    await dialog.getByRole('button', { name: 'Update chart', exact: true }).click();
+    const history = viewer.locator('.omi-linked-history');
+    await expect(history).toContainText('Updated by Test EDITOR');
+    await history.locator('summary').click();
+    await expect(history.locator('li')).toHaveCount(1);
+    await expect(history.getByRole('button')).toHaveCount(0);
+    const editable = page.locator('.omi-linked-history');
+    await editable.locator('summary').click();
+    await editable.getByRole('button', { name: 'Restore this result' }).click();
+    await editable.getByRole('button', { name: 'Confirm restore' }).click();
+    await expect(history).toContainText('Restored by Test EDITOR');
+    await expect(viewer.locator('.omi-linked-status')).toHaveCount(2);
+    expect((room.getXmlFragment('section-one').get(3) as Y.XmlElement).getAttribute('omiVisual')).toMatchObject({
+      cells: [['Name', 'Total'], ['A', '1']], showLegend: false, chartType: 'line',
+    });
+    expect(observer.writes).toBe(0);
+  } finally { await viewer.close(); room.destroy(); }
+});
+
+test('a remote table edit invalidates an open restore confirmation', async ({ page }) => {
+  const room = seed();
+  try {
+    const table = room.getXmlFragment('section-one').get(2) as Y.XmlElement;
+    const initial = table.getAttribute('omiVisual') as unknown as Record<string, unknown>;
+    const withHistory = { ...initial, resultHistory: { previous: [{ cells: [['Name', 'Total'], ['A', '42']] }] } };
+    table.setAttribute('omiVisual', withHistory as unknown as string);
+    const client = await join(page, room, 'AUTHOR');
+    const history = page.locator('.omi-linked-history');
+    await history.locator('summary').click();
+    await history.getByRole('button', { name: 'Restore this result' }).click();
+    const confirm = history.getByRole('button', { name: 'Confirm restore' });
+    await expect(confirm).toBeVisible();
+    const writes = client.writes;
+    table.setAttribute('omiVisual', { ...withHistory, cells: [['Name', 'Total'], ['A', '77']] } as unknown as string);
+    await expect(page.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('77');
+    await expect(confirm).toHaveCount(0);
+    expect(client.writes).toBe(writes);
   } finally { room.destroy(); }
 });

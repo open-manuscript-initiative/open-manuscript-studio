@@ -115,6 +115,21 @@ A kód a frissítést kezdeményező eszközön fut. A többi szerkesztő a jóv
 
 Ha az előnézet megnyitása óta a közös kézirat változott, indítsd újra az ellenőrzést. A Stúdió a régi előnézettel nem írja felül az időközben beérkezett módosításokat. A publikálás megvárja a szinkronizálás visszaigazolását. Ha a kapcsolat a jóváhagyás után megszakad, a helyi példány már mutathatja az új adatokat. Ellenőrizd a közös kéziratot újracsatlakozás után, mielőtt újra publikálnál.
 
+#### Ki frissítette az eredményt? Hogyan állíthatom vissza?
+
+Közös szerkesztésben a kapcsolt táblázat és grafikon felett látható, ki és mikor hozta létre, frissítette vagy állította vissza az eredményt. Együttes frissítésnél minden érintett elem ugyanazt az időpontot kapja. A megtekintők is láthatják az előzményeket. A kézi cellajavítások és a formázási műveletek külön nem szerepelnek a listában.
+
+1. Nyisd le az **Eredményelőzmények** listát. A legutóbbi korábbi változat áll elöl. Az adatok mérete és az első néhány sor segít azonosítani a változatot.
+2. Válaszd az **Eredmény visszaállítása** gombot a kívánt változatnál. Ellenőrizd az előnézetet, majd válaszd a **Visszaállítás jóváhagyása** gombot. Ehhez szerkesztési jog és szinkronizált kapcsolat kell. Ha közben valaki módosította az elemet, ellenőrizd újra a tartalmát.
+3. Csak az adott elem adatai cserélődnek le, a kézi adatjavításokat is beleértve. A Stúdió megtartja a feliratot és a kompatibilis formázást. A kód változatlan marad és nem fut le. Ha a visszaállított eredmény régebbi kódhoz tartozik, ismét megjelenik az elavultsági jelzés.
+4. A visszaállítás is bekerül az előzményekbe. A közvetlenül előtte látható adatokat ugyanebből a listából választhatod ki. A kapcsolat megszüntetése vagy másik forráshoz rendelése törli az elemhez tartozó listát.
+
+Az előzmények eredményenként legfeljebb 10 korábbi változatot őriznek, összesen 512 KiB mérethatárig. Nagy adatoknál kevesebb változat fér el, a keretnél nagyobb változat nem menthető a listába. Ha túl nagy az együttes frissítés, válassz egyszerre kevesebb elemet.
+
+A név a szerkesztő profiljából, az időpont a műveletet kezdeményező eszköz órájából származik. Az időpont a megtekintő helyi idejében jelenik meg. A szerkeszthető előzmények nem hitelesített naplóbejegyzések. A korábban nem rögzített nevet és időpontot utólag nem lehet megállapítani.
+
+**Megosztáskor** a közös munkapéldány és a szerkeszthető `.omi` fájl tartalmazza a neveket és a korábbi adatokat. A publikált változatból a Stúdió kihagyja az eredményelőzményeket.
+
 #### Korábbi eredmény frissítése
 
 1. Kattints duplán a kézirat kódblokkjára. Ha a forrást külön fájlba mentetted, nyisd meg a kódszerkesztőt a kéziratból, majd töltsd be a fájlt.

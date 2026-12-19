@@ -72,6 +72,7 @@ export async function installMockStudioApi(
     workflowRole?: WorkflowRole;
     authenticated?: boolean;
     collaboration?: MockCollaborationOptions;
+    identity?: { id: string; fullName: string };
     savedDocuments?: Array<{
       id: string;
       title: string;
@@ -88,7 +89,9 @@ export async function installMockStudioApi(
     // Opaque preview frames must not access the Studio session.
     if (window === window.top) sessionStorage.setItem('omi.publication.processor.server', '');
   });
-  const user = { ...TEST_USER, preferences: { ...TEST_USER.preferences, workflowRole: options.workflowRole ?? 'general' } };
+  const user = { ...TEST_USER, id: options.identity?.id ?? TEST_USER.id,
+    profile: { ...TEST_USER.profile, fullName: options.identity?.fullName ?? TEST_USER.profile.fullName },
+    preferences: { ...TEST_USER.preferences, workflowRole: options.workflowRole ?? 'general' } };
   let authenticated = options.authenticated ?? false;
   const loginRequests: Array<Record<string, unknown>> = [];
   const publicationRequests: string[] = [];

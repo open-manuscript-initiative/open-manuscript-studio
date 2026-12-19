@@ -1,3 +1,5 @@
+import { activeSharedResults } from './beforePublication';
+import { sharedWritable } from './sharedResults';
 import { createContext, lazy, Suspense, useState } from 'react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
@@ -26,6 +28,7 @@ function captureTarget(): CodeTarget {
   if (!target || !hasOpenDocument) return null;
   const { editor } = target;
   const id = manuscript.id;
+  const shared = activeSharedResults(id);
   const available = () => {
     const current = useFormattingStore.getState().target;
     const state = useStudioStore.getState();
@@ -47,7 +50,8 @@ function captureTarget(): CodeTarget {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
       const visual = insertion.kind === 'link' || ('output' in insertion && typeof insertion.output !== 'string');
       if (visual && !canInsertVisual()) return false;
-      const tr = codeTransaction(snapshot, insertion);
+      if (visual && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
+      const tr = codeTransaction(snapshot, insertion, shared?.actor);
       if (!tr) return false;
       if (insertion.kind === 'link' || insertion.kind === 'visibility') {
         editor.view.dispatch(tr);

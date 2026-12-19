@@ -1,3 +1,4 @@
+import { ResultHistory } from '../../components/code/ResultHistory';
 import { useContext } from 'react';
 import { ReviewCodeContext } from '../../components/code/useCodeEditor';
 import { codeEditorCopy } from '../../i18n/codeEditor';
@@ -110,7 +111,10 @@ function ContinuousVisualBlockView({ editor, node, selected }: NodeViewProps) {
             </div>
           ) : null}
           {(visual?.kind === 'chart' || visual?.kind === 'table') && visual.sourceCodeBlockId &&
-            <LinkedResultStatus editor={editor} id={blockId} data={visual} />}
+            <>
+              <LinkedResultStatus editor={editor} id={blockId} data={visual} />
+              {visual.resultHistory && <ResultHistory editor={editor} id={blockId} data={visual} />}
+            </>}
           <VisualBlockEditor
             block={block as OmiBlock & { visual: OmiVisualBlockData }}
             sectionId={location.section.id}
