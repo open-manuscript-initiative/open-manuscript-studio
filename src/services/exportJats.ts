@@ -1,3 +1,4 @@
+import { indent } from './indentPublicationMarkup';
 import { tableMergeLayout, tableHeaderRows, tableCellDocument, cellNestedTable } from '../model/tableLayout';
 import { visualTextBoxText, visualTextBoxDiagnostics } from '../model/textBoxes';
 import { sourceAttributionLossDiagnostics } from '../model/sourceAttributionExport';
@@ -1252,12 +1253,4 @@ function escapeXml(value: string): string {
 
 function escapeAttribute(value: string): string {
   return escapeXml(value).replace(/[\r\n\t]+/g, ' ');
-}
-
-function indent(value: string, level: number): string {
-  const padding = '  '.repeat(level);
-  return value
-    .split('\n')
-    .map((line) => (line ? `${padding}${line}` : line))
-    .join('\n');
 }

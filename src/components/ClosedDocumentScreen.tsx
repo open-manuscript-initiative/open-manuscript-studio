@@ -1,5 +1,6 @@
+import { useCodeEditor } from './code/useCodeEditor';
 import { getCatalogSurface } from '../i18n/catalogSurface';
-import { FolderOpen, LogOut, Menu } from 'lucide-react';
+import { CodeXml, FolderOpen, LogOut, Menu } from 'lucide-react';
 import { useState } from 'react';
 
 import { useTranslation } from '../i18n';
@@ -14,6 +15,7 @@ export function ClosedDocumentScreen() {
   const logout = useAuthStore((state) => state.logout);
   const loading = useAuthStore((state) => state.isLoading);
   const copy = getClosedDocumentCopy(locale);
+  const code = useCodeEditor(locale);
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <main className="auth-page closed-document-page" aria-labelledby="closed-document-title">
@@ -47,6 +49,10 @@ export function ClosedDocumentScreen() {
             <FolderOpen size={18} aria-hidden="true" />
             {copy.open}
           </button>
+          <button type="button" className="focus-menu-button" onClick={code.openCode}>
+            <CodeXml size={18} aria-hidden="true" /> {code.label}
+          </button>
+          {code.dialog}
           <p className="auth-field-hint">
             <Menu size={15} aria-hidden="true" /> {copy.hint}
           </p>

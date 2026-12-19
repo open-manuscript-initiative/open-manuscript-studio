@@ -1048,3 +1048,18 @@
 .omi-collaboration-inbox button { padding: 0.45rem 0.7rem; border: 0; border-radius: 0.45rem; background: #6d2831; color: #fff; font: inherit; }
 .omi-collaboration-inbox button.secondary { background: #eef0f4; color: #263248; }
 .omi-collaboration-inbox p { margin: 0; font-size: 0.85rem; }
+
+.omi-continuous-tiptap-editor pre {
+  padding: .8em 1em;
+  border-inline-start: 3px solid #6d2130;
+  background: #f5f6f8;
+  color: #25282d;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+  tab-size: 4;
+  hyphens: none;
+}
+.omi-continuous-tiptap-editor pre code {
+  font: .9em/1.5 'Cascadia Mono', Consolas, monospace;
+}

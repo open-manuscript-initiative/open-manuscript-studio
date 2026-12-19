@@ -1,6 +1,7 @@
+import { useCodeEditor } from './code/useCodeEditor';
 import { useStudioStore } from '../app/useStudioStore';
 import { isExplicitAcceptanceMutationBlocked, useExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
-import { ChevronDown, Plus } from 'lucide-react';
+import { ChevronDown, CodeXml, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -14,6 +15,7 @@ import '../styles/header-insert-menu.css';
 export function HeaderInsertMenu() {
   const { locale } = useTranslation();
   const copy = getVisualElementsCopy(locale);
+  const code = useCodeEditor(locale);
   const blocked = useExplicitAcceptanceMutationBlocked(useStudioStore(state => state.manuscript.id));
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -56,6 +58,7 @@ export function HeaderInsertMenu() {
   return (
     <div className="focus-insert-menu" ref={rootRef}>
       <UndoRedoControls />
+      {code.dialog}
       <button
         ref={triggerRef}
         type="button"
@@ -80,6 +83,11 @@ export function HeaderInsertMenu() {
           role="menu"
           aria-label={copy.insertMenu}
         >
+          <div className="omi-visual-insert-actions code-insert-action">
+            <button type="button" onClick={() => { setOpen(false); code.openCode(); }}>
+              <CodeXml size={16} aria-hidden="true" />{code.label}
+            </button>
+          </div>
           <VisualInsertPanel compact onInserted={() => setOpen(false)} />
         </div>, document.body
       ) : null}

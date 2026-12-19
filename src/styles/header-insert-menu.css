@@ -163,6 +163,17 @@
   outline: none;
 }
 
+.focus-insert-menu-popover .code-insert-action button:only-child {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  font: inherit;
+  color: #6d2130;
+  border-right: 0;
+  cursor: pointer;
+}
+
 .focus-insert-menu-popover .omi-office-paste-target {
   min-width: 0;
   margin: 0;

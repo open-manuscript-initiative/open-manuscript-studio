@@ -1,0 +1,85 @@
+.omi-code-editor {
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: none;
+  overflow: hidden;
+  color: #25282d;
+  background: #fff;
+  font: 14px/1.4 system-ui, sans-serif;
+  color-scheme: light;
+}
+.omi-code-editor[open] { display: flex; flex-direction: column; }
+.omi-code-editor::backdrop { background: #25282d80; }
+.omi-code-editor :is(.code-title, .code-tools, .code-status) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 18px;
+  border-bottom: 1px solid #e1e4e6;
+}
+.omi-code-editor .code-title { gap: 12px; color: #6d2130; background: #faf8f6; }
+.omi-code-editor .code-title strong { font-size: 17px; }
+.omi-code-editor .code-title span { color: #60636b; }
+.omi-code-editor .code-title button, .omi-code-editor .code-apply { margin-left: auto; }
+.omi-code-editor :is(.code-title, .code-tools, .code-status) :is(button, select, .code-name) {
+  box-sizing: border-box;
+  border: 1px solid #d5d9de;
+  border-radius: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+.omi-code-editor .code-name { flex: 1; min-width: 90px; }
+.omi-code-editor :is(.code-title, .code-tools, .code-status) button {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  cursor: pointer;
+  border-color: transparent;
+  white-space: nowrap;
+}
+.omi-code-editor button svg { width: 18px; height: 18px; }
+.omi-code-editor button:disabled { opacity: .5; cursor: default; }
+.omi-code-editor :is(.code-title, .code-tools) button:is(:hover, [aria-pressed=true]) {
+  color: #6d2130;
+  background: #f5e9ec;
+}
+.omi-code-editor :is(button, select, input):focus-visible { outline: 2px solid #275d70; }
+.omi-code-editor .code-options { padding-block: 4px; background: #f8f9fa; }
+.omi-code-editor .code-options button { background: transparent; }
+.omi-code-editor .code-surface { flex: 1; min-height: 0; min-width: 0; }
+.omi-code-editor .cm-editor { height: 100%; font-size: 15px; }
+.omi-code-editor .cm-editor.cm-focused { outline: none; }
+.omi-code-editor .cm-scroller { overflow: auto; font-family: 'Cascadia Mono', Consolas, monospace; line-height: 1.65; }
+.omi-code-editor .cm-content { padding-block: 14px; }
+.omi-code-editor .cm-line { padding-inline: 14px; }
+.omi-code-editor .cm-gutters { background: #f8f9fa; color: #626977; border-color: #e1e4e6; }
+.omi-code-editor .cm-activeLine, .omi-code-editor .cm-activeLineGutter { background: #275d7010; }
+.omi-code-editor .code-error { padding: 8px 18px; color: #862238; background: #fcebed; }
+.omi-code-editor .code-status {
+  min-height: 32px;
+  background: #faf8f6;
+  border-top: 1px solid #e1e4e6;
+  gap: 8px 18px;
+  font-size: 13px;
+  color: #4a525c;
+}
+.omi-code-editor .code-status .code-apply { background: #6d2130; color: white; font-weight: 600; padding-inline: 16px; }
+.omi-code-editor .code-status .code-apply:hover { background: #521721; }
+@media (max-width: 700px) {
+  .omi-code-editor :is(.code-title, .code-tools, .code-status) { padding: 4px 8px; gap: 4px; }
+  .omi-code-editor .code-title span, .omi-code-editor .code-tools button span,
+  .omi-code-editor .code-status span:nth-child(2) { display: none; }
+  .omi-code-editor .code-tools select { max-width: 32vw; padding-inline: 4px; }
+  .omi-code-editor .code-tools button { padding: 8px; }
+  .omi-code-editor .code-status { gap: 4px 10px; }
+  .omi-code-editor .code-status .code-apply { white-space: normal; }
+}

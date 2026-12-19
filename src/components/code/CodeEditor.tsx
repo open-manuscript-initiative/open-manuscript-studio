@@ -1,0 +1,210 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { CodeXml, FilePlus2, FolderOpen, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Compartment, EditorState, Text } from '@codemirror/state';
+import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
+import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
+import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
+import { codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage } from '../../editor/codeDocument';
+import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
+import { saveExportText } from '../../services/exportFileDelivery';
+import { languageNames, syntax } from './codeLanguages';
+import type { CodeTarget } from './useCodeEditor';
+import './CodeEditor.css';
+
+function sourceFile(name: string, text = '', bom = false, eol = '\n') {
+  return { name, doc: Text.of(text.split('\n')), bom, eol };
+}
+
+function initialSource(target: CodeTarget) {
+  const hint = target?.block?.attrs.language;
+  const language = codeLanguages.includes(hint) ? hint as CodeLanguage : languageForFile('source.' + hint);
+  return { language, file: sourceFile(codeFileName('source', language), target?.block?.textContent) };
+}
+
+interface Props {
+  target: CodeTarget;
+  locale: string;
+  onClose: () => void;
+}
+
+export default function CodeEditor({ target, locale, onClose }: Props) {
+  const lang = locale.toLowerCase().split('-')[0];
+  const copy = codeEditorCopy(lang);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const [settings] = useState(() => new Compartment());
+  const [initial] = useState(() => initialSource(target));
+  const [file, setFile] = useState(initial.file);
+  const [name, setName] = useState(file.name);
+  const [language, setLanguage] = useState(initial.language);
+  const [indent, setIndent] = useState('  ');
+  const [wrap, setWrap] = useState(false);
+  const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  const [doc, setDoc] = useState(file.doc);
+  const [saved, setSaved] = useState(file.doc);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [exported, setExported] = useState(false);
+  const dirty = !doc.eq(saved);
+  const updatedLanguage = target?.block && language !== initial.language;
+
+  useLayoutEffect(() => {
+    const modal = dialog.current!;
+    modal.showModal();
+    return () => modal.close();
+  }, []);
+
+  useLayoutEffect(() => {
+    const editor = new EditorView({
+      parent: host.current!,
+      doc: file.doc,
+      extensions: [
+        lineNumbers(), highlightActiveLineGutter(), drawSelection(), highlightActiveLine(),
+        history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
+        syntaxHighlighting(defaultHighlightStyle), search({ top: true }), settings.of([]),
+        keymap.of([...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
+        EditorView.updateListener.of(({ state, docChanged, selectionSet }) => {
+          if (docChanged) setDoc(state.doc);
+          if (selectionSet || docChanged) {
+            const head = state.selection.main.head;
+            const line = state.doc.lineAt(head);
+            setCursor({ line: line.number, column: head - line.from + 1 });
+          }
+        }),
+      ],
+    });
+    view.current = editor;
+    editor.focus();
+    return () => { editor.destroy(); view.current = null; };
+  }, [file, settings]);
+
+  useLayoutEffect(() => {
+    view.current?.dispatch({ effects: settings.reconfigure([
+      EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
+      EditorView.contentAttributes.of({ 'aria-label': copy.title, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
+      syntax(language), indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
+      wrap ? EditorView.lineWrapping : [],
+    ]) });
+  }, [file, settings, language, indent, wrap, lang, copy.title]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const canDiscard = () => !busy && ((!dirty && !updatedLanguage) || window.confirm(copy.confirm));
+  const close = () => { if (canDiscard()) onClose(); };
+  const reset = (next: typeof file) => {
+    setFile(next);
+    setDoc(next.doc);
+    setSaved(next.doc);
+    setName(next.name);
+    setLanguage(languageForFile(next.name));
+    setCursor({ line: 1, column: 1 });
+    setError('');
+    setExported(false);
+  };
+
+  async function load(selected: File) {
+    setBusy(true);
+    try {
+      if (selected.size > codeLimit) throw new Error('size');
+      const { text, eol, bom } = readCodeFile(await selected.arrayBuffer());
+      if ((!updatedLanguage && view.current?.state.doc.eq(saved)) || window.confirm(copy.confirm)) {
+        reset(sourceFile(selected.name, text, bom, eol));
+      }
+    } catch { setError(copy.invalid); }
+    finally { setBusy(false); }
+  }
+
+  async function save() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const content = (file.bom ? '\uFEFF' : '') + doc.sliceString(0, doc.length, file.eol);
+      const result = await saveExportText(content, codeFileName(name, language), 'text/plain;charset=utf-8');
+      if (result.saved) { setSaved(doc); setExported(true); }
+    } catch { setError(copy.failed); }
+    finally { setBusy(false); }
+  }
+
+  function apply() {
+    if (target?.apply(doc.toString(), language)) onClose();
+    else setError(copy.stale);
+  }
+
+  return createPortal(
+    <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
+      onCancel={event => { event.preventDefault(); close(); }}
+      onKeyDown={event => {
+        event.stopPropagation();
+        if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+        const key = event.key.toLowerCase();
+        if (key === 's' || key === 'o') {
+          event.preventDefault();
+          if (key === 's') void save();
+          else if (!busy) input.current?.click();
+        }
+      }}>
+      <div className="code-title">
+        <CodeXml aria-hidden="true" /><strong>{copy.title}</strong>
+        <span>{target ? target.block ? copy.edit : copy.ready : copy.standalone}</span>
+        <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
+      </div>
+      <div className="code-tools">
+        <input ref={input} hidden type="file" onChange={event => {
+          const selected = event.target.files?.[0];
+          event.target.value = '';
+          if (selected) void load(selected);
+        }} />
+        <button type="button" aria-label={copy.newFile} title={copy.newFile} disabled={busy}
+          onClick={() => { if (canDiscard()) reset(sourceFile('source.txt')); }}><FilePlus2 /></button>
+        <button type="button" aria-label={copy.open} title={copy.open} disabled={busy}
+          onClick={() => input.current?.click()}><FolderOpen /><span>{copy.open}</span></button>
+        <input className="code-name" aria-label={copy.filename} value={name} onChange={event => {
+          const next = event.target.value;
+          setName(next);
+          if (languageForFile(next) !== 'text' || next.endsWith('.txt')) setLanguage(languageForFile(next));
+        }} />
+        <select aria-label={copy.language} value={language} onChange={event => {
+          const next = event.target.value as CodeLanguage;
+          setLanguage(next);
+          if (file.name === initial.file.name && name === codeFileName('source', language)) {
+            setName('source.' + languages[next][0]);
+          }
+        }}>
+          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}</option>)}
+        </select>
+        <button type="button" aria-label={copy.save} title={copy.save} disabled={busy}
+          onClick={() => void save()}><Save /><span>{copy.save}</span></button>
+      </div>
+      <div className="code-tools code-options">
+        {([[copy.undo, undo, Undo2], [copy.redo, redo, Redo2], [copy.search, openSearchPanel, Search]] as const)
+          .map(([title, action, Icon]) => <button key={title} type="button" title={title} aria-label={title}
+            onClick={() => { if (view.current) { view.current.focus(); action(view.current); } }}><Icon /></button>)}
+        <select aria-label={copy.indent} value={indent} onChange={event => setIndent(event.target.value)}>
+          <option value="  ">2 {copy.spaces}</option><option value="    ">4 {copy.spaces}</option>
+          <option value={'\t'}>{copy.tab}</option>
+        </select>
+        <button type="button" title={copy.wrap} aria-label={copy.wrap} aria-pressed={wrap}
+          onClick={() => setWrap(!wrap)}><WrapText /><span>{copy.wrap}</span></button>
+      </div>
+      <div className="code-surface" ref={host} />
+      {error && <div className="code-error" role="alert">{error}</div>}
+      <div className="code-status">
+        <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}</span>
+        <span>UTF-8 · {file.eol === '\r\n' ? 'CRLF' : file.eol === '\r' ? 'CR' : 'LF'}</span>
+        <span role="status">{dirty || updatedLanguage ? copy.unsaved : exported ? copy.saved : ''}</span>
+        {target && <button className="code-apply" type="button" disabled={!doc.length || busy}
+          onClick={apply}>{target.block ? copy.update : copy.insert}</button>}
+      </div>
+    </dialog>, document.body);
+}

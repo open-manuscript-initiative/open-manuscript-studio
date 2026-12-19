@@ -1,3 +1,4 @@
+import { useCodeEditor } from './code/useCodeEditor';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   memo,
@@ -183,6 +184,7 @@ function BlockEditorComponent({
   const home = useRef<HTMLDivElement>(null);
   const [transportHost] = useState(() => surface && shareDocumentSurface ? document.createElement('div') : null);
   const { t, locale } = useTranslation();
+  const codeEditor = useCodeEditor(locale);
   const crossReferenceCopy = getCrossReferenceCopy(locale);
   // Subscribe only to editor-adjacent semantic state. The manuscript sections
   // are replaced after every continuous-editor change, so subscribing to the
@@ -300,7 +302,7 @@ function BlockEditorComponent({
       })] : []),
       StarterKit.configure(
         capabilities.editStructure
-          ? { horizontalRule: false, ...(collaboration ? { undoRedo: false } : {}) }
+          ? { codeBlock: { HTMLAttributes: { spellcheck: 'false' } }, horizontalRule: false, ...(collaboration ? { undoRedo: false } : {}) }
           : { heading: false, horizontalRule: false, ...(collaboration ? { undoRedo: false } : {}) },
       ),
       ...(continuous
@@ -402,6 +404,11 @@ function BlockEditorComponent({
           && !event.metaKey
           && !event.isComposing
         ) {
+          if (view.state.selection.$from.parent.type.name === 'codeBlock') {
+            event.preventDefault();
+            view.dispatch(view.state.tr.insertText('\t'));
+            return true;
+          }
           const tabType = view.state.schema.nodes.omiTab;
           if (!tabType) return false;
           event.preventDefault();
@@ -1016,7 +1023,7 @@ function BlockEditorComponent({
       onAssistant={externalIntegrationsAllowed ? () => openIntegrationAction('agent') : undefined}
     />
   ) : null;
-  useFormattingEditor(editor, { volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
+  useFormattingEditor(editor, { canEditCode: continuous && effectiveEditable && capabilities.editStructure, volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
 
   if (!editor) {
     return (
@@ -1032,7 +1039,13 @@ function BlockEditorComponent({
       data-block-id={continuous ? undefined : blockId}
       id={continuous ? undefined : `omi-target-${blockId}`}
       style={editorStyle}
+      onDoubleClick={event => {
+        if (event.target instanceof Element && event.target.closest('pre') &&
+            useFormattingStore.getState().target?.editor === editor && editor.isActive('codeBlock') &&
+            continuous && effectiveEditable && capabilities.editStructure) codeEditor.openCode();
+      }}
     >
+      {codeEditor.dialog}
       <EditorContent editor={editor} />
 
       {proofreading.activeIssue ? (
