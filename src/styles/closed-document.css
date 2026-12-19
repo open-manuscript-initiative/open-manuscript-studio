@@ -105,9 +105,15 @@
     text-align: left;
   }
 
-  .closed-document-page .closed-document-card
-    .omi-new-document-actions--empty-workspace .omi-new-document-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* The heading and intro already describe the workspace and available
+     document types. Keep all actions and saved documents within reach. */
+  .closed-document-card .auth-brand-description,
+  .closed-document-card .omi-new-document-heading p {
+    display: none;
+  }
+
+  .closed-document-card .auth-form {
+    gap: .6rem;
   }
 
   .closed-document-page .closed-document-card
