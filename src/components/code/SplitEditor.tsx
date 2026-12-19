@@ -1,7 +1,7 @@
 import { projectTools } from '../../i18n/projectTools';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ArrowLeftRight, Save, X } from 'lucide-react';
-import { Compartment, EditorState, type Text } from '@codemirror/state';
+import { Compartment, EditorState, type Text, type ChangeDesc } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
@@ -20,7 +20,7 @@ import { canRun } from './runtime/protocol';
 interface Props {
   lang: string; tab: BufferState; files: SourceUnit[]; busy: boolean; automatic: boolean;
   save: () => void; debug: DebugSession; side: RefObject<EditorView | null>;
-  change: (id: string, doc: Text) => void; open: (id?: string) => void; promote: () => void;
+  change: (id: string, doc: Text, changes: ChangeDesc) => void; open: (id?: string) => void; promote: () => void;
 }
 
 // The view lives for one secondary file. Keep its history in CodeMirror while
@@ -43,7 +43,7 @@ export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, si
       indentOnInput(), bracketMatching(), closeBrackets(), syntaxHighlighting(defaultHighlightStyle),
       search({ top: true }), settings.of([]),
       keymap.of([...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
-      EditorView.updateListener.of(({ docChanged, state }) => { if (docChanged) change(id, state.doc); }),
+      EditorView.updateListener.of(({ docChanged, state, changes }) => { if (docChanged) change(id, state.doc, changes); }),
     ];
     const state = EditorState.fromJSON(seed.snapshot, { extensions }, { history: historyField });
     const editor = new EditorView({ parent: host.current!, state });

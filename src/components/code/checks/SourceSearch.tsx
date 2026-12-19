@@ -110,7 +110,7 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
           if (!next.delete(i)) next.add(i);
           exclude(next);
         }} />}
-        <button type="button" disabled={busy || (literal && draft && hit.index !== 0)}
+        <button type="button" disabled={busy}
           onClick={() => jump(hit, literal ? options : undefined)}>
           <b>{label}</b> <code>{before}<mark>{match}</mark>{after}</code>
           {preview && !excluded.has(i) && <code> → {replacement ? <ins>{replacement}</ins> : copy.remove}</code>}

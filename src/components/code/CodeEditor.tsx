@@ -1,3 +1,5 @@
+import { QuickNavigation } from './QuickNavigation';
+import { emptyTrail, mapTrail, remember, type Direction, type Mode, type Trail } from './navigation';
 import { SplitEditor } from './SplitEditor';
 import { debugGutter } from './checks/debugGutter';
 import { newSession, forgetFile, type DebugSession } from './checks/breakpoints';
@@ -14,7 +16,7 @@ import { projectTools } from '../../i18n/projectTools';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
-import { Compartment, EditorState, Text } from '@codemirror/state';
+import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
@@ -63,16 +65,24 @@ type Tabs = { secondary?: string; order: string[]; parked: Map<string, BufferSta
 export default function CodeEditor(props: Props) {
   const id = props.target?.sourceId;
   const [tabs, setTabs] = useState<Tabs>(() => ({ order: id ? [id] : [], parked: new Map() }));
+  const [trail, setTrail] = useState(emptyTrail);
   const [automatic, setAutomatic] = useState(true);
   const [markers, setMarkers] = useState(newSession);
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
-  return <EditorBuffer automatic={automatic} setAutomatic={setAutomatic} debug={debug} key={id ?? props.target?.newSource?.id} {...props} tabs={tabs} setTabs={setTabs} />;
+  return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
+    automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, debug, automatic, setAutomatic }:
-  Props & { automatic: boolean; setAutomatic: (value: boolean) => void; debug: DebugSession; tabs: Tabs; setTabs: React.Dispatch<React.SetStateAction<Tabs>> }) {
+function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug, automatic, setAutomatic }:
+  Props & {
+    trail: Trail; setTrail: React.Dispatch<React.SetStateAction<Trail>>;
+    automatic: boolean; setAutomatic: (value: boolean) => void; debug: DebugSession;
+    tabs: Tabs; setTabs: React.Dispatch<React.SetStateAction<Tabs>>;
+  }) {
   const [, setMarkers] = debug;
+  const bufferId = target?.sourceId;
   const [restored] = useState(() => target?.sourceId ? tabs.parked.get(target.sourceId) : undefined);
+  const [quick, showQuick] = useState<Mode>();
   const [expanded, expand] = useState(false);
   const lang = locale.toLowerCase().split('-')[0] ?? 'en';
   const copy = codeEditorCopy(lang);
@@ -170,7 +180,8 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
         syntaxHighlighting(defaultHighlightStyle), search({ top: true }), settings.of([]),
         keymap.of([{ key: 'F8', run: nextDiagnostic, shift: previousDiagnostic }, ...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
-        EditorView.updateListener.of(({ state, docChanged, selectionSet }) => {
+        EditorView.updateListener.of(({ state, docChanged, selectionSet, changes }) => {
+          if (docChanged && bufferId) setTrail(prev => mapTrail(prev, bufferId, changes));
           if (docChanged) { setDoc(state.doc); setNotice(''); }
           if (selectionSet || docChanged) {
             const head = state.selection.main.head;
@@ -196,7 +207,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     view.current = editor;
     editor.focus();
     return () => { editor.destroy(); view.current = null; };
-  }, [file, settings, restored]);
+  }, [file, settings, restored, bufferId, setTrail]);
 
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: settings.reconfigure([
@@ -240,7 +251,8 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   });
 
   const secondary = tabs.secondary ? tabs.parked.get(tabs.secondary) : undefined;
-  const changeSide = useCallback((id: string, doc: Text) => {
+  const changeSide = useCallback((id: string, doc: Text, changes: ChangeDesc) => {
+    setTrail(prev => mapTrail(prev, id, changes));
     setTabs(prev => {
       const current = prev.parked.get(id);
       if (!current || prev.secondary !== id) return prev;
@@ -251,7 +263,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       parked.set(id, { ...current, doc, draft, unit: { ...current.unit, source: doc.toString() } });
       return { ...prev, parked };
     });
-  }, [setTabs]);
+  }, [setTabs, setTrail]);
   function snapshotTabs() {
     const parked = new Map(tabs.parked);
     const editor = side.current;
@@ -280,15 +292,52 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   }
   const changed = new Set(pending);
   if (sourceId && draft) changed.add(sourceId);
-  function onNavigate(next: CodeTarget, focus: CheckFocus, discard = false) {
+  function record(direction?: Direction) {
+    if (!sourceId || !view.current) return;
+    const { from, to } = view.current.state.selection.main;
+    setTrail(prev => remember(prev, { id: sourceId, from, to }, direction));
+  }
+  function jump(id: string, selection?: { from: number; to: number }, direction?: Direction, find?: CheckFocus['find']) {
+    const editor = view.current;
+    if (!editor || busy || !workspace || !sourceId) return;
+    showQuick(undefined);
+    expand(false);
+    if (!workspace.current()) {
+      editor.focus();
+      return setError(copy.stale);
+    }
+    if (id === sourceId) {
+      const current = editor.state.selection.main;
+      if (selection && (direction || current.from !== selection.from || current.to !== selection.to)) {
+        const { from, to } = selection;
+        if (to > editor.state.doc.length) return setError(copy.stale);
+        record(direction);
+        editor.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+      }
+      editor.focus();
+      return;
+    }
+    const next = workspace.select(id);
+    if (!next) return setError(copy.stale);
+    if (!selection) record();
+    const focus = selection ? { from: selection.from, to: selection.to, find } : { from: 0, to: 0, tab: true };
+    onNavigate(next, { ...checks.settings, open: false, ...focus }, false, direction);
+  }
+  function revisit(direction: Direction) {
+    const place = trail[direction].at(-1);
+    if (place) jump(place.id, place, direction);
+  }
+  function onNavigate(next: CodeTarget, focus: CheckFocus, discard = false, direction?: Direction) {
     const id = next?.sourceId;
     const editor = view.current;
     if (id && sourceId && project && editor && destination &&
         (next.workspace?.doc.eq(workspace!.doc) || next === tabs.parked.get(id)?.target)) {
+      if (!focus.tab) record(direction);
       const parked = snapshotTabs();
       const order = tabs.order.filter(item => !discard || item !== sourceId);
       if (discard) {
         parked.delete(sourceId);
+        setTrail(prev => mapTrail(prev, sourceId));
         setMarkers(prev => forgetFile(prev, sourceId));
       } else parked.set(sourceId, { target: destination, file, language, name, saved, doc, indent, autoFormat, wrap, draft, invalid: !!invalidPath,
         unit: project[0]!, snapshot: editor.state.toJSON({ history: historyField }),
@@ -296,6 +345,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       if (!order.includes(id)) order.push(id);
       setTabs({ parked, order, secondary: id === tabs.secondary ? (discard ? undefined : sourceId) : tabs.secondary });
     } else {
+      setTrail(emptyTrail());
       setMarkers(newSession());
       setTabs({ order: id ? [id] : [], parked: new Map() });
     }
@@ -321,6 +371,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     }
     const parked = new Map(tabs.parked);
     parked.delete(id);
+    setTrail(prev => mapTrail(prev, id));
     setMarkers(prev => forgetFile(prev, id));
     setTabs({ order, parked, secondary: id === tabs.secondary ? undefined : tabs.secondary });
   }
@@ -383,6 +434,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata && !(searchEnabled && draft)) || window.confirm(copy.confirm));
   const close = () => { if (!busy && (otherDrafts ? window.confirm(tools.confirm) : canDiscard())) onClose(); };
   const reset = (next: typeof file) => {
+    if (sourceId) setTrail(prev => mapTrail(prev, sourceId));
     setNotice('');
     execution.resetEntry();
     if (sourceId) setMarkers(prev => forgetFile(prev, sourceId));
@@ -535,6 +587,23 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
       onCancel={event => { event.preventDefault(); close(); }}
       onKeyDownCapture={event => {
+        if (quick) return;
+        if (searchEnabled && !event.nativeEvent.isComposing && !event.getModifierState('AltGraph') && (event.ctrlKey || event.metaKey)) {
+          const key = event.key.toLowerCase();
+          const mode = key === 'p' && !event.altKey && !event.shiftKey ? 'files' :
+            key === 'o' && event.altKey !== event.shiftKey ? (event.altKey ? 'project' : 'local') : undefined;
+          const direction = event.altKey && !event.shiftKey &&
+            (key === 'arrowleft' ? 'back' : key === 'arrowright' ? 'forward' : undefined);
+          if (mode || direction) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!busy && !event.repeat) {
+              if (direction) revisit(direction);
+              else { expand(false); showQuick(mode); }
+            }
+            return;
+          }
+        }
         if (side.current?.dom.contains(event.target as Node) && !event.nativeEvent.isComposing) {
           const save = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 's';
           const format = event.altKey && event.shiftKey && event.key.toLowerCase() === 'f';
@@ -591,7 +660,9 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         <span>{project && project.length > 1 && (execution.preview || canRun(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
       </div>
-      {searchEnabled && <SourceTabs lang={lang} files={project} active={sourceId} changed={changed}
+      {searchEnabled && quick && <QuickNavigation lang={lang} initial={quick} files={project} open={jump}
+        close={() => { showQuick(undefined); view.current?.focus(); }} />}
+      {searchEnabled && <SourceTabs lang={lang} trail={trail} revisit={revisit} quick={() => { expand(false); showQuick('files'); }} files={project} active={sourceId} changed={changed}
         order={tabs.order} expanded={expanded} toggle={() => expand(!expanded)} busy={busy} open={switchTab} close={closeTab} />}
       <div className="code-tools">
         <input ref={input} hidden type="file" onChange={event => {
@@ -685,16 +756,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
         }} />}
       {searchEnabled && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision} files={project} lang={lang} workspace={workspace}
         lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
-        jump={({ index, from, to }, find) => {
-          if (!index) {
-            view.current?.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
-            view.current?.focus();
-          } else if (!draft || lookup.mode !== 'find') {
-            const next = workspace.select(project[index]!.id);
-            if (next) onNavigate(next, { ...checks.settings, open: false, from, to, find });
-            else setError(copy.stale);
-          }
-        }}
+        jump={({ index, from, to }, find) => jump(project[index]!.id, { from, to }, undefined, find)}
         apply={changes => {
           if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
           else setError(copy.stale);
