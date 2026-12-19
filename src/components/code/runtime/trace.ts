@@ -44,12 +44,13 @@ export function traceScript(file: ProjectFile) {
   return script + source.slice(cursor);
 }
 
-export const jsTrace = `
+export const scriptHook = (live: boolean) => `
 (() => {
   let count = 0;
-  const log = print;
+  const log = ${live ? 'globalThis.__pause' : 'print'};
+  delete globalThis.__pause;
   globalThis.__omiStep = (line, watches) => {
-    if (++count > 200) return;
+    ${live ? '' : 'if (++count > 200) return;'}
     const values = [];
     for (const [key, read] of watches) {
       try {
@@ -63,11 +64,13 @@ export const jsTrace = `
   };
 })();`;
 
-export const pythonTrace = String.raw`
+export const jsTrace = scriptHook(false);
+export const pythonHook = (live: boolean) => String.raw`
+import os
 steps = 0
 def trace(frame, event, arg):
     global steps
-    if frame.f_code.co_filename != entry or steps >= 200:
+    if frame.f_code.co_filename != entry ${live ? '' : 'or steps >= 200'}:
         return None
     if event == "line":
         steps += 1
@@ -78,12 +81,14 @@ def trace(frame, event, arg):
             text = repr(value[:60] if kind is str else value)[:60] if kind in (int, float, str, bool, type(None)) else "[" + kind.__name__ + "]"
             values.append(key + " = " + text)
             if len(values) >= 12: break
-        print("@omi:" + str(frame.f_lineno) + ":" + " · ".join(values)[:200])
+        row = "@omi:" + str(frame.f_lineno) + ":" + " · ".join(values)[:200]
+        ${live ? 'os.write(2, row.encode("utf-8"))' : 'print(row)'}
     return trace
 sys.settrace(trace)
 `;
 
-export const luaTrace = String.raw`
+export const pythonTrace = pythonHook(false);
+export const luaHook = (live: boolean) => String.raw`
   local steps = 0
   local target = debug.getinfo(entry, "S").source
   debug.sethook(function(_, line)
@@ -98,8 +103,11 @@ export const luaTrace = String.raw`
         table.insert(vars, key .. " = " .. text:sub(1,60):gsub("[\r\n]", " "))
       end
     end
-    print("@omi:" .. line .. ":" .. table.concat(vars, " · "):sub(1,200))
+    local row = "@omi:" .. line .. ":" .. table.concat(vars, " · "):sub(1,200)
+    ${live ? 'io.stderr:write(row) io.stderr:flush()' : 'print(row)'}
     steps = steps + 1
-    if steps >= 200 then debug.sethook() end
+    ${live ? '' : 'if steps >= 200 then debug.sethook() end'}
   end, "l")
 `;
+
+export const luaTrace = luaHook(false);

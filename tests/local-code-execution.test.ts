@@ -237,3 +237,34 @@ test('debug snapshots reflect local values before the statement in four isolated
     assert.match(result.output, /@omi:2:.*x = 42/, name + result.output);
   }
 });
+
+test('live callbacks suspend inside nested functions and resume the original invocation', async () => {
+  const { liveScript } = await import('../src/components/code/runtime/liveScript.ts');
+  for (const [name, source, runtime] of [
+    ['main.js', 'function add(n){\n n += 2;\n return n;\n}\nconsole.log(add(40))', 'js'],
+    ['main.ts', 'function add(n: number){\n n += 2;\n return n;\n}\nconsole.log(add(40))', 'js'],
+    ['main.py', 'def add(n):\n n += 2\n return n\nprint(add(40))', 'python'],
+    ['main.lua', 'local function add(n)\n n = n + 2\n return n\nend\nprint(add(40))', 'lua'],
+  ] as const) {
+    if (runtime !== 'js' && !('Suspending' in WebAssembly)) continue;
+    const language = languageForFile(name);
+    assert.ok(canRun(language));
+    const module = runtime === 'js' ? await WebAssembly.compile(new Uint8Array(readFileSync(
+      new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-asyncify/wasm'))))) : await load(runtime);
+    const paused = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const rows: string[] = [];
+    const execution = (runtime === 'js' ? liveScript : execute)({
+      module, language, source, trace: true, project: [{ name, language, source }],
+    }, row => {
+      rows.push(row);
+      if (row.startsWith('@omi:2:')) { paused.resolve(); return gate.promise; }
+    });
+    await Promise.race([paused.promise, execution.then(result => assert.fail(result.output))]);
+    assert.match(rows.at(-1)!, /n = 40/);
+    gate.resolve();
+    const result = await execution;
+    assert.equal(result.output, '42\n');
+    assert.match(rows.find(row => row.startsWith('@omi:3:'))!, /n = 42/);
+  }
+});

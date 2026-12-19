@@ -1150,3 +1150,44 @@ test('trial comparison shows the draft delta and preserves the saved cells', asy
   await comparison.getByRole('button', { name: 'Close comparison' }).click();
   await expect(editor.locator('.omi-visual-block--table td textarea').first()).toHaveValue('41');
 });
+
+test('live debugging preserves the stack, pauses the deadline and cancels on draft changes', async ({ page }) => {
+  await createProject(page, [['main.ts', 'import {n} from "./data";\nlet x: number = n;\nx++;\nx += 2;\nconsole.log(x)'],
+    ['data.ts', 'export const n = 39']]);
+  const { panel, replace } = controls(page);
+  const trace = panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  await trace.getByLabel('Breakpoints').fill('3');
+  await trace.getByText('Start live debugging').click();
+  await expect(trace).toContainText('Paused at line · 3', { timeout: 15000 });
+  await expect(trace).toContainText('x = 39');
+  await page.waitForTimeout(5100); // exceeds the active execution budget
+  await trace.getByText('Execute next step').click();
+  await expect(trace).toContainText('x = 40');
+  await trace.getByLabel('Breakpoints').fill('5');
+  await trace.getByText('Continue execution').click();
+  await expect(trace).toContainText('Paused at line · 5');
+  await trace.getByText('Continue execution').click();
+  await expect(trace.getByRole('status')).toContainText('Completed 42');
+  await trace.getByText('Start live debugging').click();
+  await expect(trace).toContainText('Paused at line · 5');
+  await replace('console.log(55)');
+  await expect(trace.getByText('Continue execution')).toHaveCount(0);
+});
+
+for (const [file, body] of [['app.py', 'x = 42\nprint(x)'], ['app.lua', 'local x = 42\nprint(x)']] as const) {
+  test('live debugging can be stopped before output in ' + file, async ({ page }) => {
+    await createProject(page, [[file, body]]);
+    const trace = controls(page).panel.locator('.code-trace');
+    await trace.locator('summary').click();
+    if (!(await page.evaluate(() => 'Suspending' in WebAssembly))) {
+      await expect(trace).toContainText('JSPI');
+      return;
+    }
+    await trace.getByLabel('Breakpoints').fill('2');
+    await trace.getByText('Start live debugging').click();
+    await expect(trace).toContainText('x = 42', { timeout: 15000 });
+    await trace.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(trace.getByRole('status')).toHaveText('Stopped');
+  });
+}

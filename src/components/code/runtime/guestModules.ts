@@ -3,7 +3,7 @@ import { transform } from 'sucrase';
 import type { ProjectFile } from '../checks/project';
 import type { RunPlan } from './plan';
 
-function script(file: ProjectFile, common = false) {
+export function script(file: ProjectFile, common = false) {
   const { name, language, source } = file;
   try {
     if (language === 'json') {
@@ -35,21 +35,9 @@ export function moduleLoader(plan: RunPlan) {
   };
 }
 
-export async function runScript(vm: QuickJS, plan: RunPlan) {
-  if (plan.commonJS) {
-    // All factories, module objects and caches live inside QuickJS. No host
-    // require, native functions or source evaluation in the browser realm.
-    const factories = vm.evalCode('Object.create(null)');
-    try {
-      for (const file of [...plan.modules, plan.entry]) {
-        const factory = vm.evalCode('(function(module,exports,require){' + script(file, true) + '\n})', file.name);
-        vm.setProp(factories, file.name, factory);
-        factory.dispose();
-      }
-      vm.setProp(vm.global, '__factories', factories);
-    } finally { factories.dispose(); }
-    const keys = [...plan.bindings].map(([key, file]) => [key, file.name]);
-    vm.evalCode(`((factories, keys, entry) => {
+export function commonLoader(plan: RunPlan) {
+  const keys = [...plan.bindings].map(([key, file]) => [key, file.name]);
+  return `((factories, keys, entry) => {
       delete globalThis.__factories;
       const names = new Map(keys), cache = new Map();
       function require(from, specifier) {
@@ -65,7 +53,23 @@ export async function runScript(vm: QuickJS, plan: RunPlan) {
         return module.exports;
       }
       load(entry);
-    })(__factories, ${JSON.stringify(keys)}, ${JSON.stringify(plan.entry.name)})`, 'project.cjs').dispose();
+    })(__factories, ${JSON.stringify(keys)}, ${JSON.stringify(plan.entry.name)})`;
+}
+
+export async function runScript(vm: QuickJS, plan: RunPlan) {
+  if (plan.commonJS) {
+    // All factories, module objects and caches live inside QuickJS. No host
+    // require, native functions or source evaluation in the browser realm.
+    const factories = vm.evalCode('Object.create(null)');
+    try {
+      for (const file of [...plan.modules, plan.entry]) {
+        const factory = vm.evalCode('(function(module,exports,require){' + script(file, true) + '\n})', file.name);
+        vm.setProp(factories, file.name, factory);
+        factory.dispose();
+      }
+      vm.setProp(vm.global, '__factories', factories);
+    } finally { factories.dispose(); }
+    vm.evalCode(commonLoader(plan), 'project.cjs').dispose();
     vm.executePendingJobs();
     return;
   }

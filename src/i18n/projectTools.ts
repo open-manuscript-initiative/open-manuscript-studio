@@ -1,4 +1,10 @@
 const en = {
+  live: "Start live debugging",
+  paused: "Paused at line",
+  single: "Execute next step",
+  continueRun: "Continue execution",
+  noLive: "Live suspension requires WebAssembly JSPI in this browser. Replay is available.",
+  liveHint: "Live debugging pauses before a marked statement or at the first step if no lines are set. You can change breakpoints while paused.",
   debug: 'Step debugger',
   record: 'Record execution',
   breaks: 'Breakpoints (line numbers)',
@@ -25,6 +31,12 @@ const en = {
   none: 'Clear selection',
 };
 const hu: typeof en = {
+  live: "Élő hibakeresés indítása",
+  paused: "Megállítva ennél a sornál",
+  single: "Egy lépés végrehajtása",
+  continueRun: "Futtatás folytatása",
+  noLive: "Az élő megállításhoz WebAssembly JSPI-t támogató böngésző kell. A visszajátszás elérhető.",
+  liveHint: "A program a megjelölt utasítás előtt áll meg, töréspont nélkül az első lépésnél. Szünet közben átírhatod a töréspontokat.",
   debug: 'Lépésenkénti hibakeresés',
   record: 'Futás rögzítése',
   breaks: 'Töréspontok (sorszámok)',
@@ -51,6 +63,12 @@ const hu: typeof en = {
   none: 'Kijelölés törlése',
 };
 const de: typeof en = {
+  live: "Live-Debugging starten",
+  paused: "Angehalten in Zeile",
+  single: "Nächsten Schritt ausführen",
+  continueRun: "Ausführung fortsetzen",
+  noLive: "Live-Pausen erfordern WebAssembly JSPI. Die Wiedergabe ist verfügbar.",
+  liveHint: "Live-Debugging hält vor der markierten Anweisung oder ohne Haltepunkt vor dem ersten Schritt. Haltepunkte sind in der Pause änderbar.",
   debug: 'Schrittweiser Debugger',
   record: 'Ausführung aufzeichnen',
   breaks: 'Haltepunkte (Zeilennummern)',

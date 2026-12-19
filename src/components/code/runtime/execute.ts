@@ -1,10 +1,29 @@
-import { jsTrace, luaTrace, pythonTrace, traceScript } from './trace';
+import { jsTrace, luaHook, pythonHook, traceScript } from './trace';
 import { moduleLoader, runScript, pythonInput, pythonProject, luaInput, luaProject } from './guestModules';
 import { planRun, type RunPlan } from './plan';
-import { ConsoleStdout, File, OpenFile, WASI } from '@bjorn3/browser_wasi_shim';
+import { ConsoleStdout, File, OpenFile, WASI, WASIProcExit } from '@bjorn3/browser_wasi_shim';
 import { JSException, QuickJS } from 'quickjs-wasi';
 import { transform } from 'sucrase';
 import { maxOutput, maxSource, type Job, type Result } from './protocol';
+
+export const guestConsole = `
+      ((send) => {
+        delete globalThis.__output;
+        const show = value => {
+          if (value !== null && typeof value === "object") {
+            try { return JSON.stringify(value) } catch {}
+          }
+          return String(value);
+        };
+        const log = (...args) => send(args.map(show).join(" "));
+        globalThis.print = log;
+        globalThis.console = {
+          log, info: log, warn: log, error: log, debug: log,
+          table: cells => log({ kind: "table", cells }),
+          chart: (chartType, cells, title) => log({ kind: "chart", chartType, cells, title }),
+        };
+      })(globalThis.__output);
+    `;
 
 const utf8 = new TextEncoder();
 
@@ -23,24 +42,7 @@ async function javascript({ module, source, language, trace }: Job, write: (data
     });
     vm.setProp(vm.global, '__output', print);
     print.dispose();
-    vm.evalCode(`
-      ((send) => {
-        delete globalThis.__output;
-        const show = value => {
-          if (value !== null && typeof value === "object") {
-            try { return JSON.stringify(value) } catch {}
-          }
-          return String(value);
-        };
-        const log = (...args) => send(args.map(show).join(" "));
-        globalThis.print = log;
-        globalThis.console = {
-          log, info: log, warn: log, error: log, debug: log,
-          table: cells => log({ kind: "table", cells }),
-          chart: (chartType, cells, title) => log({ kind: "chart", chartType, cells, title }),
-        };
-      })(globalThis.__output);
-    `, 'console.js').dispose();
+    vm.evalCode(guestConsole, 'console.js').dispose();
     if (plan) {
       if (trace) {
         vm.evalCode(jsTrace, 'trace.js').dispose();
@@ -79,24 +81,50 @@ main.__file__ = "<stdin>"
 sys.modules["__main__"] = main
 `;
 
-async function command({ module, language, source, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan) {
+export type Pause = (row: string) => Promise<void> | undefined;
+async function command({ module, language, source, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause) {
   // A fixed SQL prefix prevents SQLite CLI flags or dot commands in the source.
-  const py = pythonMain + (plan && language === 'python' ? pythonProject(trace ? pythonTrace : undefined) :
+  const py = pythonMain + (plan && language === 'python' ? pythonProject(trace ? pythonHook(!!pause) : undefined) :
     'exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)');
   const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-bail', '-header', '-csv', ':memory:',
     ...(plan ? [...plan.modules, plan.entry].map(file => file.source) : [source]).map(sql => '/* SQL */\n' + sql)]
-    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(trace ? luaTrace : undefined)] : ['lua', '-'];
+    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(trace ? luaHook(!!pause) : undefined)] : ['lua', '-'];
   const input = language === 'sql' ? '' : !plan ? source : language === 'python' ? pythonInput(plan) : luaInput(plan);
   const stdin = new OpenFile(new File(utf8.encode(input), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.
   const wasi = new WASI(args, [], [stdin, new ConsoleStdout(write), new ConsoleStdout(write)], { debug: false });
+  if (pause) {
+    // Suspend the WASM stack at the trace write. Normal stdout remains data.
+    const jspi = WebAssembly as typeof WebAssembly & {
+      Suspending: new (fn: (...args: number[]) => unknown) => WebAssembly.ImportValue;
+      promising: (fn: WebAssembly.ExportValue) => () => Promise<void>;
+    };
+    const decoder = new TextDecoder();
+    let pending: Promise<void> | undefined;
+    const channel = 2;
+    wasi.fds[channel] = new ConsoleStdout(bytes => {
+      const row = decoder.decode(bytes);
+      if (row.startsWith('@omi:')) pending ??= pause(row);
+      else write(bytes);
+    });
+    const writeFd = wasi.wasiImport.fd_write!;
+    const imports = { ...wasi.wasiImport, fd_write: new jspi.Suspending((...args) => {
+      pending = undefined;
+      const result = writeFd(...args);
+      return pending ? (pending as Promise<void>).then(() => result) : result;
+    }) };
+    const guest = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: imports, wasi_unstable: imports });
+    wasi.inst = guest as typeof wasi.inst;
+    try { await jspi.promising(guest.exports._start!)(); return 0; }
+    catch (error) { if (error instanceof WASIProcExit) return error.code; throw error; }
+  }
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasi.wasiImport, wasi_unstable: wasi.wasiImport,
   });
   return wasi.start(instance as Parameters<WASI['start']>[0]);
 }
 
-export async function execute(job: Job): Promise<Result> {
+export async function execute(job: Job, pause?: Pause): Promise<Result> {
   const buffer = new Uint8Array(maxOutput);
   let length = 0;
   let overflow = false;
@@ -118,7 +146,7 @@ export async function execute(job: Job): Promise<Result> {
       if (plan.entry.source !== job.source || plan.entry.language !== job.language) throw new Error('Project entry changed');
     }
     if (job.language === 'javascript' || job.language === 'typescript') await javascript(job, write, plan);
-    else if (await command(job, write, plan) !== 0) status = 'failed';
+    else if (await command(job, write, plan, pause) !== 0) status = 'failed';
   } catch (error) {
     status = 'failed';
     if (!overflow && error instanceof Error) {
