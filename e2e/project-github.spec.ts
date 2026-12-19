@@ -1,0 +1,142 @@
+import { expect, test, type Page } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+const head = 'a'.repeat(40);
+const tree = 'b'.repeat(40);
+const oid = 'c'.repeat(40);
+const token = 'example_access_token';
+const sql = 'SELECT 19 AS Total';
+async function project(page: Page) {
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New project/ }).click();
+  const form = page.locator('.omi-project-form');
+  await form.getByLabel('Project name').fill('Census');
+  await form.getByLabel('Initial notes').fill('Private project notes');
+  await form.getByLabel('First code block').selectOption('sql');
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  const state = {
+    head, files: new Map([['main.sql', Buffer.from(sql)], ['test.py', Buffer.from('print("remote")')]]),
+    writes: [] as { path: string; contents: string }[][],
+  };
+  await page.route('https://api.github.com/**', async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname.replace('/repos/team/census', '');
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const files = [...state.files].map(([path, bytes], index) => ({
+      path, mode: '100644', type: 'blob', sha: String(index + 1).repeat(40), size: bytes.length,
+    }));
+    const file = files.find(item => path === '/git/blobs/' + item.sha);
+    let json;
+    if (path === '') json = { id: 8, full_name: 'team/census', default_branch: 'work/code', private: false };
+    else if (path === '/branches') json = [{ name: 'work/code' }];
+    else if (path === '/git/ref/heads/work/code') json = { object: { sha: state.head, type: 'commit' }, node_id: 'REF', ref: 'refs/heads/work/code' };
+    else if (path === '/git/commits/' + state.head) json = { sha: state.head, tree: { sha: tree } };
+    else if (path === '/git/trees/' + tree) json = { sha: tree, truncated: false, tree: files };
+    else if (file) json = { ...file, encoding: 'base64', content: state.files.get(file.path)!.toString('base64') };
+    else if (path === '/graphql') {
+      expect(req.headers().authorization).toBe('Bearer ' + token);
+      const input = req.postDataJSON().variables.input;
+      expect(input.expectedHeadOid).toBe(state.head);
+      expect(input.branch).toEqual({ id: 'REF' });
+      state.writes.push(input.fileChanges.additions);
+      for (const item of input.fileChanges.additions) state.files.set(item.path, Buffer.from(item.contents, 'base64'));
+      state.head = oid;
+      json = { data: { createCommitOnBranch: { commit: { oid } } } };
+    } else throw new Error(path);
+    await route.fulfill({ json, headers });
+  });
+  const toolbar = page.getByRole('group', { name: 'Project sources' });
+  const modal = page.getByRole('dialog', { name: 'Project on GitHub' });
+  const button = (name: string) => modal.getByRole('button', { name, exact: true });
+  async function connect(auth = true) {
+    await toolbar.getByRole('button', { name: 'GitHub' }).click();
+    await modal.getByLabel('Existing GitHub repository').fill('https://github.com/team/census');
+    if (auth) await modal.getByLabel('Personal access token').fill(token);
+    await button('Connect').click();
+    await button('Load files').click();
+    await expect(button('Source files')).toBeVisible();
+  }
+  return { state, connect, toolbar, modal, button };
+}
+
+test('GitHub imports selected sources without executing them and retains linked results', async ({ page }) => {
+  const { state, connect, toolbar, modal, button } = await project(page);
+  await toolbar.getByRole('button', { name: 'Edit source' }).click();
+  const code = page.getByRole('dialog', { name: 'Code editor' });
+  await code.locator('.cm-content').click();
+  await page.keyboard.insertText('SELECT 12 AS Total');
+  await code.getByRole('button', { name: 'Run locally' }).click();
+  await code.getByRole('button', { name: 'Insert code and table' }).click();
+  await connect(false);
+  await modal.getByLabel(/main.sql/).check();
+  await modal.getByLabel(/test.py/).check();
+  await button('Compare selection (2)').click();
+  await expect(modal.locator('mark').first()).toHaveText('2');
+  await expect(button('Commit to GitHub')).toHaveCount(0);
+  await modal.getByLabel(/I reviewed/).check();
+  await button('Apply to project').click();
+  await expect(modal.getByRole('status')).toContainText('Sources updated');
+  await button('Close').click();
+  await expect(toolbar.locator('option')).toHaveText(['1 · main.sql', '2 · test.py']);
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await expect(editor.locator('pre code.language-sql')).toContainText(sql);
+  await expect(editor.locator('.omi-visual-block--table td textarea').first()).toHaveValue('12');
+  await expect(editor.locator('.omi-linked-status').first()).toContainText(/out of date/i);
+  expect(state.writes).toEqual([]);
+});
+
+test('GitHub refuses stale writes and commits only reviewed source files on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { state, connect, toolbar, modal, button } = await project(page);
+  await connect();
+  await expect(modal.getByText(/Anyone can read/)).toBeVisible();
+  await modal.getByLabel(/Remember this repository/).check();
+  for (const changed of [true, false]) {
+    await modal.getByLabel(/main.sql/).check();
+    await button('Compare selection (1)').click();
+    await expect(button('Commit to GitHub')).toBeDisabled();
+    await modal.getByLabel(/I reviewed/).check();
+    await modal.getByLabel('Commit message').fill('Change SQL');
+    expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (changed) state.head = 'e'.repeat(40);
+    await button('Commit to GitHub').click();
+    if (changed) {
+      await expect(modal.getByRole('alert')).toContainText('target changed');
+      expect(state.writes).toEqual([]);
+      await button('Load files').click();
+    }
+  }
+  await expect(modal.getByRole('link')).toHaveAttribute('href', 'https://github.com/team/census/commit/' + oid);
+  expect(state.writes).toEqual([[{ path: 'main.sql', contents: '' }]]);
+  await button('Close').click();
+  await toolbar.getByRole('button', { name: 'GitHub' }).click();
+  await expect(modal.getByLabel('Personal access token')).toHaveValue('');
+  await expect(modal.getByLabel('Existing GitHub repository')).toHaveValue('team/census');
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(token);
+});
+
+test('GitHub full backup requires separate consent and downloads a verified OMI copy', async ({ page }) => {
+  const { state, connect, modal, button } = await project(page);
+  await connect();
+  await modal.getByLabel(/main.sql/).check();
+  await button('Full project (.omi)').click();
+  await button('Prepare backup').click();
+  await modal.getByLabel('Commit message').fill('Archive');
+  await expect(button('Commit to GitHub')).toBeDisabled();
+  expect(state.writes).toEqual([]);
+  await modal.getByLabel(/I approve sending/).check();
+  await button('Commit to GitHub').click();
+  await expect(modal.getByRole('link')).toContainText('Saved to GitHub');
+  expect(state.writes[0].map(file => file.path)).toEqual(['project.omi']);
+  const bytes = state.files.get('project.omi')!;
+  expect(bytes.includes('Private project notes')).toBe(true);
+  expect(bytes.includes(token)).toBe(false);
+  await button('Load files').click();
+  await button('Full project (.omi)').click();
+  const ready = page.waitForEvent('download');
+  await button('Download project').click();
+  expect((await ready).suggestedFilename()).toBe('project.omi');
+  expect(state.writes).toHaveLength(1);
+});
