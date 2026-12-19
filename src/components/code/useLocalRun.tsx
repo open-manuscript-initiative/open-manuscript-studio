@@ -93,6 +93,10 @@ export function useLocalRun(
     ? (entry ? copy.projectRun + ' · ' + entry.name : action) + ' (Ctrl/⌘ + Enter)' : copy.supported;
   return {
     run,
+    entryId,
+    selectEntry: !stale && !running ? (id: string) => {
+      if (workspace?.current() && options?.some(file => file.id === id)) chooseEntry(id);
+    } : undefined,
     resetEntry: () => chooseEntry(''),
     preview,
     selector: files && !!options?.length && <label className="code-entry">

@@ -1,3 +1,4 @@
+import { dependencyImpact } from './dependencyImpact';
 import { fileIndex, languageForFile } from '../../../model/codeFiles';
 import type { Reference } from './dependencies';
 import { localReferenceName, simpleSourceName, type ProjectFile, type ProjectReport } from './project';
@@ -38,16 +39,12 @@ export type Repair = { name: string; before: string; after: string };
 
 // The open draft is file zero. Exclude every source that already depends
 // on it, including indirect importers, so a fix cannot close a known cycle.
-export function repairOptions(files: ProjectFile[], reports: ProjectReport) {
+export function repairOptions(files: ProjectFile[], reports: ProjectReport, impact = dependencyImpact(reports)) {
   const file = files[0]!;
   const index = fileIndex(files);
-  const inbound = files.map(() => [] as number[]);
-  reports.forEach(({ links }, i) => links.forEach(j => inbound[j]!.push(i)));
-  const blocked = new Set([0]);
-  for (const i of blocked) for (const parent of inbound[i]!) blocked.add(parent);
   const script = file.language === 'javascript' || file.language === 'typescript';
   const targets = files.flatMap(({ name, language }, i) => {
-    if (blocked.has(i) || !simpleSourceName(name) ||
+    if (i === 0 || impact.dependsOnDraft(i) || !simpleSourceName(name) ||
         index.lookup(name).length !== 1 || languageForFile(name) !== language) return [];
     if (script ? !['typescript', 'javascript', 'json'].includes(language) : language !== file.language) return [];
     return [{ name, i }];

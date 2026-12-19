@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { repairOptions, type Repair } from './referenceEdit';
+import { dependencyImpact } from './dependencyImpact';
+import { ImpactPanel, ReferencePath } from './ImpactPanel';
 import { cyclePath } from './cyclePath';
 import { Text } from '@codemirror/state';
 import { projectFiles } from '../../../editor/codeDocument';
@@ -13,6 +15,9 @@ export interface Review {
   workspace?: NonNullable<CodeTarget>['workspace'];
   sourceId?: string;
   name?: string;
+  targets?: NonNullable<CodeTarget>['targets'];
+  entryId: string;
+  selectEntry?: (id: string) => void;
   draft: boolean;
   busy: boolean;
   focus?: CheckFocus;
@@ -85,20 +90,13 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
   settings: Pick<CheckFocus, 'auto' | 'typed' | 'js'>; jump: (pos: { from: number; to: number }) => void;
 }) {
   const [trace, setTrace] = useState<{ file: number; from: number; to: number }>();
-  const path = useMemo(() => {
-    if (!trace) return [];
-    return cyclePath(reports, trace.file, trace).map(step => {
-      const prefix = files[step.source]!.source.slice(0, step.from);
-      const line = 1 + (prefix.match(/\n/g)?.length ?? 0);
-      const column = step.from - prefix.lastIndexOf('\n');
-      return { ...step, line, column };
-    });
-  }, [files, reports, trace]);
+  const impact = useMemo(() => dependencyImpact(reports), [reports]);
+  const path = useMemo(() => trace ? cyclePath(reports, trace.file, trace) : [], [reports, trace]);
   const options = useMemo(() => {
     const issues = reports[0]!.issues;
     if (!issues.some(item => item.rule === 'missing' || item.rule === 'ambiguous' || item.rule === 'cycle')) return [];
-    return issues.map(repairOptions(files, reports));
-  }, [files, reports]);
+    return issues.map(repairOptions(files, reports, impact));
+  }, [files, reports, impact]);
   const go = (i: number, pos = { from: 0, to: 0 }) => {
     if (i === 0) jump(pos);
     else if (!review.draft && !review.busy) review.navigate(files[i]!.id, { ...settings, from: pos.from, to: pos.to });
@@ -112,10 +110,11 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
   return <div className="code-project-review">
     <strong>{copy.files} ({files.length})</strong>
     {review.draft && files.length > 1 && <span>{copy.draft}</span>}
+    {files.length > 1 && <ImpactPanel impact={impact} files={files} copy={copy} go={go} review={review} />}
     {reports.map((report, i) => {
       const file = files[i]!;
       const text = report.issues.length ? Text.of(file.source.split('\n')) : undefined;
-      const usedBy = reports.flatMap((other, k) => other.links.includes(i) ? [k] : []);
+      const usedBy = impact.inbound[i]!;
       return <div key={file.id} className="code-file-report">
         <div>{i === 0 ? <strong>{file.name}</strong> : names([i])}
           {!supportsSyntax(file.language) && <span title={copy.basicHint}>{copy.basic}</span>}
@@ -140,15 +139,8 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
               onClick={() => setTrace(expanded ? undefined : { file: i, from: item.from, to: item.to })}>
               {expanded ? copy.hideCycle : copy.showCycle}
             </button>
-            {expanded && <ol aria-label={copy.showCycle}>
-              {path.map(step => <li key={step.source}>
-                <button type="button" disabled={step.source !== 0 && (review.draft || review.busy)}
-                  onClick={() => go(step.source, step)}>
-                  <code>{files[step.source]!.name}:{step.line}:{step.column}</code>
-                  <span>→ {files[step.target]!.name}</span>
-                </button>
-              </li>)}
-            </ol>}
+            {expanded && <ReferencePath label={copy.showCycle} steps={path} files={files} go={go}
+              locked={review.draft || review.busy} />}
           </div>}
           {name && <button className="code-create-source" type="button" disabled={review.draft || review.busy}
             onClick={() => review.create(name, file.id, { ...settings, from: 0, to: 0 })}>
