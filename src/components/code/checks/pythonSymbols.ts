@@ -1,3 +1,5 @@
+import { pythonChecks, type Signature } from './pythonTypes';
+import type { Report } from './protocol';
 import { parser } from '@lezer/python';
 import type { SyntaxNode } from '@lezer/common';
 import { hitLimit, type Location, type SearchReport } from '../../../model/projectSearch';
@@ -6,9 +8,12 @@ import { pythonHelp } from './pythonHelp';
 import { pythonRename, type PythonIndex } from './pythonRename';
 import type { Help, Suggestions, SymbolRequest } from './symbols';
 
-type Scope = { parent?: Scope; names: Map<string, Binding>; owner?: Binding };
+type Scope = { fn?: Binding; parent?: Scope; names: Map<string, Binding>; owner?: Binding };
 type Binding = {
   site?: Location;
+  signature?: Signature;
+  declared?: () => Binding | undefined;
+  primitive?: string;
   explicit?: boolean;
   declaration?: SyntaxNode;
   parameters?: Map<string, Binding>;
@@ -39,7 +44,17 @@ export function pythonSymbols(request: SymbolRequest) {
   });
 }
 
-function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | Help | Suggestions | SearchReport | undefined {
+export function checkPythonTypes(files: SymbolRequest['files'], reports: Report[]) {
+  const valid = files.flatMap((file, i) => file.language === 'python' && fits(file.source) &&
+    !reports[i]?.issues.some(issue => ['syntax', 'incomplete', 'indent', 'colon', 'duplicateFile'].includes(issue.rule)) ? [i] : []);
+  if (!valid.length) return;
+  const checks: (() => void)[] = [];
+  analyzePython({ files: valid.map(i => files[i]!), mode: 'references', position: 0 },
+    { reports: valid.map(i => reports[i]!), checks });
+  for (const check of checks) check();
+}
+
+function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: { reports: Report[]; checks: (() => void)[] }): PythonIndex | Help | Suggestions | SearchReport | undefined {
   if (!withinBudget(files) || files[0]?.language !== 'python') return;
   const renaming = mode === 'rename';
   let unsafe = false;
@@ -59,11 +74,13 @@ function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | 
   })) {
     const members = scope();
     for (const key of methods.split(' ')) members.names.set(key, {});
-    builtins.names.set(type, { members });
+    builtins.names.set(type, { members, primitive: type });
   }
   for (const key of 'abs all any bool enumerate filter len map max min open print range round sorted sum tuple type zip'.split(' ')) {
     builtins.names.set(key, {});
   }
+
+  for (const key of ['bool', 'tuple', 'None', 'bytes']) builtins.names.set(key, { primitive: key });
 
   // Limit cyclic imports and recursive assignments, including long alias chains.
   const visiting = new Set<Binding>();
@@ -111,14 +128,20 @@ function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | 
       }
       if (node.name === 'CallExpression') {
         const fn = expression(node.firstChild, env);
-        return fn?.members ? fn : fn?.returns?.();
+        if (!fn || visiting.size >= 48 || visiting.has(fn)) return;
+        visiting.add(fn);
+        try { return fn.members || fn.primitive ? fn : fn.returns?.(); }
+        finally { visiting.delete(fn); }
       }
       if (node.name === 'TypeDef') {
         const annotation = node.lastChild;
         return expression(annotation?.lastChild?.name === 'Subscript' ? annotation.firstChild : annotation, env);
       }
-      const type = new Map([['String', 'str'], ['ArrayExpression', 'list'], ['DictionaryExpression', 'dict'],
-        ['SetExpression', 'set'], ['Number', text(node).includes('.') ? 'float' : 'int']]).get(node.name);
+      if (node.name === 'ParenthesizedExpression' || node.name === 'UnaryExpression' && ['+', '-'].includes(node.firstChild?.name ?? '')) {
+        return expression(node.firstChild?.nextSibling ?? null, env);
+      }
+      const type = new Map([['String', /^b/i.test(text(node)) ? 'bytes' : 'str'], ['Boolean', 'bool'], ['None', 'None'], ['TupleExpression', 'tuple'], ['ArrayExpression', 'list'], ['DictionaryExpression', 'dict'],
+        ['SetExpression', 'set'], ['Number', /j$/i.test(text(node)) ? '' : !/^0x/i.test(text(node)) && /[.e]/i.test(text(node)) ? 'float' : 'int']]).get(node.name);
       if (type) return builtins.names.get(type);
     }
     function imports(node: SyntaxNode, env: Scope) {
@@ -160,10 +183,32 @@ function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | 
         for (const child of children(node)) bindTarget(child, env);
       }
     }
+    const report = diagnostics?.reports[index];
+    const checker = report && pythonChecks(report, file.source);
+    function infer(node: SyntaxNode, env: Scope) {
+      // A type object in value position is not an instance of that type.
+      if (node.name === 'VariableName' && lookup(env, text(node))?.primitive) return;
+      return expression(node, env)?.primitive;
+    }
     function visit(node: SyntaxNode, env: Scope) {
       const inside = index === 0 && node.from <= position && position <= node.to;
       if (inside) active = env;
       if (node.name === 'ImportStatement') return imports(node, env);
+      if (checker && node.name === 'ArgList' && node.parent?.name === 'CallExpression') {
+        const callee = node.parent.firstChild;
+        diagnostics!.checks.push(() => {
+          const fn = expression(callee, env);
+          const signature = fn?.signature ?? fn?.members?.names.get('__init__')?.signature;
+          if (!signature || signature.params.size > 128 || (signature.method && fn?.signature && callee?.name !== 'MemberExpression')) return;
+          if (signature.method && callee?.name === 'MemberExpression' && expression(callee.firstChild, env, false)?.members?.owner) return;
+          checker.call(node, signature, value => infer(value, env));
+        });
+      }
+      if (checker && node.name === 'ReturnStatement' && env.fn?.returns && !node.getChild(',')) {
+        const value = node.firstChild?.nextSibling;
+        diagnostics!.checks.push(() => checker.compare('pyReturn', value ?? node, env.fn?.returns?.()?.primitive,
+          value ? infer(value, env) : 'None'));
+      }
       if (inside && node.name === 'ArgList' && node.parent?.name === 'CallExpression' && position > node.from &&
           (node.lastChild?.name !== ')' || position < node.to)) {
         const callee = node.parent.firstChild;
@@ -196,6 +241,12 @@ function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | 
           nested.owner = item;
         } else {
           item.parameters = new Map();
+          nested.fn = item;
+          const params = node.getChild('ParamList');
+          if (checker && node.parent?.name !== 'DecoratedStatement' && !node.getChild('async') && params &&
+              !children(params).some(n => ['*', '**'].includes(n.name)) && !text(params).includes('/')) {
+            item.signature = { params: new Map(), method: !!env.owner };
+          }
           const returns = node.getChild('TypeDef');
           if (returns) item.returns = () => expression(returns, env);
         }
@@ -206,9 +257,12 @@ function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | 
                 const param = bind(nested, arg);
                 item.parameters!.set(text(arg), param);
                 const annotation = arg.nextSibling;
-                if (annotation?.name === 'TypeDef') param.value = () => expression(annotation, env);
+                const typed = annotation?.name === 'TypeDef';
+                if (typed) param.value = param.declared = () => expression(annotation, env);
                 else if (annotation?.name === 'AssignOp') param.value = () => expression(annotation.nextSibling, env);
                 else if (env.owner && ['self', 'cls'].includes(text(arg))) param.value = () => env.owner;
+                const optional = (typed ? annotation.nextSibling : annotation)?.name === 'AssignOp';
+                item.signature?.params.set(text(arg), { type: () => param.declared?.()?.primitive, optional });
                 visit(arg, nested);
               } else visit(arg, env);
             }
@@ -230,7 +284,16 @@ function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | 
           if (owner?.members?.owner) item = bind(owner.members, left.lastChild);
         }
         const rhs = node.getChild('TypeDef') ?? node.getChild('AssignOp')?.nextSibling;
-        if (item && rhs) item.value ??= () => expression(rhs, env);
+        if (item && rhs) {
+          if (rhs.name === 'TypeDef') item.declared = () => expression(rhs, env);
+          if (item.declared) item.value = item.declared;
+          else if (!item.value) item.value = () => expression(rhs, env);
+          else if (checker) item.value = () => undefined;
+          const value = lastOp?.nextSibling;
+          const declared = item.declared;
+          if (checker && declared && value && !node.getChild(',')) diagnostics!.checks.push(() =>
+            checker.compare('pyAssignment', value, declared()?.primitive, infer(value, env)));
+        }
       }
       if (node.name === 'ForStatement') {
         for (let part = left; part && part.name !== 'in'; part = part.nextSibling) bindTarget(part, env);
@@ -251,6 +314,7 @@ function analyzePython({ files, position, mode }: SymbolRequest): PythonIndex | 
     } });
     visit(tree.topNode, root.members!);
   }
+  if (diagnostics) return;
   if (mode === 'complete') {
     // At trailing whitespace Lezer may end the import before the cursor.
     const line = files[0].source.slice(0, position).split('\n').at(-1)!;

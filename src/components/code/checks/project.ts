@@ -3,7 +3,7 @@ import { languageForFile } from '../../../model/codeFiles';
 import { checkLimit, readReport, type CheckInput, type Report, type Issue } from './protocol';
 
 export type ProjectFile = CheckInput & { name: string };
-export type ProjectInput = { files: ProjectFile[]; typed: boolean; js: boolean };
+export type ProjectInput = { pythonTypes?: boolean; files: ProjectFile[]; typed: boolean; js: boolean };
 export type LinkRange = Pick<Issue, 'from' | 'to'>;
 // One location per distinct dependency, in the same order as links.
 export type FileReport = Report & { links: number[]; locations: LinkRange[]; status?: 'limit' | 'unavailable' | 'typeSkipped' | 'typeFailed' };

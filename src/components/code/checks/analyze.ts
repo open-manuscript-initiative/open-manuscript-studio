@@ -1,3 +1,4 @@
+import { checkPythonTypes } from './pythonSymbols';
 import { sqlIncludes } from './sqlIncludes';
 import { grammarReference, type Collect } from './dependencies';
 import { parse as parseScript, type ParseError } from '@babel/parser';
@@ -135,7 +136,7 @@ function checkGrammar(language: Grammar, source: string, add: Add, collect?: Col
   }
 }
 
-export function analyze({ language, source }: CheckInput, collect?: Collect): Report {
+export function analyze({ language, source, pythonTypes = true }: CheckInput, collect?: Collect): Report {
   if (source.length > checkLimit || new TextEncoder().encode(source).length > checkLimit) throw new RangeError();
   const issues: Issue[] = [];
   const full = Symbol();
@@ -172,6 +173,11 @@ export function analyze({ language, source }: CheckInput, collect?: Collect): Re
   } catch (error) {
     if (error !== full) throw error;
     truncated = true;
+  }
+  if (pythonTypes && !collect && language === 'python' && !issues.length) {
+    const report = { issues, truncated };
+    checkPythonTypes([{ name: 'main.py', language, source }], [report]);
+    truncated = report.truncated;
   }
   issues.sort((a, b) => a.from - b.from || a.to - b.to);
   return { issues, truncated };

@@ -27,6 +27,8 @@ const en = {
   draft: 'Apply the draft to the project before switching files.', stale: 'The project changed. Reopen the editor to check the latest sources.',
   incomplete: 'Some checks are incomplete.', projectLimit: 'Project checks support up to 256 files and 4 MiB in total.',
   rules: {
+    pyAssignment: 'Assignment type mismatch', pyReturn: 'Return type mismatch',
+    pyArgument: 'Argument type mismatch', pyCall: 'Missing, repeated or unexpected argument',
     duplicateFile: 'Duplicate project file name. Rename one of the files.',
     ambiguous: 'Several project files match this reference.', missing: 'Local dependency not found in the project.',
     cycle: 'Circular dependency. Check the import order.', outside: 'Module outside the project. Its contents were not checked.',
@@ -78,6 +80,8 @@ const hu: typeof en = {
   draft: 'Fájlváltás előtt illeszd be a vázlatot vagy frissítsd a kódblokkot a Projektben.', stale: 'A Projekt megváltozott. A friss források ellenőrzéséhez nyisd meg újra a szerkesztőt.',
   incomplete: 'Az ellenőrzés részleges.', projectLimit: 'Legfeljebb 256 fájl és összesen 4 MiB ellenőrizhető együtt.',
   rules: {
+    pyAssignment: 'Eltérő típus az értékadásban', pyReturn: 'Eltérő visszatérési típus',
+    pyArgument: 'Eltérő argumentumtípus', pyCall: 'Hiányzó, ismételt vagy váratlan argumentum',
     duplicateFile: 'Azonos nevű projektfájlok. Nevezd át az egyiket.',
     ambiguous: 'A hivatkozás több projektfájlra is illik.', missing: 'A hivatkozott helyi fájl nem található a Projektben.',
     cycle: 'Körkörös függőség. Ellenőrizd az importálás sorrendjét.', outside: 'Projekten kívüli modul. A tartalmát nem ellenőriztük.',
@@ -129,6 +133,8 @@ const de: typeof en = {
   draft: 'Übernimm den Entwurf vor dem Dateiwechsel in das Projekt.', stale: 'Das Projekt wurde geändert. Öffne den Editor erneut, um die aktuellen Quellen zu prüfen.',
   incomplete: 'Einige Prüfungen sind unvollständig.', projectLimit: 'Bis zu 256 Dateien und insgesamt 4 MiB können gemeinsam geprüft werden.',
   rules: {
+    pyAssignment: 'Typfehler bei der Zuweisung', pyReturn: 'Falscher Rückgabetyp',
+    pyArgument: 'Falscher Argumenttyp', pyCall: 'Fehlendes, mehrfaches oder unerwartetes Argument',
     duplicateFile: 'Doppelter Dateiname. Benenne eine der Dateien um.',
     ambiguous: 'Mehrere Projektdateien passen zu diesem Verweis.', missing: 'Lokale Abhängigkeit im Projekt nicht gefunden.',
     cycle: 'Zyklische Abhängigkeit. Prüfe die Importreihenfolge.', outside: 'Modul außerhalb des Projekts. Der Inhalt wurde nicht geprüft.',

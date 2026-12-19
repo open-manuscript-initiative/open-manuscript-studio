@@ -14,6 +14,7 @@ export const issueLimit = 50;
 export const typeRules = ['typeMismatch', 'property', 'unknownName', 'arguments', 'nullish', 'external', 'typeOther'] as const;
 export type TypeRule = typeof typeRules[number];
 export const rules = [
+  'pyAssignment', 'pyReturn', 'pyArgument', 'pyCall',
   'duplicateFile', 'ambiguous', 'missing', 'cycle', 'outside',
   ...typeRules, 'assignment', 'divideZero', 'unreachable',
   'syntax', 'incomplete', 'expression', 'string', 'colon', 'indent', 'closing', 'end',
@@ -22,7 +23,7 @@ export const rules = [
 ] as const;
 export type Rule = typeof rules[number];
 export type Issue = { pythonBinding?: 'implicit' | 'nested'; from: number; to: number; rule: Rule; code?: number; detail?: string };
-export type CheckInput = { language: CodeLanguage; source: string };
+export type CheckInput = { pythonTypes?: boolean; language: CodeLanguage; source: string };
 export type Report = { issues: Issue[]; truncated: boolean };
 
 export function severity(rule: Rule) {
@@ -40,7 +41,8 @@ export function readReport(data: unknown, length: number, types = false): Report
     !issues.every(item => item && rules.includes(item.rule) &&
       (types ? typeRules.some(rule => rule === item.rule) && Number.isSafeInteger(item.code) && item.code! > 0 &&
         item.code! <= 99999 && typeof item.detail === 'string' && item.detail.length <= 320
-        : !typeRules.some(rule => rule === item.rule) && item.code === undefined && item.detail === undefined) &&
+        : !typeRules.some(rule => rule === item.rule) && item.code === undefined &&
+          (item.rule.startsWith('py') ? typeof item.detail === 'string' && item.detail.length <= 160 : item.detail === undefined)) &&
       (item.pythonBinding === undefined || (!types && (item.rule === 'missing' || item.rule === 'cycle') &&
         (item.pythonBinding === 'implicit' || item.pythonBinding === 'nested'))) &&
       Number.isInteger(item.from) &&

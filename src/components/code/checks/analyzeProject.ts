@@ -1,3 +1,4 @@
+import { checkPythonTypes } from './pythonSymbols';
 import { lockName } from '../../../model/projectPackages';
 import { importers } from './dependencyImpact';
 import { streamReferences } from './streamReferences';
@@ -11,7 +12,7 @@ function add(report: FileReport, rule: Rule, from = 0, to = from, pythonBinding?
   else report.truncated = true;
 }
 
-export function analyzeProject({ files }: ProjectInput): FileReport[] {
+export function analyzeProject({ files, pythonTypes = true }: ProjectInput): FileReport[] {
   if (!withinBudget(files)) throw new RangeError();
   const index = fileIndex(files);
   const edges = files.map(() => new Map<number, Reference>());
@@ -42,6 +43,7 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
     report.locations = [...edges[i]!.values()].map(({ from, to }) => ({ from, to }));
     return report;
   });
+  if (pythonTypes) checkPythonTypes(files, reports);
   // A file belongs to a cycle precisely when an outgoing edge can reach it.
   // Search once per file on the reversed graph, including self-imports.
   const inbound = importers(reports);

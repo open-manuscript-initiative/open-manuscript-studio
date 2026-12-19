@@ -12,7 +12,7 @@ export const ReviewCodeContext = createContext<((resultId: string) => void) | nu
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-export type CheckFocus = { tab?: boolean; find?: FindOptions; open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
+export type CheckFocus = { pythonTypes?: boolean; tab?: boolean; find?: FindOptions; open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
 export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
