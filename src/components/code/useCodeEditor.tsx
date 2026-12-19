@@ -14,6 +14,7 @@ const CodeEditor = lazy(() => import('./CodeEditor'));
 export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
+  project: boolean;
   sourceId?: string;
   preferredId?: string;
   targets: ReturnType<typeof refreshTargets>;
@@ -22,7 +23,7 @@ export type CodeTarget = null | {
   focus: () => void;
 };
 
-function captureTarget(): CodeTarget {
+function captureTarget(append = false): CodeTarget {
   const { hasOpenDocument, manuscript } = useStudioStore.getState();
   const target = useFormattingStore.getState().target;
   if (!target || !hasOpenDocument) return null;
@@ -39,19 +40,21 @@ function captureTarget(): CodeTarget {
   if (!available()) return null;
   const canInsertVisual = () => useFormattingStore.getState().target?.canEditVisualBlocks?.() === true;
   const snapshot = editor.state;
-  const block = codeAtSelection(snapshot);
+  const project = manuscript.documentStructure?.kind === 'project';
+  if (append && !project) return null;
+  const block = append ? null : codeAtSelection(snapshot);
   const { $from, $to } = snapshot.selection;
-  if ((!$from.depth || !$to.depth) && !selectedVisual(snapshot)) return null;
+  if (!append && (!$from.depth || !$to.depth) && !selectedVisual(snapshot)) return null;
   return {
-    block, sourceId: selectedSourceId(snapshot), canInsertVisual: canInsertVisual(),
-    targets: canInsertVisual() ? refreshTargets(snapshot) : [],
-    recapture: () => available() ? captureTarget() : null,
+    block, project, sourceId: append ? undefined : selectedSourceId(snapshot), canInsertVisual: canInsertVisual(),
+    targets: !append && canInsertVisual() ? refreshTargets(snapshot) : [],
+    recapture: () => available() ? captureTarget(append) : null,
     apply(insertion: CodeInsertion) {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
       const visual = insertion.kind === 'link' || ('output' in insertion && typeof insertion.output !== 'string');
       if (visual && !canInsertVisual()) return false;
       if (visual && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
-      const tr = codeTransaction(snapshot, insertion, shared?.actor);
+      const tr = codeTransaction(snapshot, insertion, shared?.actor, append);
       if (!tr) return false;
       if (insertion.kind === 'link' || insertion.kind === 'visibility') {
         editor.view.dispatch(tr);
@@ -86,6 +89,10 @@ export function useCodeEditor(locale: string) {
   return {
     label,
     openCode: () => setSession({ target: captureTarget() }),
+    appendSource: () => {
+      const target = captureTarget(true);
+      if (target) setSession({ target });
+    },
     openResult: (resultId: string) => {
       const target = captureTarget();
       if (target?.targets.some(item => item.linked && item.id === resultId)) {

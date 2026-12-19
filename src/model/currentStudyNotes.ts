@@ -36,7 +36,7 @@ export function resolveCurrentStudy(
   if (manuscript.sections.length === 0) return null;
 
   const structure = getDocumentStructureProfile(manuscript);
-  if (structure.kind === 'study') {
+  if (structure.kind !== 'volume') {
     return {
       rootSectionId: manuscript.sections[0]!.id,
       sections: manuscript.sections,

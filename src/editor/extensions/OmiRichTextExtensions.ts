@@ -398,6 +398,7 @@ const OmiCodePublication = Extension.create({
     return [{
       types: ['codeBlock'],
       attributes: {
+        omiSourceName: { default: null, rendered: false, parseHTML: () => null },
         omiHideFromPublication: {
           default: null,
           parseHTML: (element: HTMLElement) => element.hasAttribute('data-omi-hidden-code') ? true : null,

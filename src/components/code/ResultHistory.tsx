@@ -79,7 +79,7 @@ export function ResultHistory({ editor, id, data }: { editor: Editor; id: string
       ))}</ol>
     </details>}
     {comparison && <Suspense fallback={<span role="status">{resultComparisonCopy(locale).title}…</span>}>
-      <ResultComparison locale={locale} data={data} version={comparison.snapshot === JSON.stringify(data)
+      <ResultComparison manuscriptId={manuscriptId} blockId={id} locale={locale} data={data} version={comparison.snapshot === JSON.stringify(data)
         ? history.previous[comparison.index] : undefined} onClose={() => compare(undefined)}
         previousInfo={<ResultAttribution change={history.previous[comparison.index]?.change} locale={locale} />}
         currentInfo={<ResultAttribution change={history.current} locale={locale} />} />

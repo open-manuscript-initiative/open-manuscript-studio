@@ -1,5 +1,8 @@
 import { getCatalogSurface } from '../i18n/catalogSurface';
-import { BookOpen, FilePlus2, LibraryBig } from 'lucide-react';
+import { projectCopy } from '../i18n/project';
+import { languageNames } from '../i18n/codeLanguages';
+import { runnable, type Runnable } from './code/runtime/protocol';
+import { FolderPlus, BookOpen, FilePlus2, LibraryBig } from 'lucide-react';
 import { useState } from 'react';
 
 import { createAndOpenBlankOmiDocument, createAndOpenPublicationFromTemplate } from '../app/newDocumentActions';
@@ -25,6 +28,11 @@ export function NewDocumentActions({
 }: NewDocumentActionsProps) {
   const { locale } = useTranslation();
   const copy = getCopy(locale);
+  const project = projectCopy(locale);
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [name, setName] = useState('');
+  const [notes, setNotes] = useState('');
+  const [language, setLanguage] = useState<Runnable | ''>('');
   const [volumeKind, setVolumeKind] = useState<OmiVolumeKind | null>(null);
   const [publicationKind, setPublicationKind] = useState<PublicationKind>('volume');
   const [title, setTitle] = useState('');
@@ -35,6 +43,16 @@ export function NewDocumentActions({
   const [template, setTemplate] = useState<PublicationTemplate>();
   const [busy, setBusy] = useState(false);
   const [templateError, setTemplateError] = useState(false);
+
+  const createProject = () => {
+    if (busy || !name.trim()) return;
+    createAndOpenBlankOmiDocument({ kind: 'project', locale, title: name.trim(), project: { notes, language: language || undefined } });
+    setCreatingProject(false);
+    setName('');
+    setNotes('');
+    setLanguage('');
+    onCreated?.();
+  };
 
   const createStudy = () => {
     createAndOpenBlankOmiDocument({ kind: 'study', locale });
@@ -65,7 +83,7 @@ export function NewDocumentActions({
     >
       <div className="omi-new-document-heading">
         <strong id={`omi-new-document-title-${variant}`}>{copy.title}</strong>
-        <p>{copy.description}</p>
+        <p>{/^(en|hu|de)\b/.test(locale) ? project.create : copy.description}</p>
       </div>
 
       <div className="omi-new-document-grid">
@@ -73,15 +91,33 @@ export function NewDocumentActions({
           <FilePlus2 size={20} aria-hidden="true" />
           <span><strong>{copy.study}</strong><small>{copy.studyDescription}</small></span>
         </button>
-        <button type="button" disabled={busy} onClick={() => { setPublicationKind('volume'); setTemplate(undefined); setVolumeKind('monograph'); }}>
+        <button type="button" disabled={busy} onClick={() => { setCreatingProject(false); setPublicationKind('volume'); setTemplate(undefined); setVolumeKind('monograph'); }}>
           <BookOpen size={20} aria-hidden="true" />
           <span><strong>{copy.monograph}</strong><small>{copy.monographDescription}</small></span>
         </button>
-        <button type="button" disabled={busy} onClick={() => { setPublicationKind('volume'); setTemplate(undefined); setVolumeKind('edited-volume'); }}>
+        <button type="button" disabled={busy} onClick={() => { setCreatingProject(false); setPublicationKind('volume'); setTemplate(undefined); setVolumeKind('edited-volume'); }}>
           <LibraryBig size={20} aria-hidden="true" />
           <span><strong>{copy.editedVolume}</strong><small>{copy.editedVolumeDescription}</small></span>
         </button>
+        <button type="button" disabled={busy} aria-expanded={creatingProject}
+          onClick={() => { setVolumeKind(null); setCreatingProject(true); }}>
+          <FolderPlus size={20} aria-hidden="true" />
+          <span><strong>{project.newProject}</strong><small>{project.description}</small></span>
+        </button>
       </div>
+      {creatingProject && <form className="omi-new-publication-form omi-project-form"
+        onSubmit={event => { event.preventDefault(); createProject(); }}>
+        <label>{project.name}<input required maxLength={256} value={name} onChange={event => setName(event.target.value)} /></label>
+        <label>{project.notes}<textarea rows={3} maxLength={8192} value={notes} onChange={event => setNotes(event.target.value)} /></label>
+        <label>{project.starter}<select value={language} onChange={event => setLanguage(event.target.value as Runnable | '')}>
+          <option value="">{project.none}</option>
+          {runnable.map(id => <option key={id} value={id}>{languageNames[id]}</option>)}
+        </select></label>
+        <div className="omi-new-publication-form-actions">
+          <button type="submit" disabled={!name.trim() || busy}>{copy.create}</button>
+          <button type="button" onClick={() => setCreatingProject(false)}>{copy.cancel}</button>
+        </div>
+      </form>}
       {volumeKind ? <form className="omi-new-publication-form" onSubmit={(event) => { event.preventDefault(); void createVolume(volumeKind); }}>
         <fieldset disabled={busy} className="omi-new-publication-template-fields">
         <label>{publicationCopy.kind}<select value={publicationKind} onChange={(event) => { setPublicationKind(event.target.value as PublicationKind); setTemplate(undefined); }}>

@@ -229,3 +229,17 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Behúzás növelése, csökkentése | Tab, Shift+Tab |
 
 macOS-en a Ctrl helyett a Command billentyű használható. A behúzáshoz két vagy négy szóköz, illetve tabulátor választható.
+
+**Többoszlopos kulcs és megjegyzett beállítás**
+
+Ha egy település több évben is szerepel, válaszd ki a települést a **Kulcsoszlop** listában, majd az **Oszlop hozzáadása** listában az évet. További oszlopokat is hozzáadhatsz. A teljes kombinációnak kell egyedinek lennie, és minden része legyen kitöltve. Az egyes részek írásmódja, a szóközök és a kezdő nullák is számítanak.
+
+A Stúdió az utolsó érvényes választást felhasználónként, dokumentumonként és eredményenként külön menti az eszközön. A társszerzők beállításai és a kézirat változatlanok maradnak. A mentéshez oszlopsorszámokat és ellenőrző lenyomatokat használ. Ha a kiválasztott oszlop hiányzik vagy az aktuális fejléce megváltozott, a Stúdió figyelmeztet. A **Párosítás hely szerint** törli a mentett kulcsot.
+
+## Új projekt
+
+A kezdőképernyőn vagy a dokumentummenüben válaszd az **Új projekt** lehetőséget. Adj nevet a projektnek. Írhatsz kezdő jegyzeteket és kérhetsz egy üres kódblokkot JavaScript, TypeScript, Python, Lua vagy SQL nyelven. A **Létrehozás** gomb megnyitja a szerkesztőt. A kód csak a futtatási parancsra indul el.
+
+A **Forráskód hozzáadása** gombbal új kódblokkot fűzhetsz a projekt végéhez. A szerkesztőben megadhatod a fájlnevét. A projekt listájából választhatsz a források közül, majd a **Forráskód szerkesztése** gombbal megnyithatod a kijelölt kódot. A listában a sorszám különbözteti meg az azonos nevű blokkokat. Átnevezéskor a kapcsolt eredmények a blokk azonosítója alapján továbbra is a megfelelő forráshoz tartoznak.
+
+A projektet a Stúdió dokumentummentésével egyetlen `.omi` fájlba mentheted a jegyzetekkel, a forrásokkal és az eredményekkel együtt. A kódszerkesztő fájlmentése csak az aktuális forrást menti külön. A blokkok külön futnak, egymás fájljait nem töltik be. A projekt létrehozása nem hoz létre GitHub-tárolót.

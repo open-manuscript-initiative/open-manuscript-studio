@@ -13,6 +13,7 @@ interface NewDocumentInput {
   locale: string;
   publicationKind?: CreateBlankManuscriptInput['publicationKind'];
   title?: string;
+  project?: CreateBlankManuscriptInput['project'];
   titleMatter?: CreateBlankManuscriptInput['titleMatter'];
   publicationTemplate?: PublicationTemplate;
 }

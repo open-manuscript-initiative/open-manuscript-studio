@@ -23,7 +23,7 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
 
   function contentView(content: string, wholeBlock = false): string {
     if (!content) return content;
-    type Node = { type?: string; attrs?: { noteId?: unknown; table?: unknown; omiHideFromPublication?: unknown }; marks?: {type?:string;attrs?:Record<string,unknown>}[]; content?: Node[] };
+    type Node = { type?: string; attrs?: { noteId?: unknown; table?: unknown; omiSourceName?: unknown; omiHideFromPublication?: unknown }; marks?: {type?:string;attrs?:Record<string,unknown>}[]; content?: Node[] };
     let changed = false;
     let removedSource = false;
     function visit(node: Node): Node | undefined {
@@ -33,6 +33,10 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
         changed = true;
         removedSource = true;
         return undefined;
+      }
+      if (node.type === 'codeBlock' && node.attrs?.omiSourceName !== undefined) {
+        changed = true;
+        delete node.attrs.omiSourceName;
       }
       if (!options.preserveHiddenText && node.marks?.some(mark=>mark.type==='omiHiddenText' && normalizeDirectValue('omiHiddenText',mark.attrs?.value)===true)) { changed=true; return undefined; }
       if (node.type === 'omiNote' && typeof node.attrs?.noteId === 'string'

@@ -345,6 +345,7 @@ export function stripContinuousAttributes(node: JSONContent): JSONContent {
     delete attrs.omiNextParagraphStyleId;
     delete attrs.omiTabStopsMm;
     delete attrs.omiVisual;
+    if (next.type !== 'codeBlock' || typeof attrs.omiSourceName !== 'string') delete attrs.omiSourceName;
     if (next.type !== 'codeBlock' || attrs.omiHideFromPublication !== true) delete attrs.omiHideFromPublication;
     if (next.type === 'hardBreak' && attrs.omiBreakType !== 'page') delete attrs.omiBreakType;
     if (attrs.omiWordParagraphStyle == null) delete attrs.omiWordParagraphStyle;

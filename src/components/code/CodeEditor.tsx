@@ -23,7 +23,8 @@ function sourceFile(name: string, text = '', bom = false, eol = '\n') {
 
 function initialSource(target: CodeTarget) {
   const language = sourceLanguage(target?.block?.attrs.language);
-  return { language, file: sourceFile(codeFileName('source', language), target?.block?.textContent) };
+  const name = target?.project && target.block?.attrs.omiSourceName;
+  return { language, file: sourceFile(codeFileName(typeof name === 'string' ? name : 'source', language), target?.block?.textContent) };
 }
 
 interface Props {
@@ -70,7 +71,9 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   const outdated = preview?.targets.filter(item => item.status === 'outdated').length ?? 0;
   const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined, preview, outdated > 0);
   const dirty = !doc.eq(saved);
-  const updatedLanguage = destination?.block && language !== initial.language;
+  const sourceName = destination?.project ? codeFileName(name, language) : undefined;
+  const updatedMetadata = destination?.block && (language !== initial.language ||
+    (destination.project && sourceName !== initial.file.name));
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
@@ -112,13 +115,13 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   }, [file, settings, language, indent, wrap, lang, copy.title]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !updatedMetadata) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [dirty, updatedMetadata]);
 
-  const canDiscard = () => !busy && ((!dirty && !updatedLanguage) || window.confirm(copy.confirm));
+  const canDiscard = () => !busy && ((!dirty && !updatedMetadata) || window.confirm(copy.confirm));
   const close = () => { if (canDiscard()) onClose(); };
   const reset = (next: typeof file) => {
     setNotice('');
@@ -137,7 +140,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     try {
       if (selected.size > codeLimit) throw new Error('size');
       const { text, eol, bom } = readCodeFile(await selected.arrayBuffer());
-      if ((!updatedLanguage && view.current?.state.doc.eq(saved)) || window.confirm(copy.confirm)) {
+      if ((!updatedMetadata && view.current?.state.doc.eq(saved)) || window.confirm(copy.confirm)) {
         reset(sourceFile(selected.name, text, bom, eol));
       }
     } catch { setError(copy.invalid); }
@@ -158,14 +161,14 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
 
   function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) {
     if (!destination?.apply(includeSource
-      ? { kind: 'both', output, refreshId, linkSource, hideFromPublication, text: doc.toString(), language }
+      ? { kind: 'both', output, refreshId, linkSource, sourceName, hideFromPublication, text: doc.toString(), language }
       : { kind: 'output', output, refreshId, linkSource,
           runDigest: destination.sourceId && typeof output !== 'string' ? digest ?? sourceDigest(language, doc.toString()) : undefined })) {
       setError(copy.stale);
       return;
     }
     // Output-only insertion must never implicitly discard unsaved code.
-    if (!includeSource && (dirty || updatedLanguage)) {
+    if (!includeSource && (dirty || updatedMetadata)) {
       setError('');
       execution.clear();
       setNotice(refreshId ? copy.refreshed : copy.insertedOutput);
@@ -199,7 +202,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
   }
 
   function apply() {
-    if (destination?.apply({ kind: 'source', text: doc.toString(), language, hideFromPublication })) onClose();
+    if (destination?.apply({ kind: 'source', text: doc.toString(), language, sourceName, hideFromPublication })) onClose();
     else setError(copy.stale);
   }
 
@@ -249,6 +252,8 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
           setLanguage(next);
           if (file.name === initial.file.name && name === codeFileName('source', language)) {
             setName('source.' + languages[next][0]);
+          } else if (destination?.project && name.endsWith('.' + languages[language][0])) {
+            setName(name.slice(0, name.lastIndexOf('.') + 1) + languages[next][0]);
           }
         }}>
           {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) ? ' ▶' : ''}</option>)}
@@ -284,7 +289,7 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
       <div className="code-status">
         <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}</span>
         <span>UTF-8 · {file.eol === '\r\n' ? 'CRLF' : file.eol === '\r' ? 'CR' : 'LF'}</span>
-        <span role="status">{dirty || updatedLanguage ? copy.unsaved : exported ? copy.saved : ''}</span>
+        <span role="status">{dirty || updatedMetadata ? copy.unsaved : exported ? copy.saved : ''}</span>
         {destination && <button className="code-apply" type="button" disabled={!doc.length || busy}
           onClick={apply}>{destination.block ? copy.update : copy.insert}</button>}
       </div>

@@ -6,27 +6,8 @@ import { closeHistory } from '@tiptap/pm/history';
 import { OMI_VISUAL_NODE } from './continuousManuscriptDocument';
 import { refreshVisualData, type DataVisual } from '../model/refreshVisualData';
 
-export const languages = {
-  text: ['txt'], python: ['py', 'pyw'], r: ['r'], julia: ['jl'], javascript: ['js', 'mjs', 'cjs'],
-  typescript: ['ts', 'mts', 'cts'], jsx: ['jsx'], tsx: ['tsx'], php: ['php'], html: ['html', 'htm'],
-  css: ['css'], xml: ['xml', 'jats', 'tei', 'xsl', 'xsd', 'svg'], json: ['json'], yaml: ['yaml', 'yml'],
-  markdown: ['md', 'markdown'], latex: ['tex', 'sty', 'cls'], sql: ['sql'], shell: ['sh', 'bash'],
-  powershell: ['ps1'], c: ['c', 'h'], cpp: ['cpp', 'cc', 'hpp'], csharp: ['cs'], java: ['java'],
-  rust: ['rs'], go: ['go'], ruby: ['rb'], lua: ['lua'],
-} as const;
-export type CodeLanguage = keyof typeof languages;
-export const codeLanguages = Object.keys(languages) as CodeLanguage[];
-export const codeLimit = 2 * 1024 * 1024;
-
-export function languageForFile(name: string): CodeLanguage {
-  const extension = name.split('.').pop()?.toLowerCase();
-  return codeLanguages.find(language => languages[language].some(value => value === extension)) ?? 'text';
-}
-
-export function codeFileName(name: string, language: CodeLanguage) {
-  const base = name.replace(/[\\/:*?"<>|]/g, '_').trim().replace(/[. ]+$/, '') || 'source';
-  return base.includes('.') && !base.endsWith('.') ? base : base + '.' + languages[language][0];
-}
+import { codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
+export { codeLimit, codeLanguages, codeFileName, languages, languageForFile, type CodeLanguage } from '../model/codeFiles';
 
 export function readCodeFile(bytes: ArrayBuffer) {
   if (bytes.byteLength > codeLimit) throw new Error('size');
@@ -146,17 +127,19 @@ export function selectedVisual(state: EditorState) {
 export type CodeInsertion =
   | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
-  | { kind: 'source'; text: string; language: CodeLanguage; hideFromPublication?: boolean }
+  | { kind: 'source'; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean }
   | { kind: 'output'; output: CodeOutput; runDigest?: string; refreshId?: string; linkSource?: boolean }
-  | { kind: 'both'; text: string; language: CodeLanguage; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
+  | { kind: 'both'; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
 // Never interpret source as HTML, and never replace a selection containing notes or citations.
-export function codeTransaction(state: EditorState, insertion: CodeInsertion, actor?: string) {
+export function codeTransaction(state: EditorState, insertion: CodeInsertion, actor?: string, append = false) {
   const { $from, $to } = state.selection;
   const type = state.schema.nodes.codeBlock;
   const selected = selectedVisual(state);
-  if (!type || (!selected && (!$from.depth || !$to.depth))) return null;
+  if (append && (insertion.kind === 'visibility' || insertion.kind === 'link' ||
+      ('refreshId' in insertion && insertion.refreshId !== undefined))) return null;
+  if (!type || (!append && !selected && (!$from.depth || !$to.depth))) return null;
   if (insertion.kind === 'visibility') {
     const source = codeAtSelection(state);
     if (!source || source.attrs.language === 'output' || (source.attrs.omiHideFromPublication === true) === insertion.hidden) return null;
@@ -177,19 +160,19 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
     }
     return closeHistory(state.tr).setNodeAttribute(target.pos, 'omiVisual', data);
   }
-  const previous = insertion.kind === 'output' ? null : codeAtSelection(state);
+  const previous = append || insertion.kind === 'output' ? null : codeAtSelection(state);
   const refreshId = insertion.kind === 'source' ? undefined : insertion.refreshId;
   if (refreshId !== undefined && insertion.kind === 'both' && !previous) return null;
-  const empty = $from.depth === 1 && $from.sameParent($to) && $from.parent.type.name === 'paragraph' && !$from.parent.content.size;
+  const empty = !append && $from.depth === 1 && $from.sameParent($to) && $from.parent.type.name === 'paragraph' && !$from.parent.content.size;
   const attrs = previous || empty ? $from.parent.attrs : {};
   const link = insertion.kind !== 'source' && insertion.linkSource && typeof insertion.output !== 'string';
-  let sourceId = link ? selectedSourceId(state) : undefined;
+  let sourceId = link && !append ? selectedSourceId(state) : undefined;
   if (link && !sourceId) {
     if (insertion.kind !== 'both' || previous) return null;
     sourceId = (empty && attrs.omiBlockId) || crypto.randomUUID();
   }
   const tr = closeHistory(state.tr);
-  let start = previous || empty ? $from.before() : selected ? $to.pos : $to.after(1);
+  let start = append ? state.doc.content.size : previous || empty ? $from.before() : selected ? $to.pos : $to.after(1);
 
   if (insertion.kind !== 'output') {
     const { text } = insertion;
@@ -198,6 +181,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
     const hidden = insertion.hideFromPublication ?? previous?.attrs.omiHideFromPublication;
     const code = type.createChecked({
       ...attrs, ...(sourceId ? { omiBlockId: sourceId } : {}), language,
+      ...(insertion.sourceName && language !== 'output' ? { omiSourceName: insertion.sourceName } : {}),
       omiHideFromPublication: language !== 'output' && hidden === true ? true : null,
     }, state.schema.text(text));
     if (previous || empty) tr.replaceWith(start, $from.after(), code);
@@ -249,7 +233,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
       }
       const node = visual.createChecked({
         omiBlockId: id, omiAnchorId: id, omiBlockType: output.kind,
-        omiSectionId: (selected ?? $to.node(1)).attrs.omiSectionId, omiVisual: recordResult(undefined, data, actor, 'created'),
+        omiSectionId: (append ? state.doc.lastChild : selected ?? $to.node(1))?.attrs.omiSectionId, omiVisual: recordResult(undefined, data, actor, 'created'),
       });
       tr.replaceWith(start, end, node);
       tr.setSelection(NodeSelection.create(tr.doc, start));

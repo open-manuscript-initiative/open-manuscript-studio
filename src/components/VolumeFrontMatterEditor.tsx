@@ -1,3 +1,4 @@
+import { projectCopy } from '../i18n/project';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   useLayoutEffect,
@@ -133,10 +134,14 @@ export function VolumeFrontMatterEditor({
   const frontMatterCopy = getFrontMatterCopy(locale);
   const manuscript = useStudioStore((state) => state.manuscript);
   const structure = getDocumentStructureProfile(manuscript);
-  const contributorTargetId = structure.kind === 'study'
+  const contributorTargetId = structure.kind !== 'volume'
     ? partitionManuscriptStudies(manuscript.sections)[0]?.rootSectionId ?? manuscript.id
     : manuscript.id;
-  const copy = getVolumeFrontMatterCopy(locale, structure.kind);
+  const project = projectCopy(locale);
+  const copy = structure.kind === 'project' ? {
+    ...getVolumeFrontMatterCopy(locale, 'study'), title: project.data, eyebrow: project.project,
+    description: project.description, contributorTitle: project.contributors, contributors: project.contributors,
+  } : getVolumeFrontMatterCopy(locale, structure.kind);
   const studyCopy = getVolumeFrontMatterCopy(locale, 'study');
   const [selectedContributorStudy, setSelectedContributorStudy] = useState('');
   const studies = structure.kind === 'volume' && structure.volumeKind === 'edited-volume'
@@ -147,7 +152,7 @@ export function VolumeFrontMatterEditor({
   const [activeTab, setActiveTab] = useState<VolumeFrontMatterTab>('title-matter');
 
   useEffect(() => {
-    if (structure.kind === 'study' && activeTab === 'structure') {
+    if (structure.kind !== 'volume' && activeTab === 'structure') {
       setActiveTab('title-matter');
     }
   }, [activeTab, structure.kind]);

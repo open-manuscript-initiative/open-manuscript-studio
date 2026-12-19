@@ -84,3 +84,5 @@
 .omi-diff-key { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-weight: 600; margin-top: 16px; }
 .omi-diff-key select { font: inherit; max-width: 100%; padding: 6px; border: 1px solid #b9c1ca; border-radius: 6px; background: white; color: inherit; }
 .omi-diff-body [role=alert] { padding: 10px; color: #92223b; background: #fde6e9; }
+.omi-diff-key label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+.omi-diff-key button { max-width: 100%; overflow-wrap: anywhere; }

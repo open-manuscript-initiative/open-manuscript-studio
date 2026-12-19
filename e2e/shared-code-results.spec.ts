@@ -366,3 +366,48 @@ test('key column marks the correct moved chart point and keeps its key visible w
     expect(client.writes).toBe(0);
   } finally { room.destroy(); }
 });
+
+test('composite key columns are remembered independently for a table and chart without shared writes', async ({ page }) => {
+  const room = seed();
+  try {
+    const cells = [['Place', 'Year', 'Total'], ['A', '1', '7'], ['A', '2', '4'], ['B', '1', '9']];
+    const previous = [cells[0], cells[2], cells[3], cells[1]];
+    for (const i of [2, 3]) {
+      const node = room.getXmlFragment('section-one').get(i) as Y.XmlElement;
+      const initial = node.getAttribute('omiVisual') as unknown as Record<string, unknown>;
+      node.setAttribute('omiVisual', { ...initial, cells, resultHistory: { previous: [{ cells: previous }] } } as unknown as string);
+    }
+    const client = await join(page, room, 'VIEWER');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const dialog = page.getByRole('dialog', { name: 'Compare results' });
+    const open = async (index: number) => {
+      const history = page.locator('.omi-linked-history').nth(index);
+      if (!(await history.locator('details').evaluate(el => el.hasAttribute('open')))) await history.locator('summary').click();
+      await history.getByRole('button', { name: 'Compare with current' }).click();
+    };
+    const primary = dialog.getByRole('combobox', { name: 'Key column' });
+    for (const index of [0, 1]) {
+      await open(index);
+      await expect(primary).toHaveValue('');
+      await primary.selectOption(String(index));
+      await expect(dialog.getByRole('alert')).toContainText('more than once');
+      await dialog.getByRole('combobox', { name: 'Add column' }).selectOption(String(1 - index));
+      await expect(dialog.getByRole('status')).toContainText('identical data');
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.keyboard.press('Escape');
+    }
+    for (const index of [0, 1]) {
+      await open(index);
+      await expect(primary).toHaveValue(String(index));
+      await expect(dialog.getByRole('status')).toContainText('identical data');
+      await dialog.getByRole('button', { name: /^Remove column/ }).last().click();
+      await expect(dialog.getByRole('alert')).toContainText('more than once');
+      await primary.selectOption('');
+      await page.keyboard.press('Escape');
+      await open(index);
+      await expect(primary).toHaveValue('');
+      await page.keyboard.press('Escape');
+    }
+    expect(client.writes).toBe(0);
+  } finally { room.destroy(); }
+});

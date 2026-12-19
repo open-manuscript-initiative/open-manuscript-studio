@@ -1,4 +1,5 @@
 import { linkedSource, refreshTargets } from '../editor/codeDocument';
+import { ProjectSources } from './code/ProjectSources';
 import { ReviewCodeContext, useCodeEditor } from './code/useCodeEditor';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
@@ -205,6 +206,7 @@ function BlockEditorComponent({
   const citationStyle = useStudioStore(
     (state) => state.manuscript.citationStyle,
   );
+  const project = useStudioStore(state => state.manuscript.documentStructure?.kind === 'project');
   const manuscriptLocale = useStudioStore((state) => state.manuscript.locale);
   const proofingChanges = useStudioStore(
     (state) => state.manuscript.proofing?.changes,
@@ -1064,6 +1066,8 @@ function BlockEditorComponent({
       }}
     >
       {codeEditor.dialog}
+      {project && continuous && effectiveEditable && capabilities.editStructure &&
+        <ProjectSources editor={editor} locale={locale} open={codeEditor.openCode} append={codeEditor.appendSource} />}
       <ReviewCodeContext.Provider value={continuous && effectiveEditable && capabilities.editStructure && capabilities.editVisualBlocks ? reviewResult : null}>
         <EditorContent editor={editor} />
       </ReviewCodeContext.Provider>

@@ -1,3 +1,6 @@
+import { comparisonPreference } from '../src/components/code/comparisonPreference.ts';
+import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
+import { publicPublicationManuscript } from '../src/model/publicationAnnotations.ts';
 import { compareResults, compareChart } from '../src/model/resultComparison.ts';
 import { readResultHistory, recordResult } from '../src/model/resultHistory.ts';
 import { approvedResults, restoredResult, checkResults, eligible, previewResults, updatedSections } from '../src/components/code/publicationResults.ts';
@@ -29,7 +32,7 @@ const schema = new Schema({ nodes: {
   [OMI_VISUAL_NODE]: { group: 'block', atom: true, attrs: {
     ...attrs, omiVisual: { default: null }, omiBlockType: { default: null }, omiAnchorId: { default: null },
   } },
-  codeBlock: { group: 'block', content: 'text*', marks: '', code: true, attrs: { ...attrs, language: { default: null }, omiHideFromPublication: { default: null } } },
+  codeBlock: { group: 'block', content: 'text*', marks: '', code: true, attrs: { ...attrs, language: { default: null }, omiSourceName: { default: null }, omiHideFromPublication: { default: null } } },
 } });
 
 function paragraphState(empty = false) {
@@ -685,7 +688,7 @@ test('all ten chart previews mark source coordinates only when a comparison requ
 });
 
 test('key matching ignores permutations and keeps heading rows out of both indexes', () => {
-  const keys = { column: 1, headerRows: 2 };
+  const keys = { columns: [1], headerRows: 2 };
   const old = [['', 'ID'], ['Count', 'ID'], ['4', '01'], ['5', '1'], ['6', 'ID'], ['7', '__proto__']];
   const current = [old[0], old[1], old[4], old[5], old[3], old[2]];
   const snapshot = structuredClone([old, current]);
@@ -696,7 +699,7 @@ test('key matching ignores permutations and keeps heading rows out of both index
   assert.equal(diff.counts.same, 12);
   assert.deepEqual(diff.previousRows, [0, 1, 5, 4, 2, 3]);
   assert.deepEqual([old, current], snapshot);
-  const noHeading = compareResults([['A'], ['a']], [['a'], ['A']], { column: 0, headerRows: 0 });
+  const noHeading = compareResults([['A'], ['a']], [['a'], ['A']], { columns: [0], headerRows: 0 });
   assert.equal(noHeading.changedRows.size, 0);
   assert.equal(noHeading.pairs[0].before, 1);
 });
@@ -704,7 +707,7 @@ test('key matching ignores permutations and keeps heading rows out of both index
 test('added and removed keys are separate rows and chart values follow their original category', () => {
   const old = [['Item', 'Value'], ['A', '1'], ['B', '2'], ['C', '3']];
   const current = [['Item', 'Value'], ['C', '5'], ['D', '2'], ['A', '1']];
-  const diff = compareResults(old, current, { column: 0, headerRows: 1 });
+  const diff = compareResults(old, current, { columns: [0], headerRows: 1 });
   assert.deepEqual(diff.counts, { added: 2, removed: 2, modified: 1, same: 5 });
   assert.deepEqual(diff.previousRows, [0, 3, 4, 1]);
   assert.deepEqual(diff.currentRows, [0, 1, 2, 3]);
@@ -719,7 +722,7 @@ test('an ambiguous or blank key in either version reports the row and produces n
     const invalid = [['ID'], ['1'], [value]];
     for (const side of ['previous', 'current']) {
       const diff = compareResults(side === 'previous' ? invalid : valid, side === 'current' ? invalid : valid,
-        { column: 0, headerRows: 1 });
+        { columns: [0], headerRows: 1 });
       assert.deepEqual(diff.issue, { side, row: 2, reason });
       assert.deepEqual(diff.rows, []);
     }
@@ -738,4 +741,82 @@ test('autosave preserves ProseMirror equality for linked results without optiona
   const labeled = chartResult({ ...data, title: 'Years', caption: 'Data' }, true, 'bar')!;
   assert.equal(labeled.title, 'Years');
   assert.equal(labeled.caption, 'Data');
+});
+
+test('composite keys preserve exact tuple boundaries, duplicates and blank components', () => {
+  const keys = { columns: [0, 1, 2], headerRows: 1 };
+  const old = [['Place', 'Group', 'Year', 'N'], ['A|B', 'C', '01', '3'], ['A', 'B|C', '01', '2'],
+    ['A', 'B|C', '1', '4'], ['A', 'B|C', '1 ', '7']];
+  const current = [old[0], old[4], old[2], old[1], old[3]];
+  assert.equal(compareResults(old, current, keys).changedRows.size, 0);
+  assert.deepEqual(compareResults(old, [...current, old[3]], keys).issue, { side: 'current', row: 5, reason: 'duplicate' });
+  assert.deepEqual(compareResults([...old, ['A', ' ', '1', '2']], current, keys).issue,
+    { side: 'previous', row: 5, reason: 'blank' });
+  const changed = compareResults(old, [old[0], ['A', 'B|C', '1', '5'], ['A', 'B|C', '3', '4']], keys);
+  assert.deepEqual(changed.counts, { modified: 1, same: 7, removed: 12, added: 4 });
+  assert.deepEqual(changed.pairs.slice(1, 3), [{ before: 3, after: 1 }, { before: undefined, after: 2 }]);
+});
+
+test('OMI project round-trip preserves named sources and links while publication excludes filenames', async () => {
+  const project = createBlankManuscript({ kind: 'project', title: ' Census ', locale: 'hu',
+    project: { notes: 'Parish records', language: 'python' },
+    author: { displayName: 'Author', email: 'author@example.test' } });
+  assert.equal(project.contributions[0].targetId, project.sections[0].id);
+  assert.equal(project.documentStructure?.volumeKind, undefined);
+  const doc = schema.nodeFromJSON(buildContinuousManuscriptDocument(project.sections));
+  assert.equal(doc.lastChild!.attrs.omiSourceName, 'main.py');
+  assert.equal(doc.firstChild!.textContent, 'Parish records');
+  const initial = EditorState.create({ doc, selection: TextSelection.create(doc, doc.firstChild!.nodeSize + 1) });
+  const first = initial.apply(codeTransaction(initial, { kind: 'source', language: 'python', text: 'print(42)' })!);
+  const appended = first.apply(codeTransaction(first, { kind: 'both', output: { kind: 'table', cells: [['42']] },
+    language: 'sql', text: 'SELECT 42', sourceName: 'census.sql', linkSource: true }, undefined, true)!);
+  assert.equal(appended.doc.child(1).textContent, 'print(42)');
+  const state = extractManuscriptState(project);
+  state.sections = projectContinuousManuscriptDocument(appended.doc.toJSON(), state.sections);
+  const archive = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Project', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(archive.validForExport, JSON.stringify(archive.diagnostics));
+  const loaded = await inspectOmiContainer(archive.bytes);
+  assert.ok(loaded.validForImport, JSON.stringify(loaded.diagnostics));
+  const saved = loaded.manuscript!;
+  assert.equal(saved.documentStructure?.kind, 'project');
+  assert.equal(saved.title, 'Census');
+  const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(saved.sections));
+  assert.equal(reopened.child(2).attrs.omiSourceName, 'census.sql');
+  assert.equal(reopened.lastChild!.attrs.omiVisual.sourceCodeBlockId, reopened.child(2).attrs.omiBlockId);
+  assert.equal(resultStatus(reopened, reopened.lastChild!.attrs.omiVisual), 'current');
+  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(saved).sections), /omiSourceName|census\.sql/);
+  assert.match(JSON.stringify(saved.sections), /census\.sql/);
+});
+
+test('comparison preferences are private to each user and result and reject incompatible headings or storage', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  } });
+  try {
+    const cells = [['Place', 'Year', 'Count'], ['Archive', '1993', '4']];
+    const pref = (user = 'Person', doc = 'Manuscript', block = 'Block', data = cells, width = 3) =>
+      comparisonPreference(user, doc, block, 'table', data, 1, width);
+    assert.ok(pref().save([0, 1]));
+    assert.deepEqual(pref().read().columns, [0, 1]);
+    assert.doesNotMatch(JSON.stringify([...storage]), /Person|Manuscript|Block|Place|Year|Archive/);
+    assert.deepEqual(pref('Other').read().columns, []);
+    assert.deepEqual(pref('Person', 'Other').read().columns, []);
+    assert.deepEqual(pref('Person', 'Manuscript', 'Other').read().columns, []);
+    assert.equal(pref(undefined, undefined, undefined, [['Year', 'Place', 'Count']]).read().unavailable, true);
+    assert.equal(pref(undefined, undefined, undefined, cells, 1).read().unavailable, true);
+    assert.deepEqual(pref().read().columns, [0, 1]);
+    assert.ok(pref().save([]));
+    assert.equal(storage.size, 0);
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('disabled'); } });
+    assert.equal(pref().save([0]), false);
+    assert.deepEqual(pref().read().columns, []);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });

@@ -17,16 +17,18 @@ export function cellChange(before?: string, after?: string): CellChange {
 }
 
 interface RowPair { before?: number; after?: number }
-interface KeySelection { column: number; headerRows: number }
+interface KeySelection { columns: readonly number[]; headerRows: number }
 interface KeyIssue { side: 'previous' | 'current'; row: number; reason: 'duplicate' | 'blank' }
 
 function indexKeys(cells: string[][], key: KeySelection, side: KeyIssue['side']):
   { index: Map<string, number> } | { issue: KeyIssue } {
   const index = new Map<string, number>();
   for (let row = key.headerRows; row < cells.length; row++) {
-    const value = cells[row][key.column];
+    const parts = key.columns.map(c => cells[row][c]);
+    // Tuple encoding keeps delimiters inside a component unambiguous.
+    const value = JSON.stringify(parts);
     // Preserve case, whitespace and leading zeros in identifiers.
-    const reason = !value?.trim() ? 'blank' : index.has(value) ? 'duplicate' : undefined;
+    const reason = parts.some(part => !part?.trim()) ? 'blank' : index.has(value) ? 'duplicate' : undefined;
     if (reason) return { issue: { side, row, reason } };
     index.set(value, row);
   }
@@ -35,7 +37,7 @@ function indexKeys(cells: string[][], key: KeySelection, side: KeyIssue['side'])
 
 // Keep headings positional. Follow current data order, then list deleted
 // keys in their original order. Never guess a pairing for ambiguous keys.
-function pairRows(previous: string[][], current: string[][], key?: KeySelection): {
+export function pairRows(previous: string[][], current: string[][], key?: KeySelection): {
   pairs: RowPair[]; issue?: KeyIssue;
 } {
   const pairs: RowPair[] = [];

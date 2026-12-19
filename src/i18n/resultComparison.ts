@@ -1,8 +1,11 @@
 const en = {
+  add: 'Add column', remove: 'Remove column', remembered: 'Saved for this result on this device.',
+  unavailable: 'The saved key is unavailable for these columns. Select a new key or match by position.',
+  unsaved: 'This device could not save the selection.',
   key: 'Key column', byPosition: 'Match by position', row: 'Row', rowPair: 'Previous → Current',
   keyed: 'Data rows are matched by exact key. Headings and columns keep their positions. Row order is ignored.',
   blank: 'The key is blank. Choose another column or match by position.',
-  duplicate: 'The key occurs more than once. Choose another column or match by position.',
+  duplicate: 'The key occurs more than once. Add a column or choose a different key.',
   compare: 'Compare with current', title: 'Compare results', close: 'Close comparison',
   previous: 'Previous', current: 'Current', added: 'Added', removed: 'Removed', modified: 'Changed',
   same: 'Unchanged', unchanged: 'The two versions contain identical data.', empty: 'Empty cell',
@@ -14,10 +17,13 @@ const en = {
   native: 'Highlight changes on the original charts', nativeNote: 'Each chart uses its own scale. Rings mark affected points.',
 };
 const hu: typeof en = {
+  add: 'Oszlop hozzáadása', remove: 'Oszlop eltávolítása', remembered: 'A kulcsot ezen az eszközön megjegyeztük ehhez az eredményhez.',
+  unavailable: 'A mentett kulcs ezekkel az oszlopokkal nem használható. Válassz új kulcsot vagy hely szerinti párosítást.',
+  unsaved: 'Ezen az eszközön nem sikerült menteni a beállítást.',
   key: 'Kulcsoszlop', byPosition: 'Párosítás hely szerint', row: 'Sor', rowPair: 'Korábbi → Aktuális',
   keyed: 'A Stúdió az azonos kulcsú adatsorokat sorrendtől függetlenül párosítja. A fejléceket és az oszlopokat hely szerint veti össze.',
   blank: 'A kulcs üres. Válassz másik oszlopot vagy hely szerinti párosítást.',
-  duplicate: 'A kulcs többször szerepel. Válassz másik oszlopot vagy hely szerinti párosítást.',
+  duplicate: 'A kulcs többször szerepel. Adj hozzá még egy oszlopot vagy válassz másik kulcsot.',
   compare: 'Összehasonlítás az aktuálissal', title: 'Eredmények összehasonlítása', close: 'Összehasonlítás bezárása',
   previous: 'Korábbi', current: 'Aktuális', added: 'Hozzáadva', removed: 'Törölve', modified: 'Módosítva',
   same: 'Változatlan', unchanged: 'A két változat adatai azonosak.', empty: 'Üres cella',
@@ -29,10 +35,13 @@ const hu: typeof en = {
   native: 'Változások kiemelése az eredeti grafikonokon', nativeNote: 'A grafikonok saját skálát használnak. A karikák az érintett adatpontokat jelölik.',
 };
 const de: typeof en = {
+  add: 'Spalte hinzufügen', remove: 'Spalte entfernen', remembered: 'Für dieses Ergebnis auf diesem Gerät gespeichert.',
+  unavailable: 'Der gespeicherte Schlüssel ist nicht verfügbar. Wählen Sie einen neuen Schlüssel oder die Zuordnung nach Position.',
+  unsaved: 'Die Auswahl konnte auf diesem Gerät nicht gespeichert werden.',
   key: 'Schlüsselspalte', byPosition: 'Nach Position zuordnen', row: 'Zeile', rowPair: 'Früher → Aktuell',
   keyed: 'Datenzeilen werden unabhängig von ihrer Reihenfolge nach dem genauen Schlüssel zugeordnet. Überschriften und Spalten bleiben positionsbezogen.',
   blank: 'Leerer Schlüssel. Wählen Sie eine andere Spalte oder die Zuordnung nach Position.',
-  duplicate: 'Mehrfach vorkommender Schlüssel. Wählen Sie eine andere Spalte oder die Zuordnung nach Position.',
+  duplicate: 'Mehrfach vorkommender Schlüssel. Fügen Sie eine Spalte hinzu oder wählen Sie einen anderen Schlüssel.',
   compare: 'Mit aktueller Version vergleichen', title: 'Ergebnisse vergleichen', close: 'Vergleich schließen',
   previous: 'Früher', current: 'Aktuell', added: 'Hinzugefügt', removed: 'Entfernt', modified: 'Geändert',
   same: 'Unverändert', unchanged: 'Die Daten beider Versionen sind identisch.', empty: 'Leere Zelle',

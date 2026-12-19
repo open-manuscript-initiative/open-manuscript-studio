@@ -1,3 +1,4 @@
+import { projectCopy } from '../i18n/project';
 import { useCodeEditor } from './code/useCodeEditor';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { CodeXml, FolderOpen, LogOut, Menu } from 'lucide-react';
@@ -37,7 +38,7 @@ export function ClosedDocumentScreen() {
         </div>
         <div className="auth-header">
           <h1 id="closed-document-title">{copy.title}</h1>
-          <p>{copy.description}</p>
+          <p>{/^(en|hu|de)\b/.test(locale) ? projectCopy(locale).closed : copy.description}</p>
         </div>
         <div className="auth-form">
           <NewDocumentActions variant="empty-workspace" />
