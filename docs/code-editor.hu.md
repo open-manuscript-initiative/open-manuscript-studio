@@ -22,9 +22,9 @@ Például a `SELECT FROM telepulesek` lekérdezésnél a Stúdió jelzi, hogy hi
 
 **Szintaktikai ellenőrzés** érhető el Python, JavaScript, TypeScript, JSX, TSX, SQL, Lua, JSON, XML, HTML, CSS, PHP, YAML, C, C++, Java, Go és Rust nyelven. A C és a C++ közös nyelvtant használ. Az SQL-elemző a SQLite szintaxisát vizsgálja, amely verziónként eltérhet. A Lua-ellenőrző 5.3-as nyelvtant használ, így az 5.4-es futtató által elfogadott attribútumokat hibának jelölheti.
 
-**Alapellenőrzés** esetén a Stúdió az összefésülés után bent maradt ütközésjelölőkre és a rejtett írásirány-vezérlő karakterekre figyelmeztet. Ez a többi kódnyelvnél is működik. Egyszerű szövegnél nincs kódellenőrzés.
+**Alapellenőrzés** esetén a Stúdió az összefésülés után bent maradt ütközésjelölőkre és a rejtett írásirány-vezérlő karakterekre figyelmeztet. Ez a többi kódnyelvnél is működik. Egyszerű szövegnél csak a Projekt fájljai között fut alapellenőrzés.
 
-Az ellenőrzés legfeljebb 256 KiB UTF-8 szöveget vizsgál, és legfeljebb 50 találatot mutat. A szintaktikai és a típusellenőrzés külön-külön legfeljebb öt másodpercig futhat. Ha valamelyik elemző nem érhető el, lejár az idő vagy a fájl túl nagy, a panel ezt külön jelzi. A félkész kód is menthető és beilleszthető. A jelölések kizárólag a szerkesztőben láthatók, a forrásfájlba és a kéziratba nem kerülnek bele.
+Az ellenőrzés fájlonként legfeljebb 256 KiB UTF-8 szöveget vizsgál, és fájlonként legfeljebb 50 találatot mutat. A szintaktikai és a típusellenőrzés külön-külön legfeljebb öt másodpercig futhat. Ha valamelyik elemző nem érhető el, lejár az idő vagy a fájl túl nagy, a panel ezt külön jelzi. A félkész kód is menthető és beilleszthető. A jelölések kizárólag a szerkesztőben láthatók, a forrásfájlba és a kéziratba nem kerülnek bele.
 
 ### Típusok és logikai hibák
 
@@ -32,11 +32,32 @@ A **Kódellenőrzés** panelen a **Típusellenőrzés** TypeScript és TSX eset�
 
 Ha például TypeScriptben azt írod, hogy `const ev: number = "1720"`, a Stúdió jelzi, hogy szöveget adtál meg szám helyett. A rövid magyarázat mellett a TypeScript hibakódja (TS2322) és a fordító angol nyelvű üzenete is megjelenik. Az idézőjelek törlése után a jelzés eltűnik.
 
-Az ellenőrző csak az aktuális forrást látja. Az ES2022 szabványos típusait, a Stúdió helyi futtatójának kimeneti függvényeit és általános JSX-elemeket ismer. A Projekt többi fájlját és a külső csomagokat nem olvassa be. A fel nem oldott importokra figyelmeztet, az importált értékek típusait nem tudja ellenőrizni.
+Önálló fájlban és a Projekten kívüli kódblokkokban az ellenőrző csak az aktuális forrást látja. Az ES2022 szabványos típusait, a Stúdió helyi futtatójának kimeneti függvényeit és általános JSX-elemeket ismer. Külső csomagokat nem tölt le. A fel nem oldott importokra figyelmeztet, az importált értékek típusait nem tudja ellenőrizni.
 
 Szintaktikai hiba esetén a típusellenőrzés a javításig szünetel. Ha a típusellenőrző nem indul el, a többi találat megmarad. Az **Ellenőrzés most** gombbal újra próbálkozhatsz.
 
 Pythonban és a fenti négy nyelven a Stúdió figyelmeztet a közvetlenül nullával végzett osztásra és az ugyanabban a blokkban elérhetetlen utasításokra. JavaScript, JSX, TypeScript és TSX esetén a feltételben szereplő értékadásra is felhívja a figyelmet. Ha az `if (x = 0)` feltételben összehasonlítást szeretnél, használd az `if (x === 0)` alakot. Szándékos értékadásnál egy további zárójelpár elnémítja ezt a jelzést. Egyes hibák csak futtatáskor derülnek ki.
+
+### A Projekt fájljainak együttes ellenőrzése
+
+1. A Projekt forrásainál válaszd a **Projekt ellenőrzése** gombot. A szerkesztő a kijelölt fájllal nyílik meg, a **Kódellenőrzés** panel minden forrást felsorol. A listán a publikációból elrejtett kód is szerepel. A futtatási kimenet és a jegyzet nem forrásfájl.
+2. A **Függőségek** sor a fájl által használt helyi forrásokat sorolja fel. A **Hivatkozik rá** sorból megtudhatod, mely fájlokat érintheti egy módosítás. A Stúdió külön jelzi a hiányzó fájlt, az azonos vagy többféleképpen feloldható nevet és a körkörös függőséget.
+3. Kattints egy fájlnévre a megnyitásához, vagy egy találatra a megfelelő sor kijelöléséhez. Az F8 az éppen szerkesztett fájlon belül léptet. A vázlatot a fájlváltás előtt illeszd be a Projektbe vagy frissítsd a kódblokkot. A helyi fájl letöltése önmagában nem frissíti a Projektet.
+4. A Stúdió gépeléskor a nyitott fájl és a fájlnév aktuális változatát veszi figyelembe. A többi forrást a Projektből olvassa. Így egy függvény átírásának hatását már a változtatás elfogadása előtt láthatod. Ha közben egy társszerző módosítja a dokumentumot, a korábbi jelentés eltűnik. Mentsd el a vázlatot, majd nyisd meg újra a szerkesztőt.
+
+Tegyük fel, hogy a `szamitas.ts` egy `export function duplaz(n: number) { return 2 * n }` függvényt tartalmaz. A `main.ts` fájlban az `import { duplaz } from "./szamitas"` után a `duplaz("12")` hívásnál típushiba jelenik meg. A javítás `duplaz(12)`. Ha átnevezed a függvényt, a Stúdió az importáló fájlban is jelzi a hiányzó exportot.
+
+A fájlok közös névtérben vannak, a kis- és nagybetűk számítanak. A Stúdió a statikusan azonosítható hivatkozásokat követi. A kiterjesztés nélküli JavaScript- és TypeScript-importnál több megfelelő fájl esetén írd ki a kiterjesztést.
+
+| Forrás | Felismert kapcsolatok |
+| --- | --- |
+| JavaScript, TypeScript, JSX, TSX | Helyi import, újraexportálás, szövegként megadott `import()` és `require()`, JSON-adatok. A típusellenőrzés a kapcsolt fájlok deklarációit is használja. |
+| Python, Lua | A helyi modulok neve az `import`, `from`, illetve `require` utasításban. A Projektben nem szereplő csomagok tartalmát az ellenőrző nem ismeri. |
+| HTML, CSS, PHP | Helyi szkript és stíluslap, CSS-import, közvetlenül megadott `include` és `require`. |
+| C, C++, Rust | Idézőjeles `#include`, illetve külön fájlra mutató `mod`. |
+| R, Julia, Ruby, LaTeX, Shell, PowerShell | Egysoros, közvetlen fájlhivatkozások, például `source("adat.R")`, `include("szamitas.jl")`, `require_relative`, `\input`, `\include` és a ponttal betöltött szkriptek. |
+
+A többi nyelvnél a szokásos szintaktikai vagy alapellenőrzés fut. A Stúdió nem épít csomagokat, nem követ futás közben összeállított fájlneveket, és a vizsgálat nem változtatja meg a helyi futtató modulbetöltését. Az együttes ellenőrzés határa 256 fájl és a fájlnevekkel együtt 4 MiB. A kihagyott vagy csak részben vizsgált forrásokról a panel tájékoztat.
 
 ## Kód a kéziratban
 

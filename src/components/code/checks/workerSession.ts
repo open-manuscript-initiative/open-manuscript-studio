@@ -1,3 +1,4 @@
+import { readProject, type ProjectInput } from './project';
 import { readReport, type CheckInput, type Report } from './protocol';
 
 // One request at a time per worker. Only a successfully completed worker can
@@ -14,11 +15,20 @@ export class CheckSession {
   }
 
   run(input: CheckInput, signal: AbortSignal): Promise<Report | undefined> {
+    return this.request(input, signal, data => readReport(data, input.source.length, this.types));
+  }
+
+  project(input: ProjectInput, signal: AbortSignal) {
+    return this.request(input, signal, data => readProject(data, input.files, this.types));
+  }
+
+  private request<T>(input: CheckInput | ProjectInput, signal: AbortSignal,
+    read: (data: unknown) => T | undefined): Promise<T | undefined> {
     return new Promise(resolve => {
       if (signal.aborted) { resolve(undefined); return; }
       let done = false;
       const abort = () => finish();
-      const finish = (value?: Report) => {
+      const finish = (value?: T) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
@@ -33,7 +43,7 @@ export class CheckSession {
         this.worker ??= this.types
           ? new Worker(new URL('./types.worker.ts', import.meta.url), { type: 'module', name: 'omi-type-check' })
           : new Worker(new URL('./check.worker.ts', import.meta.url), { type: 'module', name: 'omi-code-check' });
-        this.worker.onmessage = event => finish(readReport(event.data, input.source.length, this.types));
+        this.worker.onmessage = event => finish(read(event.data));
         this.worker.onerror = event => { event.preventDefault(); abort(); };
         this.worker.onmessageerror = abort;
         this.worker.postMessage(input);

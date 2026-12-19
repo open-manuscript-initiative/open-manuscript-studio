@@ -13,7 +13,7 @@ import { compareResult, sourceDigest, sourceLanguage, codeFileName, codeLanguage
 import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
 import { saveExportText } from '../../services/exportFileDelivery';
 import { languageNames, syntax } from './codeLanguages';
-import type { CodeTarget } from './useCodeEditor';
+import type { CheckFocus, CodeTarget } from './useCodeEditor';
 import { ResultLinks } from './ResultLinks';
 import { useLocalRun } from './useLocalRun';
 import { canRun } from './runtime/protocol';
@@ -33,9 +33,11 @@ interface Props {
   target: CodeTarget;
   locale: string;
   onClose: () => void;
+  checksFocus?: CheckFocus;
+  onNavigate: (target: CodeTarget, focus: CheckFocus) => void;
 }
 
-export default function CodeEditor({ target, locale, onClose }: Props) {
+export default function CodeEditor({ target, locale, onClose, checksFocus, onNavigate }: Props) {
   const lang = locale.toLowerCase().split('-')[0];
   const copy = codeEditorCopy(lang);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -123,7 +125,22 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, updatedMetadata]);
 
-  const checks = useCodeChecks(view, doc, language, lang);
+  useLayoutEffect(() => {
+    const editor = view.current;
+    if (!editor || !checksFocus || file !== initial.file || checksFocus.to > editor.state.doc.length) return;
+    editor.dispatch({ selection: { anchor: checksFocus.from, head: checksFocus.to },
+      effects: EditorView.scrollIntoView(checksFocus.from, { y: 'center' }) });
+  }, [checksFocus, file, initial]);
+
+  const checks = useCodeChecks(view, doc, language, lang, {
+    workspace: destination?.workspace, sourceId: destination?.sourceId, name: sourceName,
+    draft: !!updatedMetadata || !doc.eq(initial.file.doc), focus: checksFocus, busy,
+    navigate(id, focus) {
+      const next = destination?.workspace?.select(id);
+      if (next) onNavigate(next, focus);
+      else setError(copy.stale);
+    },
+  });
 
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata) || window.confirm(copy.confirm));
   const close = () => { if (canDiscard()) onClose(); };

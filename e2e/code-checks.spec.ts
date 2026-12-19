@@ -225,3 +225,77 @@ test('an unavailable type worker keeps logic warnings and the retry checks only 
   await replace('const n = 1;');
   await expect(panel).toContainText('No issues found');
 });
+
+async function createProject(page: Page, entries: [string, string][]) {
+  await page.getByRole('button', { name: /^New project/ }).click();
+  const form = page.locator('.omi-project-form');
+  await form.getByLabel('Project name').fill('Review');
+  await form.getByLabel('First code block').selectOption('sql');
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  const toolbar = page.getByRole('group', { name: 'Project sources' });
+  const { dialog, replace } = controls(page);
+  for (const [i, [name, text]] of entries.entries()) {
+    await toolbar.getByRole('button', { name: i ? 'Add source' : 'Edit source' }).click();
+    await dialog.getByLabel('File name').fill(name);
+    await replace(text);
+    await dialog.getByRole('button', { name: i ? 'Insert into manuscript' : 'Update code block' }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await toolbar.getByRole('button', { name: 'Check project' }).click();
+}
+
+test('project checks imported types and unrelated files, navigates to a finding and rechecks the draft', async ({ page }) => {
+  await createProject(page, [
+    ['sum.ts', 'export function sum(x: number) { return x; }'],
+    ['use.ts', 'import {sum} from "./sum";\nsum("two");'],
+    ['other.sql', 'SELECT FROM census'],
+  ]);
+  const { dialog, panel, replace } = controls(page);
+  await expect(panel).toContainText('Project files (3)');
+  await expect(panel).toContainText('TS2345', { timeout: 12000 });
+  await expect(panel).toContainText('Errors 2 · Warnings 0');
+  await expect(panel).toContainText('Used by');
+  await expect(panel).toContainText('between SELECT and FROM');
+  await expect(dialog.locator('.cm-lintRange-error')).toHaveCount(0);
+  await panel.getByRole('button', { name: /TS2345/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('use.ts');
+  await expect(dialog.locator('.code-status')).toContainText('Line 2 · Column 10');
+  await expect(dialog.locator('.cm-lintRange-error')).toHaveCount(1, { timeout: 12000 });
+  await replace('import {sum} from "./sum";\nsum(2);');
+  await expect(panel).toContainText('Errors 1 · Warnings 0');
+  await expect(panel).not.toContainText('TS2345');
+  await expect(panel.getByRole('button', { name: /between SELECT and FROM/ })).toBeDisabled();
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  await page.getByRole('button', { name: 'Check project' }).click();
+  await panel.getByRole('button', { name: /between SELECT and FROM/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('other.sql');
+  await replace('SELECT 1');
+  await expect(panel).toContainText('No issues found', { timeout: 12000 });
+});
+
+test('project follows unsaved renames, flags cycles and never fetches package or remote imports', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sent: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('example.invalid') || request.postData()?.includes('projectSecretProbe')) sent.push(request.url());
+  });
+  await createProject(page, [
+    ['one.js', 'import "./two"; import "https://example.invalid/projectSecretProbe";'],
+    ['two.js', 'import "./one";'],
+  ]);
+  const { dialog, panel, replace } = controls(page);
+  await expect(panel).toContainText('Circular dependency');
+  await expect(panel).toContainText('Module outside the project');
+  await dialog.getByLabel('File name').fill('new.js');
+  await expect(panel).toContainText('Local dependency not found');
+  await expect(panel).not.toContainText('Circular dependency');
+  await panel.getByLabel('Check automatically').uncheck();
+  await dialog.getByLabel('File name').fill('one.js');
+  await replace('export const total = 2;');
+  await expect(panel).toContainText('Checks off');
+  await panel.getByRole('button', { name: 'Check now' }).click();
+  await expect(panel).toContainText('No issues found', { timeout: 12000 });
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(sent).toEqual([]);
+});
