@@ -1,6 +1,6 @@
 import { streamReferences } from './streamReferences';
 import { analyze } from './analyze';
-import type { Reference } from './dependencies';
+import { resolveReference, type Reference } from './dependencies';
 import { fileIndex, fits, withinBudget, type FileReport, type ProjectInput } from './project';
 import { issueLimit, type Rule } from './protocol';
 
@@ -29,9 +29,7 @@ export function analyzeProject({ files }: ProjectInput): FileReport[] {
       const { name, kind, from, to } = ref;
       const script = kind === 'script';
       const optional = kind === 'module' || (script && !name.startsWith('.'));
-      const path = name.replace(/^(?:\.\/)+/, '');
-      const key = file.language === 'html' || file.language === 'css' ? path.split(/[?#]/, 1)[0]! : path;
-      const found = script ? index.script(name) : index.lookup(key);
+      const found = resolveReference(index, file.language, ref);
       if (!found.length) add(report, optional ? 'outside' : 'missing', from, to);
       else if (found.length > 1) add(report, 'ambiguous', from, to);
       else if (!edges[i]!.has(found[0]!)) edges[i]!.set(found[0]!, ref);

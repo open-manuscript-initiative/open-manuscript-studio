@@ -54,28 +54,16 @@ for (const width of [1440, 393]) {
     expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 
     // Apply the saved format to a separate, already existing publication.
-    await page.evaluate(async () => {
-      const { createAndOpenBlankOmiDocument } = await import('/src/app/newDocumentActions.ts');
-      createAndOpenBlankOmiDocument({ kind: 'volume', publicationKind: 'volume', title: 'Target volume', locale: 'en', titleMatter: { isbn: '978-3-16-148410-0' } });
-    });
+    await page.addScriptTag({ type: 'module', url: '/e2e/support/publicationTemplateFixture.ts' });
+    await page.waitForFunction(() => window.__omiTemplateTarget !== undefined);
     await openPublicationWorkspace(page);
     await editor.locator('.publication-template-panel summary').click();
     await panel.getByRole('combobox', { name: 'Publication template', exact: true }).selectOption(templateId);
     await panel.getByRole('button', { name: 'Apply template', exact: true }).click();
     await expect(panel.getByRole('status')).toHaveText('Template applied.');
-    const result = await page.evaluate(async () => {
-      const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-      const { getAppliedPublicationTemplate } = await import('/src/model/publicationTemplates.ts');
-      const manuscript = useStudioStore.getState().manuscript;
-      return { title: manuscript.title, isbn: manuscript.titleMatter?.isbn, seriesTitle: manuscript.titleMatter?.seriesTitle, width: getAppliedPublicationTemplate(manuscript)?.style.page.width };
-    });
+    const result = await page.evaluate(() => window.__omiTemplateTarget!.read());
     expect(result).toEqual({ title: 'Target volume', isbn: '978-3-16-148410-0', seriesTitle: 'History series', width: width > 720 ? 160 : 148 });
-    await page.evaluate(async () => {
-      const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-      useStudioStore.getState().checkpoint('manual');
-      const { resumeLastSessionPersistence } = await import('/src/app/lastSessionPersistence.ts');
-      await resumeLastSessionPersistence();
-    });
+    await page.evaluate(() => window.__omiTemplateTarget!.checkpoint());
     await page.reload();
     await openPublicationWorkspace(page);
     await editor.locator('.publication-template-panel summary').click();

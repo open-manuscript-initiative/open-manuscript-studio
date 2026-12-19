@@ -1085,3 +1085,25 @@ test('a preview source ID belongs only to a new block and cannot replace a store
   assert.equal(codeTransaction(next, insert, undefined, true), null);
   assert.ok(undo(next, tr => assert.ok(next.apply(tr).doc.eq(state.doc))));
 });
+
+test('project rename preserves block identity and hidden flags, rejects stale edits and undoes the entire change', () => {
+  const block = (id: string, text: string) => schema.node('codeBlock', {
+    omiBlockId: id, omiSourceName: id + '.py', language: 'python', omiHideFromPublication: true,
+  }, schema.text(text));
+  const first = block('first', 'import x');
+  const doc = schema.node('doc', null, [first, block('x', 'n=1'), block('last', 'from x import n')]);
+  const start = EditorState.create({ doc, selection: TextSelection.create(doc, first.nodeSize + 1), plugins: [history()] });
+  const action = { kind: 'rename' as const, id: 'x', previous: 'x.py', name: 'totals.py', text: 'n=42',
+    edits: [{ index: 1, from: 7, to: 8, before: 'x', after: 'totals as x' },
+      { index: 2, from: 5, to: 6, before: 'x', after: 'totals' }] };
+  for (const bad of [{ id: 'last' }, { previous: 'wrong.py' }, { name: 'last.py' },
+    { edits: [action.edits[0]!, { ...action.edits[1]!, before: 'y' }] }]) {
+    assert.equal(codeTransaction(start, { ...action, ...bad }), null);
+  }
+  const changed = start.apply(codeTransaction(start, action)!);
+  assert.deepEqual(changed.doc.children.map(node => node.textContent), ['import totals as x', 'n=42', 'from totals import n']);
+  assert.equal(changed.doc.child(1).attrs.omiSourceName, 'totals.py');
+  assert.deepEqual(changed.doc.children.map(node => node.attrs.omiBlockId), ['first', 'x', 'last']);
+  assert.ok(changed.doc.children.every(node => node.attrs.omiHideFromPublication));
+  assert.ok(undo(changed, tr => assert.ok(changed.apply(tr).doc.eq(doc))));
+});

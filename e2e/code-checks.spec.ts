@@ -657,3 +657,101 @@ test('a finding in another file selects the Python importer and preserves the or
   await expect(sources.first()).toHaveText('throw Error("unrelated")');
   await expect(sources.last()).toHaveText('value = 42');
 });
+
+test('review rename updates imports and the active draft together, preserves examples and supports undo', async ({ page }) => {
+  await createProject(page, [
+    ['calc.ts', 'export const x = 40;'],
+    ['main.ts', 'import {x} from "./calc"; console.log(x + 1); // "./calc"'],
+    ['api.ts', "export {x} from './calc.js'"],
+  ]);
+  const { dialog, replace } = controls(page);
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const sources = editor.locator('pre code');
+  await replace('export const x = 41;');
+  await dialog.getByLabel('File name').fill('total.ts');
+  const review = dialog.locator('.code-rename');
+  await review.getByRole('button', { name: 'Review rename' }).click();
+  await expect(review.locator('li')).toHaveCount(2);
+  await expect(review).toContainText('main.ts');
+  await expect(review).toContainText('./total.js');
+  await expect(sources.first()).toHaveText('export const x = 40;');
+  await expect(sources.nth(1)).not.toContainText('total');
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+  await review.getByRole('button', { name: 'Rename and update references' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(sources.first()).toHaveText('export const x = 41;');
+  await expect(sources.nth(1)).toHaveText('import {x} from "./total"; console.log(x + 1); // "./calc"');
+  await expect(sources.nth(2)).toHaveText("export {x} from './total.js'");
+  await sources.nth(1).dblclick();
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.locator('.code-output pre')).toHaveText('42', { timeout: 15000 });
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await editor.press('Control+z');
+  await expect(sources.first()).toHaveText('export const x = 40;');
+  await expect(sources.nth(1)).toContainText('from "./calc"');
+  await expect(sources.nth(2)).toContainText("'./calc.js'");
+  await sources.first().dblclick();
+  await expect(dialog.getByLabel('File name')).toHaveValue('calc.ts');
+});
+
+test('rename rejects shadowing and stale changes and discards an abandoned preview', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [
+    ['calc.py', 'x = 42'],
+    ['main.py', 'import calc\nimport statistics\nprint(calc.x)'],
+  ]);
+  const { dialog } = controls(page);
+  const review = dialog.locator('.code-rename');
+  const input = dialog.getByLabel('File name');
+  await input.fill('statistics.py');
+  await review.getByRole('button', { name: 'Review rename' }).click();
+  await expect(review).toContainText('different dependency');
+  const apply = review.getByRole('button', { name: 'Rename and update references' });
+  await expect(apply).toHaveCount(0);
+  await input.fill('totals.py');
+  await expect(review).toContainText('totals as calc');
+  await expect(apply).toBeEnabled();
+  expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await review.getByRole('button', { name: 'Close preview' }).click();
+  await expect(apply).toHaveCount(0);
+  await input.fill('stats.py');
+  await review.getByRole('button', { name: 'Review rename' }).click();
+  await expect(review).toContainText('stats as calc');
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('concurrent');
+  });
+  await expect(review).toContainText('project changed');
+  await expect(apply).toHaveCount(0);
+  await expect(editor.locator('pre code').nth(1)).toContainText('import calc');
+});
+
+test('renaming a Python dependency keeps its binding and linked table until a confirmed rerun', async ({ page }) => {
+  await createProject(page, [
+    ['main.py', 'import calc, omi\nomi.table([["N", "Count"], ["X", calc.count]])'],
+    ['calc.py', 'count = 41'],
+  ]);
+  const { dialog, replace } = controls(page);
+  const output = dialog.locator('.code-output');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await output.getByRole('button', { name: 'Insert code and table' }).click({ timeout: 15000 });
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const cell = editor.locator('.omi-visual-block--table td textarea').nth(1);
+  const marker = editor.locator('.omi-linked-status');
+  await expect(cell).toHaveValue('41');
+  await editor.locator('pre code').filter({ hasText: 'count = 41' }).dblclick();
+  await replace('count = 42');
+  await dialog.getByLabel('File name').fill('totals.py');
+  await dialog.getByRole('button', { name: 'Review rename' }).click();
+  await dialog.getByRole('button', { name: 'Rename and update references' }).click();
+  await expect(editor.locator('pre code').first()).toContainText('import totals as calc, omi');
+  await expect(marker).toContainText('Out of date');
+  await marker.getByRole('button', { name: 'Open source to rerun' }).click();
+  await dialog.getByRole('button', { name: 'Rerun locally' }).click();
+  await expect(output.locator('table')).toContainText('42', { timeout: 15000 });
+  await expect(cell).toHaveValue('41');
+  await output.getByRole('button', { name: 'Update table', exact: true }).click();
+  await expect(cell).toHaveValue('42');
+  await expect(marker).toHaveCount(0);
+});

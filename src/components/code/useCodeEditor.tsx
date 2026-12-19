@@ -87,10 +87,11 @@ function captureTarget(append = false): CodeTarget {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
       const visual = insertion.kind === 'link' || ('output' in insertion && typeof insertion.output !== 'string');
       if (visual && !canInsertVisual()) return false;
-      if (visual && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
+      if (insertion.kind === 'rename' && !project) return false;
+      if ((visual || insertion.kind === 'rename') && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
       const tr = codeTransaction(snapshot, insertion, shared?.actor, append);
       if (!tr) return false;
-      if (insertion.kind === 'link' || insertion.kind === 'visibility') {
+      if (insertion.kind === 'link' || insertion.kind === 'visibility' || insertion.kind === 'rename') {
         editor.view.dispatch(tr);
         return tr.doc.eq(editor.state.doc);
       }

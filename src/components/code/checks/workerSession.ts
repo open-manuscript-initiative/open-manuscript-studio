@@ -1,4 +1,5 @@
-import { readProject, type ProjectInput } from './project';
+import { readRename } from '../../../model/codeRename';
+import { readProject, type ProjectFile, type ProjectInput } from './project';
 import { readReport, type CheckInput, type Report } from './protocol';
 
 // One request at a time per worker. Only a successfully completed worker can
@@ -22,7 +23,11 @@ export class CheckSession {
     return this.request(input, signal, data => readProject(data, input.files, this.types));
   }
 
-  private request<T>(input: CheckInput | ProjectInput, signal: AbortSignal,
+  rename(files: ProjectFile[], previous: string, signal: AbortSignal) {
+    return this.request({ files, previous }, signal, data => readRename(data, files));
+  }
+
+  private request<T>(input: CheckInput | ProjectInput | { files: ProjectFile[]; previous: string }, signal: AbortSignal,
     read: (data: unknown) => T | undefined): Promise<T | undefined> {
     return new Promise(resolve => {
       if (signal.aborted) { resolve(undefined); return; }
