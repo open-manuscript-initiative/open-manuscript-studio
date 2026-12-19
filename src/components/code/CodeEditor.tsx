@@ -93,7 +93,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
 
   // Exporting a file to disk does not update the Project copy.
   const draft = !!updatedMetadata || !doc.eq(initial.file.doc);
-  const execution = useLocalRun(doc, language, copy, locale, destination && !busy ? insertOutput : undefined,
+  const execution = useLocalRun(doc, language, copy, locale, destination && !busy && !invalidPath ? insertOutput : undefined,
     preview, outdated > 0, project, (sourceId || appendId) && doc.length ? {
       label: appendId ? copy.addAndReview : draft ? copy.applyAndReview : copy.openAndReview,
       open: reviewAtEntry,
@@ -355,7 +355,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
         {execution.control}
       </div>
       {invalidPath && <p role="alert">{projectTools(lang).path}</p>}
-      {workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
+      {!invalidPath && workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
         language === initial.language && doc.length > 0 &&
         <RenameReview files={project} previous={initial.file.name} lang={lang} workspace={workspace} busy={busy}
           apply={edits => {

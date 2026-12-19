@@ -1131,3 +1131,22 @@ test('debug replay stops on a selected line and steps both ways without applying
   await trace.getByRole('button', { name: 'Step back' }).click();
   await expect(trace).toContainText('x = 1');
 });
+
+test('trial comparison shows the draft delta and preserves the saved cells', async ({ page }) => {
+  await createProject(page, [['main.js', 'console.table([["N"],[41]])']]);
+  const { dialog, replace, panel, button } = controls(page);
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await dialog.getByRole('button', { name: 'Insert code and table' }).click({ timeout: 15000 });
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.locator('pre code').first().dblclick();
+  await replace('console.table([["N"],[42]])');
+  await button.click();
+  await panel.getByText('Trial run', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Run selected programs (1)' }).click();
+  await panel.getByRole('button', { name: 'Compare with manuscript' }).click({ timeout: 15000 });
+  const comparison = page.getByRole('dialog', { name: 'Compare results' });
+  await expect(comparison.locator('del')).toContainText('41');
+  await expect(comparison.locator('ins')).toContainText('42');
+  await comparison.getByRole('button', { name: 'Close comparison' }).click();
+  await expect(editor.locator('.omi-visual-block--table td textarea').first()).toHaveValue('41');
+});

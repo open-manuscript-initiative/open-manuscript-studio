@@ -191,3 +191,23 @@ test('GitHub branch and pull creation use reviewed heads and explicit separate a
   await expect(modal.getByRole('link')).toHaveAttribute('href', 'https://github.com/team/census/pull/7');
   expect(calls[1]).toEqual({ base: 'work/code', head: 'feature', title: 'New analysis' });
 });
+
+test('chosen project folder scopes GitHub review and keeps imported paths', async ({ page }) => {
+  const { connect, modal, button, toolbar } = await project(page);
+  await toolbar.getByRole('button', { name: 'Edit source' }).click();
+  const code = page.getByRole('dialog', { name: 'Code editor' });
+  await code.getByLabel('File name').fill('db/main.sql');
+  await code.locator('.cm-content').click();
+  await page.keyboard.insertText('SELECT 5');
+  await code.getByRole('button', { name: 'Update code block' }).click();
+  await connect(false);
+  await modal.getByLabel('Project folder').selectOption('db');
+  await button('Load files').click();
+  await modal.getByLabel(/test.py/).check();
+  await button('Compare selection (1)').click();
+  await modal.getByLabel(/I reviewed/).check();
+  await button('Apply to project').click();
+  await expect(modal.getByRole('status')).toContainText('Sources updated');
+  await button('Close').click();
+  await expect(toolbar.locator('option')).toHaveText(['1 · db/main.sql', '2 · db/test.py']);
+});

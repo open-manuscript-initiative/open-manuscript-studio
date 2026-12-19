@@ -35,16 +35,17 @@ function Programs({ files, reports, review, lang }: Props) {
     const index = fileIndex(files);
     const graph = dependencyImpact(reports);
     const linked = new Set(targets.map(item => item.data.sourceCodeBlockId));
-    const changed = new Set(previewResultStatus(projectFiles(workspace!.doc), files, targets)
-      .filter(row => row.before !== row.after).map(row => row.data.sourceCodeBlockId));
-    return files.flatMap((file, i) => {
+    const rows = workspace ? previewResultStatus(projectFiles(workspace.doc), files, targets) : [];
+    const changed = new Set(rows.filter(row => row.before !== row.after).map(row => row.data.sourceCodeBlockId));
+    const options = files.flatMap((file, i) => {
       if (!canRun(file.language) || !file.source.trim() || index.lookup(file.name).length !== 1) return [];
       const affected = changed.has(file.id) || ((!i || graph.dependsOnDraft(i)) &&
         (linked.has(file.id) || !graph.inbound[i]!.length));
       return [{ file, affected }];
     });
+    return { options, rows };
   });
-  const defaults = () => new Set(choices.filter(c => c.affected).map(c => c.file.id));
+  const defaults = () => new Set(choices.options.filter(c => c.affected).map(c => c.file.id));
   const [selected, select] = useState(defaults);
   const [trials, show] = useState<Trial[]>([]);
   const [failed, fail] = useState(false);
@@ -68,7 +69,7 @@ function Programs({ files, reports, review, lang }: Props) {
     fail(false);
     let count = 0;
     try {
-      for (const { file } of choices) {
+      for (const { file } of choices.options) {
         if (!selected.has(file.id) || !canRun(file.language)) continue;
         if (!workspace.current() || signal.aborted) return;
         update(pub.progress + ' ' + (++count) + ' / ' + selected.size + ' · ' + file.name);
@@ -76,8 +77,8 @@ function Programs({ files, reports, review, lang }: Props) {
         const outcome = await runLocalSource(file.language, file.source, signal, cache, undefined, project);
         if (!workspace.current() || signal.aborted) return;
         const source = { ...file, text: file.source, digest: sourceDigest(file.language, file.source), project };
-        const items = targets.filter(t => t.data.sourceCodeBlockId === file.id)
-          .map(({ id, data }) => ({ id, data, source, section: '', status: 'unverified' as const }));
+        const items = choices.rows.filter(t => t.data.sourceCodeBlockId === file.id)
+          .map(({ id, data, after }) => ({ id, data, source, section: '', status: after }));
         const proposals = proposeResults(items, source, outcome);
         if (!signal.aborted) show(previous => [...previous, { file, outcome, proposals }]);
       }
@@ -92,7 +93,7 @@ function Programs({ files, reports, review, lang }: Props) {
     <fieldset disabled={!!progress || review.busy} onChange={() => show([])}>
       <button type="button" onClick={() => { select(defaults()); show([]); }}>{copy.affected}</button>
       <button type="button" onClick={() => { select(new Set()); show([]); }}>{copy.none}</button>
-      {choices.map(({ file }) => <label key={file.id}>
+      {choices.options.map(({ file }) => <label key={file.id}>
         <input type="checkbox" checked={selected.has(file.id)} onChange={event => {
           const next = new Set(selected);
           if (event.target.checked) next.add(file.id); else next.delete(file.id);
@@ -113,7 +114,7 @@ function Programs({ files, reports, review, lang }: Props) {
     </article>)}
     {comparison && 'next' in comparison && <Suspense fallback={null}><Comparison
       manuscriptId={manuscriptId} blockId={comparison.item.id} locale={lang} data={comparison.next}
-      version={comparison.item.data} previousInfo={copy.compare} currentInfo={copy.batch} onClose={() => compare(undefined)} />
+      version={comparison.item.data} previousInfo={comparison.item.source?.name} currentInfo={copy.batch} onClose={() => compare(undefined)} />
     </Suspense>}
   </>;
 }

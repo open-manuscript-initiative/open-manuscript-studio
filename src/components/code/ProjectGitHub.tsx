@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { useAuthStore } from '../../store/authStore';
-import { linkedSource } from '../../editor/codeDocument';
+import { linkedSource, projectFiles } from '../../editor/codeDocument';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { githubCopy } from '../../i18n/projectGitHub';
 import { fileCountLimit, github, GitHubError, safePart, type Failure, type Listing, type Repository } from '../../integrations/github/client';
@@ -40,6 +40,9 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const [connection, connect] = useState<Connection>();
   const [branch, setBranch] = useState('');
   const [folder, setFolder] = useState('');
+  const [localFolder, chooseFolder] = useState('');
+  const [folders] = useState(() => [...new Set(projectFiles(editor.state.doc)
+    .filter(file => file.name.includes('/')).map(file => file.name.slice(0, file.name.lastIndexOf('/'))))]);
   const [snapshot, show] = useState<Snapshot>();
   const [selected, select] = useState<string[]>([]);
   const [reviews, review] = useState<Review[]>();
@@ -121,7 +124,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
     }
     check();
     setBase(target.repo.branch === branch ? '' : target.repo.branch);
-    show({ target, check, sources: sourcePairs(doc, target) });
+    show({ target, check, sources: sourcePairs(doc, target, localFolder) });
   }
   async function createBranch() {
     if (!snapshot || !connection) return;
@@ -160,11 +163,11 @@ export default function ProjectGitHub({ editor, locale, close }: {
     await api.ensureCurrent(snapshot.target);
     snapshot.check();
     const resolved = resolveSources(changes, edits);
-    const tr = pullSources(editor.state, resolved);
+    const tr = pullSources(editor.state, resolved, localFolder);
     editor.view.dispatch(tr);
     // The structure plugin can append normalizing transactions. Verify
     // the imported sources instead of comparing unrelated paragraph attrs.
-    const expected = sourcePairs(tr.doc, snapshot.target).pairs;
+    const expected = sourcePairs(tr.doc, snapshot.target, localFolder).pairs;
     for (const change of resolved) {
       const node = expected.find(pair => pair.name === change.name)?.local?.node;
       const actual = node && linkedSource(editor.state.doc, node.attrs.omiBlockId)?.node;
@@ -231,6 +234,11 @@ export default function ProjectGitHub({ editor, locale, close }: {
           <label>{copy.branch}<input list="omi-gh-branches" value={branch} autoCapitalize="none"
             onChange={e => { resetFiles(); setBranch(e.target.value); }} /></label>
           <datalist id="omi-gh-branches">{connection.repo.branches.map(b => <option value={b} key={b} />)}</datalist>
+          {!!folders.length && <label>{copy.localFolder}<select value={localFolder}
+            onChange={event => { resetFiles(); chooseFolder(event.target.value); }}>
+            <option value="">/</option>
+            {folders.map(path => <option key={path} value={path}>{path}</option>)}
+          </select></label>}
           <label>{copy.folder}<input value={folder} placeholder="/" autoCapitalize="none"
             onChange={e => { resetFiles(); setFolder(e.target.value); }} /></label>
           <button disabled={!branch} onClick={() => void run(browse)}>{copy.browse}</button>

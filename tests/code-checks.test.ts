@@ -1,3 +1,4 @@
+import { readCases, matchesOutput } from '../src/components/code/checks/projectCases.ts';
 import { dependencyImpact } from '../src/components/code/checks/dependencyImpact.ts';
 import { cyclePath } from '../src/components/code/checks/cyclePath.ts';
 import { repairOptions } from '../src/components/code/checks/referenceEdit.ts';
@@ -522,4 +523,30 @@ test('impact follows a full project of SQL includes and recomputes when a draft 
   const after = dependencyImpact(analyzeProject(input));
   assert.deepEqual(after.direct, []);
   assert.deepEqual(after.indirect, []);
+});
+
+test('test discovery rejects partial suites, ambiguous entries and code overrides', () => {
+  const valid = { name: 'works', entry: 'index.js', expected: '42' };
+  const discover = (suite: unknown[]) => readCases(project(['index.js', 'console.log(42)'],
+    ['case.test.json', JSON.stringify(suite)]).files);
+  for (const suite of [[valid, { ...valid, fixtures: { 'index.js': '1' } }], Array(65).fill(valid),
+    [{ ...valid, entry: 'unknown.js' }], [{ ...valid, expected: 42 }]]) {
+    assert.deepEqual(discover(suite), { cases: [], invalid: ['case.test.json'] });
+  }
+  assert.equal(readCases(project(['index.js', ''], ['index.js', ''],
+    ['case.test.json', JSON.stringify([valid])]).files).cases.length, 0);
+  assert.equal(discover([valid]).cases.length, 1);
+  assert.ok(matchesOutput('42\r\n', '42'));
+  assert.ok(!matchesOutput('42 \n', '42'));
+});
+
+test('pinned dependencies and lock changes participate in the project graph', () => {
+  const input = project(['omi.lock.json', '{"packages":{"stats":"1.0.0"}}'],
+    ['src/main.ts', 'import {n} from "stats"; console.log(n);'],
+    ['vendor/stats/1.0.0/index.ts', 'export const n = 1']);
+  const reports = analyzeProject(input);
+  assert.deepEqual(reports[1]!.links, [0, 2]);
+  assert.deepEqual(dependencyImpact(reports).direct, [1]);
+  input.files[0]!.source = '{"packages":{"stats":"2.0.0"}}';
+  assert.ok(analyzeProject(input)[1]!.issues.some(i => i.rule === 'missing'));
 });
