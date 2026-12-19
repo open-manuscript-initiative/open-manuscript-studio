@@ -9,7 +9,7 @@ export const canRun = (language: CodeLanguage): language is Runnable => runnable
 export const maxSource = 256 * 1024;
 export const maxOutput = 64 * 1024;
 export const timeLimit = 5000;
-export type Job = { trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
+export type Job = { priority?: string[]; trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
 export type Result = { status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
 
 export function decodeResult(data: unknown): Result | undefined {

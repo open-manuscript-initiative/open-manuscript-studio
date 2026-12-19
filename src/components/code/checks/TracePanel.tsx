@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { lineLimits, settings } from '../runtime/debugFrames';
+import { DebugStack } from './DebugStack';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { projectTools } from '../../../i18n/projectTools';
 import { codeEditorCopy } from '../../../i18n/codeEditor';
 import { runLocalSource } from '../runtime/localRun';
@@ -14,6 +16,9 @@ export function TracePanel({ files, lang, busy, jump }: {
   const { language, source } = files[0]!;
   const [frame, pause] = useState<LiveFrame>();
   const [live, setLive] = useState(false);
+  const [watch, observe] = useState('');
+  const [rows, update] = useState<{ file: string; line: number; condition: string }[]>([]);
+  const limits = useMemo(() => lineLimits(files), [files]);
   const [lines, mark] = useState('');
   const [position, move] = useState(0);
   const [frames, load] = useState<{ line: number; values: string }[]>([]);
@@ -24,12 +29,16 @@ export function TracePanel({ files, lang, busy, jump }: {
   if (!canRun(language) || language === 'sql') return null;
   const stops = new Set(lines.split(/[,\s]+/).map(Number).filter(n => Number.isInteger(n) && n > 0));
   const supported = language.endsWith('script') || ('Suspending' in WebAssembly && 'promising' in WebAssembly);
+  const config = settings(files[0]!.name, stops, watch, rows, limits);
+  const candidates = files.filter(file => file.language === language ||
+    (language.endsWith('script') && file.language.endsWith('script')));
   function resume(single: boolean) {
-    frame?.resume(single, [...stops]);
+    if (!config) return;
+    frame?.resume(single, config.stops);
     pause(undefined);
   }
   async function start() {
-    if (busy || active.current) return;
+    if (!config || busy || active.current) return;
     const controller = new AbortController();
     active.current = controller;
     setLive(true);
@@ -37,14 +46,14 @@ export function TracePanel({ files, lang, busy, jump }: {
     load([]);
     report('');
     try {
-      const result = await liveRun(files, [...stops], controller.signal, pause);
+      const result = await liveRun(files, config, controller.signal, pause);
       report(controller.signal.aborted ? code.stopped : code[result.status] +
         ('output' in result && result.output ? '\n' + result.output : ''));
     } catch { report(controller.signal.aborted ? code.stopped : code.unavailable); }
     finally { active.current = null; pause(undefined); setRunning(false); setLive(false); }
   }
   const next = frames.findIndex((f, i) => i > position && stops.has(f.line));
-  const step = frame ?? frames[position];
+  const step = frames[position];
   const text = step && source.split('\n')[step.line - 1];
   async function record() {
     if (!canRun(language) || busy || active.current) return;
@@ -72,16 +81,37 @@ export function TracePanel({ files, lang, busy, jump }: {
     <p>{supported ? copy.liveHint : copy.noLive}</p>
     <label>{copy.breaks}<input value={lines} placeholder="3, 7" maxLength={256} disabled={running && !frame}
       onChange={event => mark(event.target.value)} /></label>
-    {supported && !running && <button type="button" disabled={busy || !source.trim()} onClick={start}>{copy.live}</button>}
-    {live && <strong role="status">{frame ? copy.paused + ' · ' + frame.line : code.running}</strong>}
+    {supported && <fieldset className="code-debug-options" disabled={running && !frame}>
+      {rows.map((row, i) => {
+        const change = (patch: Partial<typeof row>) => update(rows.map((item, j) => i === j ? { ...item, ...patch } : item));
+        return <div key={i}>
+          <select aria-label={copy.stopFile} value={row.file} onChange={event => change({ file: event.target.value })}>
+            {candidates.map(file => <option key={file.name}>{file.name}</option>)}
+          </select>
+          <input aria-label={copy.stopLine} type="number" min={1} max={limits.get(row.file)} value={row.line || ''}
+            onChange={event => change({ line: Number(event.target.value) })} />
+          <input aria-label={copy.condition} placeholder="x >= 2" maxLength={192} value={row.condition}
+            onChange={event => change({ condition: event.target.value })} />
+          <button type="button" aria-label={copy.removeStop} onClick={() => update(rows.filter(item => item !== row))}>×</button>
+        </div>;
+      })}
+      <button type="button" disabled={rows.length >= 16}
+        onClick={() => update([...rows, { file: files[0]!.name, line: 1, condition: '' }])}>{copy.addStop}</button>
+      <label>{copy.watches}<input value={watch} placeholder="x, y" maxLength={512} onChange={event => observe(event.target.value)} /></label>
+      <small>{copy.watchHint}</small>
+      {!config && <p role="alert">{copy.badStop}</p>}
+    </fieldset>}
+    {supported && !running && <button type="button" disabled={!config || busy || !source.trim()} onClick={start}>{copy.live}</button>}
+    {live && <strong role="status">{frame ? copy.paused + ' · ' + frame.stack[0]!.line + ' · ' + frame.stack[0]!.file : code.running}</strong>}
     {frame && <>
-      <button type="button" onClick={() => resume(true)}>{copy.single}</button>
-      <button type="button" onClick={() => resume(false)}>{copy.continueRun}</button>
+      <button type="button" disabled={!config} onClick={() => resume(true)}>{copy.single}</button>
+      <button type="button" disabled={!config} onClick={() => resume(false)}>{copy.continueRun}</button>
     </>}
     {running ? <button type="button" onClick={() => active.current?.abort()}>{code.stop}</button> :
       <button type="button" disabled={busy} onClick={record}>{copy.record}</button>}
     {!live && <p>{copy.traceHint}</p>}
     {status && <pre role="status">{status}</pre>}
+    {frame && <DebugStack point={frame} files={files} lang={lang} watches={config?.watches ?? []} jump={jump} />}
     {step && text !== undefined && <>
       {!live && <>
       <button type="button" disabled={!position} onClick={() => move(position - 1)}>{copy.back}</button>

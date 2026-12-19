@@ -3,16 +3,17 @@ import { withinBudget, type ProjectFile } from '../checks/project';
 import type { LocalOutcome } from './localRun';
 import { prepare } from './prepare';
 import { canRun, decodeResult, timeLimit } from './protocol';
+import { lineLimits, readPoint, type Settings, type Point, type Stop } from './debugFrames';
 
-export type LiveFrame = { line: number; values: string; resume: (step: boolean, stops: number[]) => void };
+export type LiveFrame = Point & { resume: (step: boolean, stops: Stop[]) => void };
 const unavailable = { status: 'unavailable' } as const;
 
-export async function liveRun(files: ProjectFile[], stops: number[], signal: AbortSignal,
+export async function liveRun(files: ProjectFile[], settings: Settings, signal: AbortSignal,
   onPause: (frame: LiveFrame) => void): Promise<LocalOutcome> {
   const { source, language } = files[0]!;
   if (!canRun(language) || language === 'sql') return unavailable;
   if (!withinBudget(files)) return { status: 'tooLarge' };
-  const maxLine = source.split('\n').length;
+  const limits = lineLimits(files);
   const loading = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
   const js = language === 'javascript' || language === 'typescript';
   const module = js ? await WebAssembly.compile(await (await fetch(wasm, {
@@ -46,10 +47,10 @@ export async function liveRun(files: ProjectFile[], stops: number[], signal: Abo
       if (remaining <= 0) return timeout();
       const result = decodeResult(data);
       if (result) return finish(result);
-      if (!data || data.sequence !== ++sequence || !Number.isInteger(data.line) || data.line < 1 ||
-          data.line > maxLine || typeof data.values !== 'string' || data.values.length > 512) return abort();
+      const point = readPoint(data?.point, limits);
+      if (!point || data.sequence !== ++sequence) return abort();
       paused = true;
-      onPause({ line: data.line, values: data.values, resume(step, stops) {
+      onPause({ ...point, resume(step, stops) {
         if (finished || !paused || sequence !== data.sequence) return;
         paused = false;
         started = performance.now();
@@ -57,7 +58,7 @@ export async function liveRun(files: ProjectFile[], stops: number[], signal: Abo
         worker.postMessage({ sequence, step, stops });
       } });
     };
-    try { worker.postMessage({ job: { source, language, module, project: files, trace: true }, stops }); }
+    try { worker.postMessage({ job: { source, language, module, project: files, trace: true }, settings }); }
     catch { abort(); }
   });
 }

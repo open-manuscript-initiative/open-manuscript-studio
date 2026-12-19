@@ -156,6 +156,7 @@ local function report(message)
 end
 local function run()
   local entry
+  local sources = {}
   while true do
     local name = read()
     if not name then break end
@@ -174,6 +175,7 @@ local function run()
       return require(table.concat(parts, "/"))
     end
     local env = setmetatable({require = scopedRequire}, {__index = _G, __newindex = _G})
+    sources["@" .. name] = true
     entry = assert(load(body, "@" .. name, "t", env))
     package.preload[key] = entry
   end

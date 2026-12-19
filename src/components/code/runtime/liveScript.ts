@@ -3,8 +3,11 @@ import loader from '@jitl/quickjs-wasmfile-release-asyncify/emscripten-module';
 import { newQuickJSAsyncWASMModuleFromVariant, newVariant, type QuickJSAsyncContext, type JSContextPointerPointer } from 'quickjs-emscripten-core';
 import { guestConsole, type Pause } from './execute';
 import { script, commonLoader, moduleLoader } from './guestModules';
-import { scriptHook, traceScript } from './trace';
+import { liveJS } from './liveHooks';
+import { rowLimit } from './debugFrames';
+import { traceScript } from './trace';
 import { planRun } from './plan';
+import type { ProjectFile } from '../checks/project';
 import { maxOutput, type Job, type Result } from './protocol';
 
 // The pinned 0.32 runtime exposes only a synchronous executePendingJobs.
@@ -32,7 +35,16 @@ async function drain(vm: QuickJSAsyncContext) {
 // Only the isolated guest compiles source. Host callbacks accept strings only.
 export async function liveScript(job: Job, pause: Pause): Promise<Result> {
   const plan = planRun(job.project!);
-  plan.entry = { ...plan.entry, source: traceScript(plan.entry) };
+  const paths = [plan.entry, ...plan.modules].map(file => file.name);
+  function instrument(file: ProjectFile, index: number): ProjectFile {
+    if (file.language === 'json') return file;
+    // Strip types before adding reads of imports. A type-only usage would
+    // otherwise turn into a live import of a symbol that does not exist.
+    const js: ProjectFile = { ...file, source: script(file), language: 'javascript' };
+    return { ...js, source: traceScript(js, index, job.priority) };
+  }
+  plan.entry = instrument(plan.entry, 0);
+  plan.modules = plan.modules.map((file, i) => instrument(file, i + 1));
   const runtime = await newQuickJSAsyncWASMModuleFromVariant(newVariant({
     type: 'async', importFFI: async () => QuickJSAsyncFFI, importModuleLoader: async () => loader,
   }, { wasmModule: job.module }));
@@ -53,11 +65,11 @@ export async function liveScript(job: Job, pause: Pause): Promise<Result> {
     vm.setProp(vm.global, '__output', print);
     print.dispose();
     const hook = vm.newAsyncifiedFunction('pause', async row => {
-      if (vm.typeof(row) === 'string') await pause(vm.getString(row).slice(0, 512));
+      if (vm.typeof(row) === 'string') await pause(vm.getString(row).slice(0, rowLimit + 1));
     });
     vm.setProp(vm.global, '__pause', hook);
     hook.dispose();
-    vm.unwrapResult(vm.evalCode(guestConsole + scriptHook(true), 'debug.js')).dispose();
+    vm.unwrapResult(vm.evalCode(guestConsole + liveJS(paths), '<omi:debug>')).dispose();
     if (plan.commonJS) {
       const factories = vm.newObject();
       try {
@@ -73,7 +85,7 @@ export async function liveScript(job: Job, pause: Pause): Promise<Result> {
       vm.runtime.setModuleLoader(modules.load, modules.normalize);
     }
     const result = vm.unwrapResult(await vm.evalCodeAsync(plan.commonJS ? commonLoader(plan) : script(plan.entry),
-      plan.entry.name, { type: plan.commonJS ? 'global' : 'module' }));
+      plan.commonJS ? '<omi:loader>' : plan.entry.name, { type: plan.commonJS ? 'global' : 'module' }));
     try {
       await drain(vm);
       const state = vm.getPromiseState(result);

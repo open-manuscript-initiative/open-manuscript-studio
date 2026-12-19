@@ -1,0 +1,78 @@
+import type { ProjectFile } from '../checks/project';
+
+export type Scalar = string | number | boolean | null;
+export type StackEntry = { file: string; name: string; line: number };
+export type Point = { stack: StackEntry[]; locals: [string, Scalar][] };
+export type Stop = { file: string; line: number; condition?: { key: string; op: string; value: Scalar } };
+export type Settings = { stops: Stop[]; watches: string[] };
+export const rowLimit = 32768;
+
+const identifier = /^[$_\p{ID_Start}][$\p{ID_Continue}]{0,47}$/u;
+const scalar = (v: unknown) => v === null || typeof v === 'boolean' ||
+  (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER) ||
+  (typeof v === 'string' && v.length <= 128);
+
+export function settings(entry: string, lines: Set<number>, watches: string,
+  rows: { file: string; line: number; condition: string }[], limits: Map<string, number>): Settings | undefined {
+  const stops: Stop[] = [...lines].map(line => ({ file: entry, line }));
+  const names = [...new Set(watches.split(/[,\s]+/).filter(Boolean))];
+  if (names.length > 12 || names.some(name => !identifier.test(name))) return;
+  for (const { file, line, condition } of rows) {
+    if (!Number.isInteger(line) || line < 1 || line > (limits.get(file) ?? 0)) return;
+    if (!condition.trim()) { stops.push({ file, line }); continue; }
+    const match = /^(\S+?)\s*(==|!=|>=|<=|>|<)\s*(.+)$/u.exec(condition.trim());
+    if (!match || !identifier.test(match[1]!)) return;
+    const [, key, op, literal] = match;
+    let value: Scalar;
+    try {
+      if (/^'[^'\\]*'$/.test(literal!)) value = literal!.slice(1, -1);
+      else if (['None', 'nil'].includes(literal!)) value = null;
+      else value = JSON.parse(/^(True|False)$/.test(literal!) ? literal!.toLowerCase() : literal!);
+    } catch { return; }
+    if (!scalar(value) || (typeof value !== 'number' && !['==', '!='].includes(op!))) return;
+    stops.push({ file, line, condition: { key: key!, op: op!, value } });
+  }
+  return { stops, watches: names };
+}
+
+export function matchesStop({ stack, locals }: Point, stops: Stop[]) {
+  const top = stack[0]!;
+  return stops.some(({ file, line, condition }) => {
+    if (file !== top.file || line !== top.line) return false;
+    if (!condition) return true;
+    const { key, op, value } = condition;
+    const actual = locals.find(([name]) => name === key)?.[1];
+    if (actual === undefined) return false;
+    if (op === '==') return actual === value;
+    if (op === '!=') return actual !== value;
+    if (typeof actual !== 'number' || typeof value !== 'number') return false;
+    return op === '<' ? actual < value : op === '<=' ? actual <= value :
+      op === '>' ? actual > value : op === '>=' && actual >= value;
+  });
+}
+
+export function lineLimits(files: ProjectFile[]) {
+  return new Map(files.map(f => [f.name, f.source.split('\n').length]));
+}
+
+// Treat guest output as untrusted, even on the private debug channel.
+export function readPoint(data: unknown, limits: Map<string, number>): Point | undefined {
+  if (!data || typeof data !== 'object') return;
+  const { stack, locals } = data as Partial<Point>;
+  if (!Array.isArray(stack) || !stack.length || stack.length > 32 || !Array.isArray(locals) || locals.length > 40) return;
+  for (const frame of stack) {
+    if (!frame || typeof frame.name !== 'string' || frame.name.length > 96 ||
+        !Number.isInteger(frame.line) || frame.line < 1 || frame.line > (limits.get(frame.file) ?? 0)) return;
+  }
+  for (const pair of locals) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' ||
+        pair[0].length > 96 || !scalar(pair[1])) return;
+  }
+  return { stack, locals };
+}
+
+export function decodePoint(row: string, limits: Map<string, number>) {
+  if (!row.startsWith('@omi:{') || row.length > rowLimit) return;
+  try { return readPoint(JSON.parse(row.slice(5)), limits); }
+  catch { return; }
+}

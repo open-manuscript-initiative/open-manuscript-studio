@@ -189,3 +189,16 @@
 }
 .omi-code-editor .code-trial button { display: inline-flex; background: #e8f1f3; margin: .2rem; }
 .omi-code-editor .code-trial pre { white-space: pre-wrap; max-height: 12rem; overflow: auto; }
+
+.omi-code-editor .code-debug-options { min-width: 0; display: grid; gap: .4rem; }
+.omi-code-editor .code-debug-options > div {
+  display: grid; align-items: center; gap: .3rem;
+  grid-template-columns: minmax(5rem, 1fr) 4.5rem minmax(5rem, 1fr) auto;
+}
+.omi-code-editor .code-debug-options :is(select, input) { min-width: 0; width: 100%; }
+.omi-code-editor .code-stack ol { max-height: 10rem; overflow: auto; padding-inline-start: 1.5rem; }
+.omi-code-editor .code-stack button[aria-pressed=true] { background: #155761; color: white; }
+.omi-code-editor .code-stack mark { background: #ffe4a0; color: #242323; }
+@media (max-width: 600px) {
+  .omi-code-editor .code-debug-options > div { grid-template-columns: minmax(0, 1fr) 4.5rem; }
+}

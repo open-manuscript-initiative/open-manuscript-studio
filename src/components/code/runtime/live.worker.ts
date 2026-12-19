@@ -1,32 +1,33 @@
 import { execute, type Pause } from './execute';
 import { liveScript } from './liveScript';
+import { decodePoint, lineLimits, matchesStop, type Point, type Settings } from './debugFrames';
 import type { Job, Result } from './protocol';
 
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent) => void) | null;
-  postMessage: (data: Result | { line: number; values: string; sequence: number }) => void;
+  postMessage: (data: Result | { point: Point; sequence: number }) => void;
 };
 
-scope.onmessage = async ({ data }: MessageEvent<{ job: Job; stops: number[] }>) => {
+scope.onmessage = async ({ data }: MessageEvent<{ job: Job; settings: Settings }>) => {
   scope.onmessage = null;
-  const { job } = data;
-  let stops = new Set(data.stops);
-  let single = !stops.size;
+  const { job, settings } = data;
+  const limits = lineLimits(job.project!);
+  let stops = settings.stops;
+  job.priority = [...new Set([...settings.watches, ...stops.flatMap(s => s.condition ? [s.condition.key] : [])])];
+  let single = !stops.length;
   let sequence = 0;
   const pause: Pause = row => {
-    const match = /^@omi:(\d+):([\s\S]*)$/.exec(row);
-    if (!match) return;
-    const line = Number(match[1]);
-    if (!single && !stops.has(line)) return;
+    const point = decodePoint(row, limits);
+    if (!point || (!single && !matchesStop(point, stops))) return;
     return new Promise<void>(resume => {
       scope.onmessage = ({ data: command }) => {
         if (command.sequence !== sequence) return;
         scope.onmessage = null;
-        stops = new Set(command.stops);
+        stops = command.stops;
         single = command.step;
         resume();
       };
-      scope.postMessage({ line, values: match[2]!.slice(0, 512), sequence: ++sequence });
+      scope.postMessage({ point, sequence: ++sequence });
     });
   };
   try {

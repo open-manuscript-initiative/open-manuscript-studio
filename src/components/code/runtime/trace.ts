@@ -4,7 +4,7 @@ import type { ProjectFile } from '../checks/project';
 
 // Instrument only statement lists, inside the worker. Do not insert statements
 // into an unbraced if/loop, directive prologue, or a string literal.
-export function traceScript(file: ProjectFile) {
+export function traceScript(file: ProjectFile, index?: number, priority: string[] = []) {
   const { source, language } = file;
   const root = parse(source, { sourceType: 'unambiguous', attachComment: false,
     plugins: language === 'typescript' ? ['typescript'] : [] }).program;
@@ -22,35 +22,41 @@ export function traceScript(file: ProjectFile) {
             statement.type !== 'ImportDeclaration') sites.set(statement.start, statement.loc.start.line);
       }
     }
+    if (index !== undefined && node.type === 'ImportDeclaration' && node.importKind !== 'type') {
+      for (const specifier of node.specifiers) {
+        if (specifier.type !== 'ImportSpecifier' || specifier.importKind !== 'type') visitName(specifier.local);
+      }
+    }
     if (node.type === 'VariableDeclarator') visitName(node.id);
     if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' ||
-        node.type === 'ArrowFunctionExpression') node.params.forEach(visitName);
+        node.type === 'ArrowFunctionExpression' || node.type === 'ClassMethod' || node.type === 'ObjectMethod') node.params.forEach(visitName);
     for (const child of Object.values(node)) {
       if (Array.isArray(child)) child.forEach(visit); else visit(child);
     }
   }
   function visitName(node: Node) {
-    if (node.type === 'Identifier' && names.size < 12 && /^[a-zA-Z_$][\w$]{0,47}$/.test(node.name) &&
+    if (node.type === 'Identifier' && /^[$_\p{ID_Start}][$\p{ID_Continue}]{0,47}$/u.test(node.name) &&
         !['yield', 'await', 'arguments'].includes(node.name)) names.add(node.name);
   }
-  const watched = [...names].map(name => '[' + JSON.stringify(name) + ',()=>'+ name + ']').join(',');
+  const selected = new Set([...priority.filter(name => names.has(name)), ...names]);
+  const watched = [...selected].slice(0, index === undefined ? 12 : 40).map(name => '[' + JSON.stringify(name) + ',()=>'+ name + ']').join(',');
   let cursor = 0;
   let script = '';
   for (const [offset, line] of [...sites].sort((a, b) => a[0] - b[0])) {
-    script += source.slice(cursor, offset) + ';globalThis.__omiStep(' + line + ',[' + watched + ']);';
+    script += source.slice(cursor, offset) + ';globalThis.__omiStep(' + line + ',[' + watched + '],' + (index ?? 0) + ');';
     cursor = offset;
     if (script.length > 1024 * 1024) throw new RangeError('Debug trace too large');
   }
   return script + source.slice(cursor);
 }
 
-export const scriptHook = (live: boolean) => `
+export const jsTrace = `
 (() => {
   let count = 0;
-  const log = ${live ? 'globalThis.__pause' : 'print'};
+  const log = print;
   delete globalThis.__pause;
   globalThis.__omiStep = (line, watches) => {
-    ${live ? '' : 'if (++count > 200) return;'}
+    if (++count > 200) return;
     const values = [];
     for (const [key, read] of watches) {
       try {
@@ -64,13 +70,12 @@ export const scriptHook = (live: boolean) => `
   };
 })();`;
 
-export const jsTrace = scriptHook(false);
-export const pythonHook = (live: boolean) => String.raw`
+export const pythonTrace = String.raw`
 import os
 steps = 0
 def trace(frame, event, arg):
     global steps
-    if frame.f_code.co_filename != entry ${live ? '' : 'or steps >= 200'}:
+    if frame.f_code.co_filename != entry or steps >= 200:
         return None
     if event == "line":
         steps += 1
@@ -82,13 +87,12 @@ def trace(frame, event, arg):
             values.append(key + " = " + text)
             if len(values) >= 12: break
         row = "@omi:" + str(frame.f_lineno) + ":" + " · ".join(values)[:200]
-        ${live ? 'os.write(2, row.encode("utf-8"))' : 'print(row)'}
+        print(row)
     return trace
 sys.settrace(trace)
 `;
 
-export const pythonTrace = pythonHook(false);
-export const luaHook = (live: boolean) => String.raw`
+export const luaTrace = String.raw`
   local steps = 0
   local target = debug.getinfo(entry, "S").source
   debug.sethook(function(_, line)
@@ -104,10 +108,8 @@ export const luaHook = (live: boolean) => String.raw`
       end
     end
     local row = "@omi:" .. line .. ":" .. table.concat(vars, " · "):sub(1,200)
-    ${live ? 'io.stderr:write(row) io.stderr:flush()' : 'print(row)'}
+    print(row)
     steps = steps + 1
-    ${live ? '' : 'if steps >= 200 then debug.sethook() end'}
+    if steps >= 200 then debug.sethook() end
   end, "l")
 `;
-
-export const luaTrace = luaHook(false);

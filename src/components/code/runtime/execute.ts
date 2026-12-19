@@ -1,4 +1,5 @@
-import { jsTrace, luaHook, pythonHook, traceScript } from './trace';
+import { livePython, liveLua } from './liveHooks';
+import { jsTrace, luaTrace, pythonTrace, traceScript } from './trace';
 import { moduleLoader, runScript, pythonInput, pythonProject, luaInput, luaProject } from './guestModules';
 import { planRun, type RunPlan } from './plan';
 import { ConsoleStdout, File, OpenFile, WASI, WASIProcExit } from '@bjorn3/browser_wasi_shim';
@@ -82,13 +83,13 @@ sys.modules["__main__"] = main
 `;
 
 export type Pause = (row: string) => Promise<void> | undefined;
-async function command({ module, language, source, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause) {
+async function command({ module, language, source, trace, priority = [] }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause) {
   // A fixed SQL prefix prevents SQLite CLI flags or dot commands in the source.
-  const py = pythonMain + (plan && language === 'python' ? pythonProject(trace ? pythonHook(!!pause) : undefined) :
+  const py = pythonMain + (plan && language === 'python' ? pythonProject(trace ? (pause ? livePython(priority) : pythonTrace) : undefined) :
     'exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)');
   const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-bail', '-header', '-csv', ':memory:',
     ...(plan ? [...plan.modules, plan.entry].map(file => file.source) : [source]).map(sql => '/* SQL */\n' + sql)]
-    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(trace ? luaHook(!!pause) : undefined)] : ['lua', '-'];
+    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(trace ? (pause ? liveLua(priority) : luaTrace) : undefined)] : ['lua', '-'];
   const input = language === 'sql' ? '' : !plan ? source : language === 'python' ? pythonInput(plan) : luaInput(plan);
   const stdin = new OpenFile(new File(utf8.encode(input), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.

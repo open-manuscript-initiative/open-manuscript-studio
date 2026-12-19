@@ -1,3 +1,4 @@
+import { decodePoint, lineLimits, matchesStop, settings, type Point } from '../src/components/code/runtime/debugFrames.ts';
 import { languageForFile } from '../src/model/codeFiles.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -253,18 +254,74 @@ test('live callbacks suspend inside nested functions and resume the original inv
       new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-asyncify/wasm'))))) : await load(runtime);
     const paused = Promise.withResolvers<void>();
     const gate = Promise.withResolvers<void>();
-    const rows: string[] = [];
+    const rows: Point[] = [];
+    const limits = new Map([[name, source.split('\n').length]]);
     const execution = (runtime === 'js' ? liveScript : execute)({
       module, language, source, trace: true, project: [{ name, language, source }],
     }, row => {
-      rows.push(row);
-      if (row.startsWith('@omi:2:')) { paused.resolve(); return gate.promise; }
+      const point = decodePoint(row, limits);
+      assert.ok(point, row);
+      rows.push(point);
+      if (point.stack[0].line === 2) { paused.resolve(); return gate.promise; }
     });
     await Promise.race([paused.promise, execution.then(result => assert.fail(result.output))]);
-    assert.match(rows.at(-1)!, /n = 40/);
+    assert.equal(new Map(rows.at(-1)!.locals).get('n'), 40);
+    assert.equal(rows.at(-1)!.stack[1].line, source.split('\n').length);
     gate.resolve();
     const result = await execution;
     assert.equal(result.output, '42\n');
-    assert.match(rows.find(row => row.startsWith('@omi:3:'))!, /n = 42/);
+    assert.equal(new Map(rows.find(p => p.stack[0].line === 3)!.locals).get('n'), 42);
+  }
+});
+
+test('conditional stops compare typed scalars without evaluating expressions and reject malformed frames', () => {
+  const limits = new Map([['lib.py', 2]]);
+  const point: Point = { stack: [{ name: 'add', file: 'lib.py', line: 2 }],
+    locals: [['x', 2], ['enabled', true], ['label', 'árvíz'], ['nothing', null]] };
+  const config = (condition: string) => settings('app.py', new Set(), 'x, label',
+    [{ file: 'lib.py', line: 2, condition }], limits);
+  for (const text of ['x<=2', 'x > 1', 'x!=1', 'enabled == True', 'label == "árvíz"', 'nothing == None', '']) {
+    assert.ok(matchesStop(point, config(text)!.stops), text);
+  }
+  for (const text of ['x == "2"', 'x > 2', 'missing != 2', 'enabled == 1']) {
+    assert.equal(matchesStop(point, config(text)!.stops), false, text);
+  }
+  for (const text of ['x.y == 1', 'x = 2', 'x == run()', 'x == {}', 'x >= false', 'x == 1 || true', 'x == 1e500']) {
+    assert.equal(config(text), undefined, text);
+  }
+  assert.equal(matchesStop(point, [{ file: 'main.py', line: 2 }]), false);
+  for (const invalid of [{ stack: [] }, { stack: Array(33).fill(point.stack[0]) }, { locals: [['x', {}]] },
+    { stack: [{ name: 'add', file: 'other', line: 1 }] }, { stack: [{ name: 'add', file: 'lib.py', line: 3 }] }]) {
+    assert.equal(decodePoint('@omi:' + JSON.stringify({ ...point, ...invalid }), limits), undefined);
+  }
+});
+
+test('cross-file live hooks keep module and caller lines, including CommonJS and quoted variables', async () => {
+  const { liveScript } = await import('../src/components/code/runtime/liveScript.ts');
+  for (const [name, source, lib, body] of [
+    ['main.js', 'const inc = require("./calc");\nconsole.log(inc(41))', 'calc.js', 'module.exports = function inc(x){\n const label="A\\nB";\n return x+1;\n}'],
+    ['main.ts', 'import {inc,Amount} from "./calc";\nconsole.log(inc(41 as Amount))', 'calc.ts', 'export type Amount = number; export function inc(x:Amount){\n const label="A\\nB";\n return x+1;\n}'],
+    ['main.py', 'from calc import inc\nprint(inc(41))', 'calc.py', 'def inc(x):\n label="A\\nB"\n return x+1'],
+    ['main.lua', 'local inc=require("calc")\nprint(inc(41))', 'calc.lua', 'local function inc(x)\n local label="A\\nB"\n return x+1\nend\nreturn inc'],
+  ] as const) {
+    const language = languageForFile(name);
+    assert.ok(canRun(language));
+    const js = language.endsWith('script');
+    if (!js && !('Suspending' in WebAssembly)) continue;
+    const module = js ? await WebAssembly.compile(new Uint8Array(readFileSync(
+      new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-asyncify/wasm'))))) : await load(language);
+    const files = [{ language, name, source }, { language, name: lib, source: body }];
+    const limits = lineLimits(files);
+    const frames: Point[] = [];
+    const result = await (js ? liveScript : execute)({ language, module, source, project: files, trace: true, priority: ['label'] },
+      async row => {
+        const point = decodePoint(row, limits);
+        assert.ok(point, row);
+        if (matchesStop(point, [{ file: lib, line: 3, condition: { key: 'x', op: '==', value: 41 } }])) frames.push(point);
+      });
+    assert.equal(result.output, '42\n');
+    assert.equal(frames.length, 1, name);
+    assert.deepEqual(frames[0].stack.map(f => [f.file, f.line]), [[lib, 3], [name, 2]]);
+    assert.equal(new Map(frames[0].locals).get('label'), 'A\nB');
   }
 });
