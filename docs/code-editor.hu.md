@@ -73,6 +73,45 @@ A lista az aktuális fájlnév és a felismert hivatkozások alapján készül. 
 
 Az előnézet a legutóbb elfogadott futáskor rögzített bemeneteket is ellenőrzi. Ezért akkor is jelezhet elavulást, ha egy átnevezés után az eredeti hivatkozás már nem oldható fel. A még nem ellenőrzött kapcsolatot és a hiányzó forrást külön jelzi. Az ellenőrzés közben a program nem fut le, a kézirat változatlan marad. Az állapot a források egyezéséről tájékoztat. Az új cellaértékeket csak a futtatás után láthatod.
 
+#### Csoportos próbafuttatás mentés előtt
+
+Tegyük fel, hogy két program ugyanabból a forrásból számítja a táblázat és a diagram adatait. A közös fájl módosítása után a **Projekt ellenőrzése** panelen nyisd le a **Csoportos próbafuttatás** részt.
+
+1. Nézd át a javasolt indítófájlokat. A Stúdió a felismert függőségek és az eredménykapcsolatok alapján jelöli ki őket. Hiányos vagy hibás import esetén egészítsd ki kézzel a kijelölést.
+2. Válaszd a **Kijelölt programok futtatása** gombot. A programok egymás után, külön helyi környezetben futnak. Egy indítófájl egyszer fut le, akkor is, ha több eredmény kapcsolódik hozzá.
+3. Ellenőrizd a kimenetet és a hibákat. Az **Összehasonlítás a kézirattal** gombbal a táblázatok és a diagramok régi és új adatait is áttekintheted. Azonosító oszlopokkal az átrendezett sorok is párosíthatók.
+
+A próba sem a forrást, sem a kézirat adatait nem menti. Szerkesztés után futtasd újra a próbát. A véglegesítéshez alkalmazd a vázlatot, majd frissítsd a kapcsolt eredményeket egyenként vagy a publikálás előtti ellenőrzésnél együtt.
+
+#### Saját ellenőrző példák
+
+Hozz létre egy `adat.json` fájlt a `{"n":1}` tartalommal és egy `main.js` fájlt az alábbi két sorral.
+
+```js
+import adat from "./adat.json"
+console.log(adat.n + 1)
+```
+
+Adj hozzá egy `pelda.test.json` nevű JSON-forrást.
+
+```json
+[
+  { "name": "Eredeti adat", "entry": "main.js", "expected": "2" },
+  { "name": "Másik adat", "entry": "main.js", "expected": "42",
+    "fixtures": { "adat.json": "{\"n\":41}" } }
+]
+```
+
+A **Projekttesztek** részen válaszd a **Tesztek futtatása** gombot. A második esetben a futtató csak erre a próbára helyettesíti a JSON-fájl szövegét. Mindkét tesztnek sikerülnie kell. Írd át például a második elvárt eredményt 43-ra, majd ellenőrizd a jelzett eltérést.
+
+Az `entry` és a `fixtures` útvonalai a Projekt gyökeréből indulnak. A Stúdió legfeljebb 64 tesztesetet fogad a `.test.json` végű fájlokból. Az összehasonlítás szöveges. A sorvégek különbsége és egy záró sortörés megengedett, a szóközök számítanak. A tesztfájlt a forrásokkal együtt mentheted. Bizalmas mintaadatoknál ellenőrizd a publikációs láthatóságot és a GitHubra küldendő fájlokat.
+
+#### Lépésenkénti hibakeresés
+
+Nyisd meg a vizsgált JavaScript-, TypeScript-, Python- vagy Lua-programot. A **Lépésenkénti hibakeresés** részen írd be a töréspontok sorszámait vesszővel elválasztva, majd válaszd a **Futás rögzítése** gombot. A töréspont a visszajátszásban állítja meg a léptetést. Az indított program a szokásos futási korlátok között végigfut.
+
+Az előre és hátra léptetés között a változók rögzített értékeit láthatod. A forrássorra kattintva a szerkesztőben is kijelölheted a sort. A napló a megnyitott fájl legfeljebb 200 lépését mutatja. A megfigyelés az egyszerű változóértékekre korlátozódik. JavaScriptben és TypeScriptben az utasításlisták lépéseit rögzíti, Pythonban és Luában a végrehajtott sorokat.
+
 #### Körkörös függőség követése és javítása
 
 Ha a `main.js` betölti az `a.js` fájlt, az pedig a `b.js` fájlt, amely újra az `a.js` fájlra hivatkozik, a kör az `a.js → b.js → a.js` útvonalon zárul. A helyi futtató hibaüzenete megadja a kört bezáró hivatkozás fájlját és sorszámát is.
@@ -205,11 +244,23 @@ Az átvitelhez a Projekt forrásainak egyezniük kell a futtatáskor használt v
 | Belépési pont | Helyi függőség |
 | --- | --- |
 | JavaScript, TypeScript | Az `import { osszeg } from "./szamitas"` a helyi modult keresi. A `.js` és `.ts` modulok együtt is használhatók. A `require("./szamitas")` és a JSON alapértelmezett importja is támogatott. Az `import type` önmagában nem futtatja a modult. |
-| Python | A `from szamitas import osszesit` és a `from .szamitas import osszesit` is a `szamitas.py` fájlt keresi. A csomagolt standard könyvtár és az `omi` segédfüggvények elérhetők. A saját fájlnak adj ezekétől eltérő nevet. |
+| Python | A projekt gyökerében a `from szamitas import osszesit` és a `from .szamitas import osszesit` is a `szamitas.py` fájlt keresi. A csomagolt standard könyvtár és az `omi` segédfüggvények elérhetők. A saját fájlnak adj ezekétől eltérő nevet. |
 | Lua | A `local adatok = require("adatok")` az `adatok.lua` által visszaadott értéket használja. |
 | SQLite | Írd a fájl elejére külön sorba a `-- omi:include alap.sql` megjegyzést. Több ilyen sor is lehet az első SQL-utasítás előtt. A Stúdió a függőségi sorrendet követve minden előkészítő fájlt egyszer futtat, majd ugyanabban az üresen indult adatbázisban végrehajtja a fő fájlt. A táblázatos kimenethez csak a végső lekérdezés adjon vissza sorokat. |
 
-A projektfájlokat a nevükkel hivatkozd. A futtató a közvetlenül megadott helyi függőségeket követi, alkönyvtárak, külső csomagtárak és menet közben előállított modulnevek feloldása nélkül. A körkörös vagy többértelmű helyi hivatkozás megszakítja a futtatást. Hiányzó függőség vagy futási hiba esetén a hibajelzés megmarad, és a részeredmény nem illeszthető be.
+A projektfájlokat a nevükkel hivatkozd. A futtató a közvetlenül megadott helyi függőségeket követi, külső csomagtárak és menet közben előállított modulnevek feloldása nélkül. A körkörös vagy többértelmű helyi hivatkozás megszakítja a futtatást. Hiányzó függőség vagy futási hiba esetén a hibajelzés megmarad, és a részeredmény nem illeszthető be.
+
+#### Projektmappák és csomagverziók
+
+A fájlnév mezőben írd be például az `app/main.ts` és a `lib/osszeg.ts` nevet. A forrásválasztó mappák szerint csoportosítja a fájlokat. Az útvonalban legfeljebb nyolc mappát használhatsz. A mappák a Projektben élnek. Az önálló fájlmentés továbbra is egy fájlt ment.
+
+- JavaScript és TypeScript esetén az `app/main.ts` fájlból az `import { osszeg } from "../lib/osszeg"` hivatkozás éri el a közös modult.
+- Pythonban a `from lib.osszeg import osszeg` a `lib/osszeg.py` fájlt keresi. A `from .adat import n` az aktuális mappa `adat.py` fájljára hivatkozik.
+- Luában a `require("../lib/osszeg")`, SQL-ben a `-- omi:include ../db/alap.sql` útvonal a hivatkozó fájlhoz képest értendő.
+
+A gyökérből kilépő útvonalak nem használhatók. Mappaváltáskor az importokat kézzel igazítsd az új helyhez, majd ellenőrizd újra a Projektet.
+
+JavaScript- és TypeScript-könyvtárhoz másold be a használni kívánt kiadás forrását például `vendor/stats/1.0.0/index.js` néven. A gyökérben lévő `omi.lock.json` tartalma legyen `{"packages":{"stats":"1.0.0"}}`. Ezután a `stats` névvel importálhatod a könyvtárat. A **Helyi csomagok** részen ellenőrizheted a hozzárendelést. Másik verzió kipróbálásához adj hozzá új verziómappát és módosítsd a rögzített verziót. A futtató pontos, három számból álló verziót vár. A csomag forrását a felhasználó adja meg, a Stúdió nem tölt le csomagokat vagy futtat telepítőszkripteket.
 
 ### Az eredmény beszúrása a kéziratba
 
@@ -411,12 +462,21 @@ A projektet a Stúdió dokumentummentésével egyetlen `.omi` fájlba mentheted 
 
 ### Projekt és GitHub
 
-A Projekt forráskódjai mellett a **GitHub** gombbal egy már létező GitHub.com-tárolóhoz kapcsolódhatsz. A tárolóban legyen legalább egy commit. A Stúdió nem hoz létre tárolót vagy ágat. Érdemes külön munkaágon dolgozni, majd a GitHubon pull requestet nyitni.
+A Projekt forráskódjai mellett a **GitHub** gombbal egy már létező GitHub.com-tárolóhoz kapcsolódhatsz. A tárolóban legyen legalább egy commit. A meglévő tárolón belül létrehozhatsz munkaágat, majd egyetlen pull requestben küldheted át a változtatásokat.
 
 1. Add meg a `tulajdonos/tároló` nevet vagy a GitHub-tároló HTTPS-címét. Nyilvános források olvasásához a token mező üresen maradhat.
 2. Privát olvasáshoz vagy mentéshez használj rövid lejáratú, egyetlen tárolóra korlátozott [személyes hozzáférési tokent](https://github.com/settings/personal-access-tokens/new). A **Contents** jogosultság olvasáshoz **Read-only**, mentéshez **Read and write** legyen. A szervezeti jóváhagyás és az ág védelme továbbra is érvényes. A tokent kizárólag a tokenmezőbe írd.
 3. Válassz ágat, vagy írd be a pontos nevét, ha nincs az első száz között. A mappa a tároló gyökeréhez viszonyított útvonal, például `kutatas/elemzes`. A gyökérhez hagyd üresen. Kattints a **Fájlok betöltése** gombra. Új mappát az első sikeres mentés hoz létre.
 4. A cél megjegyzését külön bekapcsolhatod. A tároló neve, az ág és a mappa csak ezen az eszközön, az adott felhasználó és projekt beállításai között marad meg. A **Leválasztás** törli a beállítást. A panel bezárásával a Stúdió elfelejti a tokent. A kapcsolat közvetlenül a készülék és az `api.github.com` között jön létre. Közös szerkesztéskor az átvett kód a projekt többi szerkesztőjéhez is eljut.
+
+#### Közös munkaág és egyetlen pull request
+
+1. Töltsd be a kiinduló ág fájljait. Az **Ágak és pull requestek** részen adj meg egy új ágnevet. Az **Ág létrehozása** az ellenőrzött commitból indul. Töltsd be az új ág fájljait.
+2. Ha a Projekt almappákat tartalmaz, a **Projektmappa** mezővel válaszd ki a helyi mappát, a **Mappa** mezővel pedig a GitHubon használt célmappát. Egyszerre egy mappa közvetlen fájljait hasonlíthatod össze.
+3. Ha a két változat eltér, az **Eltérések összefésülése** gombbal nyisd meg a szerkeszthető helyi szöveget. A két változat alapján készítsd el a kívánt forrást. Az összefésült változatot először a projektben alkalmazd. A távoli mentéshez töltsd be újra a fájlokat, ellenőrizd az eltéréseket, majd hagyd jóvá a mentést.
+4. Ismételd meg a mentést ugyanarra a munkaágra, ahányszor szükséges. A végén töltsd be az ág legfrissebb állapotát, add meg a célágat és a címet, majd válaszd a **Pull request megnyitása** gombot. Ehhez a tokennek a **Pull requests** területen is írási jogosultság kell. A kérés a két ág összes eltérését tartalmazza.
+
+A kézi szerkesztő a helyi és a GitHubon tárolt forrás összevetésére szolgál. A Git-ágak közötti összeolvasztási konfliktust és a végső beolvasztást a GitHubon kezeld.
 
 #### Kijelölt források
 
