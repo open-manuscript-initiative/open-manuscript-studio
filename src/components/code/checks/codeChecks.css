@@ -96,3 +96,26 @@
   cursor: pointer;
 }
 .omi-code-editor .code-rename button.code-rename-apply { background: #185e52; color: white; }
+.omi-code-editor .code-repair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  margin-block: .2rem .5rem;
+}
+.omi-code-editor .code-repair select {
+  max-width: 100%;
+  min-width: 0;
+  font: inherit;
+  color: #214853;
+  background: white;
+  padding: .35rem;
+  border: 1px solid #a6bcc2;
+  border-radius: .35rem;
+}
+.omi-code-editor .code-file-report li .code-repair button {
+  width: fit-content;
+  margin-inline-start: 0;
+  background: #185e52;
+  color: white;
+}

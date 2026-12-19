@@ -54,6 +54,18 @@ Pythonban és a fenti négy nyelven a Stúdió figyelmeztet a közvetlenül null
 
 Az előnézet helyben készül, a program futtatása nélkül. Az ellenőrző által felismert közvetlen hivatkozásokra terjed ki. A futás közben összeállított útvonalakat kézzel ellenőrizd. Névütközés, hiányos vizsgálat, nem támogatott hivatkozás vagy 512-nél több csere esetén az együttes mentés le van tiltva. Ha közben megváltozott a Projekt, nyisd meg újra a szerkesztőt.
 
+#### Hibás hivatkozás javítása meglévő fájllal
+
+Ha a Projektben van `calc.js` és `calc.ts` is, az `import { n } from "./calc"` hivatkozás többértelmű. A **Kódellenőrzés** panelen a következőképpen pontosíthatod.
+
+1. Ha a hiba egy másik fájlban van, kattints a találatra a hivatkozó fájl megnyitásához.
+2. A találat alatt a **Meglévő fájl használata** listából válaszd például a `calc.ts` fájlt. Az előnézetben láthatod a javasolt cserét (`"./calc"` → `"./calc.ts"`).
+3. A **Javítás a vázlatban** gombbal csak ezt az előfordulást módosítod. A javítás külön visszavonható. Ellenőrizd a függőségeket, vagy futtasd helyben a programot. A meglévő forrást a **Kódblokk frissítése** gombbal mentheted a Projektbe.
+
+Elírt fájlnévnél ugyanez a lista segít a hiányzó helyi hivatkozás javításában JavaScript, TypeScript, Python, Lua és SQL forrásokban. Pythonban a `from . import clac` sorból `from . import calc as clac` lesz, így a már megírt `clac.count` kifejezés érvényes marad.
+
+A lista csak a megnyitott fájlban és megfelelő célfájl esetén jelenik meg. A Stúdió kihagyja az azonos nevű forrásokat és a felismert függőségek alapján körkörös hivatkozást okozó fájlokat. A külső csomagokat, a könyvtárútvonalakat és a futás közben összeállított fájlneveket kézzel ellenőrizd.
+
 #### Hiányzó helyi fájl létrehozása
 
 Ha a `main.ts` fájlban szerepel az `import { duplaz } from "./szamitas"` sor, de a hozzá tartozó fájl még hiányzik, kövesd az alábbi lépéseket.

@@ -1,6 +1,8 @@
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import { CircleAlert, CircleOff, ListChecks, LoaderCircle, TriangleAlert, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
+import { isolateHistory } from '@codemirror/commands';
+import type { Repair } from './referenceEdit';
 import { EditorView } from '@codemirror/view';
 import { diagnosticCount, setDiagnostics } from '@codemirror/lint';
 import type { CodeLanguage } from '../../../model/codeFiles';
@@ -112,6 +114,21 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
     editor.focus();
   }
 
+  function repair(item: Issue, choice: Repair) {
+    const editor = view.current;
+    const { from, to } = item;
+    if (!editor || review.busy || !workspace?.current() || editor.state.doc !== doc ||
+        doc.sliceString(from, to) !== choice.before) return;
+    editor.dispatch({
+      changes: { from, to, insert: choice.after },
+      selection: { anchor: from, head: from + choice.after.length },
+      annotations: isolateHistory.of('full'),
+      userEvent: 'input.replace',
+      scrollIntoView: true,
+    });
+    editor.focus();
+  }
+
   const unavailable = stale || result === 'projectLimit' || typeStatus === 'incomplete' || typeStatus === 'typeFailed' || oversized || result === 'limit' || result === 'unavailable';
   const CheckIcon = unavailable ? CircleAlert : !auto && !manual ? CircleOff : active && (!result || typeStatus === 'typePending') ? LoaderCircle : ListChecks;
   const counts = <>{!!errors && <b className="code-check-error"><CircleAlert aria-hidden />{errors}</b>}
@@ -141,7 +158,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
         {copy.errors} {errors} · {copy.warnings} {warnings} {typeStatus && copy[typeStatus]}
         {!project && typeof result === 'object' && result.truncated && <strong>{copy.truncated}</strong>}
       </> : summary}</div>
-      {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} settings={{ auto, typed, js }} />
+      {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} repair={repair} settings={{ auto, typed, js }} />
         : issues.length > 0 && <ol>{issues.map((item, index) => {
         const { from, rule } = item;
         const line = doc.lineAt(from);

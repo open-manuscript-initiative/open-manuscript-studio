@@ -1,3 +1,5 @@
+import { useMemo, useState } from 'react';
+import { repairOptions, type Repair } from './referenceEdit';
 import { Text } from '@codemirror/state';
 import { projectFiles } from '../../../editor/codeDocument';
 import type { checkCopy } from '../../../i18n/codeChecks';
@@ -56,10 +58,36 @@ export function message(copy: ReturnType<typeof checkCopy>, item: Issue) {
   return copy.rules[item.rule] + (item.code ? ' TS' + item.code + ' · ' + item.detail : '');
 }
 
-export function ProjectReview({ files, reports, copy, review, settings, jump }: {
+type ApplyRepair = (item: Issue, choice: Repair) => void;
+
+function RepairPicker({ choices, item, busy, copy, apply }: {
+  choices: Repair[]; item: Issue; busy: boolean; copy: ReturnType<typeof checkCopy>; apply: ApplyRepair;
+}) {
+  const [name, select] = useState('');
+  const choice = choices.find(option => option.name === name);
+  return <div className="code-repair">
+    <select aria-label={copy.useSource + ' · ' + choices[0]!.before} disabled={busy}
+      value={choice?.name ?? ''} onChange={event => select(event.target.value)}>
+      <option value="">{copy.useSource}</option>
+      {choices.map(option => <option key={option.name} value={option.name}>{option.name}</option>)}
+    </select>
+    {choice && <>
+      <span role="status"><code>{choice.before}</code> → <code>{choice.after}</code></span>
+      <button type="button" disabled={busy} onClick={() => apply(item, choice)}>{copy.fixDraft}</button>
+    </>}
+  </div>;
+}
+
+export function ProjectReview({ files, reports, copy, review, settings, jump, repair }: {
   files: Unit[]; reports: ProjectReport; copy: ReturnType<typeof checkCopy>; review: Review;
+  repair: ApplyRepair;
   settings: Pick<CheckFocus, 'auto' | 'typed' | 'js'>; jump: (pos: { from: number; to: number }) => void;
 }) {
+  const options = useMemo(() => {
+    const issues = reports[0]!.issues;
+    if (!issues.some(item => item.rule === 'missing' || item.rule === 'ambiguous')) return [];
+    return issues.map(repairOptions(files, reports));
+  }, [files, reports]);
   const go = (i: number, pos = { from: 0, to: 0 }) => {
     if (i === 0) jump(pos);
     else if (!review.draft && !review.busy) review.navigate(files[i]!.id, { ...settings, from: pos.from, to: pos.to });
@@ -94,7 +122,10 @@ export function ProjectReview({ files, reports, copy, review, settings, jump }: 
           {name && <button className="code-create-source" type="button" disabled={review.draft || review.busy}
             onClick={() => review.create(name, file.id, { ...settings, from: 0, to: 0 })}>
             {copy.createSource} · {name}
-          </button>}</li>;
+          </button>}
+          {i === 0 && !!options[index]?.length && <RepairPicker key={item.from + '-' + item.to}
+            item={item} choices={options[index]!} copy={copy} busy={review.busy} apply={repair} />}
+          </li>;
         })}</ol>}
       </div>;
     })}
