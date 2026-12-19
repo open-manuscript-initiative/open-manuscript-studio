@@ -546,6 +546,14 @@ test('narrow screen can carry a transitive JSON edit to the program and insert a
   await expect(impact).toContainText('Linked charts (1)');
   await button.click();
   await replace('{"x":43}');
+  await button.click();
+  const results = dialog.getByRole('region', { name: 'Linked result preview' });
+  await results.getByRole('button', { name: /Linked result preview/ }).click();
+  await expect(results.locator('li')).toContainText('Letters');
+  await expect(results).toContainText('Would become out of date (1)');
+  await results.getByRole('button', { name: 'Set as entry file · main.ts' }).click();
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+  await button.click();
   await dialog.getByRole('button', { name: 'Update code block' }).click();
   await editor.getByRole('button', { name: 'Open source to rerun' }).click();
   await expect(dialog.getByLabel('File name')).toHaveValue('main.ts');
@@ -1007,4 +1015,58 @@ test('impact distinguishes duplicate importers without proposing an ambiguous en
   await expect(impact).toContainText('Duplicate project file name');
   await expect(impact.getByRole('list')).toContainText('same.js:2:8');
   await expect(impact.getByRole('button', { name: /Set as entry file/ })).toHaveCount(0);
+});
+
+test('draft result preview follows a renamed input after the static link is lost and stays read-only', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [
+    ['main.py', 'import helper, omi\nomi.table([["N", "Count"], ["X", helper.count]])'],
+    ['helper.py', 'from calc import count'],
+    ['calc.py', 'count = 41'],
+  ]);
+  const { dialog, button, panel, replace } = controls(page);
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await dialog.getByRole('button', { name: 'Insert code and table' }).click({ timeout: 15000 });
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const helper = editor.locator('pre code').filter({ hasText: 'count = 41' });
+  await helper.dblclick();
+  const executions: string[] = [];
+  page.on('worker', worker => {
+    if (worker.url().includes('source.worker')) executions.push(worker.url());
+  });
+  await button.click();
+  const preview = panel.getByRole('region', { name: 'Linked result preview' });
+  await preview.getByRole('button', { name: /Linked result preview/ }).click();
+  await expect(preview).toContainText('Would become out of date (0)');
+  await preview.getByRole('checkbox', { name: /Only status changes/ }).check();
+  await expect(preview).toContainText('No result status would change');
+  await dialog.getByLabel('File name').fill('other.py');
+  await expect(panel.locator('.code-impact summary')).toContainText('Affected files (0)');
+  await expect(preview).toContainText('Would become out of date (1)');
+  await expect(preview.locator('li')).toContainText('Manuscript · Up to date → With draft · Out of date');
+  await dialog.getByLabel('File name').fill('calc.py');
+  await expect(preview).toContainText('No result status would change');
+  await replace('count = 42');
+  await expect(preview.locator('li')).toContainText('Count');
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await preview.getByRole('button', { name: 'Set as entry file · main.py' }).click();
+  await expect(dialog.getByLabel('Entry file', { exact: true }).locator('option:checked')).toHaveText('main.py');
+  await expect(dialog.getByLabel('File name')).toHaveValue('calc.py');
+  await expect(helper).toHaveText('count = 41');
+  await expect(editor.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('41');
+  await expect(editor.locator('.omi-linked-status')).toHaveCount(0);
+  expect(executions).toHaveLength(0);
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  await editor.locator('pre code').filter({ hasText: 'count = 42' }).dblclick();
+  await button.click();
+  await preview.getByRole('button', { name: /Linked result preview/ }).click();
+  await expect(preview).toContainText('Already out of date (1)');
+  await replace('count = 41');
+  await expect(preview.locator('li')).toContainText('Manuscript · Out of date → With draft · Up to date');
+  await editor.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('concurrent');
+  });
+  await expect(panel).toContainText('project changed');
+  await expect(preview).toHaveCount(0);
 });

@@ -65,6 +65,14 @@ Tegyük fel, hogy a `main.py` a `helper.py` függvényeit használja, a `helper.
 
 A lista az aktuális fájlnév és a felismert hivatkozások alapján készül. A futás közben összeállított útvonalak kimaradhatnak. Ha a vizsgálat hiányos, a panel figyelmeztet. Azonos nevű források esetén az indítófájl kiválasztása előtt szüntesd meg a névütközést.
 
+#### Melyik táblázatot vagy diagramot kell újra ellenőrizni?
+
+1. A Projekt **Kódellenőrzés** paneljén nyisd le a **Kapcsolt eredmények előnézete** részt. A lista a kéziratban szereplő kapcsolt táblázatokat és diagramokat mutatja a forrásfájl nevével. A **Kézirat** az aktuális állapotot, a **Vázlattal** pedig a nyitott fájl mostani nevével és tartalmával várható állapotot jelzi.
+2. Kapcsold be a **Csak az állapotváltozások** szűrőt. Ha egy segédfájl átírásával egy korábban naprakész táblázat elavulna, itt megtalálod. Ha visszaállítod az utolsó elfogadott eredményhez tartozó kódot, az ellenkező irányú változás is megjelenik. A már korábban elavult és továbbra is elavult eredményeket a szűrő kikapcsolásával látod.
+3. Ellenőrizd a forrást. Ha a program futtatható és azonosítható, a **Beállítás indítófájlként** gombbal kiválaszthatod. A vázlat nyitva marad. A számítást külön indítsd el a **Helyi futtatás** gombbal, majd hasonlítsd össze a kapott adatokat a kézirattal.
+
+Az előnézet a legutóbb elfogadott futáskor rögzített bemeneteket is ellenőrzi. Ezért akkor is jelezhet elavulást, ha egy átnevezés után az eredeti hivatkozás már nem oldható fel. A még nem ellenőrzött kapcsolatot és a hiányzó forrást külön jelzi. Az ellenőrzés közben a program nem fut le, a kézirat változatlan marad. Az állapot a források egyezéséről tájékoztat. Az új cellaértékeket csak a futtatás után láthatod.
+
 #### Körkörös függőség követése és javítása
 
 Ha a `main.js` betölti az `a.js` fájlt, az pedig a `b.js` fájlt, amely újra az `a.js` fájlra hivatkozik, a kör az `a.js → b.js → a.js` útvonalon zárul. A helyi futtató hibaüzenete megadja a kört bezáró hivatkozás fájlját és sorszámát is.
@@ -399,7 +407,7 @@ A kezdőképernyőn vagy a dokumentummenüben válaszd az **Új projekt** lehet�
 
 A **Forráskód hozzáadása** gombbal új kódblokkot fűzhetsz a projekt végéhez. A szerkesztőben megadhatod a fájlnevét. A projekt listájából választhatsz a források közül, majd a **Forráskód szerkesztése** gombbal megnyithatod a kijelölt kódot. A listában a sorszám különbözteti meg az azonos nevű blokkokat. Átnevezéskor a kapcsolt eredmények a blokk azonosítója alapján továbbra is a megfelelő forráshoz tartoznak.
 
-A projektet a Stúdió dokumentummentésével egyetlen `.omi` fájlba mentheted a jegyzetekkel, a forrásokkal és az eredményekkel együtt. A kódszerkesztő fájlmentése csak az aktuális forrást menti külön. A blokkok külön futnak, egymás fájljait nem töltik be. A projekt létrehozása nem hoz létre GitHub-tárolót.
+A projektet a Stúdió dokumentummentésével egyetlen `.omi` fájlba mentheted a jegyzetekkel, a forrásokkal és az eredményekkel együtt. A kódszerkesztő fájlmentése csak az aktuális forrást menti külön. A helyi futtató az indítófájlból kiindulva betölti a felismert projektfüggőségeket. A projekt létrehozása nem hoz létre GitHub-tárolót.
 
 ### Projekt és GitHub
 

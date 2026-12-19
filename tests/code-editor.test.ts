@@ -15,7 +15,7 @@ import { syntax } from '../src/components/code/codeLanguages.ts';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState, TextSelection } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
-import { matchesRunSources, resultStatus, sourceDigest, codeAtSelection, refreshTargets, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
+import { type SourceUnit, previewResultStatus, runDigest, matchesRunSources, resultStatus, sourceDigest, codeAtSelection, refreshTargets, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
 import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument, OMI_VISUAL_NODE } from '../src/editor/continuousManuscriptDocument.ts';
 import { renderHtmlArticle } from '../src/services/exportHtml.ts';
 import { renderJatsArticle } from '../src/services/exportJats.ts';
@@ -1106,4 +1106,61 @@ test('project rename preserves block identity and hidden flags, rejects stale ed
   assert.deepEqual(changed.doc.children.map(node => node.attrs.omiBlockId), ['first', 'x', 'last']);
   assert.ok(changed.doc.children.every(node => node.attrs.omiHideFromPublication));
   assert.ok(undo(changed, tr => assert.ok(changed.apply(tr).doc.eq(doc))));
+});
+
+test('draft result preview distinguishes fresh, stale, restored and unknown links without modifying them', () => {
+  const entry = { id: 'm', name: 'main.py', language: 'python' as const, source: 'import helper' };
+  const helper = { id: 'h', name: 'helper.py', language: 'python' as const, source: 'from calc import n' };
+  const calc = { id: 'c', name: 'calc.py', language: 'python' as const, source: 'n = 41' };
+  const next = { ...calc, source: 'n = 42' };
+  const saved = [entry, helper, calc];
+  const draft = [next, entry, helper];
+  const inputs = ['helper.py', 'calc.py'];
+  const base = sourceDigest(entry.language, entry.source);
+  const old = runDigest(base, inputs, saved);
+  const updated = runDigest(base, inputs, [entry, helper, next]);
+  const table = { kind: 'table' as const, cells: [['N'], ['41']], sourceCodeBlockId: 'm', sourceCodeInputs: inputs };
+  const targets = [
+    { ...table, sourceCodeDigest: old },
+    { ...table, sourceCodeDigest: updated },
+    { ...table, sourceCodeDigest: 'previous' },
+    { ...table, sourceCodeDigest: undefined },
+    { ...table, sourceCodeBlockId: 'gone' },
+    { ...table, sourceCodeBlockId: undefined },
+    { ...table, sourceCodeInputs: ['helper.py'], sourceCodeDigest: runDigest(base, ['helper.py'], saved) },
+  ].map((data, pos) => ({ id: String(pos), data, pos, linked: false }));
+  const snapshot = structuredClone(targets);
+  assert.deepEqual(previewResultStatus(saved, draft, targets).map(r => [r.id, r.before, r.after]), [
+    ['0', 'current', 'outdated'], ['1', 'outdated', 'current'], ['2', 'outdated', 'outdated'],
+    ['3', 'unverified', 'unverified'], ['4', 'missingSource', 'missingSource'], ['6', 'current', 'current'],
+  ]);
+  assert.deepEqual(targets, snapshot);
+  assert.equal(previewResultStatus(saved, [...draft, entry], targets)[0]!.after, 'missingSource');
+});
+
+test('preview and publication agree when an import disappears, is shadowed or becomes ambiguous', () => {
+  const entry = { id: 'm', name: 'main.ts', language: 'typescript' as const, source: 'import "./calc"' };
+  const helper = { id: 'h', name: 'calc.ts', language: 'typescript' as const, source: 'export const n = 1' };
+  const shadow = { id: 's', name: 'calc.js', language: 'javascript' as const, source: 'export const n = 2' };
+  const saved = [entry, helper];
+  for (const [inputs, change] of [
+    [['./calc'], [shadow, ...saved]],
+    [['./calc.js'], [shadow, ...saved]],
+    [['./calc'], [{ ...helper, name: 'renamed.ts' }, entry]],
+    [['./calc'], [{ ...entry, name: 'other.ts' }, helper]],
+  ] as [string[], SourceUnit[]][]) {
+    const data: OmiChartBlockData = { kind: 'chart', chartType: 'line', showGrid: false, cells: [['X', 'N'], ['A', '1']],
+      sourceCodeBlockId: entry.id, sourceCodeInputs: inputs,
+      sourceCodeDigest: runDigest(sourceDigest(entry.language, entry.source), inputs, saved) };
+    const [row] = previewResultStatus(saved, change, [{ id: 'chart', data, pos: 0, linked: false }]);
+    assert.equal(row!.before, 'current');
+    assert.equal(row!.after, 'outdated');
+    const sections = publicationExample();
+    sections[0]!.blocks = change.map(file => ({ type: 'paragraph', id: file.id,
+      content: JSON.stringify({ type: 'doc', content: [{ type: 'codeBlock', attrs: { language: file.language,
+        omiSourceName: file.name }, content: [{ type: 'text', text: file.source }] }] }) }));
+    sections[0]!.children = [];
+    sections[0]!.blocks.push({ id: 'chart', type: 'chart', content: '', visual: data });
+    assert.equal(checkResults(sections, true)[0]!.status, row!.after);
+  }
 });

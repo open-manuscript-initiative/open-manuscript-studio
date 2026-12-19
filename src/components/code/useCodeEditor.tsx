@@ -24,6 +24,7 @@ export type CodeTarget = null | {
   reviewedRun?: { output: string; inputs: string[] };
   workspace?: {
     doc: import('@tiptap/pm/model').Node;
+    results?: ReturnType<typeof refreshTargets>;
     subscribe: (notify: () => void) => () => void;
     current: () => boolean;
     select: (id: string) => CodeTarget;
@@ -57,11 +58,12 @@ function captureTarget(append = false): CodeTarget {
   const block = append ? null : codeAtSelection(snapshot);
   const { $from, $to } = snapshot.selection;
   if (!append && (!$from.depth || !$to.depth) && !selectedVisual(snapshot)) return null;
+  const results = canInsertVisual() ? refreshTargets(snapshot) : undefined;
   return {
-    block, project, sourceId: append ? undefined : selectedSourceId(snapshot), canInsertVisual: canInsertVisual(),
+    block, project, sourceId: append ? undefined : selectedSourceId(snapshot), canInsertVisual: results !== undefined,
     newSource: append ? { id: crypto.randomUUID() } : undefined,
     workspace: project && block?.attrs.language !== 'output' ? {
-      doc: snapshot.doc,
+      doc: snapshot.doc, results,
       subscribe(notify) {
         editor.on('transaction', notify);
         editor.on('destroy', notify);
@@ -81,7 +83,7 @@ function captureTarget(append = false): CodeTarget {
         return next?.sourceId === sourceId ? next : null;
       },
     } : undefined,
-    targets: !append && canInsertVisual() ? refreshTargets(snapshot) : [],
+    targets: append ? [] : results ?? [],
     recapture: () => available() ? captureTarget(append) : null,
     apply(insertion: CodeInsertion) {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
