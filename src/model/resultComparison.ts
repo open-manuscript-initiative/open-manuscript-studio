@@ -16,20 +16,64 @@ export function cellChange(before?: string, after?: string): CellChange {
   return after === undefined ? 'removed' : 'modified';
 }
 
-// Results do not carry row IDs. Use the same coordinates as the formatting
-// refresh, including headers. Never pad a tall × wide union to a rectangle.
-export function compareResults(previous: string[][], current: string[][]) {
+interface RowPair { before?: number; after?: number }
+interface KeySelection { column: number; headerRows: number }
+interface KeyIssue { side: 'previous' | 'current'; row: number; reason: 'duplicate' | 'blank' }
+
+function indexKeys(cells: string[][], key: KeySelection, side: KeyIssue['side']):
+  { index: Map<string, number> } | { issue: KeyIssue } {
+  const index = new Map<string, number>();
+  for (let row = key.headerRows; row < cells.length; row++) {
+    const value = cells[row][key.column];
+    // Preserve case, whitespace and leading zeros in identifiers.
+    const reason = !value?.trim() ? 'blank' : index.has(value) ? 'duplicate' : undefined;
+    if (reason) return { issue: { side, row, reason } };
+    index.set(value, row);
+  }
+  return { index };
+}
+
+// Keep headings positional. Follow current data order, then list deleted
+// keys in their original order. Never guess a pairing for ambiguous keys.
+function pairRows(previous: string[][], current: string[][], key?: KeySelection): {
+  pairs: RowPair[]; issue?: KeyIssue;
+} {
+  const pairs: RowPair[] = [];
+  const count = Math.max(previous.length, current.length);
+  const headings = key ? Math.min(count, key.headerRows) : count;
+  for (let row = 0; row < headings; row++) {
+    pairs.push({ before: previous[row] ? row : undefined, after: current[row] ? row : undefined });
+  }
+  if (!key) return { pairs };
+  const old = indexKeys(previous, key, 'previous');
+  if ('issue' in old) return { pairs: [], issue: old.issue };
+  const live = indexKeys(current, key, 'current');
+  if ('issue' in live) return { pairs: [], issue: live.issue };
+  for (const [value, after] of live.index) pairs.push({ before: old.index.get(value), after });
+  for (const [value, before] of old.index) if (!live.index.has(value)) pairs.push({ before });
+  return { pairs };
+}
+
+export function compareResults(previous: string[][], current: string[][], key?: KeySelection) {
+  const { pairs, issue } = pairRows(previous, current, key);
+  // A native preview retains its original category order. Map each of its
+  // point coordinates back to the same pair as the matrix and bar view.
+  const previousRows: number[] = [], currentRows: number[] = [];
   const counts = { added: 0, removed: 0, modified: 0, same: 0 };
   const changedRows = new Set<number>();
   const changedColumns = new Set<number>();
   const rows: ComparedCell[][] = [];
   let width = 0;
-  for (let r = 0; r < Math.max(previous.length, current.length); r++) {
+  for (const [r, pair] of pairs.entries()) {
+    if (pair.before !== undefined) previousRows[pair.before] = r;
+    if (pair.after !== undefined) currentRows[pair.after] = r;
+    const old = pair.before === undefined ? undefined : previous[pair.before];
+    const live = pair.after === undefined ? undefined : current[pair.after];
     const row: ComparedCell[] = [];
-    const size = Math.max(previous[r]?.length ?? 0, current[r]?.length ?? 0);
+    const size = Math.max(old?.length ?? 0, live?.length ?? 0);
     width = Math.max(width, size);
     for (let c = 0; c < size; c++) {
-      const before = previous[r]?.[c], after = current[r]?.[c];
+      const before = old?.[c], after = live?.[c];
       const change = cellChange(before, after);
       counts[change]++;
       if (change !== 'same') {
@@ -40,7 +84,7 @@ export function compareResults(previous: string[][], current: string[][]) {
     }
     rows.push(row);
   }
-  return { rows, width, counts, changedRows, changedColumns };
+  return { rows, width, counts, changedRows, changedColumns, key, issue, pairs, previousRows, currentRows };
 }
 
 export type ResultComparison = ReturnType<typeof compareResults>;

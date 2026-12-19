@@ -306,3 +306,63 @@ test('compare results reaches later chart points and filters the full data table
     expect(client.writes).toBe(0);
   } finally { room.destroy(); }
 });
+
+test('key column pairs reordered table rows for a viewer and rejects duplicate or blank identifiers', async ({ page }) => {
+  const room = seed();
+  try {
+    const table = room.getXmlFragment('section-one').get(2) as Y.XmlElement;
+    const initial = table.getAttribute('omiVisual') as unknown as Record<string, unknown>;
+    const cells = [['Group', 'ID', 'Notes'], ['G', '02', ''], ['G', '01', 'B']];
+    const previous = [cells[0], cells[2], cells[1]];
+    table.setAttribute('omiVisual', { ...initial, cells, resultHistory: { previous: [{ cells: previous }] } } as unknown as string);
+    const client = await join(page, room, 'VIEWER');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const history = page.locator('.omi-linked-history');
+    await history.locator('summary').click();
+    await history.getByRole('button', { name: 'Compare with current' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare results' });
+    const key = dialog.getByRole('combobox', { name: 'Key column' });
+    await expect(dialog.locator('td[data-change=modified]')).toHaveCount(4);
+    await key.selectOption({ label: '2 · ID' });
+    await expect(dialog.getByRole('status')).toContainText('identical data');
+    await key.selectOption('0');
+    await expect(dialog.getByRole('alert')).toContainText('Previous · Row 3 · The key occurs more than once');
+    await expect(dialog.locator('table')).toHaveCount(0);
+    await key.selectOption('2');
+    await expect(dialog.getByRole('alert')).toContainText('The key is blank');
+    await key.selectOption('');
+    await expect(dialog.locator('td[data-change=modified]')).toHaveCount(4);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(client.writes).toBe(0);
+  } finally { room.destroy(); }
+});
+
+test('key column marks the correct moved chart point and keeps its key visible when filtered', async ({ page }) => {
+  const room = seed();
+  try {
+    const chart = room.getXmlFragment('section-one').get(3) as Y.XmlElement;
+    const initial = chart.getAttribute('omiVisual') as unknown as Record<string, unknown>;
+    const cells = [['Name', 'Total'], ['B', '7'], ['A', '1']];
+    const previous = [cells[0], ['A', '1'], ['B', '4']];
+    chart.setAttribute('omiVisual', { ...initial, cells, resultHistory: { previous: [{ cells: previous }] } } as unknown as string);
+    const client = await join(page, room, 'VIEWER');
+    const history = page.locator('.omi-linked-history');
+    await history.locator('summary').click();
+    await history.getByRole('button', { name: 'Compare with current' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare results' });
+    await dialog.getByRole('combobox', { name: 'Key column' }).selectOption('0');
+    await dialog.getByRole('checkbox').check();
+    await expect(dialog.locator('.omi-diff-point')).toHaveCount(1);
+    await expect(dialog.locator('.omi-diff-point')).toContainText('4→7 (+3)');
+    await dialog.locator('summary').click();
+    const marks = dialog.locator('svg[data-chart-type=line] g[data-change=modified]');
+    await expect(marks).toHaveCount(2);
+    await expect(marks.first()).toHaveAttribute('transform', /^translate\(628 /);
+    await expect(marks.last()).toHaveAttribute('transform', /^translate\(76 /);
+    await dialog.getByRole('button', { name: 'Data table' }).click();
+    await dialog.getByRole('checkbox').check();
+    await expect(dialog.locator('th[scope=row]')).toHaveText('3 → 2');
+    await expect(dialog.locator('td')).toHaveText(['B', '4→7']);
+    expect(client.writes).toBe(0);
+  } finally { room.destroy(); }
+});

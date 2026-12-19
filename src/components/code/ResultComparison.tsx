@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { tableHeaderRows } from '../../model/tableLayout';
 import { resultComparisonCopy } from '../../i18n/resultComparison';
 import { compareChart, compareResults, type ComparedCell, type ResultComparison as Diff } from '../../model/resultComparison';
 import type { DataVisual } from '../../model/refreshVisualData';
@@ -39,22 +40,27 @@ function Matrix({ diff, copy }: { diff: Diff; copy: Copy }) {
   const [row, moveRow] = useState(0);
   const [column, moveColumn] = useState(0);
   const rows = filtered ? Array.from(diff.changedRows) : diff.rows.map((_, i) => i);
-  const columns = filtered ? Array.from(diff.changedColumns).sort((a, b) => a - b) :
-    Array.from({ length: diff.width }, (_, i) => i);
-  const visible = columns.slice(column, column + 10);
+  const key = diff.key?.column;
+  const columns = (filtered ? Array.from(diff.changedColumns).sort((a, b) => a - b) :
+    Array.from({ length: diff.width }, (_, i) => i)).filter(c => c !== key);
+  const pageSize = key === undefined ? 10 : 9;
+  const visible = columns.slice(column, column + pageSize);
+  if (key !== undefined) visible.unshift(key);
   return <>
     <div className="omi-diff-tools">
       <label><input type="checkbox" checked={filtered} onChange={event => {
         filter(event.target.checked); moveRow(0); moveColumn(0);
       }} /> {copy.filter}</label>
       <Pages label={copy.rows} start={row} size={25} total={rows.length} move={moveRow} copy={copy} />
-      <Pages label={copy.columns} start={column} size={10} total={columns.length} move={moveColumn} copy={copy} />
+      <Pages label={copy.columns} start={column} size={pageSize} total={columns.length} move={moveColumn} copy={copy} />
     </div>
     <div key={row + '-' + column + '-' + filtered} className="omi-diff-grid" tabIndex={0}>
       <table aria-label={copy.table}>
-        <thead><tr><th>#</th>{visible.map(c => <th scope="col" key={c}>{c + 1}</th>)}</tr></thead>
+        <thead><tr><th>{diff.key ? copy.rowPair : '#'}</th>{visible.map(c =>
+          <th scope="col" key={c}>{c === key && copy.key + ' · '}{c + 1}</th>)}</tr></thead>
         <tbody>{rows.slice(row, row + 25).map(r => <tr key={r}>
-          <th scope="row">{r + 1}</th>
+          <th scope="row">{diff.key ? [diff.pairs[r].before, diff.pairs[r].after]
+            .map(i => i === undefined ? '—' : i + 1).join(' → ') : r + 1}</th>
           {visible.map(c => {
             const cell = diff.rows[r][c];
             return cell ? <td key={c} data-change={cell.change}><Values cell={cell} copy={copy} /></td>
@@ -74,8 +80,8 @@ function NativeCharts({ data, previous, diff, copy }: {
   if (![previous, data.cells].every(cells => cells.length <= 13 && cells[0]?.length <= 6 &&
     (data.chartType !== 'scatter' || cells[0].length === 3) &&
     chartResult({ cells, header: true }, true, data.chartType))) return null;
-  const marker = (r: number, c: number, x: number, y: number) => {
-    const row = diff.rows[r];
+  const marker = (indices: number[]) => (r: number, c: number, x: number, y: number) => {
+    const row = diff.rows[indices[r]];
     const point = row[c];
     const affected = data.chartType === 'scatter' ? [row[1], point, diff.rows[0][1]] : [point];
     const changed = [...affected, row[0], diff.rows[0][c]].find(cell => cell.change !== 'same');
@@ -91,7 +97,7 @@ function NativeCharts({ data, previous, diff, copy }: {
     <p>{copy.nativeNote}</p>
     <div>{[previous, data.cells].map((cells, i) => <div key={i}>
       <strong>{i ? copy.current : copy.previous}</strong>
-      <ChartPreview data={{ ...data, cells, showValues: false }} emptyLabel="—" marker={marker} />
+      <ChartPreview data={{ ...data, cells, showValues: false }} emptyLabel="—" marker={marker(i ? diff.currentRows : diff.previousRows)} />
     </div>)}</div>
   </details>;
 }
@@ -126,7 +132,9 @@ function Chart({ data, previous, diff, copy, locale }: {
       const title = [category.after ?? category.before, series.after ?? series.before, copy[change],
         cell.before ?? '—', '→', cell.after ?? '—'].join(' ');
       return <div className="omi-diff-point" key={cell.row + '-' + cell.column} data-change={change}>
-        <div><Values cell={category} copy={copy} /> · <Values cell={series} copy={copy} /></div>
+        <div>{diff.key && diff.key.column !== 0 && <strong>
+          <Values cell={diff.rows[cell.row][diff.key.column]} copy={copy} /> · </strong>}
+          <Values cell={category} copy={copy} /> · <Values cell={series} copy={copy} /></div>
         <svg viewBox="-1 0 102 28" preserveAspectRatio="none" role="img" aria-label={title}>
           <title>{title}</title>
           <line x1={zero} x2={zero} y1={0} y2={28} stroke="#68707a" strokeWidth=".35" />
@@ -148,7 +156,11 @@ export default function ResultComparison({ locale, data, version, previousInfo, 
   const copy = resultComparisonCopy(locale);
   const dialog = useRef<HTMLDialogElement>(null);
   const [chart, setChart] = useState(data.kind === 'chart');
-  const diff = useMemo(() => version && compareResults(version.cells, data.cells), [version, data.cells]);
+  const [column, setColumn] = useState<number>();
+  const headerRows = data.kind === 'chart' ? 1 : tableHeaderRows(data.cells, data.headerRows);
+  const diff = useMemo(() => version && compareResults(version.cells, data.cells,
+    column === undefined ? undefined : { column, headerRows }), [version, data.cells, column, headerRows]);
+  const commonWidth = Math.min(version?.cells[0]?.length ?? 0, data.cells[0]?.length ?? 0);
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -168,7 +180,20 @@ export default function ResultComparison({ locale, data, version, previousInfo, 
         <div><strong>{copy.previous} · {version.cells.length} × {version.cells[0].length}</strong>{previousInfo}</div>
         <div><strong>{copy.current} · {data.cells.length} × {data.cells[0].length}</strong>{currentInfo}</div>
       </div>
-      {!diff.changedRows.size ? <p role="status">{copy.unchanged}</p> : <>
+      <label className="omi-diff-key">{copy.key}
+        <select value={column ?? ''} onChange={event => {
+          setColumn(event.target.value === '' ? undefined : Number(event.target.value));
+        }}>
+          <option value="">{copy.byPosition}</option>
+          {Array.from({ length: commonWidth }, (_, i) => {
+            const heading = headerRows ? data.cells[headerRows - 1]?.[i]?.trim() : '';
+            return <option key={i} value={i}>{i + 1}{heading && ' · ' + heading.slice(0, 80)}</option>;
+          })}
+        </select>
+      </label>
+      <p>{column === undefined ? copy.positions : copy.keyed}</p>
+      {diff.issue ? <p role="alert">{copy[diff.issue.side]} · {copy.row} {diff.issue.row + 1} · {copy[diff.issue.reason]}</p>
+        : !diff.changedRows.size ? <p role="status">{copy.unchanged}</p> : <>
         <div className="omi-diff-tools">
           {changes.map(change => <span key={change} data-change={change}>{signs[change]} {copy[change]} · {diff.counts[change]}</span>)}
           {hasPoints && data.kind === 'chart' && <div>
@@ -176,10 +201,9 @@ export default function ResultComparison({ locale, data, version, previousInfo, 
             <button type="button" aria-pressed={!chart} onClick={() => setChart(false)}>{copy.table}</button>
           </div>}
         </div>
-        <p>{copy.positions}</p>
         {hasPoints && chart && data.kind === 'chart'
-          ? <Chart data={data} previous={version.cells} diff={diff} copy={copy} locale={locale} />
-          : <Matrix diff={diff} copy={copy} />}
+          ? <Chart key={column ?? -1} data={data} previous={version.cells} diff={diff} copy={copy} locale={locale} />
+          : <Matrix key={column ?? -1} diff={diff} copy={copy} />}
       </>}
     </div>}
   </dialog>, document.body);

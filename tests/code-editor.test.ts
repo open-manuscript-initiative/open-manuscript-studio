@@ -683,3 +683,45 @@ test('all ten chart previews mark source coordinates only when a comparison requ
     assert.doesNotMatch(marked, /NaN|Infinity/);
   }
 });
+
+test('key matching ignores permutations and keeps heading rows out of both indexes', () => {
+  const keys = { column: 1, headerRows: 2 };
+  const old = [['', 'ID'], ['Count', 'ID'], ['4', '01'], ['5', '1'], ['6', 'ID'], ['7', '__proto__']];
+  const current = [old[0], old[1], old[4], old[5], old[3], old[2]];
+  const snapshot = structuredClone([old, current]);
+  assert.ok(compareResults(old, current).changedRows.size);
+  const diff = compareResults(old, current, keys);
+  assert.equal(diff.issue, undefined);
+  assert.equal(diff.changedRows.size, 0);
+  assert.equal(diff.counts.same, 12);
+  assert.deepEqual(diff.previousRows, [0, 1, 5, 4, 2, 3]);
+  assert.deepEqual([old, current], snapshot);
+  const noHeading = compareResults([['A'], ['a']], [['a'], ['A']], { column: 0, headerRows: 0 });
+  assert.equal(noHeading.changedRows.size, 0);
+  assert.equal(noHeading.pairs[0].before, 1);
+});
+
+test('added and removed keys are separate rows and chart values follow their original category', () => {
+  const old = [['Item', 'Value'], ['A', '1'], ['B', '2'], ['C', '3']];
+  const current = [['Item', 'Value'], ['C', '5'], ['D', '2'], ['A', '1']];
+  const diff = compareResults(old, current, { column: 0, headerRows: 1 });
+  assert.deepEqual(diff.counts, { added: 2, removed: 2, modified: 1, same: 5 });
+  assert.deepEqual(diff.previousRows, [0, 3, 4, 1]);
+  assert.deepEqual(diff.currentRows, [0, 1, 2, 3]);
+  assert.deepEqual(compareChart(diff).points.map(p => [p.change, p.before, p.after]), [
+    ['modified', 3, 5], ['added', undefined, 2], ['same', 1, 1], ['removed', 2, undefined],
+  ]);
+});
+
+test('an ambiguous or blank key in either version reports the row and produces no partial comparison', () => {
+  const valid = [['ID'], ['1'], ['2']];
+  for (const [value, reason] of [['1', 'duplicate'], ['', 'blank'], ['  ', 'blank']]) {
+    const invalid = [['ID'], ['1'], [value]];
+    for (const side of ['previous', 'current']) {
+      const diff = compareResults(side === 'previous' ? invalid : valid, side === 'current' ? invalid : valid,
+        { column: 0, headerRows: 1 });
+      assert.deepEqual(diff.issue, { side, row: 2, reason });
+      assert.deepEqual(diff.rows, []);
+    }
+  }
+});
