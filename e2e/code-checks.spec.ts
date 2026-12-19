@@ -1356,3 +1356,26 @@ test('format-on-save respects each tab and a malformed draft prevents the entire
   await expect(sources.first()).toContainText('let n: number = 5;');
   await expect(sources.nth(1)).toContainText('"a": 5');
 });
+
+test('file tabs allow recovery of a parked draft after a concurrent edit and refuse stale writes', async ({ page }) => {
+  await createProject(page, [['a.py', 'x = 0'], ['b.py', 'y = 0']]);
+  const { dialog, replace, code } = controls(page);
+  await replace('x = 12');
+  await dialog.getByRole('button', { name: 'Project files', exact: true }).click();
+  await dialog.getByRole('navigation').getByRole('button', { name: 'b.py' }).click();
+  await replace('y = 13');
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('remote');
+  });
+  const tabs = dialog.getByRole('group', { name: 'Open files' });
+  await tabs.getByRole('button', { name: 'a.py', exact: true }).click();
+  await expect(code).toContainText('x = 12');
+  await dialog.getByRole('button', { name: 'Apply all drafts (2)' }).click();
+  await expect(dialog.locator('.code-error')).toBeVisible();
+  await expect(editor.locator('pre code').first()).toHaveText('x = 0');
+  await expect(editor.locator('pre code').nth(1)).toContainText('remote');
+  await tabs.getByRole('button', { name: 'b.py', exact: true }).click();
+  await expect(code).toContainText('y = 13');
+});

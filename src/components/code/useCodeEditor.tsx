@@ -28,6 +28,7 @@ export type CodeTarget = null | {
     results?: ReturnType<typeof refreshTargets>;
     subscribe: (notify: () => void) => () => void;
     current: () => boolean;
+    canRecover: () => boolean;
     select: (id: string) => CodeTarget;
     addDependency: (name: string, entryId: string) => CodeTarget;
   };
@@ -70,6 +71,7 @@ function captureTarget(append = false): CodeTarget {
         editor.on('destroy', notify);
         return () => { editor.off('transaction', notify); editor.off('destroy', notify); };
       },
+      canRecover: available,
       current: () => !editor.isDestroyed && snapshot.doc.eq(editor.state.doc),
       addDependency(name, entryId) {
         if (append || !available() || !snapshot.doc.eq(editor.state.doc) || !linkedSource(snapshot.doc, entryId)) return null;

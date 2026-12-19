@@ -51,6 +51,7 @@ interface Props {
 }
 
 type BufferState = {
+  target: NonNullable<CodeTarget>;
   file: ReturnType<typeof sourceFile>; language: CodeLanguage; name: string; saved: Text; doc: Text;
   indent: string; autoFormat: boolean; wrap: boolean; draft: boolean; invalid: boolean; unit: SourceUnit;
   snapshot: ReturnType<EditorState['toJSON']>; scroll: number; left: number;
@@ -231,11 +232,12 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   function onNavigate(next: CodeTarget, focus: CheckFocus, discard = false) {
     const id = next?.sourceId;
     const editor = view.current;
-    if (id && sourceId && project && editor && next.workspace?.doc.eq(workspace!.doc)) {
+    if (id && sourceId && project && editor && destination &&
+        (next.workspace?.doc.eq(workspace!.doc) || next === tabs.parked.get(id)?.target)) {
       const parked = new Map(tabs.parked);
       const order = tabs.order.filter(item => !discard || item !== sourceId);
       if (discard) parked.delete(sourceId);
-      else parked.set(sourceId, { file, language, name, saved, doc, indent, autoFormat, wrap, draft, invalid: !!invalidPath,
+      else parked.set(sourceId, { target: destination, file, language, name, saved, doc, indent, autoFormat, wrap, draft, invalid: !!invalidPath,
         unit: project[0]!, snapshot: editor.state.toJSON({ history: historyField }),
         scroll: editor.scrollDOM.scrollTop, left: editor.scrollDOM.scrollLeft });
       if (!order.includes(id)) order.push(id);
@@ -246,7 +248,10 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   function switchTab(id: string, discard = false) {
     if (busy) return;
     if (id === sourceId) { expand(false); view.current?.focus(); return; }
-    const next = workspace?.select(id);
+    // A concurrent edit invalidates all project writes. Keep already open
+    // buffers accessible for copying and local export within this session.
+    const next = workspace?.select(id) ?? (workspace?.canRecover() && !workspace.current() ?
+      tabs.parked.get(id)?.target : undefined);
     if (!next) return setError(copy.stale);
     onNavigate(next, { ...checks.settings, from: 0, to: 0, tab: true }, discard);
   }
@@ -317,7 +322,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     else setError(tools.invalid);
   }
 
-  const canDiscard = () => !busy && ((!dirty && !updatedMetadata) || window.confirm(copy.confirm));
+  const canDiscard = () => !busy && ((!dirty && !updatedMetadata && !(searchEnabled && draft)) || window.confirm(copy.confirm));
   const close = () => { if (!busy && (otherDrafts ? window.confirm(tools.confirm) : canDiscard())) onClose(); };
   const reset = (next: typeof file) => {
     setNotice('');
@@ -338,7 +343,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     try {
       if (selected.size > codeLimit) throw new Error('size');
       const { text, eol, bom } = readCodeFile(await selected.arrayBuffer());
-      if ((!updatedMetadata && view.current?.state.doc.eq(saved)) || window.confirm(copy.confirm)) {
+      if ((!updatedMetadata && !(searchEnabled && draft) && view.current?.state.doc.eq(saved)) || window.confirm(copy.confirm)) {
         reset(sourceFile(selected.name, text, bom, eol));
       }
     } catch { setError(copy.invalid); }
