@@ -10,6 +10,7 @@ import {
 } from '../model/documentProfile';
 import { OMI_MANUSCRIPT_SCHEMA_URI } from '../model/omiFormatConstants';
 import { ensureManuscriptRevisionStateDigests } from '../model/revisionIntegrity';
+import { codeFileName, type CodeLanguage } from '../model/codeFiles';
 import { createEmptyStudy } from '../model/sectionStructure';
 import { createInitialVersioningEnvelope } from '../model/versioning';
 import type { OmiManuscript, OmiManuscriptState } from '../types/omi';
@@ -22,6 +23,7 @@ export interface CreateBlankManuscriptInput {
   volumeKind?: OmiVolumeKind;
   locale?: string;
   title?: string;
+  project?: { notes?: string; language?: CodeLanguage };
   publicationKind?: PublicationMatter['publicationKind'];
   titleMatter?: OmiTitleMatter;
   publicationTemplate?: PublicationTemplate;
@@ -61,14 +63,30 @@ export function createBlankManuscript(
         language: input.locale,
       }, crypto.randomUUID(), now)
     : null;
-  const rootStudyId = input.kind === 'study' ? crypto.randomUUID() : null;
+  const rootStudyId = input.kind !== 'volume' ? crypto.randomUUID() : null;
+  const root = rootStudyId ? createEmptyStudy(rootStudyId) : undefined;
+  if (input.kind === 'project' && root) {
+    const notes = input.project?.notes?.trim();
+    if (notes) root.blocks = notes.split(/\r?\n/).map(line => ({
+      id: crypto.randomUUID(), type: 'paragraph',
+      content: JSON.stringify({ type: 'doc', content: [
+        { type: 'paragraph', ...(line ? { content: [{ type: 'text', text: line }] } : {}) },
+      ] }),
+    }));
+    const language = input.project?.language;
+    if (language) root.blocks.push({
+      id: crypto.randomUUID(), type: 'paragraph',
+      content: JSON.stringify({ type: 'doc', content: [{ type: 'codeBlock',
+        attrs: { language, omiSourceName: codeFileName('main', language) } }] }),
+    });
+  }
   let state: OmiManuscriptState = {
     schema: OMI_MANUSCRIPT_SCHEMA_URI,
     id: manuscriptId,
     version: '0.1.0-alpha.1',
     identityModelVersion: OMI_IDENTITY_MODEL_VERSION,
     locale: input.locale?.trim() || 'en',
-    title: input.title ?? '',
+    title: input.kind === 'project' ? input.title?.trim() ?? '' : input.title ?? '',
     titleMatter: normalizeTitleMatter(input.titleMatter),
     subtitle: undefined,
     abstract: '',
@@ -95,7 +113,7 @@ export function createBlankManuscript(
         }]
       : [],
     tombstones: [],
-    sections: rootStudyId ? [createEmptyStudy(rootStudyId)] : [],
+    sections: root ? [root] : [],
     annotations: [],
     bibliographicRecords: [],
     sourceAttributions: [],
@@ -115,7 +133,7 @@ export function createBlankManuscript(
   }
   if (input.publicationTemplate) state = applyPublicationTemplate(state, input.publicationTemplate);
 
-  const summary = input.kind === 'study'
+  const summary = input.kind === 'project' ? 'Created OMI project' : input.kind === 'study'
     ? 'Created blank OMI study'
     : input.publicationKind === 'journal-issue'
       ? 'Created blank OMI journal issue'

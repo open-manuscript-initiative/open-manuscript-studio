@@ -432,8 +432,31 @@ export type OmiTableRowSplitPolicy = 'keep' | 'allow';
 
 export type OmiTableRowHeight = {mode:'auto'} | {mode:'minimum'|'exact';heightPt:number};
 
+export interface OmiResultChange {
+  actor: string;
+  at: string;
+  action: 'created' | 'updated' | 'restored';
+}
+
+export interface OmiResultVersion {
+  cells: string[][];
+  sourceCodeDigest?: string;
+  change?: OmiResultChange;
+}
+
+/** Editor-only snapshots, newest first. Old results may predate attribution. */
+export interface OmiResultHistory {
+  current?: OmiResultChange;
+  previous: OmiResultVersion[];
+}
+
 export interface OmiTableBlockData {
   kind: 'table';
+  /** Optional manuscript code block for user-confirmed refresh suggestions. */
+  sourceCodeBlockId?: string;
+  /** SHA-256 of the applied language and code. "linked:" denotes an unverified manual link. */
+  sourceCodeDigest?: string;
+  resultHistory?: OmiResultHistory;
   /** Rectangular cell matrix. Cell text is scholarly data, not presentation HTML. */
   cells: string[][];
   headerRows?: number;
@@ -468,6 +491,11 @@ export type OmiChartStyle = 'color' | 'editorial' | 'monochrome' | 'contrast';
 
 export interface OmiChartBlockData {
   kind: 'chart';
+  /** Optional manuscript code block for user-confirmed refresh suggestions. */
+  sourceCodeBlockId?: string;
+  /** SHA-256 of the applied language and code. "linked:" denotes an unverified manual link. */
+  sourceCodeDigest?: string;
+  resultHistory?: OmiResultHistory;
   chartType: OmiChartType;
   /** Presentation only: source cells remain canonical and editable. */
   stylePreset?: OmiChartStyle;

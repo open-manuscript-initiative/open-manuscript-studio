@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { translateCatalog } from '../i18n/translate';
@@ -61,6 +62,7 @@ export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onB
   }
   async function prepare() {
     if (lock.current || !latest.current.active || !canStartVerification()) return;
+    if (!await beforePublication(locale)) return;
     lock.current = true; onBusyChange?.(true);
     setBusy('prepare'); setError(''); setPlan(undefined); setRows([]); setOutputs([]); onApproved?.(null);
     try {

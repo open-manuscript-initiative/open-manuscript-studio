@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
@@ -89,6 +90,7 @@ export function OmpChapterProofPanel({ pdfSet, structuredSet, connections, disab
   }
   async function validate() {
     if (lock.current || disabled || uncertain || !option || !chapter || !target || !formatId) return;
+    if (!await beforePublication(locale, true)) return;
     start(); clearPrepared();
     try {
       guard();

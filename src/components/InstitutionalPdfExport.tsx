@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { externalizeActiveManuscriptAssets } from '../app/assetActions';
 import { useStudioStore } from '../app/useStudioStore';
@@ -270,6 +271,7 @@ function ExportForm({ native, locale, mode, content, selection, disabled, copy, 
 
   async function prepare(inspectOnly = false) {
     if (busy || disabled || saving) return;
+    if (!inspectOnly && !await beforePublication(locale)) return;
     setSaveMessage('');
     active.current?.abort();
     const request = new AbortController();

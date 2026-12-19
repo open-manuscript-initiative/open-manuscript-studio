@@ -9,7 +9,7 @@ export function selectSharedPublicationOwners(manuscript: Pick<OmiManuscriptStat
   owners: ReadonlyMap<string, SharedStudyOwner>, options: { canonicalCoverage?: boolean } = {}): SharedStudyOwner[] | null {
   const profile = getDocumentStructureProfile(manuscript);
   const registered = [...owners.values()];
-  if (profile.kind === 'study' || (registered.length === 1 && registered[0]?.scope?.kind === 'document')) {
+  if (profile.kind !== 'volume' || (registered.length === 1 && registered[0]?.scope?.kind === 'document')) {
     const owner = registered.find(owner => !owner.scope || owner.scope.kind === 'document');
     if (!owner || owner.editor.isDestroyed || !owner.host.isConnected) return null;
     if (profile.kind === 'volume' && options.canonicalCoverage !== false) {

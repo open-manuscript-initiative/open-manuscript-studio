@@ -88,7 +88,7 @@ test('experimental acceptance control is explicitly invoked and guarded against 
   const authoring = readFileSync(new URL('../src/components/ContinuousManuscriptEditor.tsx', import.meta.url), 'utf8');
   assert.match(authoring, /!session\?\.explicitAcceptance \|\| acceptanceInFlight\.current \|\| suspended/);
   assert.match(authoring, /pendingChangeSet \|\| !session\.readAcceptanceEvidence\(\)/);
-  assert.match(authoring, /acceptanceInFlight\.current = true;[\s\S]*await acceptCurrentCollaborationContent\(session\.readAcceptanceEvidence, true, structure\.kind === 'study'\)/);
+  assert.match(authoring, /acceptanceInFlight\.current = true;[\s\S]*await acceptCurrentCollaborationContent\(session\.readAcceptanceEvidence, true, structure\.kind !== 'volume'\)/);
   assert.match(authoring, /finally \{\s*acceptanceInFlight\.current = false/);
   assert.match(authoring, /activeCollaborationScope\.current === session\.scope/);
   assert.match(authoring, /disabled=\{acceptanceBusy \|\| pendingAcceptanceChanges\}/);

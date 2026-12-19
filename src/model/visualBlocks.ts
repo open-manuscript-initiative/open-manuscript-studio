@@ -148,15 +148,15 @@ export function normalizeCellMatrix(cells: string[][], preserveWhitespace=false)
   }
 
   const width = Math.max(1, ...cells.map((row) => row.length));
+  if (cells.length * width > MAX_TABLE_CELLS) {
+    throw new Error(`Table exceeds the ${MAX_TABLE_CELLS}-cell import limit.`);
+  }
+
   const normalized = cells.map((row) =>
     Array.from({ length: width }, (_, columnIndex) =>
       preserveWhitespace?String(row[columnIndex]??''):String(row[columnIndex] ?? '').trim(),
     ),
   );
-
-  if (normalized.length * width > MAX_TABLE_CELLS) {
-    throw new Error(`Table exceeds the ${MAX_TABLE_CELLS}-cell import limit.`);
-  }
 
   return normalized;
 }
@@ -164,6 +164,7 @@ export function normalizeCellMatrix(cells: string[][], preserveWhitespace=false)
 export function parseDelimitedTable(
   input: string,
   delimiter?: string,
+  strict = false,
 ): string[][] {
   const normalizedInput = input
     .replace(/\r\n?/g, '\n')
@@ -190,6 +191,9 @@ export function parseDelimitedTable(
         value += '"';
         index += 1;
       } else {
+        if (strict && (quoted ? next && next !== selectedDelimiter && next !== '\n' : value.length > 0)) {
+          throw new Error('Malformed quoted field');
+        }
         quoted = !quoted;
       }
       continue;
@@ -215,6 +219,7 @@ export function parseDelimitedTable(
   row.push(value);
   rows.push(row);
 
+  if (strict && (quoted || rows.some(item => item.length !== row.length))) throw new Error('Incomplete table');
   return normalizeCellMatrix(rows, true);
 }
 
@@ -346,6 +351,14 @@ export function parseChartNumber(value: string): number {
   if (!normalized || !/[0-9]/.test(normalized)) return Number.NaN;
   const numeric = Number(normalized);
   return Number.isFinite(numeric) ? numeric : Number.NaN;
+}
+
+// Only plot execution results when the literal number agrees with the
+// manuscript renderer. A missing or malformed value is not a measured zero.
+export function strictChartNumber(value?: string) {
+  if (value === undefined || !/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return;
+  const number = parseChartNumber(value);
+  return Number.isFinite(number) && number === Number(value.trim().replace(',', '.')) ? number : undefined;
 }
 
 export function updateTableCell(

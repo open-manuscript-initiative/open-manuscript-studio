@@ -1,0 +1,245 @@
+# Kódszerkesztő
+
+## Önálló fájl
+
+1. A Stúdió kezdőképernyőjén válaszd a **Kódszerkesztő** gombot. Nyitott kézirat mellett a **Munkaterület → Kódszerkesztő** menüpontból is megnyithatod.
+2. Kezdj gépelni, vagy nyiss meg egy helyi szövegfájlt. A fájl kiterjesztése alapján a szerkesztő kiválasztja a nyelvet. A nyelvlistában ezt bármikor módosíthatod.
+3. Ellenőrizd a fájlnevet, majd válaszd a **Fájl mentése** gombot. Böngészőben a fájl letöltődik. A Stúdió alkalmazásban a rendszer mentési ablakában választhatsz helyet.
+
+A szerkesztő legfeljebb 2 MiB méretű UTF-8 szövegfájlt nyit meg. Megőrzi a fájl eleji BOM jelölést és az egységes sorvégeket. Vegyes sorvégeknél a mentés egységesít, elsőként a CRLF, majd a CR formátumot választja. A sortördelés kapcsoló csak a képernyőn változtatja meg a hosszú sorok megjelenítését.
+
+A kód szerkesztése helyben történik. Megnyitáskor a kód nem indul el. Az önálló fájlt bezárás előtt mentsd el.
+
+## Kód a kéziratban
+
+1. Kattints a kívánt bekezdésbe, majd válaszd a **Beszúrás → Kódszerkesztő** menüpontot.
+2. Írd be vagy nyisd meg a kódot. A **Beszúrás a kéziratba** gomb az aktuális blokk után helyezi el a kódot. Egy üres, önálló bekezdés helyére közvetlenül kerül a kód. A kijelölt szöveg és a jegyzetek megmaradnak.
+3. Meglévő kódblokk módosításához kattints rá duplán, vagy helyezd bele a kurzort és nyisd meg a kódszerkesztőt. A **Kódblokk frissítése** megtartja a blokk azonosítóját. A módosítás a kéziratban egy lépésben visszavonható.
+
+A fájlmentés és a kézirat frissítése külön művelet. A beillesztett kód a kézirattal együtt menthető és megosztható. A HTML- és JATS-export megőrzi a behúzásokat. A fájl és a kézirat között nincs automatikus szinkronizálás.
+
+A beszúráshoz szerkeszthető kéziratszöveg és szerkezeti szerkesztési jogosultság szükséges. Ha közben változott a kézirat vagy a jogosultságod, mentsd fájlba a kódot. Nyisd meg újra a megfelelő bekezdésnél a kódszerkesztőt, majd olvasd be a fájlt.
+
+### Csak az eredmény megjelenítése a kiadványban
+
+A **Forráskód elrejtése a publikációban** beállítás kódblokkonként kapcsolható. Alapértelmezés szerint a forráskód a kiadványban is megjelenik.
+
+1. Új kódnál jelöld be a **Forráskód elrejtése a publikációban** lehetőséget. Futtasd a kódot, hagyd bekapcsolva az összekapcsolást, majd válaszd a **Kód és táblázat beszúrása** vagy **Kód és grafikon beszúrása** gombot.
+2. Meglévő kódblokkra kattints duplán, és állítsd be a jelölőnégyzetet. A változás azonnal érvényes, a kódot nem kell újrafuttatnod. A forrás ismételt közléséhez töröld a jelölést.
+3. A szerkesztőben a **Kihagyva a publikációból** felirat jelzi az érintett blokkot. A kód továbbra is szerkeszthető, és futtatás után a kapcsolt eredmény frissíthető. A frissítés megtartja a láthatósági beállítást.
+
+A kiadványban az eredmények és felirataik megmaradnak. A HTML-ben és a nyomtatási PDF-ben a rejtett kód helyén üres blokk sem marad. A grafikonok megjelenítése a választott formátum támogatásától függ. A szöveges LaTeX-, MIF-, SLA- és XTG-kimenet az adatsorokat is tartalmazza.
+
+**Megosztáskor figyelj a fájltípusra.** A szerkeszthető `.omi` fájlban és a közös munkapéldányban a forráskód továbbra is olvasható. A kiadványba korábban külön szövegként vagy önálló szövegkeretbe másolt részleteket a beállítás nem távolítja el.
+
+## Helyi futtatás
+
+A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban és a kéziratból megnyitott kódblokkban is a **Helyi futtatás** gombbal indíthatod a teljes szerkesztőben lévő forrást. Az eredmény és a hibák a **Helyi kimenet** panelen jelennek meg. A **Leállítás** azonnal megszakítja a futtatást. A forrás vagy a nyelv megváltoztatása is leállítja a folyamatot.
+
+| Nyelv | Környezet | Kipróbálható példa |
+| --- | --- | --- |
+| Python | Python 3.12, a csomagolt standard könyvtárral | `print(sum(range(10)))` |
+| JavaScript | QuickJS, konzolos programok | `console.log(6 * 7)` |
+| TypeScript | Sucrase és QuickJS, típusellenőrzés nélkül | `const n: number = 42; console.log(n)` |
+| Lua | Lua 5.4 | `print(6 * 7)` |
+| SQL | SQLite, futásonként új, üres adatbázissal | `SELECT 6 * 7 AS eredmeny;` |
+
+A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, a kód beszúrása és az exportálás sem indítja el a programot.
+
+### Az eredmény beszúrása a kéziratba
+
+Nyisd meg a kódszerkesztőt egy szerkeszthető kéziratból. Sikeres futtatás után, ha van szöveges kimenet, a **Helyi kimenet** panel két műveletet kínál.
+
+- **Eredmény beszúrása** – Csak a kimenetet illeszti be az aktuális bekezdés vagy kódblokk után. Üres, önálló bekezdés esetén annak helyére kerül. A meglévő forráskód változatlan marad. Ha van mentetlen kódod, a szerkesztő nyitva marad, így fájlba mentheted.
+- **Kód és eredmény beszúrása** – Beilleszti a kódot vagy frissíti a megnyitott kódblokkot, majd közvetlenül utána beszúrja az eredményt. A két változtatást együtt vonhatod vissza.
+
+A zöld szegélyű eredményblokk szerkeszthető, megőrzi a sortöréseket és a behúzásokat. A kiírt HTML is szövegként jelenik meg. Az eredmény a kézirattal együtt menthető és megosztható. Újabb futtatáskor a korábban beillesztett eredmények megmaradnak.
+
+A forrás vagy a nyelv módosítása után futtasd újra a kódot. Hibaüzenetet, leállított futásból származó vagy a méretkorlát miatt csonkolt kimenetet a beszúró gombokkal nem lehet közzétenni.
+
+### Szerkeszthető táblázat és grafikon
+
+A **Helyi kimenet** panel a szabályos adatsorokat előnézetben mutatja. A **Kimenet formátuma** listában választhatsz egyszerű szöveget, táblázatot vagy grafikont. Ellenőrizd, hogy az első sor fejléc-e. A grafikon típusát is beállíthatod a beszúrás előtt.
+
+- A **Táblázat beszúrása** vagy **Grafikon beszúrása** gombbal csak az eredményt helyezed el. A forráskód is bekerül, ha a **Kód és táblázat beszúrása** vagy **Kód és grafikon beszúrása** lehetőséget választod.
+- A kéziratban közvetlenül átírhatod a táblázat celláit. A grafikon alatt nyisd le a forrásadatokat, és módosítsd a számokat vagy a feliratokat. A diagram az adatokat követi. A cím, a típus, a színezés és a jelmagyarázat később is változtatható.
+- A beillesztett táblázat és grafikon saját adatokat tárol a kéziratban. A kód újrafuttatása nem írja felül az előző eredményt. A beszúráshoz vizuális elemek szerkesztésére is jogosultnak kell lenned.
+
+#### Táblázat vagy grafikon kapcsolása a forráskódhoz
+
+Ha a **Kód és táblázat beszúrása** vagy a **Kód és grafikon beszúrása** gombot választod, az összekapcsolás alapból be van jelölve. A jelölést beszúrás előtt törölheted. Már megnyitott kéziratbeli kódblokknál az új eredményt a **Kapcsolás ehhez a kódblokkhoz** jelölőnégyzettel akkor is hozzárendelheted, ha csak az eredményt szúrod be.
+
+Korábban beszúrt eredményt is összekapcsolhatsz a forrásával.
+
+1. Kattints duplán a kézirat kódblokkjára, és nyisd le a **Kapcsolt eredmények** panelt.
+2. Válaszd ki a táblázatot vagy grafikont az aktuális tanulmányból. Kattints a **Kapcsolás ehhez a kódblokkhoz** gombra. A kapcsolat mentéséhez nem kell futtatni a kódot, és az adatok változatlanok maradnak.
+3. Módosítsd a kódot, majd indítsd el a **Helyi futtatás** műveletet. Felismerhető táblázatos kimenetnél a Stúdió előre kiválasztja a kapcsolt eredményt. Ellenőrizd az előnézetet, majd a megfelelő frissítőgombbal hagyd jóvá a cserét.
+
+Egy kódblokkhoz több eredmény is tartozhat. A **Kimenet helye** lista a figyelmeztetésből megnyitott elemet választja ki. Ha közvetlenül a kódot nyitod meg, a Stúdió először a nem naprakész, majd a még nem ellenőrzött eredmények közül ajánlja fel az elsőt. Ha mindegyik naprakész, a kézirat sorrendje szerinti első kapcsolt elemet választja ki. A többit a **Kapcsolt** jelölésről ismered fel. Egyszerre csak a kiválasztott elem frissül. Ha új példányt szeretnél, válaszd a **Beszúrás új elemként** lehetőséget.
+
+Egy eredménynek egyszerre egy forrása lehet. A **Kapcsolt eredmények** panelen a kapcsolat másik kódblokkhoz rendelhető vagy megszüntethető. A **Kapcsolat megszüntetése** mindkét elemet megőrzi.
+
+A kapcsolatot a Stúdió a kéziratbeli kódblokk azonosítójával menti az `.omi` fájlba. Ha a forrás csak külön fájlban van, a tartós kapcsolathoz előbb szúrd be a kódot a kéziratba. A fájl nevét és elérési útját a Stúdió nem használja az eredmény azonosítására. A kézirat megnyitása nem futtatja a kódot.
+
+#### Miből látom, hogy újra kell futtatni a kódot?
+
+Ha a kéziratban átírod a forrást, a kapcsolt táblázatnál vagy grafikonnál megjelenik a **Nem naprakész** jelzés. A kódszerkesztőben már gépelés közben láthatod, hány eredményt érint a módosítás. A programnyelv váltása is számít. A forrás elrejtése vagy a táblázat formázása nem változtatja meg az állapotot.
+
+1. Az érintett elemnél válaszd a **Forrás megnyitása újrafuttatáshoz** gombot. Ellenőrizd a kódot, majd válaszd a **Helyi újrafuttatás** gombot.
+2. Nézd meg az előnézetet és a kiválasztott célt. A futtatás önmagában még semmit sem ír át a kéziratban.
+3. Ha a kódszerkesztőben is változtattál a forráson, a **Kód és táblázat frissítése** vagy a **Kód és grafikon frissítése** gombbal mentsd együtt a kettőt. Ha csak az eredményt frissíted, a kéziratban maradó eltérő forrás miatt továbbra is láthatod a figyelmeztetést.
+
+A Stúdió minden eredményhez külön menti az utoljára elfogadott kód és programnyelv ellenőrzőösszegét az `.omi` fájlban. Ha visszaállítod azt a kódváltozatot, a jelzés eltűnik. A kézzel létrehozott és a korábbi, ellenőrzőösszeg nélküli kapcsolatok az első jóváhagyott frissítésig **Még nincs ellenőrizve** jelzést kapnak. Hiányzó vagy többször szereplő forrásazonosítónál ellenőrizd a kapcsolatot.
+
+A jelzés a forráskód változását követi. A kézzel módosított adatokat és a külső adatforrások változását nem ellenőrzi. Az ellenőrzőösszeg és a figyelmeztetés kimarad a publikációból.
+
+#### Együttes frissítés publikálás előtt
+
+A Stúdió a publikációs fájlok előállítása, a nyomdai előkészítés és az OJS- vagy OMP-átadás előkészítése előtt átnézi a teljes kéziratot. A kötet többi tanulmányát és a publikációból elrejtett kódblokkokat is ellenőrzi. Az egyszerű `.omi` mentéshez nem kell újrafuttatni a forrásokat.
+
+Ha minden kapcsolt eredmény naprakész, a művelet külön kérdés nélkül folytatódik. Egyébként megnyílik a **Kapcsolt eredmények ellenőrzése** ablak.
+
+1. Nézd át a felsorolt táblázatokat és grafikonokat. A Stúdió előre kijelöli az elavult, futtatható elemeket. A még nem ellenőrzött kapcsolatokat külön jelölheted ki. A hiányzó vagy nem egyértelmű kapcsolatot előbb a kéziratban kell javítani.
+2. A **Forrás megtekintése** alatt ellenőrizd a kódot, különösen másoktól kapott kéziratban. A **Kijelölt források újrafuttatása** gombbal indítsd a számítást. Ha egy kódblokk több eredményhez tartozik, egyszer fut le. A különböző források egymás után futnak a saját eszközödön.
+3. Ellenőrizd az adatok előnézetét és a méretváltozásokat. A Stúdió kiemeli a megváltozott cellákat. A **Frissítések alkalmazása** együtt cseréli a kijelölt adatokat. A kompatibilis formázás megmarad, a kézzel javított értékeket az új futás felülírja.
+
+Ha egy futás hibás, vagy az új adatok nem illenek az eredményhez, a teljes kijelölés változatlan marad. A **Kijelölés módosítása** gombbal kihagyhatod a hibás elemet. Ha marad ellenőrzendő eredmény, a publikálás megáll. A korábban ellenőrzött példányhoz kötött műveleteket, például a teljes lapszám átadásának előkészítését, frissítés után újra kell indítani.
+
+A **Mégse** megszakítja az adott műveletet. A **Folytatás frissítés nélkül** egyszeri döntés, amely megtartja a jelenlegi értékeket és a figyelmeztetéseket.
+
+#### Eredmények közös szerkesztésben
+
+A tulajdonos, a szerkesztő és az írási jogosultságú szerző szinkronizált kapcsolat mellett ugyanitt frissítheti egyszerre a kijelölt eredményeket. A megtekintő ellenőrizheti az állapotukat. Az elfogadásra váró, csak olvasható munkamenetben az együttes frissítés nem érhető el.
+
+A kód a frissítést kezdeményező eszközön fut. A többi szerkesztő a jóváhagyott adatokat egy közös módosításként kapja meg, akkor is, ha az elemek több tanulmányban vannak. Náluk a kód nem indul el.
+
+Ha az előnézet megnyitása óta a közös kézirat változott, indítsd újra az ellenőrzést. A Stúdió a régi előnézettel nem írja felül az időközben beérkezett módosításokat. A publikálás megvárja a szinkronizálás visszaigazolását. Ha a kapcsolat a jóváhagyás után megszakad, a helyi példány már mutathatja az új adatokat. Ellenőrizd a közös kéziratot újracsatlakozás után, mielőtt újra publikálnál.
+
+#### Ki frissítette az eredményt? Hogyan állíthatom vissza?
+
+Közös szerkesztésben a kapcsolt táblázat és grafikon felett látható, ki és mikor hozta létre, frissítette vagy állította vissza az eredményt. Együttes frissítésnél minden érintett elem ugyanazt az időpontot kapja. A megtekintők is láthatják az előzményeket. A kézi cellajavítások és a formázási műveletek külön nem szerepelnek a listában.
+
+1. Nyisd le az **Eredményelőzmények** listát. A legutóbbi korábbi változat áll elöl. Az adatok mérete és az első néhány sor segít azonosítani a változatot.
+2. Válaszd az **Eredmény visszaállítása** gombot a kívánt változatnál. Ellenőrizd az előnézetet, majd válaszd a **Visszaállítás jóváhagyása** gombot. Ehhez szerkesztési jog és szinkronizált kapcsolat kell. Ha közben valaki módosította az elemet, ellenőrizd újra a tartalmát.
+3. Csak az adott elem adatai cserélődnek le, a kézi adatjavításokat is beleértve. A Stúdió megtartja a feliratot és a kompatibilis formázást. A kód változatlan marad és nem fut le. Ha a visszaállított eredmény régebbi kódhoz tartozik, ismét megjelenik az elavultsági jelzés.
+4. A visszaállítás is bekerül az előzményekbe. A közvetlenül előtte látható adatokat ugyanebből a listából választhatod ki. A kapcsolat megszüntetése vagy másik forráshoz rendelése törli az elemhez tartozó listát.
+
+Az előzmények eredményenként legfeljebb 10 korábbi változatot őriznek, összesen 512 KiB mérethatárig. Nagy adatoknál kevesebb változat fér el, a keretnél nagyobb változat nem menthető a listába. Ha túl nagy az együttes frissítés, válassz egyszerre kevesebb elemet.
+
+A név a szerkesztő profiljából, az időpont a műveletet kezdeményező eszköz órájából származik. Az időpont a megtekintő helyi idejében jelenik meg. A szerkeszthető előzmények nem hitelesített naplóbejegyzések. A korábban nem rögzített nevet és időpontot utólag nem lehet megállapítani.
+
+**Megosztáskor** a közös munkapéldány és a szerkeszthető `.omi` fájl tartalmazza a neveket és a korábbi adatokat. A publikált változatból a Stúdió kihagyja az eredményelőzményeket.
+
+#### Korábbi és aktuális eredmények összehasonlítása
+
+A kapcsolt táblázat vagy grafikon felett nyisd le az **Eredményelőzmények** listát. Keresd meg a kívánt változatot, majd válaszd az **Összehasonlítás az aktuálissal** gombot. Ezt megtekintőként is megteheted. Az összehasonlítás a saját eszközödön történik, a kód nem fut le, és a kézirat változatlan marad.
+
+- **Táblázat.** A sárga cellákban nyíl mutat a korábbi értékről az aktuálisra. Az új értékeket zöld háttér és pluszjel, a törölteket piros háttér és mínuszjel jelöli. Az üres cella külön jelzést kap. A változatlan sorokat és oszlopokat elrejtheted. A sorszámok és az oszlopszámok szűrés után is az eredeti helyet mutatják.
+- **Grafikon.** A felső sáv a korábbi, az alsó az aktuális érték. Az összes adatpont közös skálát használ. A számok mellett zárójelben láthatod az előjeles különbséget. A **Csak a változott adatpontok** szűrővel a módosított kategória- és sorozatnevekhez tartozó pontokat is megtalálod. Az **Adattáblázat** gombbal a pontos cellaértékeket nézheted meg.
+- **Eredeti grafikonok.** A **Változások kiemelése az eredeti grafikonokon** részt lenyitva karikák jelzik az érintett pontokat, oszlopokat vagy körcikkeket. A két ábra az aktuális grafikontípust és külön léptéket használ. Ez a nézet akkor érhető el, ha mindkét adatsor ábrázolható, legfeljebb 12 kategóriával és 5 adatsorral. Nagyobb eredményeknél a sávok és a táblázat lapozásával nézheted át az összes adatot.
+
+**Kulcsoszlop választása**
+
+Alapbeállításként a Stúdió hely szerint párosítja a sorokat. Ha a két változatban eltér a sorrend, válassz a **Kulcsoszlop** listából olyan oszlopot, amely mindkét változatban egyértelműen azonosítja a sorokat. Ilyen lehet például egy leltári szám vagy egy grafikon egyedi évszámokat tartalmazó oszlopa.
+
+- Azonos kulcs mellett a sor áthelyezése önmagában nem számít változásnak. A táblázat bal szélén a korábbi és az aktuális sorszámot látod. Szűrés és lapozás közben a kulcsoszlop az első adatoszlop marad.
+- A Stúdió az aktuális sorrendet követi, majd a törölt sorokat a lista végén mutatja. Ha maga a kulcs változott meg, a régi sor töröltként, az új hozzáadottként jelenik meg. A grafikonokon mindkét változatban a megfelelő adatpont kap kiemelést.
+- A kulcsok pontos szövege számít, így például a `01` és az `1` külön azonosító. Üres, csak szóközből álló vagy ismétlődő kulcsnál a Stúdió megjelöli az érintett változatot és sort. Válassz másik kulcsot, vagy térj vissza a **Párosítás hely szerint** beállításhoz.
+- A Stúdió az aktuális táblázatban beállított fejlécsorokat mindkét változatban kihagyja a kulcsok keresésekor. Grafikonon az első sor a fejléc. A fejléceket és az oszlopokat továbbra is hely szerint hasonlítja össze.
+
+A választás csak a megnyitott összehasonlításra érvényes. Az összesítés a fejléc celláit is figyelembe veszi. A formázás és a forráskód eltéréseit ez a nézet nem vizsgálja.
+
+Ha egy másik szerkesztő közben megváltoztatja az eredményt, zárd be az ablakot, és válaszd ki újra az összehasonlítandó változatot. A visszaállítást továbbra is külön kell jóváhagyni.
+
+#### Korábbi eredmény frissítése
+
+1. Kattints duplán a kézirat kódblokkjára. Ha a forrást külön fájlba mentetted, nyisd meg a kódszerkesztőt a kéziratból, majd töltsd be a fájlt.
+2. Módosítsd a kódot, és válaszd a **Helyi futtatás** gombot. A **Kimenet helye** listában keresd meg a korábbi táblázatot vagy grafikont. A sorszám, a cím vagy a fejléc és a méret segít azonosítani. Kapcsolt eredmény hiányában az alapbeállítás a **Beszúrás új elemként**.
+3. Ellenőrizd az előnézetet és a méretváltozást. A **Táblázat frissítése** vagy a **Grafikon frissítése** csak az adatokat cseréli. A kézzel javított értékeket is felülírja. Ha a kéziratban a kódot is módosítani szeretnéd, válaszd a **Kód és táblázat frissítése** vagy a **Kód és grafikon frissítése** gombot. A két módosítást egy lépésben vonhatod vissza.
+
+A grafikon típusa, stílusa, címe, felirata, rácsa, értékjelzése és jelmagyarázata megmarad. Ha az új adatok nem ábrázolhatók a korábbi típussal, válassz másik célt, vagy szúrj be új grafikont.
+
+A táblázatban a megmaradó cellák helye határozza meg a formázást. Ha a kód átrendezi a sorokat, az adott helyen marad például a háttérszín. Megmarad a táblázat felirata, stílusa, fejlécbeállítása, az oszlopszélességek aránya, a sormagasság és az egységesen formázott cellaszöveg stílusa is. A táblázatból kikerülő sorok és oszlopok egyedi beállításai törlődnek.
+
+Ha az új érték egyesített cella alá kerülne, vagy a csere összetett tartalmat, például jegyzetet, hivatkozást vagy eltérően formázott szövegrészeket érintene, a Stúdió letiltja a frissítést. Az eredményt ilyenkor új elemként is beszúrhatod.
+
+#### Python
+
+Másold a következő példát a szerkesztőbe, válaszd a Python nyelvet, majd indítsd el a futtatást.
+
+```python
+import omi
+
+adatok = [
+    ["Év", "Levelek", "Jegyzőkönyvek"],
+    ["1700", 12, 4],
+    ["1701", 18, 7],
+    ["1702", 15, 5],
+]
+omi.chart("line", adatok, "Fennmaradt iratok", caption="Szemléltető adatok")
+```
+
+Táblázathoz az utolsó sor helyére írd az `omi.table(adatok, header=True, caption="Szemléltető adatok")` hívást. Az `omi` modult a Stúdió helyi Python-futtatója biztosítja.
+
+#### JavaScript és TypeScript
+
+```javascript
+const adatok = [["Iratfajta", "Darab"], ["Levél", 12], ["Jegyzőkönyv", 4]];
+console.chart("bar", adatok, "Iratfajták");
+```
+
+Táblázat kiírásához használd a `console.table(adatok)` hívást. Rekordok listája is megadható, például `console.table([{év: 1700, darab: 12}, {év: 1701, darab: 18}])`.
+
+#### SQL és egyéb kimenetek
+
+Az SQL-lekérdezés oszlopnevei adják a fejlécet. Például futtasd az alábbi lekérdezést, majd válaszd a grafikon formátumot.
+
+```sql
+SELECT 'Levél' AS Iratfajta, 12 AS Darab
+UNION ALL SELECT 'Jegyzőkönyv', 4;
+```
+
+Más nyelvekből, például Luából is kiírhatsz tabulátorral, pontosvesszővel vagy vesszővel tagolt sorokat. A Stúdió JSON-mátrixot és azonos mezőkből álló JSON-rekordlistát is felismer. Futtatásonként egyetlen összefüggő adathalmazt írj ki, kísérő naplósorok nélkül. Hibás vagy túl nagy adatszerkezet esetén a teljes, sikeres kimenet szövegként érhető el.
+
+#### A grafikon adatai
+
+Az első oszlop általában a kategóriákat, a többi oszlop a számszerű adatsorokat adja meg. Hiányzó értéket a futtató nem helyettesít automatikusan nullával. Kör- és gyűrűdiagramhoz egyetlen nemnegatív adatsor kell, pozitív összeggel. A pontdiagram X és Y oszlopot vár, amelyeket megelőzhet egy feliratoszlop.
+
+A típusok kódban használható nevei `bar`, `horizontal-bar`, `stacked-bar`, `stacked-100`, `line`, `area`, `pie`, `donut`, `scatter` és `radar`. A grafikon előnézete az első 12 kategóriát mutatja. A táblázat előnézete legfeljebb 30 sort és 12 oszlopot mutat. A forrásadatok a Stúdió 10 000 cellás és a futtató 64 KiB-os kimeneti korlátján belül teljes egészükben bekerülnek a kéziratba.
+
+A szerkeszthető ábrához az adatokat kell kiírni. Egy kész PNG vagy SVG képből a Stúdió nem állítja vissza az eredeti számsorokat.
+
+### Erőforrások és adatkezelés
+
+A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le a kiválasztott futtatómotort. A Python motor tömörítés előtt mintegy 26 MB. A böngésző és a hálózat beállításaitól függ, hogy gyorsítótárból vagy hálózatról érkezik. A programot a saját eszközöd hajtja végre egy elkülönített WebAssembly-környezetben, külön munkaszálon. A futtató nem küldi a forráskódot és a kimenetet a szerverre. A kéziratba beillesztett kódra továbbra is a kézirat mentési és megosztási beállításai érvényesek.
+
+- A futtatás feltétele a WebAssembly és a Web Worker támogatása. Ha a motor nem érhető el, a forrás továbbra is szerkeszthető. Szerveroldali futtatásra nincs átváltás.
+- A forrás legfeljebb 256 KiB UTF-8 szöveg lehet. Az időkorlát 5 másodperc a motor előkészítése után. A WebAssembly lineáris memóriájának felső határa 64 MiB, a kimeneté 64 KiB.
+- A program nem kap hozzáférést a Stúdió felületéhez, a teljes kézirathoz, a készülék fájljaihoz, külső hálózathoz vagy rendszerparancsokhoz. Külső csomagok telepítése és interaktív adatbevitel nem támogatott.
+- Csak ellenőrzött forrást indíts el. Minden futtatás friss környezetben kezdődik, az előző futás változói és táblái nem maradnak meg.
+
+## Gyorsbillentyűk
+
+| Művelet | Billentyű |
+| --- | --- |
+| Helyi futtatás a kódmezőből | Ctrl+Enter |
+| Megnyitás, mentés | Ctrl+O, Ctrl+S |
+| Keresés és csere | Ctrl+F |
+| Visszavonás, ismétlés | Ctrl+Z, Ctrl+Shift+Z |
+| Behúzás növelése, csökkentése | Tab, Shift+Tab |
+
+macOS-en a Ctrl helyett a Command billentyű használható. A behúzáshoz két vagy négy szóköz, illetve tabulátor választható.
+
+**Többoszlopos kulcs és megjegyzett beállítás**
+
+Ha egy település több évben is szerepel, válaszd ki a települést a **Kulcsoszlop** listában, majd az **Oszlop hozzáadása** listában az évet. További oszlopokat is hozzáadhatsz. A teljes kombinációnak kell egyedinek lennie, és minden része legyen kitöltve. Az egyes részek írásmódja, a szóközök és a kezdő nullák is számítanak.
+
+A Stúdió az utolsó érvényes választást felhasználónként, dokumentumonként és eredményenként külön menti az eszközön. A társszerzők beállításai és a kézirat változatlanok maradnak. A mentéshez oszlopsorszámokat és ellenőrző lenyomatokat használ. Ha a kiválasztott oszlop hiányzik vagy az aktuális fejléce megváltozott, a Stúdió figyelmeztet. A **Párosítás hely szerint** törli a mentett kulcsot.
+
+## Új projekt
+
+A kezdőképernyőn vagy a dokumentummenüben válaszd az **Új projekt** lehetőséget. Adj nevet a projektnek. Írhatsz kezdő jegyzeteket és kérhetsz egy üres kódblokkot JavaScript, TypeScript, Python, Lua vagy SQL nyelven. A **Létrehozás** gomb megnyitja a szerkesztőt. A kód csak a futtatási parancsra indul el.
+
+A **Forráskód hozzáadása** gombbal új kódblokkot fűzhetsz a projekt végéhez. A szerkesztőben megadhatod a fájlnevét. A projekt listájából választhatsz a források közül, majd a **Forráskód szerkesztése** gombbal megnyithatod a kijelölt kódot. A listában a sorszám különbözteti meg az azonos nevű blokkokat. Átnevezéskor a kapcsolt eredmények a blokk azonosítója alapján továbbra is a megfelelő forráshoz tartoznak.
+
+A projektet a Stúdió dokumentummentésével egyetlen `.omi` fájlba mentheted a jegyzetekkel, a forrásokkal és az eredményekkel együtt. A kódszerkesztő fájlmentése csak az aktuális forrást menti külön. A blokkok külön futnak, egymás fájljait nem töltik be. A projekt létrehozása nem hoz létre GitHub-tárolót.

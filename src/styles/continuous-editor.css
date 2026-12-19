@@ -1048,3 +1048,75 @@
 .omi-collaboration-inbox button { padding: 0.45rem 0.7rem; border: 0; border-radius: 0.45rem; background: #6d2831; color: #fff; font: inherit; }
 .omi-collaboration-inbox button.secondary { background: #eef0f4; color: #263248; }
 .omi-collaboration-inbox p { margin: 0; font-size: 0.85rem; }
+
+.omi-continuous-tiptap-editor pre {
+  padding: .8em 1em;
+  border-inline-start: 3px solid #6d2130;
+  background: #f5f6f8;
+  color: #25282d;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+  tab-size: 4;
+  hyphens: none;
+}
+.omi-continuous-tiptap-editor pre code {
+  font: .9em/1.5 'Cascadia Mono', Consolas, monospace;
+}
+.omi-continuous-tiptap-editor pre:has(> code.language-output) {
+  border-inline-start-color: #185e52;
+  background: #f0f7f5;
+}
+.omi-continuous-tiptap-editor pre[data-omi-hidden-code] { border-inline-start-style: dashed; }
+.omi-continuous-tiptap-editor pre[data-omi-hidden-code]::before {
+  content: attr(data-omi-hidden-code);
+  display: block;
+  margin-bottom: .4em;
+  font: 600 12px/1.4 system-ui, sans-serif;
+  color: #6d2130;
+  user-select: none;
+}
+@media print {
+  pre[data-omi-hidden-code] { display: none !important; }
+}
+
+.omi-continuous-visual .omi-linked-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  background: #fff4d8;
+  color: #704300;
+  border-inline-start: 3px solid #c78616;
+  padding: 6px 10px;
+  margin-block: 4px 8px;
+  font: 500 14px/1.4 system-ui, sans-serif;
+}
+.omi-continuous-visual .omi-linked-status button {
+  background: transparent;
+  border: none;
+  padding: 4px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+@media print {
+  .omi-continuous-visual .omi-linked-status { display: none; }
+}
+
+.omi-continuous-visual .omi-linked-history {
+  margin-block: 4px 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid #6c93b0;
+  font: 400 13px/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.omi-linked-history summary { cursor: pointer; font-weight: 600; }
+.omi-linked-history ol { padding-inline-start: 20px; max-height: 22rem; overflow: auto; }
+.omi-linked-history li { padding-block: 6px; border-bottom: 1px solid #8894a640; }
+.omi-linked-history button { margin: 4px 8px 4px 0; font: inherit; }
+.omi-history-preview { background: #8894a615; padding: 4px 8px; font-variant-numeric: tabular-nums; }
+@media print {
+  .omi-continuous-visual .omi-linked-history { display: none; }
+}

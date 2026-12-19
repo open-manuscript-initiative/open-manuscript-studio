@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
 import { getStudioApiBaseUrl } from '../services/studioServer';
 import { useEffect, useRef, useState } from 'react';
@@ -154,6 +155,7 @@ export function OjsPublicationTransferPanel({
   ];
   async function prepare() {
     if (!target || busy) return;
+    if (!await beforePublication(uiLocale)) return;
     invalidate();
     setBusy('prepare');
     try {

@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { getCatalogSurface } from '../i18n/catalogSurface';
@@ -55,6 +56,7 @@ export function OmpChapterPrintedPagePanel({ connections, disabled }: { connecti
   const fail = (cause: unknown) => setError(publicationErrorMessage(locale, cause, String(cause)));
   async function inspect() {
     if (lock.current || disabled || uncertain || !connection) return;
+    if (!await beforePublication(locale)) return;
     try { publicationProvenanceBudget.assertAvailable(); }
     catch (cause) { fail(cause); return; }
     lock.current = true; setBusy(true); setError(''); setInspection(undefined); setConfirmed(false); setReceipts([]);

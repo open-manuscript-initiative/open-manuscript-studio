@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { matchesImportedJournalArticle } from '../model/issueStudyCitationMetadata';
 import { readOmpVolumeOrigin, OMP_VOLUME_ORIGIN, LEGACY_OMP_VOLUME_ORIGIN } from '../model/ompVolumeOrigin';
 import { ompVolumeMetadataTarget } from '../model/ompVolumeMetadataTarget';
@@ -340,6 +341,7 @@ function PublicationArtifactForm({
 
   async function prepare(): Promise<void> {
     if (!target || !formatAllowed || busy) return;
+    if (!await beforePublication(uiLocale)) return;
     invalidatePrepared();
     setBusy('prepare');
 

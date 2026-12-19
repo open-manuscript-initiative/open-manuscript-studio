@@ -45,31 +45,40 @@ export function findManuscriptBlock(sections: readonly OmiSection[], blockId: st
   return undefined;
 }
 
-/** Apply an inline-block transformation at any depth, preserving unchanged objects. */
+/** Apply a transformation at any depth, preserving unchanged objects.
+ * A null result omits this block but retains its independently editable children. */
 export function mapManuscriptBlocks(
   sections: readonly OmiSection[],
-  transform: (block: OmiBlock) => OmiBlock,
+  transform: (block: OmiBlock) => OmiBlock | null,
 ): OmiSection[] {
   const active = new Set<object>();
 
-  function mapBlock(block: OmiBlock): OmiBlock {
-    if (active.has(block)) return block;
-    active.add(block);
-    const children = block.children?.map(mapBlock);
-    active.delete(block);
-    const withChildren = children && children.some((child, index) => child !== block.children?.[index])
-      ? { ...block, children }
-      : block;
-    return transform(withChildren);
+  function mapBlocks(items: OmiBlock[]): OmiBlock[] {
+    const result: OmiBlock[] = [];
+    let changed = false;
+    for (const block of items) {
+      if (active.has(block)) {
+        result.push(block);
+        continue;
+      }
+      active.add(block);
+      const children = block.children && mapBlocks(block.children);
+      active.delete(block);
+      const next = transform(children === block.children ? block : { ...block, children });
+      if (next !== block) changed = true;
+      if (next) result.push(next);
+      else if (children) for (const child of children) result.push(child);
+    }
+    return changed ? result : items;
   }
 
   function mapSection(section: OmiSection): OmiSection {
     if (active.has(section)) return section;
     active.add(section);
-    const blocks = section.blocks.map(mapBlock);
+    const blocks = mapBlocks(section.blocks);
     const children = section.children?.map(mapSection);
     active.delete(section);
-    const blocksChanged = blocks.some((block, index) => block !== section.blocks[index]);
+    const blocksChanged = blocks !== section.blocks;
     const childrenChanged = children?.some((child, index) => child !== section.children?.[index]) ?? false;
     return blocksChanged || childrenChanged
       ? { ...section, ...(blocksChanged ? { blocks } : {}), ...(childrenChanged ? { children } : {}) }

@@ -1,4 +1,5 @@
-import { Check, ChevronDown, FilePenLine, LayoutTemplate, Printer, SpellCheck } from 'lucide-react';
+import { useCodeEditor } from './code/useCodeEditor';
+import { Check, CodeXml, ChevronDown, FilePenLine, LayoutTemplate, Printer, SpellCheck } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from '../i18n';
 import { getWorkspaceSwitcherCopy } from '../i18n/workspaceSwitcher';
@@ -21,6 +22,7 @@ interface WorkspaceSwitcherProps {
 export function WorkspaceSwitcher({ active, available, onSelect, unavailableReason }: WorkspaceSwitcherProps) {
   const { locale } = useTranslation();
   const copy = getWorkspaceSwitcherCopy(locale);
+  const code = useCodeEditor(locale);
   const menuId = useId();
   const triggerId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -49,7 +51,7 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
       }).catch(() => {});
     };
   }, [previewId]);
-  const itemCount = workspaceIds.length + 1;
+  const itemCount = workspaceIds.length + 2;
   const ActiveIcon = icons[workspaceRegistry[active].icon];
 
   const openMenu = (index = workspaceIds.indexOf(active)) => {
@@ -165,8 +167,15 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
             }}>
             <Printer size={17} aria-hidden="true" /><span>{copy.printPreview}</span>
           </button>
+          <button type="button" role="menuitem" tabIndex={-1}
+            ref={element => { itemRefs.current[workspaceIds.length + 1] = element; }}
+            onKeyDown={event => handleItemKey(event, workspaceIds.length + 1)}
+            onClick={() => { closeMenu(true); code.openCode(); }}>
+            <CodeXml size={17} aria-hidden="true" /><span>{code.label}</span>
+          </button>
         </div>
       ) : null}
+      {code.dialog}
       {previewId && previewId === documentId && !enteringFullscreen &&
         <WorkspacePrintPreview title={copy.printPreview} onClose={() => setPreviewId(null)} />}
     </div>

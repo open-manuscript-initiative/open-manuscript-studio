@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
 import { useStudioStore } from '../app/useStudioStore';
@@ -67,6 +68,7 @@ export function OmpVolumeBatchPanel({ connections, disabled, onBusy }: { connect
   }
   async function prepare() {
     if (lock.current || disabled || uncertain || !target || !selected.length) return;
+    if (!await beforePublication(uiLocale)) return;
     start(); clear();
     try {
       await externalizeActiveManuscriptAssets();

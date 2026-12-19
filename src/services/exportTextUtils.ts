@@ -1,3 +1,4 @@
+import { tableToDelimitedText } from '../model/visualBlocks';
 import { visualTextBoxText } from '../model/textBoxes';
 import type { OmiBlock, OmiManuscript } from '../types/omi';
 
@@ -15,6 +16,12 @@ export function blockPlainText(block: OmiBlock): string {
   if (block.visual) {
     const caption = 'caption' in block.visual ? block.visual.caption : undefined;
     const label = block.visual.kind.charAt(0).toUpperCase() + block.visual.kind.slice(1);
+    // Text-only exporters still need the values when the originating
+    // listing is omitted. Each adapter applies its own escaping afterwards.
+    if (block.visual.kind === 'table' || block.visual.kind === 'chart') {
+      const title = block.visual.kind === 'chart' ? block.visual.title?.trim() : undefined;
+      return [caption?.trim() || title || '[' + label + ']', tableToDelimitedText(block.visual.cells)].join('\n');
+    }
     return [caption?.trim() ? `[${label}: ${caption.trim()}]` : `[${label}]`, visualTextBoxText(block.visual)].filter(Boolean).join('\n');
   }
 

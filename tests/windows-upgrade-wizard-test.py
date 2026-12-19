@@ -549,6 +549,32 @@ class WebViewStartupGuards(unittest.TestCase):
         self.api['subprocess'].Popen.assert_called_once()
         self.api['subprocess'].run.assert_called_once()
 
+    def test_slow_target_response_polls_same_listener_until_studio_is_ready(self):
+        self.client.getresponse.side_effect = [self.response, TimeoutError(), self.response, self.response]
+        self.response.read.side_effect = [b'[]', TimeoutError(), self.response.read.return_value]
+        self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.assertEqual(self.connect.call_args_list, [call('127.0.0.1', 50101, timeout=4)] * 4)
+        self.assertEqual(self.client.close.call_count, 4)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.api['subprocess'].run.assert_called_once()
+        self.assertEqual(self.command.call_args.args[0], 50101)
+
+    def test_permanent_response_timeout_does_not_seed_or_relaunch(self):
+        self.client.getresponse.side_effect = TimeoutError()
+        with self.assertRaisesRegex(RuntimeError, 'did not expose the Studio page.*target list timed out'):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.assertEqual(self.clock, 90)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.command.assert_not_called()
+
+    def test_refusal_after_a_response_timeout_is_a_disappearing_listener(self):
+        self.client.getresponse.side_effect = TimeoutError()
+        self.client.request.side_effect = [None, ConnectionRefusedError()]
+        with self.assertRaisesRegex(RuntimeError, 'listener disappeared'):
+            self.upgrade.native_ui_check(self.app, 'seed', self.command)
+        self.api['subprocess'].Popen.assert_called_once()
+        self.command.assert_not_called()
+
     def test_lookalike_origin_never_seeds_or_relaunches(self):
         self.response.read.return_value = b'[{"type":"page","url":"http://tauri.localhost.invalid/"}]'
         with self.assertRaisesRegex(RuntimeError, 'did not expose the Studio page.*other page'):

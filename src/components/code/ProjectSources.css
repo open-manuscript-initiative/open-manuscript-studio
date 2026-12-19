@@ -1,0 +1,31 @@
+.omi-project-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  padding: .65rem;
+  margin-bottom: 1rem;
+  border: 1px solid #d5dfe2;
+  border-radius: .65rem;
+  background: #f0f6f7;
+  color: #233642;
+  font: 14px/1.35 system-ui, sans-serif;
+}
+.omi-project-sources button, .omi-project-sources select {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 2.5rem;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: .45rem;
+  border: 1px solid #b9c9cf;
+  color: inherit;
+  background: white;
+  font: inherit;
+  padding: .4rem .65rem;
+  cursor: pointer;
+}
+.omi-project-sources select { flex: 1 1 10rem; }
+.omi-project-sources button:hover { border-color: #7c2d3f; }
+@media print { .omi-project-sources { display: none; } }

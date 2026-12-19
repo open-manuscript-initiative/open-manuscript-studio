@@ -1,3 +1,4 @@
+import { indent } from './indentPublicationMarkup';
 import { importedOjsIssueFields } from '../model/ojsIssuePublication';
 import { publicationDoi, publicationDoiUrl } from '../model/publicationDoi';
 import { documentArticleDoi } from '../model/publicationRunningShortcodes';
@@ -223,6 +224,7 @@ export function renderHtmlArticle(
     `  <title>${escapeHtml(title)}</title>`,
     '  <style>',
     indent(renderProfileCss(profile), 2),
+    article.includes('<pre><code') ? '    .manuscript-section pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; text-align: start; hyphens: none; }' : '',
     '  </style>',
     state.pagedNotes ? `<style data-omi-paged-notes>\n${PAGED_NOTE_CSS}\n</style>` : '',
     matterBefore.length || matterAfter.length ? `<style data-omi-publication-matter>\n${publicationMatterCss(profile, spineWidth)}\n</style>` : '',
@@ -867,8 +869,11 @@ function renderJsonNode(node: JsonNode, state: RenderState): string {
     }
     case 'listItem':
       return `<li>${children()}</li>`;
-    case 'codeBlock':
-      return `<pre><code>${escapeHtml(textContent(node))}</code></pre>`;
+    case 'codeBlock': {
+      const language = stringAttr(node.attrs, 'language');
+      const className = language && /^[a-zA-Z0-9_+-]{1,32}$/.test(language) ? ` class="language-${language}"` : '';
+      return `<pre><code${className}>${escapeHtml(textContent(node))}</code></pre>`;
+    }
     case 'heading': {
       const level = Math.min(6, Math.max(2, integerAttr(node.attrs, 'level') ?? 3));
       return `<h${level}>${children()}</h${level}>`;
@@ -1388,14 +1393,6 @@ function escapeHtml(value: string): string {
 
 function escapeAttribute(value: string): string {
   return escapeHtml(value).replace(/'/g, '&#39;');
-}
-
-function indent(value: string, depth: number): string {
-  const prefix = '  '.repeat(depth);
-  return value
-    .split('\n')
-    .map((line) => (line ? `${prefix}${line}` : line))
-    .join('\n');
 }
 
 function fileStem(manuscript: Pick<OmiManuscript, 'title' | 'id'>): string {

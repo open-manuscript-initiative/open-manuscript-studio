@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { InstitutionalPdfSimulation } from './InstitutionalPdfSimulation';
 import { NativePdfInspection } from './NativePdfInspection';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
@@ -160,6 +161,7 @@ export function PublicationStyleExportPanel() {
 
   async function prepareHandoff(): Promise<void> {
     if (busy) return;
+    if (!await beforePublication(locale)) return;
     setBusy('handoff'); setMessage(''); setHandoff(null); setWebDownload(null);
     try {
       const source = useStudioStore.getState().manuscript;
@@ -191,6 +193,7 @@ export function PublicationStyleExportPanel() {
 
   async function exportHtml(): Promise<void> {
     if (busy) return;
+    if (!await beforePublication(locale)) return;
     setBusy('html');
     setMessage('');
     setWebDownload(null);
@@ -244,6 +247,7 @@ export function PublicationStyleExportPanel() {
 
   async function exportPdf(preview = false): Promise<void> {
     if (busy || pdfInFlight.current) return;
+    if (!await beforePublication(locale)) return;
     pdfInFlight.current = true;
     setBusy('pdf');
     setMessage('');

@@ -1,3 +1,5 @@
+import { sharedRefreshPending } from './code/sharedResults';
+import { registerResultsOwner } from './code/beforePublication';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { translateCatalog } from '../i18n/translate';
@@ -42,6 +44,7 @@ import {
 } from '../editor/progressiveStudyMounting';
 import { useTranslation, tCatalog } from '../i18n';
 import { getCollaborationPanelCopy } from '../i18n/collaborationPanel';
+import { projectCopy } from '../i18n/project';
 import { useAuthStore, getCurrentUser } from '../store/authStore';
 import { listCloudConnections, uploadCloudBackup, type CloudConnection } from '../services/cloudStorageApi';
 import { buildOmiContainer, OMI_CONTAINER_VERSION } from '../services/omiContainer';
@@ -86,6 +89,7 @@ interface CollaborationSession {
   document: Y.Doc;
   scope: string;
   explicitAcceptance: boolean;
+  mayRefreshResults: () => boolean;
   readAcceptanceEvidence: () => Omit<CollaborationAcceptanceContext, 'manuscript' | 'pendingChangeSet'> | null;
   editable: boolean;
   provider: HocuspocusProvider;
@@ -350,7 +354,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   );
   const structure = getDocumentStructureProfile(manuscript);
   const studies = useMemo(() => {
-    if (structure.kind === 'study' && manuscript.sections.length > 0) {
+    if (structure.kind !== 'volume' && manuscript.sections.length > 0) {
       return [{
         rootSectionId: manuscript.sections[0]!.id,
         sections: manuscript.sections,
@@ -448,6 +452,20 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
   const [collaborationStatus, setCollaborationStatus] = useState('');
   const [transportFeedback, setTransportFeedback] = useState<{ scope: string; phase: CollaborationTransportPhase } | null>(null);
   const transportPhase = transportFeedback?.scope === collaborationScope ? transportFeedback.phase : null;
+  const resultRoots = JSON.stringify(studies.map(study => study.rootSectionId));
+  useLayoutEffect(() => {
+    if (explicitMutationLock || workspace?.publicationReader) return;
+    if (!collaborativeOwner) return registerResultsOwner(manuscript.id);
+    if (collaborationProbe?.scope !== collaborationScope || collaborationProbe.kind !== 'shared' ||
+        !currentUser || !collaborationSession || collaborationSession.explicitAcceptance) return;
+    return registerResultsOwner(manuscript.id, {
+      actor: currentUser.profile.fullName?.trim() || currentUser.id,
+      document: collaborationSession.document, provider: collaborationSession.provider,
+      roots: JSON.parse(resultRoots) as string[],
+      mayWrite: () => collaborationSession.editable && transportPhase === 'synchronized' && collaborationSession.mayRefreshResults(),
+    });
+  }, [collaborativeOwner, explicitMutationLock, workspace?.publicationReader, manuscript.id,
+    collaborationScope, collaborationSession, collaborationProbe, transportPhase, resultRoots, currentUser]);
   const acceptanceInFlight = useRef(false);
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [acceptanceResult, setAcceptanceResult] = useState<{ scope: string; success: boolean } | null>(null);
@@ -468,7 +486,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
     setAcceptanceBusy(true);
     setAcceptanceResult(null);
     try {
-      const success = await acceptCurrentCollaborationContent(session.readAcceptanceEvidence, true, structure.kind === 'study');
+      const success = await acceptCurrentCollaborationContent(session.readAcceptanceEvidence, true, structure.kind !== 'volume');
       if (activeCollaborationScope.current === session.scope) setAcceptanceResult({ scope: session.scope, success });
     } catch {
       if (activeCollaborationScope.current === session.scope) setAcceptanceResult({ scope: session.scope, success: false });
@@ -614,6 +632,9 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         // their legacy behavior; never silently strand edits in a hidden CRDT.
         const explicitAcceptance = explicitAcceptanceRequested;
         owned = { document, provider, scope, explicitAcceptance, editable: !explicitAcceptance && member.role !== 'VIEWER',
+          mayRefreshResults: () => current() && !explicitAcceptance && authenticated &&
+            latestTicket.documentId === manuscript.id && Date.parse(latestTicket.expiresAt) > Date.now() &&
+            (latestTicket.role === 'OWNER' || latestTicket.role === 'EDITOR' || latestTicket.role === 'AUTHOR'),
           readAcceptanceEvidence: () => current() && latestTicket.documentId === manuscript.id
             ? readCollaborationAcceptanceEvidence({ accountId: currentUser.id, tabId: collaborationTabId,
                 manuscriptId: manuscript.id, document, synchronized: provider.synced, authenticated,
@@ -646,6 +667,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
           const current = useStudioStore.getState().manuscript;
           const packaged = await buildOmiContainer(current);
           if (cancelled || current.id !== manuscript.id || useStudioStore.getState().manuscript !== current || !packaged.validForExport) return;
+          if (sharedRefreshPending(collaborationSession)) return;
           await publishSharedManuscriptPackage({
             documentId: current.id,
             packageVersion: OMI_CONTAINER_VERSION,
@@ -849,14 +871,14 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
         const showNotes = currentStudyNotesVisible
           && currentStudy?.rootSectionId === study.rootSectionId;
         return (
-          <Fragment key={structure.kind === 'study' ? manuscript.id : study.rootSectionId}>
+          <Fragment key={structure.kind !== 'volume' ? manuscript.id : study.rootSectionId}>
             <ProgressiveStudyEditor
               parked={wholeVolume}
               suspended={suspended}
               study={study}
               sectionNumbers={sectionNumbers}
               manuscriptLanguage={manuscript.locale}
-              ariaLabel={`${copy.study}: ${title}`}
+              ariaLabel={structure.kind === 'project' ? projectCopy(locale).project + ' · ' + manuscript.title : `${copy.study}: ${title}`}
               defer={progressiveStudyMounting}
               selected={study.sections.some(
                 (section) => section.id === selectedSectionId,
@@ -869,7 +891,7 @@ export function ContinuousManuscriptEditor({ suspended = false }: { suspended?: 
                   0,
                 ),
               )}
-              documentWide={structure.kind === 'study'}
+              documentWide={structure.kind !== 'volume'}
               shareStudySurface={structure.kind === 'volume' && (structure.volumeKind === 'monograph' || studies.length > 1)}
               showContributors={
                 structure.kind === 'volume'

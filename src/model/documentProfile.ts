@@ -1,6 +1,6 @@
 import type { OmiManuscriptState } from '../types/omi';
 
-export type OmiDocumentKind = 'study' | 'volume';
+export type OmiDocumentKind = 'study' | 'volume' | 'project';
 export type OmiVolumeKind = 'monograph' | 'edited-volume';
 export type OmiNoteNumberingScope = 'continuous' | 'study' | 'section';
 export type OmiBackMatterPlacement = 'study-end' | 'volume-end';
@@ -16,7 +16,7 @@ export interface OmiDocumentStructureProfile {
 
 declare module '../types/omi' {
   interface OmiManuscriptState {
-    /** Authoring structure for a standalone study, monograph, or edited volume. */
+    /** Authoring structure for a study, project, monograph, or edited volume. */
     documentStructure?: OmiDocumentStructureProfile;
   }
 }
@@ -25,7 +25,7 @@ export function createDocumentStructureProfile(
   kind: OmiDocumentKind,
   volumeKind?: OmiVolumeKind,
 ): OmiDocumentStructureProfile {
-  if (kind === 'study') {
+  if (kind !== 'volume') {
     return {
       modelVersion: '0.1.0-alpha.1',
       kind,

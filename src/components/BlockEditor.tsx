@@ -1,3 +1,6 @@
+import { linkedSource, refreshTargets } from '../editor/codeDocument';
+import { ProjectSources } from './code/ProjectSources';
+import { ReviewCodeContext, useCodeEditor } from './code/useCodeEditor';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   memo,
@@ -183,6 +186,7 @@ function BlockEditorComponent({
   const home = useRef<HTMLDivElement>(null);
   const [transportHost] = useState(() => surface && shareDocumentSurface ? document.createElement('div') : null);
   const { t, locale } = useTranslation();
+  const codeEditor = useCodeEditor(locale);
   const crossReferenceCopy = getCrossReferenceCopy(locale);
   // Subscribe only to editor-adjacent semantic state. The manuscript sections
   // are replaced after every continuous-editor change, so subscribing to the
@@ -202,6 +206,7 @@ function BlockEditorComponent({
   const citationStyle = useStudioStore(
     (state) => state.manuscript.citationStyle,
   );
+  const project = useStudioStore(state => state.manuscript.documentStructure?.kind === 'project');
   const manuscriptLocale = useStudioStore((state) => state.manuscript.locale);
   const proofingChanges = useStudioStore(
     (state) => state.manuscript.proofing?.changes,
@@ -300,7 +305,7 @@ function BlockEditorComponent({
       })] : []),
       StarterKit.configure(
         capabilities.editStructure
-          ? { horizontalRule: false, ...(collaboration ? { undoRedo: false } : {}) }
+          ? { codeBlock: { HTMLAttributes: { spellcheck: 'false' } }, horizontalRule: false, ...(collaboration ? { undoRedo: false } : {}) }
           : { heading: false, horizontalRule: false, ...(collaboration ? { undoRedo: false } : {}) },
       ),
       ...(continuous
@@ -402,6 +407,11 @@ function BlockEditorComponent({
           && !event.metaKey
           && !event.isComposing
         ) {
+          if (view.state.selection.$from.parent.type.name === 'codeBlock') {
+            event.preventDefault();
+            view.dispatch(view.state.tr.insertText('\t'));
+            return true;
+          }
           const tabType = view.state.schema.nodes.omiTab;
           if (!tabType) return false;
           event.preventDefault();
@@ -1016,7 +1026,7 @@ function BlockEditorComponent({
       onAssistant={externalIntegrationsAllowed ? () => openIntegrationAction('agent') : undefined}
     />
   ) : null;
-  useFormattingEditor(editor, { volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
+  useFormattingEditor(editor, { canEditVisualBlocks: capabilities.editVisualBlocks, canEditCode: continuous && effectiveEditable && capabilities.editStructure, volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
 
   if (!editor) {
     return (
@@ -1026,14 +1036,41 @@ function BlockEditorComponent({
     );
   }
 
+  function reviewResult(id: string) {
+    if (!editor || editor.isDestroyed || !editor.isEditable) return;
+    const sourceId = refreshTargets(editor.state).find(item => item.id === id)?.data.sourceCodeBlockId;
+    const source = sourceId && linkedSource(editor.state.doc, sourceId);
+    if (!source) return;
+    editor.view.focus();
+    if (editor.commands.setTextSelection(source.pos + 1) && useFormattingStore.getState().target?.editor === editor) {
+      codeEditor.openResult(id);
+    }
+  }
+
   const body = (
     <article
       className={`omi-block-editor${className ? ` ${className}` : ''}`}
       data-block-id={continuous ? undefined : blockId}
       id={continuous ? undefined : `omi-target-${blockId}`}
       style={editorStyle}
+      onDoubleClick={event => {
+        if (!continuous || !effectiveEditable || !capabilities.editStructure || editor.isDestroyed ||
+            useFormattingStore.getState().target?.editor !== editor) return;
+        const pre = event.target instanceof Element && event.target.closest('pre');
+        if (!pre || !editor.view.dom.contains(pre)) return;
+        // A double-click can arrive before ProseMirror has read the DOM
+        // selection. Resolve the clicked listing, not the last output caret.
+        const position = editor.view.posAtDOM(pre.querySelector('code') ?? pre, 0);
+        if (position < 0 || editor.state.doc.resolve(position).parent.type.name !== 'codeBlock') return;
+        if (editor.commands.setTextSelection(position)) codeEditor.openCode();
+      }}
     >
-      <EditorContent editor={editor} />
+      {codeEditor.dialog}
+      {project && continuous && effectiveEditable && capabilities.editStructure &&
+        <ProjectSources editor={editor} locale={locale} open={codeEditor.openCode} append={codeEditor.appendSource} />}
+      <ReviewCodeContext.Provider value={continuous && effectiveEditable && capabilities.editStructure && capabilities.editVisualBlocks ? reviewResult : null}>
+        <EditorContent editor={editor} />
+      </ReviewCodeContext.Provider>
 
       {proofreading.activeIssue ? (
         <ProofreadingSuggestionCard

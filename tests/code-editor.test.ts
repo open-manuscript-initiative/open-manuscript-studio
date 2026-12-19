@@ -1,0 +1,822 @@
+import { comparisonPreference } from '../src/components/code/comparisonPreference.ts';
+import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
+import { publicPublicationManuscript } from '../src/model/publicationAnnotations.ts';
+import { compareResults, compareChart } from '../src/model/resultComparison.ts';
+import { readResultHistory, recordResult } from '../src/model/resultHistory.ts';
+import { approvedResults, restoredResult, checkResults, eligible, previewResults, updatedSections } from '../src/components/code/publicationResults.ts';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { EditorState as CodeState } from '@codemirror/state';
+import { chartResult, readDataOutput, tableResult, chartLabels } from '../src/components/code/visualOutput.ts';
+import { syntax } from '../src/components/code/codeLanguages.ts';
+import { Schema } from '@tiptap/pm/model';
+import { EditorState, TextSelection } from '@tiptap/pm/state';
+import { history, undo } from '@tiptap/pm/history';
+import { resultStatus, sourceDigest, codeAtSelection, refreshTargets, codeFileName, codeLanguages, codeLimit, codeTransaction, languageForFile, languages, readCodeFile } from '../src/editor/codeDocument.ts';
+import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument, OMI_VISUAL_NODE } from '../src/editor/continuousManuscriptDocument.ts';
+import { renderHtmlArticle } from '../src/services/exportHtml.ts';
+import { renderJatsArticle } from '../src/services/exportJats.ts';
+import { createTestManuscript } from './testManuscriptFixture.ts';
+import { createInitialVersioningEnvelope, extractManuscriptState } from '../src/model/versioning.ts';
+import { buildOmiContainer } from '../src/services/omiContainer.ts';
+import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
+import { refreshVisualData } from '../src/model/refreshVisualData.ts';
+import type { OmiSection, OmiTableBlockData, OmiChartBlockData } from '../src/types/omi.ts';
+
+const attrs = { omiBlockId: { default: null }, omiSectionId: { default: null } };
+const schema = new Schema({ nodes: {
+  doc: { content: 'block+' },
+  paragraph: { group: 'block', content: 'inline*', attrs },
+  text: { group: 'inline' },
+  note: { group: 'inline', inline: true, atom: true },
+  [OMI_VISUAL_NODE]: { group: 'block', atom: true, attrs: {
+    ...attrs, omiVisual: { default: null }, omiBlockType: { default: null }, omiAnchorId: { default: null },
+  } },
+  codeBlock: { group: 'block', content: 'text*', marks: '', code: true, attrs: { ...attrs, language: { default: null }, omiSourceName: { default: null }, omiHideFromPublication: { default: null } } },
+} });
+
+function paragraphState(empty = false) {
+  const block = schema.node('paragraph', { omiBlockId: 'original', omiSectionId: 's1' },
+    empty ? [] : [schema.text('Body'), schema.node('note')]);
+  const doc = schema.node('doc', null, [block]);
+  return EditorState.create({ doc, selection: TextSelection.create(doc, 1, block.nodeSize - 1), plugins: [history()] });
+}
+
+test('source filenames and language detection include scholarly formats', () => {
+  for (const language of codeLanguages) {
+    for (const extension of languages[language]) assert.equal(languageForFile('a.' + extension.toUpperCase()), language);
+    assert.equal(languageForFile(codeFileName('', language)), language);
+  }
+  assert.equal(languageForFile('study.JATS'), 'xml');
+  assert.equal(languageForFile('notes.tei'), 'xml');
+  assert.equal(languageForFile('unknown.xyz'), 'text');
+  assert.equal(codeFileName('article.tei', 'xml'), 'article.tei');
+  assert.equal(codeFileName('path/test', 'latex'), 'path_test.tex');
+});
+
+test('UTF-8 file reads preserve line structure and reject invalid, binary and oversized inputs', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+  assert.deepEqual(readCodeFile(bytes('\uFEFFő\r\n\tá\r\n')), { text: 'ő\n\tá\n', eol: '\r\n', bom: true });
+  assert.deepEqual(readCodeFile(bytes('a\rb')), { text: 'a\nb', eol: '\r', bom: false });
+  assert.throws(() => readCodeFile(bytes('abc\0xyz')));
+  assert.throws(() => readCodeFile(new Uint8Array([0xff]).buffer));
+  assert.throws(() => readCodeFile(new ArrayBuffer(codeLimit + 1)));
+});
+
+test('insertion preserves selected text and notes, editing is an independent undo step', () => {
+  const original = paragraphState();
+  assert.equal(codeTransaction(original, { kind: 'source', text: '', language: 'text' }), null);
+  const inserted = original.apply(codeTransaction(original, { kind: 'source', text: 'print(1)', language: 'python' })!);
+  assert.ok(inserted.doc.firstChild?.eq(original.doc.firstChild!));
+  const updated = inserted.apply(codeTransaction(inserted, { kind: 'source', text: 'print(2)', language: 'r' })!);
+  assert.equal(updated.doc.childCount, 2);
+  assert.equal(codeAtSelection(updated)?.attrs.language, 'r');
+  assert.equal(codeAtSelection(updated)?.textContent, 'print(2)');
+  assert.ok(undo(updated, tr => assert.ok(updated.apply(tr).doc.eq(inserted.doc))));
+});
+
+test('code replaces an empty paragraph and keeps its identity and whitespace through OMI and publication exports', () => {
+  const source = '<script>\n\t  a && b\n</script>\n';
+  const empty = paragraphState(true);
+  const created = empty.apply(codeTransaction(empty, { kind: 'source', text: 'a', language: 'text' })!);
+  const edited = created.apply(codeTransaction(created, { kind: 'source', text: source, language: 'html' })!);
+  const sections = projectContinuousManuscriptDocument(edited.doc.toJSON(), []);
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0]!.id, 's1');
+  assert.equal(sections[0]!.blocks[0]!.id, 'original');
+  assert.ok(schema.nodeFromJSON(buildContinuousManuscriptDocument(sections)).eq(edited.doc));
+  const manuscript = createTestManuscript();
+  manuscript.sections = sections;
+  const escaped = '&lt;script&gt;\n\t  a &amp;&amp; b\n&lt;/script&gt;\n';
+  assert.ok(renderHtmlArticle(manuscript).html.includes('<pre><code class="language-html">' + escaped + '</code></pre>'));
+  assert.ok(renderJatsArticle(manuscript).xml.includes('preformat-type="code">' + escaped + '</preformat>'));
+  const block = sections[0]!.blocks[0]!;
+  block.content = block.content.replace('"html"', '"x onclick=bad"');
+  assert.ok(renderHtmlArticle(manuscript).html.includes('<pre><code>' + escaped + '</code></pre>'));
+});
+
+test('all selectable grammars can open a document', () => {
+  for (const language of codeLanguages) {
+    const state = CodeState.create({ doc: 'x = 42', extensions: [syntax(language)] });
+    assert.equal(state.doc.toString(), 'x = 42', language);
+  }
+});
+
+test('a result preserves the existing source and contains only escaped, preformatted output in OMI, HTML and JATS', () => {
+  const empty = paragraphState(true);
+  const original = empty.apply(codeTransaction(empty, { kind: 'source', text: 'print(42)', language: 'python' })!);
+  const output = '<img src="x">\r\n\t  42 & 🐍\n';
+  const after = original.apply(codeTransaction(original, { kind: 'output', output })!);
+  assert.ok(after.doc.firstChild?.eq(original.doc.firstChild!));
+  assert.equal(after.doc.childCount, 2);
+  assert.equal(codeAtSelection(after)?.attrs.language, 'output');
+  assert.equal(codeAtSelection(after)?.textContent, output.replace('\r\n', '\n'));
+  const sections = projectContinuousManuscriptDocument(after.doc.toJSON(), [], { createId: () => 'result' });
+  assert.deepEqual(sections[0]!.blocks.map(block => block.id), ['original', 'result']);
+  const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(sections));
+  assert.equal(reopened.lastChild?.attrs.language, 'output');
+  assert.equal(reopened.lastChild?.textContent, output.replace('\r\n', '\n'));
+  const manuscript = createTestManuscript();
+  manuscript.sections = sections;
+  const html = renderHtmlArticle(manuscript).html;
+  const xml = renderJatsArticle(manuscript).xml;
+  assert.ok(html.includes('<pre><code class="language-output">&lt;img'));
+  assert.ok(xml.includes('preformat-type="output">&lt;img'));
+  for (const rendered of [html, xml]) {
+    assert.ok(rendered.includes('\n\t  42 &amp; 🐍\n'));
+    assert.ok(!rendered.includes('<img src="x">'));
+  }
+  assert.ok(undo(after, tr => assert.ok(after.apply(tr).doc.eq(original.doc))));
+});
+
+test('one transaction inserts source and result without removing a selection or note, and can update the source in place', () => {
+  for (const original of [paragraphState(), paragraphState(true)]) {
+    const pair = { kind: 'both', text: 'print(2)', language: 'python', output: '2\n' } as const;
+    const after = original.apply(codeTransaction(original, pair)!);
+    const count = after.doc.childCount;
+    if (original.doc.firstChild!.content.size) {
+      assert.equal(count, 3);
+      assert.ok(after.doc.firstChild?.eq(original.doc.firstChild!));
+    } else {
+      assert.equal(count, 2);
+      assert.equal(after.doc.firstChild?.attrs.omiBlockId, 'original');
+    }
+    assert.equal(after.doc.child(count - 2).textContent, 'print(2)');
+    assert.equal(after.doc.lastChild?.textContent, '2\n');
+    assert.ok(undo(after, tr => assert.ok(after.apply(tr).doc.eq(original.doc))));
+    const initial = original.apply(codeTransaction(original, { kind: 'source', text: 'print(1)', language: 'python' })!);
+    const changed = initial.apply(codeTransaction(initial, pair)!);
+    assert.ok(changed.doc.eq(after.doc));
+    assert.ok(undo(changed, tr => assert.ok(changed.apply(tr).doc.eq(initial.doc))));
+  }
+});
+
+test('empty results are not insertable and illegal XML characters cannot enter publication output', () => {
+  const original = paragraphState();
+  assert.equal(codeTransaction(original, { kind: 'output', output: ' \n\t' }), null);
+  const after = original.apply(codeTransaction(original, { kind: 'output', output: 'ok\0\u001b' })!);
+  assert.equal(after.doc.lastChild?.textContent, 'ok\uFFFD\uFFFD');
+});
+
+test('structured outputs preserve quoted separators, Unicode and cell values without importing arbitrary attributes', () => {
+  const csv = readDataOutput('Név;Érték\r\n"Ő; ""B""";1,5\r\n"Két\nsor";2,5\r\n', 'python')!;
+  assert.deepEqual(csv.cells, [['Név', 'Érték'], ['Ő; "B"', '1,5'], ['Két\nsor', '2,5']]);
+  assert.equal(csv.header, true);
+  assert.equal(chartResult(csv, true, 'line')?.cells[1]?.[1], '1,5');
+  const data = readDataOutput(JSON.stringify({
+    kind: 'table', headerRows: 0, cells: [['<b>A</b>', false], [null, 0]],
+    cellContent: { '0:0': 'ignored' }, omiBlockId: 'untrusted', caption: 'Data',
+  }), 'javascript')!;
+  const table = tableResult(data, data.header);
+  assert.deepEqual(table, { kind: 'table', headerRows: 0, cells: [['<b>A</b>', 'false'], ['', '0']], caption: 'Data' });
+  assert.equal(chartResult(data, false, 'bar'), undefined);
+  const tsv = readDataOutput('A\t1\nB\t3\n', 'lua')!;
+  assert.equal(tsv.header, false);
+  assert.deepEqual(chartResult(tsv, false, 'bar')?.cells.slice(1), tsv.cells);
+});
+
+test('invalid output remains plain text and invalid numeric series do not become zero', () => {
+  for (const value of [
+    'plain text', 'a,b\n1,2,3', 'h,v\n"open,2', '[[1],[1,2]]', '[{"x":1},{"y":2}]',
+    '[[{"kind":"image"}]]', '{"kind":"image","cells":[["A"]]}', '[[1,2]]\nconsole',
+    JSON.stringify(Array.from({ length: 5001 }, () => [1,2])),
+  ]) assert.equal(readDataOutput(value, 'python'), undefined, value.slice(0, 40));
+  for (const value of ['abc', '', '1a', 'NaN', 'Infinity', '1e500']) {
+    const data = { cells: [['A', 'B'], ['a', value], ['b', '2']], header: true };
+    assert.equal(chartResult(data, true, 'bar'), undefined);
+  }
+  const negative = readDataOutput('x,y\na,-1\nb,2', 'python')!;
+  assert.equal(chartResult(negative, true, 'pie'), undefined);
+  assert.equal(chartResult(negative, true, 'scatter'), undefined);
+});
+
+test('all native chart variants keep their source and scatter maps numeric pairs to X and Y', () => {
+  const data = readDataOutput('[["x","y"],[1,2],[4,5]]', 'javascript')!;
+  for (const type of Object.keys(chartLabels) as Array<keyof typeof chartLabels>) {
+    const chart = chartResult(data, true, type)!;
+    assert.equal(chart.chartType, type);
+    assert.deepEqual(type === 'scatter' ? chart.cells.map(row => row.slice(1)) : chart.cells, data.cells);
+  }
+});
+
+test('native tables and charts round-trip through OMI and publication exports without replacing existing source', () => {
+  const empty = paragraphState(true);
+  const source = { kind: 'source', text: 'print(42)', language: 'python' } as const;
+  const original = empty.apply(codeTransaction(empty, source)!);
+  const data = readDataOutput('Year,Count\n1700,42\n1701,23\n', 'python')!;
+  for (const output of [tableResult(data, true), chartResult(data, true, 'line')!]) {
+    const state = original.apply(codeTransaction(original, { kind: 'output', output })!);
+    assert.ok(state.doc.firstChild!.eq(original.doc.firstChild!));
+    const sections = projectContinuousManuscriptDocument(state.doc.toJSON(), []);
+    const block = sections[0]!.blocks[1]!;
+    assert.notEqual(block.id, 'original');
+    assert.equal(block.type, output.kind);
+    assert.deepEqual(block.visual, output);
+    const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(JSON.parse(JSON.stringify(sections))));
+    assert.deepEqual(reopened.lastChild?.attrs.omiVisual.cells, output.cells);
+    assert.equal(reopened.lastChild?.attrs.omiBlockId, block.id);
+    const manuscript = createTestManuscript();
+    manuscript.sections = sections;
+    assert.ok(renderHtmlArticle(manuscript).html.includes(output.kind === 'chart' ? 'data-chart-type="line"' : '<table'));
+    assert.ok(renderJatsArticle(manuscript).xml.includes(output.kind === 'chart' ? 'fig-type="chart"' : '<table-wrap'));
+    const pair = empty.apply(codeTransaction(empty, { ...source, kind: 'both', output })!);
+    assert.equal(pair.doc.childCount, 2);
+    assert.ok(undo(pair, tr => assert.ok(pair.apply(tr).doc.eq(empty.doc))));
+    const alone = empty.apply(codeTransaction(empty, { kind: 'output', output })!);
+    assert.equal(alone.doc.childCount, 1);
+    assert.equal(alone.doc.firstChild?.attrs.omiBlockId, 'original');
+  }
+});
+
+test('refresh retains table styles by coordinate, updates rich text and prunes removed rows and columns', () => {
+  const rich = (text: string) => JSON.stringify({ type: 'doc', content: [
+    { type: 'paragraph', attrs: { omiAlign: 'right' }, content: [{ type: 'text', text, marks: [{ type: 'bold' }] }] },
+  ] });
+  const table: OmiTableBlockData = {
+    kind: 'table', headerRows: 1, caption: 'Original', publicationTableStyle: 'Report',
+    cells: [['Year', 'N', 'X'], ['1700', '14', 'a'], ['1701', '16', 'b']],
+    publicationCellStyles: { '1:1': 'Figures', '1:2': 'Removed' },
+    publicationCellOverrides: { '1:1': ['backgroundColor'], '2:0': ['borders'] },
+    cellFormats: { '1:1': { backgroundColor: '#123456', borders: { top: { style: 'solid' } } }, '2:1': { textRotation: 90 } },
+    cellContent: { '1:1': rich('14'), '2:1': rich('16') }, columnWidths: [45, 30, 25],
+    rowHeights: { '1': { mode: 'exact', heightPt: 18 }, '2': { mode: 'minimum', heightPt: 20 } },
+    rowSplitDefault: 'allow', rowSplitOverrides: { '1': 'keep', '2': 'allow' }, fontSizeReduction: 0,
+  };
+  const cells = [['Year', 'Count'], ['1700', '229']];
+  const next = refreshVisualData(table, { kind: 'table', headerRows: 0, caption: 'New', cells });
+  assert.deepEqual(next, { ...table, cells, columnWidths: [60, 40], rowHeights: { '1': table.rowHeights!['1'] },
+    rowSplitOverrides: { '1': 'keep' }, publicationCellStyles: { '1:1': 'Figures' },
+    publicationCellOverrides: { '1:1': ['backgroundColor'] }, cellFormats: { '1:1': table.cellFormats!['1:1'] },
+    cellContent: { '1:1': rich('229') } });
+  assert.equal(table.cellContent!['1:1'], rich('14'));
+  assert.ok(next?.kind === 'table');
+  const wider = refreshVisualData(next, { kind: 'table', cells: table.cells });
+  assert.ok(wider?.kind === 'table');
+  assert.deepEqual(wider.columnWidths, [40, 26.666667, 33.333333]);
+  assert.deepEqual(wider.cellFormats, next.cellFormats);
+});
+
+test('refresh refuses to conceal data in merges or erase notes and mixed text runs', () => {
+  const table: OmiTableBlockData = { kind: 'table', headerRows: 0, cells: [['A', ''], ['B', '2']],
+    cellMerges: [{ row: 0, column: 0, rowSpan: 1, colSpan: 2 }] };
+  const update = (cells: string[][]) => refreshVisualData(table, { kind: 'table', cells });
+  assert.equal(update([['A', 'x'], ['B', '3']]), undefined);
+  assert.equal(update([['A'], ['B']]), undefined);
+  assert.equal(update([['A'], ['B', 'x']]), undefined);
+  for (const children of [
+    [{ type: 'text', text: 'B' }, { type: 'omiNote', attrs: { noteId: 'n', anchorId: 'a' } }],
+    [{ type: 'text', text: 'B', marks: [{ type: 'bold' }] }, { type: 'text', text: 'C' }],
+  ]) {
+    table.cells[1]![0] = children.map(child => child.text).join('');
+    table.cellContent = { '1:0': JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: children }] }) };
+    assert.equal(update([['A', ''], ['new', '3']]), undefined);
+    assert.equal(update([['A', '']]), undefined);
+    const cells = [['Changed', ''], [table.cells[1]![0]!, '3']];
+    assert.deepEqual(update(cells), { ...table, cells });
+  }
+});
+
+test('only the chosen visual is refreshed across code size changes, OMI projection and undo', () => {
+  const previous: OmiChartBlockData = { kind: 'chart', chartType: 'line', title: 'Title', caption: 'Caption',
+    stylePreset: 'contrast', showGrid: false, showLegend: false, showValues: true, cells: [['Year', 'N'], ['1700', '5']] };
+  const chart = (id: string) => schema.node(OMI_VISUAL_NODE, { omiBlockId: id, omiSectionId: 's1',
+    omiAnchorId: 'anchor-' + id, omiBlockType: 'chart', omiVisual: previous });
+  const code = schema.node('codeBlock', { omiBlockId: 'source', omiSectionId: 's1', language: 'python' }, schema.text('old'));
+  const doc = schema.node('doc', null, [chart('before'), code, chart('after')]);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 2), plugins: [history()] });
+  const cells = [['Year', 'N'], ['1700', '57']];
+  const output: OmiChartBlockData = { kind: 'chart', chartType: 'line', cells, title: 'Do not replace' };
+  const both = { kind: 'both', output, language: 'python', text: 'longer source' } as const;
+  assert.equal(codeTransaction(state, { ...both, refreshId: 'missing' }), null);
+  assert.equal(codeTransaction(state, { ...both, refreshId: 'after', output: { ...output, chartType: 'pie' } }), null);
+  assert.equal(codeTransaction(state, { ...both, refreshId: 'after', output: { kind: 'table', cells } }), null);
+  for (const [index, target] of refreshTargets(state).entries()) {
+    const next = state.apply(codeTransaction(state, { ...both, refreshId: target.id })!);
+    assert.equal(next.doc.childCount, 3);
+    assert.equal(next.doc.child(1).textContent, both.text);
+    assert.ok(next.doc.child(2 - index * 2).eq(doc.child(2 - index * 2)));
+    const block = next.doc.child(index * 2);
+    assert.deepEqual(block.attrs.omiVisual, { ...previous, cells });
+    assert.equal(block.attrs.omiAnchorId, 'anchor-' + target.id);
+    const projected = projectContinuousManuscriptDocument(next.doc.toJSON(), []);
+    assert.deepEqual(projected[0]!.blocks[index * 2]!.visual, { ...previous, cells });
+    assert.ok(undo(next, tr => assert.ok(next.apply(tr).doc.eq(doc))));
+  }
+  const duplicate = EditorState.create({ doc: schema.node('doc', null, [code, chart('same'), chart('same')]) });
+  assert.deepEqual(refreshTargets(duplicate), []);
+  assert.equal(codeTransaction(duplicate, { ...both, refreshId: 'same' }), null);
+});
+
+test('a hidden source and linked chart survive an OMI archive round-trip, a move and a source edit', async () => {
+  const original = paragraphState();
+  const data = readDataOutput('Year,Count\n1700,42\n', 'python')!;
+  const output = chartResult(data, true, 'bar')!;
+  const pair = original.apply(codeTransaction(original, { kind: 'both', output, linkSource: true, hideFromPublication: true,
+    language: 'python', text: 'print(42)' }, 'First editor')!);
+  const sourceId = pair.doc.child(1).attrs.omiBlockId;
+  assert.ok(sourceId);
+  assert.notEqual(sourceId, 'original');
+  assert.equal(pair.doc.lastChild!.attrs.omiVisual.sourceCodeBlockId, sourceId);
+  const manuscript = createTestManuscript();
+  manuscript.sections = projectContinuousManuscriptDocument(pair.doc.toJSON(), []);
+  const state = extractManuscriptState(manuscript);
+  const envelope = createInitialVersioningEnvelope(state, { summary: 'Linked example', timestamp: state.updatedAt, completeness: 'complete' });
+  const archive = await buildOmiContainer({ ...state, ...envelope });
+  assert.equal(archive.validForExport, true, JSON.stringify(archive.diagnostics));
+  const loaded = await inspectOmiContainer(archive.bytes);
+  assert.equal(loaded.validForImport, true, JSON.stringify(loaded.diagnostics));
+  const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(loaded.manuscript!.sections));
+  assert.equal(reopened.lastChild!.attrs.omiVisual.resultHistory.current.actor, 'First editor');
+  assert.equal(reopened.child(1).attrs.omiHideFromPublication, true);
+  assert.equal(reopened.child(1).textContent, 'print(42)');
+  assert.equal(resultStatus(reopened, reopened.lastChild!.attrs.omiVisual), 'current');
+  const moved = schema.node('doc', null, [reopened.lastChild!, reopened.firstChild!, reopened.child(1)]);
+  const selected = EditorState.create({ doc: moved,
+    selection: TextSelection.create(moved, moved.content.size - 1) });
+  const edited = selected.apply(codeTransaction(selected, { kind: 'source', language: 'python', text: 'print(1200)' })!);
+  const [target] = refreshTargets(edited);
+  assert.equal(target?.linked, true);
+  assert.equal(resultStatus(edited.doc, target!.data), 'outdated');
+  assert.equal(resultStatus(selected.doc, target!.data), 'current');
+  assert.equal(target?.pos, 0);
+  assert.equal(target?.id, pair.doc.lastChild!.attrs.omiBlockId);
+  const updated = edited.apply(codeTransaction(edited, { kind: 'output', refreshId: target!.id,
+    output: { ...output, cells: [['Year', 'Count'], ['1700', '1200']] } }, 'Second editor')!);
+  const versions = readResultHistory(updated.doc.firstChild!.attrs.omiVisual)!;
+  assert.equal(versions.current?.actor, 'Second editor');
+  assert.equal(versions.previous[0]?.change?.actor, 'First editor');
+  assert.equal(versions.previous[0]?.change?.action, 'created');
+  assert.equal(resultStatus(updated.doc, updated.doc.firstChild!.attrs.omiVisual), 'current');
+  assert.equal(updated.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, sourceId);
+  assert.equal(updated.doc.firstChild!.attrs.omiVisual.cells[1][1], '1200');
+  assert.equal(updated.doc.lastChild!.attrs.omiHideFromPublication, true);
+  manuscript.sections = projectContinuousManuscriptDocument(updated.doc.toJSON(), []);
+  const html = renderHtmlArticle(manuscript).html;
+  const xml = renderJatsArticle(manuscript).xml;
+  assert.match(html, /data-chart-type="bar"/);
+  assert.match(xml, /fig-type="chart"/);
+  for (const text of [html, xml]) {
+    assert.match(text, /1200/);
+    assert.doesNotMatch(text, /print\(1200\)|omiHideFromPublication|sourceCodeBlockId|sourceCodeDigest|First editor|Second editor|resultHistory/);
+  }
+});
+
+test('linking existing results uses the selected source ID, protects other links and supports undo', () => {
+  const code = (id: string) => schema.node('codeBlock', { omiBlockId: id, language: 'sql' }, schema.text('SELECT 1'));
+  const table = (id: string, sourceCodeBlockId?: string) => schema.node(OMI_VISUAL_NODE, {
+    omiBlockId: id, omiBlockType: 'table', omiVisual: { kind: 'table', cells: [['1']], sourceCodeBlockId },
+  });
+  const doc = schema.node('doc', null, [code('a'), code('b'), table('old', 'a'), table('own', 'b'), table('new')]);
+  const start = EditorState.create({ doc, selection: TextSelection.create(doc, code('a').nodeSize + 1), plugins: [history()] });
+  const linked = (state: EditorState) => refreshTargets(state).filter(item => item.linked).map(item => item.id);
+  assert.deepEqual(linked(start), ['own']);
+  assert.equal(codeTransaction(start, { kind: 'link', targetId: 'old', enabled: false }), null);
+  assert.equal(codeTransaction(start, { kind: 'link', targetId: 'missing', enabled: true }), null);
+  const next = start.apply(codeTransaction(start, { kind: 'link', targetId: 'new', enabled: true })!);
+  assert.deepEqual(linked(next), ['own', 'new']);
+  const data = next.doc.lastChild!.attrs.omiVisual;
+  assert.equal(resultStatus(next.doc, data), 'unverified');
+  assert.equal(resultStatus(next.tr.insertText(' ').doc, data), 'outdated');
+  const unlinked = next.apply(codeTransaction(next, { kind: 'link', targetId: 'new', enabled: false })!);
+  assert.equal(unlinked.doc.lastChild!.attrs.omiVisual.sourceCodeDigest, undefined);
+  assert.ok(undo(next, tr => assert.ok(next.apply(tr).doc.eq(start.doc))));
+  const moved = next.apply(codeTransaction(next, { kind: 'link', targetId: 'old', enabled: true })!);
+  assert.deepEqual(linked(moved), ['old', 'own', 'new']);
+  const detached = moved.apply(codeTransaction(moved, { kind: 'link', targetId: 'own', enabled: false })!);
+  assert.deepEqual(linked(detached), ['old', 'new']);
+  assert.deepEqual(detached.doc.child(3).attrs.omiVisual, { kind: 'table', cells: [['1']] });
+  const duplicate = schema.node('doc', null, [code('b'), code('b'), table('own', 'b')]);
+  const ambiguous = EditorState.create({ doc: duplicate });
+  assert.deepEqual(linked(ambiguous), []);
+  assert.equal(resultStatus(duplicate, data), 'missingSource');
+  assert.equal(codeTransaction(ambiguous, { kind: 'link', targetId: 'own', enabled: true }), null);
+  const other = EditorState.create({ doc: schema.node('doc', null, [code('c'), table('own', 'b')]) });
+  assert.deepEqual(linked(other), []);
+});
+
+test('output-only linking requires an embedded source, and guest data cannot create a link', () => {
+  const blank = paragraphState(true);
+  const output: OmiTableBlockData = { kind: 'table', cells: [['one']], sourceCodeBlockId: 'untrusted', sourceCodeDigest: 'forged',
+    resultHistory: { previous: [{ cells: [['injected']] }] } };
+  const detached = blank.apply(codeTransaction(blank, { kind: 'output', output })!);
+  assert.equal(detached.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, undefined);
+  assert.equal(detached.doc.firstChild!.attrs.omiVisual.sourceCodeDigest, undefined);
+  assert.equal(codeTransaction(blank, { kind: 'output', output, linkSource: true }), null);
+  const source = blank.apply(codeTransaction(blank, { kind: 'source', language: 'sql', text: 'SELECT 1' })!);
+  const attached = source.apply(codeTransaction(source, { kind: 'output', output, linkSource: true })!);
+  assert.equal(attached.doc.lastChild!.attrs.omiVisual.sourceCodeBlockId, 'original');
+  assert.equal(attached.doc.lastChild!.attrs.omiVisual.resultHistory, undefined);
+  assert.ok(source.doc.firstChild!.eq(attached.doc.firstChild!));
+});
+
+test('visibility changes are undoable and never change source text, block IDs, links or literal output', () => {
+  const blank = paragraphState(true);
+  assert.equal(codeTransaction(blank, { kind: 'visibility', hidden: true }), null);
+  const source = blank.apply(codeTransaction(blank, { kind: 'source', language: 'python', text: 'print(123)' })!);
+  const hidden = source.apply(codeTransaction(source, { kind: 'visibility', hidden: true })!);
+  assert.ok(undo(hidden, tr => assert.ok(hidden.apply(tr).doc.eq(source.doc))));
+  const shown = hidden.apply(codeTransaction(hidden, { kind: 'visibility', hidden: false })!);
+  assert.ok(shown.doc.eq(source.doc));
+  const result = hidden.apply(codeTransaction(hidden, { kind: 'both', text: 'print(124)', language: 'python', output: '124' })!);
+  assert.equal(codeTransaction(result, { kind: 'visibility', hidden: true }), null);
+  const manuscript = createTestManuscript();
+  manuscript.sections = projectContinuousManuscriptDocument(result.doc.toJSON(), []);
+  assert.equal(manuscript.sections[0]!.blocks[0]!.id, 'original');
+  assert.match(manuscript.sections[0]!.blocks[0]!.content, /print\(124\)/);
+  assert.match(renderHtmlArticle(manuscript).html, /language-output">124/);
+  assert.doesNotMatch(renderHtmlArticle(manuscript).html, /print\(124\)/);
+  manuscript.sections = projectContinuousManuscriptDocument(shown.doc.toJSON(), []);
+  assert.doesNotMatch(manuscript.sections[0]!.blocks[0]!.content, /omiHideFromPublication/);
+  assert.match(renderHtmlArticle(manuscript).html, /print\(123\)/);
+});
+
+test('linked results track individual approved runs, including unsaved drafts, undo and language changes', () => {
+  const blank = paragraphState(true);
+  const output: OmiTableBlockData = { kind: 'table', cells: [['1']] };
+  const pair = blank.apply(codeTransaction(blank, { kind: 'both', output, linkSource: true, language: 'sql', text: 'SELECT 1' })!);
+  const selectCode = (state: EditorState) => state.apply(state.tr.setSelection(TextSelection.create(state.doc, 1)));
+  const source = selectCode(pair);
+  const both = selectCode(source.apply(codeTransaction(source, { kind: 'output', output, linkSource: true })!));
+  const statuses = (state: EditorState) => refreshTargets(state).map(item => resultStatus(state.doc, item.data));
+  assert.deepEqual(statuses(both), ['current', 'current']);
+  const hidden = both.apply(codeTransaction(both, { kind: 'visibility', hidden: true })!);
+  assert.deepEqual(statuses(hidden), ['current', 'current']);
+  const edited = hidden.apply(codeTransaction(hidden, { kind: 'source', language: 'sql', text: 'SELECT 2' })!);
+  assert.deepEqual(statuses(edited), ['outdated', 'outdated']);
+  const refreshId = refreshTargets(edited)[1]!.id;
+  const refreshed = edited.apply(codeTransaction(edited, { kind: 'output', output: { ...output, cells: [['2']] }, refreshId })!);
+  assert.deepEqual(statuses(refreshed), ['outdated', 'current']);
+  assert.ok(undo(refreshed, tr => assert.deepEqual(statuses(refreshed.apply(tr)), ['outdated', 'outdated'])));
+  const draft = edited.apply(codeTransaction(edited, { kind: 'output', output, refreshId, runDigest: sourceDigest('sql', 'SELECT 1') })!);
+  assert.deepEqual(statuses(draft), ['outdated', 'outdated']);
+  const reverted = selectCode(draft);
+  assert.deepEqual(statuses(reverted.apply(codeTransaction(reverted, { kind: 'source', language: 'sql', text: 'SELECT 1' })!)), ['current', 'current']);
+  assert.deepEqual(statuses(reverted.apply(codeTransaction(reverted, { kind: 'source', language: 'python', text: 'SELECT 1' })!)), ['outdated', 'outdated']);
+});
+
+function publicationExample(): OmiSection[] {
+  const visual = { sourceCodeBlockId: 'code', sourceCodeDigest: sourceDigest('sql', 'SELECT 1'), cells: [['X', 'Y'], ['A', '1']] };
+  return [{ id: 's1', title: 'Source', blocks: [
+    { type: 'paragraph', id: 'code', content: JSON.stringify({ type: 'doc', content: [{ type: 'codeBlock',
+      attrs: { language: 'sql', omiHideFromPublication: true }, content: [{ type: 'text', text: 'SELECT 2' }] }] }) },
+    { type: 'table', id: 'table', content: '', visual: { ...visual, kind: 'table', caption: 'Data', headerRows: 1 } },
+  ], children: [{ id: 's2', title: 'Charts', blocks: [
+    { type: 'chart', id: 'chart', content: '', visual: { ...visual, kind: 'chart', chartType: 'line', showGrid: false } },
+    { type: 'table', id: 'manual', content: '', visual: { kind: 'table', cells: [['X']] } },
+  ] }] }];
+}
+
+test('publication scans nested results and executes a hidden shared source once, preserving independent settings', async () => {
+  const sections = publicationExample();
+  const results = checkResults(sections);
+  assert.deepEqual(results.map(item => item.status), ['outdated', 'outdated']);
+  let runs = 0;
+  const plans = await previewResults(results, new AbortController().signal, async (language, text) => {
+    runs++;
+    assert.equal(language, 'sql');
+    assert.equal(text, 'SELECT 2');
+    return { status: 'done', output: 'X,Y\nA,2' };
+  }, () => {});
+  assert.equal(runs, 1);
+  const updated = updatedSections(sections, plans)!;
+  assert.deepEqual(checkResults(updated).map(item => item.status), ['current', 'current']);
+  const [table, chart] = checkResults(updated).map(item => item.data);
+  assert.equal(table?.caption, 'Data');
+  assert.equal(chart?.kind === 'chart' && chart.chartType, 'line');
+  assert.equal(chart?.kind === 'chart' && chart.showGrid, false);
+  assert.equal(chart?.cells[1]?.[1], '2');
+  assert.equal(results[0]!.data.cells[1]?.[1], '1');
+  assert.equal(updatedSections(updated, plans), undefined);
+  const changed = publicationExample();
+  changed[0]!.blocks[0]!.content = changed[0]!.blocks[0]!.content.replace('SELECT 2', 'SELECT 3');
+  assert.equal(updatedSections(changed, plans), undefined);
+  assert.deepEqual(checkResults(updatedSections(sections, plans.slice(0, 1))!).map(item => item.status), ['current', 'outdated']);
+});
+
+test('publication never runs missing, ambiguous or current links and distinguishes unverified results', async () => {
+  const sections = publicationExample();
+  const blocks = sections[0]!.blocks;
+  const table = blocks[1]!.visual as OmiTableBlockData;
+  delete table.sourceCodeDigest;
+  assert.equal(checkResults(sections)[0]?.status, 'unverified');
+  table.sourceCodeDigest = sourceDigest('sql', 'SELECT 2');
+  assert.equal(eligible(checkResults(sections)[0]!), false);
+  blocks.push({ ...blocks[0]! });
+  const results = checkResults(sections);
+  assert.ok(results.every(item => item.status === 'missingSource'));
+  assert.deepEqual(await previewResults(results, new AbortController().signal, async () => assert.fail(), () => {}), []);
+  blocks.pop();
+  blocks.shift();
+  assert.ok(checkResults(sections).every(item => item.status === 'missingSource'));
+});
+
+test('publication leaves a selected batch untouched on cancellation, failure or incompatible chart data', async () => {
+  const sections = publicationExample();
+  const results = checkResults(sections);
+  const controller = new AbortController();
+  const run = (status: 'done' | 'failed') => previewResults(results, controller.signal,
+    async () => ({ status, output: 'X,Y\nA,text' }), () => {});
+  const proposals = await run('done');
+  assert.ok('next' in proposals[0]!);
+  assert.ok('error' in proposals[1]!);
+  assert.equal(updatedSections(sections, proposals), undefined);
+  assert.equal(updatedSections(sections, await run('failed')), undefined);
+  controller.abort();
+  await assert.rejects(run('done'), { name: 'AbortError' });
+  assert.equal(checkResults(sections)[0]!.data.cells[1]?.[1], '1');
+});
+
+test('shared publication refuses an entire batch on a missing target, permission loss or disconnect', async () => {
+  const Y = await import('yjs');
+  const { watchSharedResults, sharedRefreshPending } = await import('../src/components/code/sharedResults.ts');
+  const items = checkResults(publicationExample());
+  const proposals = await previewResults(items, new AbortController().signal,
+    async () => ({ status: 'done', output: 'X,Y\nA,2' }), () => {});
+  const document = new Y.Doc();
+  const root = document.getXmlFragment('root');
+  const code = new Y.XmlElement('codeBlock');
+  root.push([code]);
+  code.setAttribute('omiBlockId', 'code');
+  code.setAttribute('language', 'sql');
+  code.push([new Y.XmlText('SELECT 2')]);
+  const nodes = items.map(item => {
+    const node = new Y.XmlElement('omiVisualBlock');
+    root.push([node]);
+    node.setAttribute('omiBlockId', item.id);
+    node.setAttribute('omiVisual', item.data);
+    return node;
+  });
+  const provider = { isAuthenticated: true, authorizedScope: 'read-write', synced: true, hasUnsyncedChanges: false };
+  let allowed = true;
+  const session = { actor: 'Editor', document, roots: ['root'], provider, mayWrite: () => allowed };
+  const writer = watchSharedResults(session);
+  try {
+    allowed = false;
+    assert.equal(await writer.apply(proposals, () => true), 'changed');
+    allowed = true;
+    provider.authorizedScope = 'readonly';
+    assert.equal(await writer.apply(proposals, () => true), 'changed');
+    provider.authorizedScope = 'read-write';
+    assert.equal(await writer.apply(proposals, () => false), 'changed');
+    provider.hasUnsyncedChanges = true;
+    assert.equal(await writer.apply(proposals, () => true), 'changed');
+    provider.hasUnsyncedChanges = false;
+    const oversized = proposals.map((plan, index) => !index && 'next' in plan
+      ? { ...plan, next: { ...plan.next, caption: 'x'.repeat(7 * 1024 * 1024) } } : plan);
+    assert.equal(await writer.apply(oversized, () => true), 'tooLarge');
+    const missing = proposals.map((plan, index) => index ? { ...plan, item: { ...plan.item, id: 'deleted' } } : plan);
+    assert.equal(await writer.apply(missing, () => true), 'changed');
+    assert.deepEqual(nodes.map(node => node.getAttribute('omiVisual')), items.map(item => item.data));
+    document.once('update', () => { provider.synced = false; provider.hasUnsyncedChanges = true; });
+    assert.equal(await writer.apply(proposals, () => true), 'unconfirmed');
+    assert.equal(sharedRefreshPending(session), true);
+    provider.synced = true;
+    assert.equal(sharedRefreshPending(session), true);
+    provider.hasUnsyncedChanges = false;
+    assert.equal(sharedRefreshPending(session), false);
+  } finally { writer.dispose(); document.destroy(); }
+});
+
+test('approved batch shares a timestamp and restoring any version keeps current layout and original digest', async () => {
+  const sections = publicationExample();
+  const items = checkResults(sections);
+  const preview = await previewResults(items, new AbortController().signal,
+    async () => ({ status: 'done', output: 'X,Y\nA,2' }), () => {});
+  const updated = checkResults(updatedSections(sections, approvedResults(preview, 'Anna'))!);
+  assert.ok(updated[0]!.data.resultHistory?.current?.at);
+  assert.equal(updated[0]!.data.resultHistory?.current?.at, updated[1]!.data.resultHistory?.current?.at);
+  for (const [i, item] of updated.entries()) {
+    assert.equal(items[i]!.data.resultHistory, undefined);
+    const styled = { ...item.data, caption: 'Current caption', cells: [['X', 'Y'], ['A', '7']] };
+    const restored = restoredResult(styled, 0, 'Béla')!;
+    assert.equal(restored.caption, 'Current caption');
+    assert.equal(restored.sourceCodeDigest, items[i]!.data.sourceCodeDigest);
+    assert.deepEqual(restored.cells, items[i]!.data.cells);
+    assert.equal(restored.resultHistory!.previous[0]!.change!.actor, 'Anna');
+    assert.deepEqual(restoredResult(restored, 0, 'Anna')!.cells, styled.cells);
+    assert.deepEqual(restoredResult(restored, 1, 'Anna')!.cells, items[i]!.data.cells);
+    assert.equal(restoredResult(restored, 2, 'Anna'), undefined);
+    assert.equal(restoredResult({ ...restored, sourceCodeBlockId: undefined }, 0, 'Anna'), undefined);
+  }
+});
+
+test('history limits, malformed snapshots and incompatible chart data are handled without code execution', () => {
+  let data = checkResults(publicationExample())[0]!.data;
+  for (let i = 0; i < 13; i++) data = recordResult(data, { ...data, cells: [[String(i)]] }, 'Editor');
+  assert.equal(data.resultHistory!.previous.length, 10);
+  assert.deepEqual(restoredResult(data, 9, 'Author')!.cells, [['2']]);
+  const large = recordResult({ ...data, cells: [['x'.repeat(512 * 1024)]] }, data, 'Editor');
+  assert.equal(large.resultHistory!.previous.length, 0);
+  const chart = checkResults(publicationExample())[1]!.data;
+  for (const cells of [[], [null], [['a'], ['b', 'c']], [['x','y'], ['a','invalid']]]) {
+    const bad = { ...chart, resultHistory: { previous: [{ cells }] } } as OmiChartBlockData;
+    assert.equal(restoredResult(bad, 0, 'Author'), undefined);
+  }
+  assert.equal(readResultHistory({ ...data, resultHistory: { previous: [],
+    current: { at: 'bad', action: 'created', actor: 'A' } } }), undefined);
+});
+
+test('editable OMI saves the older cells and attribution and can restore them after reopening', async () => {
+  const manuscript = createTestManuscript();
+  const sections = publicationExample();
+  const preview = await previewResults(checkResults(sections), new AbortController().signal,
+    async () => ({ status: 'done', output: 'X,Y\nA,2' }), () => {});
+  manuscript.sections = updatedSections(sections, approvedResults(preview, 'First editor'))!;
+  const state = extractManuscriptState(manuscript);
+  const envelope = createInitialVersioningEnvelope(state, { summary: 'Shared results', timestamp: state.updatedAt, completeness: 'complete' });
+  const archive = await buildOmiContainer({ ...state, ...envelope });
+  assert.equal(archive.validForExport, true, JSON.stringify(archive.diagnostics));
+  const loaded = await inspectOmiContainer(archive.bytes);
+  assert.equal(loaded.validForImport, true, JSON.stringify(loaded.diagnostics));
+  const items = checkResults(loaded.manuscript!.sections);
+  assert.equal(items.length, 2);
+  for (const { data } of items) {
+    assert.equal(data.resultHistory?.current?.actor, 'First editor');
+    assert.equal(data.cells[1]![1], '2');
+    assert.equal(restoredResult(data, 0, 'Next editor')!.cells[1]![1], '1');
+  }
+});
+
+test('result comparison distinguishes missing and blank cells without mutating either version', () => {
+  const previous = [['Name', 'Total'], ['A', '1'], ['B', '2'], ['C', '']];
+  const current = [['Name', 'Total', 'Notes'], ['A', '1', ''], ['B', '3', 'OK']];
+  const snapshot = structuredClone([previous, current]);
+  const diff = compareResults(previous, current);
+  assert.deepEqual(diff.counts, { same: 5, modified: 1, removed: 2, added: 3 });
+  assert.equal(diff.rows[1][2].change, 'added');
+  assert.equal(diff.rows[3][1].change, 'removed');
+  assert.deepEqual([previous, current], snapshot);
+  assert.equal(compareResults(current, current).changedRows.size, 0);
+  const sparse = compareResults(Array.from({ length: 10000 }, () => ['']), [Array(10000).fill('')]);
+  assert.equal(sparse.rows.flat().length, 19999);
+});
+
+test('chart comparison includes header edits, scatter coordinates, missing series and late changes on a shared scale', () => {
+  const previous = [['Name', 'X', 'Y'], ...Array.from({ length: 24 }, (_, i) => [String(i), '0', '-2'])];
+  const current = structuredClone(previous);
+  current[1][0] = 'Changed';
+  current[24][1] = '2,5';
+  const { points, position } = compareChart(compareResults(previous, current));
+  assert.equal(points.length, 48);
+  assert.deepEqual(points.filter(p => p.change === 'modified').map(p => [p.cell.row, p.cell.column]),
+    [[1, 1], [1, 2], [24, 1]]);
+  assert.equal(points[46].after, 2.5);
+  assert.equal(position(-2), 0);
+  assert.equal(position(2.5), 100);
+  assert.ok(position(0) > 0 && position(0) < 100);
+  const renamed = compareChart(compareResults([['', 'a', 'b'], ['X', '', 'n/a']], [['', 'new'], ['X', '']]));
+  assert.deepEqual(renamed.points.map(p => p.change), ['modified', 'removed']);
+  assert.ok(renamed.points.every(p => p.before === undefined && p.after === undefined));
+  assert.equal(renamed.position(0), 50);
+});
+
+test('all ten chart previews mark source coordinates only when a comparison requests them', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { ChartPreview } = await import('../src/components/ChartPreview.tsx');
+  for (const chartType of Object.keys(chartLabels) as OmiChartBlockData['chartType'][]) {
+    const cells = chartType === 'scatter' ? [['Name', 'X', 'Y'], ['A', '1', '2'], ['B', '3', '4']] :
+      [['Name', 'Total'], ['A', '1'], ['B', '2']];
+    const props = { data: { kind: 'chart' as const, chartType, cells }, emptyLabel: '' };
+    const plain = renderToStaticMarkup(createElement(ChartPreview, props));
+    const marked = renderToStaticMarkup(createElement(ChartPreview, { ...props,
+      marker: (r, c, x, y) => r === 2 ? createElement('circle', { 'data-highlight': c, cx: x, cy: y }) : null }));
+    assert.doesNotMatch(plain, /data-highlight/);
+    assert.match(marked, chartType === 'scatter' ? /data-highlight="2"/ : /data-highlight="1"/, chartType);
+    assert.doesNotMatch(marked, /NaN|Infinity/);
+  }
+});
+
+test('key matching ignores permutations and keeps heading rows out of both indexes', () => {
+  const keys = { columns: [1], headerRows: 2 };
+  const old = [['', 'ID'], ['Count', 'ID'], ['4', '01'], ['5', '1'], ['6', 'ID'], ['7', '__proto__']];
+  const current = [old[0], old[1], old[4], old[5], old[3], old[2]];
+  const snapshot = structuredClone([old, current]);
+  assert.ok(compareResults(old, current).changedRows.size);
+  const diff = compareResults(old, current, keys);
+  assert.equal(diff.issue, undefined);
+  assert.equal(diff.changedRows.size, 0);
+  assert.equal(diff.counts.same, 12);
+  assert.deepEqual(diff.previousRows, [0, 1, 5, 4, 2, 3]);
+  assert.deepEqual([old, current], snapshot);
+  const noHeading = compareResults([['A'], ['a']], [['a'], ['A']], { columns: [0], headerRows: 0 });
+  assert.equal(noHeading.changedRows.size, 0);
+  assert.equal(noHeading.pairs[0].before, 1);
+});
+
+test('added and removed keys are separate rows and chart values follow their original category', () => {
+  const old = [['Item', 'Value'], ['A', '1'], ['B', '2'], ['C', '3']];
+  const current = [['Item', 'Value'], ['C', '5'], ['D', '2'], ['A', '1']];
+  const diff = compareResults(old, current, { columns: [0], headerRows: 1 });
+  assert.deepEqual(diff.counts, { added: 2, removed: 2, modified: 1, same: 5 });
+  assert.deepEqual(diff.previousRows, [0, 3, 4, 1]);
+  assert.deepEqual(diff.currentRows, [0, 1, 2, 3]);
+  assert.deepEqual(compareChart(diff).points.map(p => [p.change, p.before, p.after]), [
+    ['modified', 3, 5], ['added', undefined, 2], ['same', 1, 1], ['removed', 2, undefined],
+  ]);
+});
+
+test('an ambiguous or blank key in either version reports the row and produces no partial comparison', () => {
+  const valid = [['ID'], ['1'], ['2']];
+  for (const [value, reason] of [['1', 'duplicate'], ['', 'blank'], ['  ', 'blank']]) {
+    const invalid = [['ID'], ['1'], [value]];
+    for (const side of ['previous', 'current']) {
+      const diff = compareResults(side === 'previous' ? invalid : valid, side === 'current' ? invalid : valid,
+        { columns: [0], headerRows: 1 });
+      assert.deepEqual(diff.issue, { side, row: 2, reason });
+      assert.deepEqual(diff.rows, []);
+    }
+  }
+});
+
+test('autosave preserves ProseMirror equality for linked results without optional labels', () => {
+  const data = readDataOutput('Year,Count\n1700,42\n', 'sql')!;
+  const initial = paragraphState(true);
+  for (const output of [tableResult(data, true), chartResult(data, true, 'line')!, chartResult(data, true, 'scatter')!]) {
+    const pair = initial.apply(codeTransaction(initial, { kind: 'both', output, linkSource: true,
+      hideFromPublication: true, language: 'sql', text: 'SELECT 1700, 42' })!);
+    const persisted = schema.nodeFromJSON(JSON.parse(JSON.stringify(pair.doc.toJSON())));
+    assert.ok(pair.doc.eq(persisted), output.kind);
+  }
+  const labeled = chartResult({ ...data, title: 'Years', caption: 'Data' }, true, 'bar')!;
+  assert.equal(labeled.title, 'Years');
+  assert.equal(labeled.caption, 'Data');
+});
+
+test('composite keys preserve exact tuple boundaries, duplicates and blank components', () => {
+  const keys = { columns: [0, 1, 2], headerRows: 1 };
+  const old = [['Place', 'Group', 'Year', 'N'], ['A|B', 'C', '01', '3'], ['A', 'B|C', '01', '2'],
+    ['A', 'B|C', '1', '4'], ['A', 'B|C', '1 ', '7']];
+  const current = [old[0], old[4], old[2], old[1], old[3]];
+  assert.equal(compareResults(old, current, keys).changedRows.size, 0);
+  assert.deepEqual(compareResults(old, [...current, old[3]], keys).issue, { side: 'current', row: 5, reason: 'duplicate' });
+  assert.deepEqual(compareResults([...old, ['A', ' ', '1', '2']], current, keys).issue,
+    { side: 'previous', row: 5, reason: 'blank' });
+  const changed = compareResults(old, [old[0], ['A', 'B|C', '1', '5'], ['A', 'B|C', '3', '4']], keys);
+  assert.deepEqual(changed.counts, { modified: 1, same: 7, removed: 12, added: 4 });
+  assert.deepEqual(changed.pairs.slice(1, 3), [{ before: 3, after: 1 }, { before: undefined, after: 2 }]);
+});
+
+test('OMI project round-trip preserves named sources and links while publication excludes filenames', async () => {
+  const project = createBlankManuscript({ kind: 'project', title: ' Census ', locale: 'hu',
+    project: { notes: 'Parish records', language: 'python' },
+    author: { displayName: 'Author', email: 'author@example.test' } });
+  assert.equal(project.contributions[0].targetId, project.sections[0].id);
+  assert.equal(project.documentStructure?.volumeKind, undefined);
+  const doc = schema.nodeFromJSON(buildContinuousManuscriptDocument(project.sections));
+  assert.equal(doc.lastChild!.attrs.omiSourceName, 'main.py');
+  assert.equal(doc.firstChild!.textContent, 'Parish records');
+  const initial = EditorState.create({ doc, selection: TextSelection.create(doc, doc.firstChild!.nodeSize + 1) });
+  const first = initial.apply(codeTransaction(initial, { kind: 'source', language: 'python', text: 'print(42)' })!);
+  const appended = first.apply(codeTransaction(first, { kind: 'both', output: { kind: 'table', cells: [['42']] },
+    language: 'sql', text: 'SELECT 42', sourceName: 'census.sql', linkSource: true }, undefined, true)!);
+  assert.equal(appended.doc.child(1).textContent, 'print(42)');
+  const state = extractManuscriptState(project);
+  state.sections = projectContinuousManuscriptDocument(appended.doc.toJSON(), state.sections);
+  const archive = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Project', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(archive.validForExport, JSON.stringify(archive.diagnostics));
+  const loaded = await inspectOmiContainer(archive.bytes);
+  assert.ok(loaded.validForImport, JSON.stringify(loaded.diagnostics));
+  const saved = loaded.manuscript!;
+  assert.equal(saved.documentStructure?.kind, 'project');
+  assert.equal(saved.title, 'Census');
+  const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(saved.sections));
+  assert.equal(reopened.child(2).attrs.omiSourceName, 'census.sql');
+  assert.equal(reopened.lastChild!.attrs.omiVisual.sourceCodeBlockId, reopened.child(2).attrs.omiBlockId);
+  assert.equal(resultStatus(reopened, reopened.lastChild!.attrs.omiVisual), 'current');
+  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(saved).sections), /omiSourceName|census\.sql/);
+  assert.match(JSON.stringify(saved.sections), /census\.sql/);
+});
+
+test('comparison preferences are private to each user and result and reject incompatible headings or storage', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  } });
+  try {
+    const cells = [['Place', 'Year', 'Count'], ['Archive', '1993', '4']];
+    const pref = (user = 'Person', doc = 'Manuscript', block = 'Block', data = cells, width = 3) =>
+      comparisonPreference(user, doc, block, 'table', data, 1, width);
+    assert.ok(pref().save([0, 1]));
+    assert.deepEqual(pref().read().columns, [0, 1]);
+    assert.doesNotMatch(JSON.stringify([...storage]), /Person|Manuscript|Block|Place|Year|Archive/);
+    assert.deepEqual(pref('Other').read().columns, []);
+    assert.deepEqual(pref('Person', 'Other').read().columns, []);
+    assert.deepEqual(pref('Person', 'Manuscript', 'Other').read().columns, []);
+    assert.equal(pref(undefined, undefined, undefined, [['Year', 'Place', 'Count']]).read().unavailable, true);
+    assert.equal(pref(undefined, undefined, undefined, cells, 1).read().unavailable, true);
+    assert.deepEqual(pref().read().columns, [0, 1]);
+    assert.ok(pref().save([]));
+    assert.equal(storage.size, 0);
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('disabled'); } });
+    assert.equal(pref().save([0]), false);
+    assert.deepEqual(pref().read().columns, []);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});

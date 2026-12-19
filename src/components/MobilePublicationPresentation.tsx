@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { WorkspacePrintPreview } from './WorkspacePrintPreview';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { useEffect, useRef, useState } from 'react';
@@ -132,6 +133,7 @@ export function MobilePublicationPresentation({ onEditLayout }: { onEditLayout?:
   }, [source, refresh, stale]);
   async function savePrint() {
     if (busy || stale || pdfLock.current) return;
+    if (!await beforePublication(locale)) return;
     pdfLock.current = true; setPdfBusy(true); setExportError(''); setNotice(''); setReadyPdf(null);
     const account = useAuthStore.getState().session;
     const server = getStudioApiBaseUrl();

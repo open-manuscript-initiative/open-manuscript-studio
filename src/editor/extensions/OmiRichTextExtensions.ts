@@ -40,6 +40,7 @@ interface BlockTypeCopy {
   bulletList: string;
   orderedList: string;
   codeBlock: string;
+  hiddenCode: string;
 }
 
 const BLOCK_TYPE_COPY: Record<'en' | 'hu' | 'de', BlockTypeCopy> = {
@@ -52,6 +53,7 @@ const BLOCK_TYPE_COPY: Record<'en' | 'hu' | 'de', BlockTypeCopy> = {
     bulletList: 'Bullet list',
     orderedList: 'Numbered list',
     codeBlock: 'Code block',
+    hiddenCode: 'Excluded from publication',
   },
   hu: {
     label: 'Bekezdéstípus',
@@ -62,6 +64,7 @@ const BLOCK_TYPE_COPY: Record<'en' | 'hu' | 'de', BlockTypeCopy> = {
     bulletList: 'Felsorolás',
     orderedList: 'Számozott lista',
     codeBlock: 'Kódblokk',
+    hiddenCode: 'Kihagyva a publikációból',
   },
   de: {
     label: 'Absatztyp',
@@ -72,6 +75,7 @@ const BLOCK_TYPE_COPY: Record<'en' | 'hu' | 'de', BlockTypeCopy> = {
     bulletList: 'Aufzählung',
     orderedList: 'Nummerierte Liste',
     codeBlock: 'Codeblock',
+    hiddenCode: 'Von der Veröffentlichung ausgeschlossen',
   },
 };
 
@@ -386,7 +390,28 @@ export const OmiListFormattingExtension = Extension.create({
   },
 });
 
+// Stored only on the source node. The publication projection removes the
+// complete listing before rendering, including for editable exchange formats.
+const OmiCodePublication = Extension.create({
+  name: 'omiCodePublication',
+  addGlobalAttributes() {
+    return [{
+      types: ['codeBlock'],
+      attributes: {
+        omiSourceName: { default: null, rendered: false, parseHTML: () => null },
+        omiHideFromPublication: {
+          default: null,
+          parseHTML: (element: HTMLElement) => element.hasAttribute('data-omi-hidden-code') ? true : null,
+          renderHTML: (attrs: Record<string, unknown>) => attrs.omiHideFromPublication === true
+            ? { 'data-omi-hidden-code': getBlockTypeCopy().hiddenCode } : {},
+        },
+      },
+    }];
+  },
+});
+
 export const OMI_RICH_TEXT_EXTENSIONS = [
+  OmiCodePublication,
   OmiManuscriptBoundaryEditingExtension,
   OmiManuscriptSelectionExtension,
   OmiLinkExtension,
@@ -413,6 +438,7 @@ export const OMI_RICH_TEXT_EXTENSIONS = [
  * therefore stay out of this extension set.
  */
 export const OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS = [
+  OmiCodePublication,
   OmiLinkExtension,
   OmiSuperscriptExtension,
   OmiSubscriptExtension,

@@ -1,0 +1,46 @@
+import { useState } from 'react';
+import { useEditorState, type Editor } from '@tiptap/react';
+import { CodeXml, Plus } from 'lucide-react';
+import { projectCopy } from '../../i18n/project';
+import { codeFileName, linkedSource, sourceLanguage } from '../../editor/codeDocument';
+import { useFormattingStore } from '../../editor/useFormattingEditor';
+import './ProjectSources.css';
+
+export function ProjectSources({ editor, locale, open, append }: {
+  editor: Editor; locale: string; open: () => void; append: () => void;
+}) {
+  const copy = projectCopy(locale);
+  const [selected, select] = useState('');
+  const sources = useEditorState({ editor, selector: ({ editor }) => {
+    const entries: { id: string; name: string }[] = [];
+    const doc = editor.state.doc;
+    doc.forEach((node, pos) => {
+      const { omiBlockId: id, omiSourceName, language } = node.attrs;
+      if (node.type.name !== 'codeBlock' || linkedSource(doc, id)?.pos !== pos) return;
+      const name = typeof omiSourceName === 'string' ? omiSourceName : 'source';
+      entries.push({ id, name: codeFileName(name, sourceLanguage(language)) });
+    });
+    return entries;
+  } });
+  const active = sources.find(item => item.id === selected) ?? sources[0];
+
+  function launch(create: boolean) {
+    if (editor.isDestroyed || !editor.isEditable) return;
+    editor.view.focus();
+    if (useFormattingStore.getState().target?.editor !== editor) return;
+    if (create) { append(); return; }
+    const source = active && linkedSource(editor.state.doc, active.id);
+    if (source && editor.commands.setTextSelection(source.pos + 1)) open();
+  }
+
+  return <div className="omi-project-sources" role="group" aria-label={copy.sources}>
+    <strong>{copy.project}</strong>
+    {active && <>
+      <select aria-label={copy.sources} value={active.id} onChange={event => select(event.target.value)}>
+        {sources.map(({ id, name }, index) => <option key={id} value={id}>{index + 1} · {name}</option>)}
+      </select>
+      <button type="button" onClick={() => launch(false)}><CodeXml size={16} aria-hidden />{copy.edit}</button>
+    </>}
+    <button type="button" onClick={() => launch(true)}><Plus size={16} aria-hidden />{copy.add}</button>
+  </div>;
+}

@@ -124,9 +124,15 @@ def seed_page_state(port):
     """Inspect loopback CDP targets without attaching a debugger or navigating."""
     with closing(HTTPConnection('127.0.0.1', port, timeout=4)) as client:
         client.request('GET', '/json/list')
-        response = client.getresponse()
-        require(response.status == 200, f'WebView2 target list returned HTTP {response.status}')
-        data = response.read(1024 * 1024 + 1)
+        try:
+            response = client.getresponse()
+            require(response.status == 200, f'WebView2 target list returned HTTP {response.status}')
+            data = response.read(1024 * 1024 + 1)
+        except TimeoutError:
+            # A busy WebView2 can accept the GET before its first page is
+            # ready. Poll this same process and port within the original
+            # startup deadline. A responding listener rules out relaunch.
+            return 'target list timed out'
         require(len(data) <= 1024 * 1024, 'WebView2 target list too large')
     targets = json.loads(data)
     require(isinstance(targets, list) and all(isinstance(t, dict) and isinstance(t.get('type'), str)

@@ -2,7 +2,9 @@ import type { ReactNode } from 'react';
 import { tableToChartDataset } from '../model/visualBlocks';
 import type { OmiChartBlockData } from '../types/omi';
 
-interface Props { data: OmiChartBlockData; emptyLabel: string }
+// Source matrix coordinates (including heading and category columns).
+type PointMarker = (row: number, column: number, x: number, y: number) => ReactNode;
+interface Props { data: OmiChartBlockData; emptyLabel: string; marker?: PointMarker }
 const COLORS: Record<NonNullable<OmiChartBlockData['stylePreset']>, string[]> = {
   color: ['#4263eb', '#0b806b', '#bd6b00', '#c1356a', '#7950b4', '#00788b'],
   editorial: ['#214e59', '#a06c26', '#637d58', '#845e70', '#556b8a', '#776a57'],
@@ -62,7 +64,8 @@ function CategoryLabels({ labels, horizontal = false }: { labels: string[]; hori
   </g>;
 }
 
-function SectorChart({ labels, values, colors, donut, showValues, showLegend }: {
+function SectorChart({ labels, values, colors, donut, showValues, showLegend, marker }: {
+  marker?: PointMarker;
   labels: string[]; values: number[]; colors: string[]; donut: boolean; showValues: boolean; showLegend: boolean
 }) {
   const total = values.reduce((sum, v) => sum + Math.max(0, v), 0);
@@ -83,6 +86,7 @@ function SectorChart({ labels, values, colors, donut, showValues, showLegend }: 
       const mid = start + sweep / 2, labelPoint = point(cx, cy, inner ? 93 : 78, mid);
       return <g key={index}>
         {fullCircle ? <circle cx={cx} cy={cy} r={radius} fill={colors[index % colors.length]} /> : <path d={d} fill={colors[index % colors.length]} stroke="white" strokeWidth={1.5} />}
+        {marker?.(index + 1, 1, labelPoint.x, labelPoint.y)}
         {showValues && sweep > .34 ? <text x={labelPoint.x} y={labelPoint.y + 4} fontSize={12} fontWeight="600" fill="white" textAnchor="middle">{Math.round(100 * value / total)}%</text> : null}
       </g>;
     })}
@@ -92,7 +96,8 @@ function SectorChart({ labels, values, colors, donut, showValues, showLegend }: 
   </>;
 }
 
-function RadarChart({ labels, series, colors, showLegend, showGrid, showValues }: {
+function RadarChart({ labels, series, colors, showLegend, showGrid, showValues, marker }: {
+  marker?: PointMarker;
   labels: string[]; series: { name: string; values: number[] }[]; colors: string[]; showLegend: boolean; showGrid: boolean; showValues: boolean
 }) {
   const cx = showLegend ? 285 : 355, cy = 173, radius = 116;
@@ -114,6 +119,7 @@ function RadarChart({ labels, series, colors, showLegend, showGrid, showValues }
       return <g key={index}>
         <polygon points={vertices.map(v => `${v.x},${v.y}`).join(' ')} fill={colors[index % colors.length]} fillOpacity=".16" stroke={colors[index % colors.length]} strokeWidth="2.5" />
         {vertices.map((v, i) => <g key={i}><circle cx={v.x} cy={v.y} r={3.5} fill={colors[index % colors.length]} />
+          {marker?.(i + 1, index + 1, v.x, v.y)}
           {showValues && labels.length <= 8 ? <text x={v.x + 5} y={v.y - 6} fontSize={10} fill="currentColor">{compact(item.values[i] ?? 0)}</text> : null}
         </g>)}
       </g>;
@@ -122,7 +128,7 @@ function RadarChart({ labels, series, colors, showLegend, showGrid, showValues }
   </>;
 }
 
-export function ChartPreview({ data, emptyLabel }: Props) {
+export function ChartPreview({ data, emptyLabel, marker }: Props) {
   const dataset = tableToChartDataset(data.cells);
   const visibleLabels = dataset.labels.slice(0, MAX_VISIBLE);
   const series = dataset.series.map(s => ({ ...s, values: s.values.slice(0, MAX_VISIBLE) }));
@@ -143,9 +149,9 @@ export function ChartPreview({ data, emptyLabel }: Props) {
   if (isCircular) {
     const values = series[0]?.values ?? [];
     if (!values.some(v => v > 0)) return <div className="omi-chart-empty">{emptyLabel}</div>;
-    return frame(<SectorChart labels={visibleLabels} values={values} colors={colors} donut={chartType === 'donut'} showValues={showValues} showLegend={showLegend} />);
+    return frame(<SectorChart marker={marker} labels={visibleLabels} values={values} colors={colors} donut={chartType === 'donut'} showValues={showValues} showLegend={showLegend} />);
   }
-  if (isRadar) return frame(<RadarChart labels={visibleLabels} series={series} colors={colors} showLegend={showLegend} showGrid={showGrid} showValues={showValues} />);
+  if (isRadar) return frame(<RadarChart marker={marker} labels={visibleLabels} series={series} colors={colors} showLegend={showLegend} showGrid={showGrid} showValues={showValues} />);
   const { left, top, width, height } = PLOT;
   const allValues = series.flatMap(s => s.values);
   const stacked = chartType === 'stacked-bar' || chartType === 'stacked-100';
@@ -166,6 +172,7 @@ export function ChartPreview({ data, emptyLabel }: Props) {
       const yy = top + band * (i + .11) + j * seriesBand;
       svgParts.push(<g key={`${i}-${j}`}>
         <rect x={Math.min(x, zero)} y={yy} width={Math.max(0, Math.abs(x - zero))} height={Math.max(2, seriesBand - 2)} fill={colors[j % colors.length]} />
+        {marker?.(i + 1, j + 1, x, yy + seriesBand / 2)}
         {showValues && series.length * visibleLabels.length <= 30 ? <text x={value >= 0 ? x + 5 : x - 5} y={yy + seriesBand / 2 + 4} textAnchor={value >= 0 ? 'start' : 'end'} fontSize={10} fill="currentColor">{compact(value)}</text> : null}
       </g>);
     }));
@@ -178,6 +185,7 @@ export function ChartPreview({ data, emptyLabel }: Props) {
     yValues.forEach((v, i) => {
       const cx = left + (xMax === xMin ? width / 2 : scale(xValues[i] ?? xMin, xMin, xMax, width)), cy = yPlot(v);
       svgParts.push(<g key={i}><circle cx={cx} cy={cy} r={5} fill={colors[0]} />
+        {marker?.(i + 1, 2, cx, cy)}
         {showValues && i < 20 ? <text x={cx + 7} y={cy - 6} fontSize={10} fill="currentColor">{compact(v)}</text> : null}
       </g>);
     });
@@ -193,6 +201,7 @@ export function ChartPreview({ data, emptyLabel }: Props) {
         {chartType === 'area' ? <path d={`M ${vertices[0]!.x} ${baseline} L ${d} L ${vertices[vertices.length - 1]!.x} ${baseline} Z`} fill={colors[j % colors.length]} fillOpacity=".2" /> : null}
         <polyline points={points} fill="none" stroke={colors[j % colors.length]} strokeWidth="3" strokeLinejoin="round" />
         {vertices.map((p, i) => <g key={i}><circle cx={p.x} cy={p.y} r={3} fill={colors[j % colors.length]} />
+          {marker?.(i + 1, j + 1, p.x, p.y)}
           {showValues && series.length * visibleLabels.length <= 24 ? <text x={p.x + 4} y={p.y - 8} fontSize={10} fill="currentColor">{compact(item.values[i] ?? 0)}</text> : null}
         </g>)}
       </g>);
@@ -215,6 +224,7 @@ export function ChartPreview({ data, emptyLabel }: Props) {
         const y1 = axisY(start), y2 = axisY(end);
         svgParts.push(<g key={`${i}-${j}`}>
           <rect x={xx} y={Math.min(y1, y2)} width={Math.max(2, ww - (stacked ? 0 : 2))} height={Math.max(0, Math.abs(y1 - y2))} fill={colors[j % colors.length]} />
+          {marker?.(i + 1, j + 1, xx + ww / 2, stacked ? (y1 + y2) / 2 : y2)}
           {showValues && series.length * visibleLabels.length <= 24 && value !== 0 ? <text x={xx + ww / 2} y={y2 - (value >= 0 ? 5 : -13)} textAnchor="middle" fontSize={10} fill="currentColor">{chartType === 'stacked-100' ? `${Math.round(value)}%` : compact(value)}</text> : null}
         </g>);
       });

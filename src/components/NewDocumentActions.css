@@ -37,3 +37,39 @@
   min-height: 2.75rem;
   padding: .5rem 1rem;
 }
+
+.omi-project-form {
+  text-align: start;
+  max-width: 40rem;
+  margin-inline: auto;
+}
+.omi-project-form label { min-width: 0; }
+.omi-project-form textarea { resize: vertical; }
+.omi-project-form .omi-new-publication-form-actions button {
+  border-radius: .5rem;
+  background: white;
+  border: 1px solid #cbd5e1;
+  cursor: pointer;
+  color: #233642;
+}
+.omi-project-form .omi-new-publication-form-actions button[type=submit] {
+  background: #762f43;
+  border-color: #762f43;
+  color: white;
+}
+.omi-project-form .omi-new-publication-form-actions button:disabled { opacity: .55; cursor: default; }
+.omi-new-document-grid button[aria-expanded=true] {
+  border-color: #762f43;
+  box-shadow: inset 0 0 0 1px #762f43;
+}
+.omi-project-form :is(input, select, textarea) {
+  border: 1px solid #b9c9cf;
+  border-radius: .45rem;
+  color: #233642;
+  background: white;
+  padding: .6rem .75rem;
+}
+.omi-project-form :is(input, select, textarea):focus-visible {
+  outline: 2px solid #762f43;
+  outline-offset: 1px;
+}

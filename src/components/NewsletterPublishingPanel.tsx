@@ -1,3 +1,4 @@
+import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Globe2, Send } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -112,6 +113,7 @@ export function NewsletterPublishingPanel() {
   }, [manuscript]);
 
   async function generatePreview() {
+    if (!await beforePublication(locale)) return;
     setBusy(true);
     setError('');
     setMessage('');
