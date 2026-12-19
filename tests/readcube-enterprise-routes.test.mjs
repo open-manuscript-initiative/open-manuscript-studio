@@ -9,12 +9,13 @@ const profile = {
 };
 const rows = new Map();
 const calls = [];
+const audits = [];
 let reply;
 function replaceModule(path, namedExports) {
   mock.module(new URL('../server/dist/' + path + '.js', import.meta.url).href, { namedExports });
 }
 replaceModule('config/env', { env: { READCUBE_ENTERPRISE_PROFILE: JSON.stringify(profile), INTEGRATION_MASTER_KEY: 'aa'.repeat(32) } });
-replaceModule('lib/prisma', { prisma: { userIntegration: {
+replaceModule('lib/prisma', { prisma: { $executeRaw: async (_sql, ...args) => { audits.push(args); return 1; }, userIntegration: {
   findUnique: async ({ where }) => rows.get(where.userId_providerId_connectionKey.userId) ?? null,
   upsert: async ({ create }) => {
     const row = { ...create, id: 'connection-' + create.userId };
@@ -35,17 +36,24 @@ replaceModule('cloud/security/connectionPinnedHttp', { fetchPinnedPublicUrl: asy
 const { readCubeRouter } = await import('../server/dist/routes/readCubeRoutes.js');
 const { readCubeProfile, fetchReadCubeLibrary } = await import('../server/dist/integrations/referenceManagers/readCubeEnterprise.js');
 const app = express();
-app.use(express.json(), readCubeRouter);
+app.use(express.json());
+app.use(['/api/v1', '/api'], readCubeRouter);
 const server = await new Promise(resolve => {
   const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
 });
 after(() => server.close());
-async function request(user, body) {
-  const endpoint = 'http://127.0.0.1:' + server.address().port + '/integrations/readcube/enterprise';
-  return fetch(endpoint + (body ? '/sync' : ''), {
+async function request(user, body, operation = body ? '/sync' : '', prefix = '/api/v1') {
+  const endpoint = 'http://127.0.0.1:' + server.address().port + prefix + '/integrations/readcube/enterprise';
+  return fetch(endpoint + operation, {
     method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'x-test-user': user },
     body: JSON.stringify(body),
   });
+}
+async function authorized(user, body) {
+  const response = await request(user, { binding: body.binding, mode: body.key ? 'connect' : 'refresh' }, '/grant');
+  if (!response.ok) return response;
+  const { grant } = await response.json();
+  return request(user, { ...body, grant });
 }
 const key = 'example-user-secret';
 const entry = { key: 'secret-id', type: 'journal', work: { title: 'Első' }, doi: '10.1234/abc',
@@ -53,7 +61,7 @@ const entry = { key: 'secret-id', type: 'journal', work: { title: 'Első' }, doi
 
 test('only signed-in users can sync with a fixed server profile, no client URL or stale destination', async () => {
   assert.equal((await request('', { key })).status, 401);
-  assert.equal((await request('one', { key, binding: 'x'.repeat(64) })).status, 409);
+  assert.equal((await request('one', { binding: 'a'.repeat(64), mode: 'connect' }, '/grant')).status, 409);
   assert.equal((await request('one', { key, url: 'https://wrong.example.org' })).status, 400);
   assert.equal(calls.length, 0);
   for (const url of ['http://example.org', 'https://user:pw@example.org', 'https://127.0.0.1/', 'https://example.org/?token=test']) {
@@ -69,7 +77,7 @@ test('validated multi-page pull scopes secrets to one user and only returns mapp
   reply = url => url.searchParams.has('cursor')
     ? Response.json({ data: { entries: [{ ...entry, key: 'two' }] } })
     : Response.json({ data: { entries: [entry] }, next: 'https://other.invalid/?private=1' });
-  const result = await request('one', { binding, key });
+  const result = await authorized('one', { binding, key });
   assert.equal(result.status, 200);
   assert.equal(result.headers.get('Cache-Control'), 'no-store');
   const body = await result.json();
@@ -88,10 +96,10 @@ test('validated multi-page pull scopes secrets to one user and only returns mapp
     assert.equal(init.headers.Authorization, 'Bearer ' + key);
     assert.ok(!url.href.includes(key));
   }
-  assert.equal((await request('two', { binding })).status, 409);
-  assert.equal((await (await request('one', { binding })).json()).items[0].id, body.items[0].id);
+  assert.equal((await authorized('two', { binding })).status, 409);
+  assert.equal((await (await authorized('one', { binding })).json()).items[0].id, body.items[0].id);
   rows.get('one').config.binding = 'changed';
-  assert.equal((await request('one', { binding })).status, 409);
+  assert.equal((await authorized('one', { binding })).status, 409);
   const state = await (await request('one')).json();
   assert.equal(state.connected, false);
   assert.doesNotMatch(JSON.stringify(state), /encryptedSecret|example-user-secret/);
@@ -108,7 +116,7 @@ test('provider failures cannot save keys, leak upstream errors or return partial
     [502, () => Response.json({}, { headers: { 'content-length': '99999999' } })],
   ]) {
     reply = response;
-    const result = await request('three', { key, binding });
+    const result = await authorized('three', { key, binding });
     assert.equal(result.status, status);
     assert.doesNotMatch(await result.text(), /example-user-secret|items/);
     assert.equal(rows.has('three'), false);
@@ -125,4 +133,46 @@ test('X-API-Key and flat CSL arrays work with separate identities per user', asy
   const [a] = await fetchReadCubeLibrary(flat, 'one', key);
   const [b] = await fetchReadCubeLibrary(flat, 'two', key);
   assert.notEqual(a.id, b.id);
+});
+
+test('both API mounts require a fresh actor-bound single-use grant before external transport', async () => {
+  const { binding } = await (await request('four')).json();
+  const before = calls.length;
+  assert.equal((await request('four', { binding, key })).status, 400);
+  assert.equal((await request('four', { binding, key }, '/sync', '/api')).status, 400);
+  const legacy = await request('four', undefined, '', '/api');
+  assert.equal(legacy.headers.get('Deprecation'), 'true');
+  const issue = await request('four', { binding, mode: 'connect' }, '/grant', '/api');
+  assert.equal(issue.status, 200);
+  const { grant } = await issue.json();
+  assert.equal((await request('five', { binding, key, grant })).status, 403);
+  assert.equal(calls.length, before);
+  reply = () => Response.json({ data: { entries: [entry] } });
+  assert.equal((await request('four', { binding, key, grant })).status, 200);
+  assert.equal((await request('four', { binding, key, grant }, '/sync', '/api')).status, 403);
+  assert.equal(calls.length, before + 1);
+  assert.doesNotMatch(JSON.stringify(audits), /example-user-secret|secret-id|private|Első/);
+  const next = await request('four', { binding, mode: 'refresh' }, '/grant');
+  const refresh = (await next.json()).grant;
+  rows.get('four').encryptedSecret = 'changed';
+  assert.equal((await request('four', { binding, grant: refresh })).status, 403);
+  assert.equal(calls.length, before + 1);
+});
+
+test('grants expire and cannot change operation or endpoint scope', async () => {
+  const { issueReadCubeGrant, consumeReadCubeGrant } = await import('../server/dist/integrations/referenceManagers/readCubeGrants.js');
+  const scope = { userId: 'clock', binding: 'a'.repeat(64), connectionVersion: 'version', mode: 'connect' };
+  const first = issueReadCubeGrant(scope, 1000);
+  assert.equal(consumeReadCubeGrant(first.grant, scope, 61000), false);
+  const second = issueReadCubeGrant(scope, 2000);
+  assert.equal(consumeReadCubeGrant(second.grant, { ...scope, mode: 'refresh' }, 2001), false);
+  assert.equal(consumeReadCubeGrant(second.grant, scope, 2002), false);
+  const third = issueReadCubeGrant(scope, 3000);
+  assert.equal(consumeReadCubeGrant(third.grant, { ...scope, binding: 'b'.repeat(64) }, 3001), false);
+});
+
+test('checked OpenAPI matches the shared Zod contract', async () => {
+  const { readCubeOpenApi } = await import('../server/dist/contracts/readCubeOpenApi.js');
+  const { readFile } = await import('node:fs/promises');
+  assert.deepEqual(JSON.parse(await readFile(new URL('../docs/api/readcube-v1.openapi.json', import.meta.url), 'utf8')), readCubeOpenApi());
 });

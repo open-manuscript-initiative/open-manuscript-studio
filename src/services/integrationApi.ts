@@ -1,5 +1,7 @@
 import { studioApiFetch } from '../platform/studioApiTransport';
-import { getStudioIntegrationApiBaseUrl } from './studioServer';
+import type { ReadCubeConnection, ReadCubeGrant, ReadCubeSync } from '../../server/src/contracts/readCubeContract';
+export type { ReadCubeConnection } from '../../server/src/contracts/readCubeContract';
+import { getStudioApiBaseUrl, getStudioIntegrationApiBaseUrl } from './studioServer';
 import { isTauri } from '@tauri-apps/api/core';
 
 import type {
@@ -581,28 +583,28 @@ export async function requestIssueGalley(connectionId: string, input: import('..
   return parseJsonResponse<import('../../server/src/contracts/ojsIssuePdfContract').IssuePdfResponse>(response);
 }
 
-export interface ReadCubeConnection {
-  binding: string | null;
-  host: string | null;
-  connected: boolean;
-  connectionId: string | null;
-  checkedAt: string | null;
-}
+export function readCubeServerOrigin(): string { return getStudioApiBaseUrl(); }
+
+const readCubePath = '/api/v1/integrations/readcube/enterprise';
 
 export async function readCubeConnection(): Promise<ReadCubeConnection> {
-  const response = await fetch(`${API_BASE_URL}/integrations/readcube/enterprise`, {
-    credentials: 'include', cache: 'no-store', headers: integrationHeaders({ Accept: 'application/json' }),
-  });
+  const response = await studioApiFetch(readCubePath, { redirect: 'error' });
   if (!response.ok) throw new Error('unavailable');
   return parseJsonResponse<ReadCubeConnection>(response);
 }
 
-export async function syncReadCube(binding: string, key?: string): Promise<{ items: unknown[]; connectionId: string; checkedAt: string }> {
-  const response = await fetch(`${API_BASE_URL}/integrations/readcube/enterprise/sync`, {
-    method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error',
-    headers: integrationHeaders({ Accept: 'application/json', 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ binding, key }),
+export async function syncReadCube(binding: string, key?: string, server = getStudioApiBaseUrl()): Promise<ReadCubeSync> {
+  if (server !== getStudioApiBaseUrl()) throw new Error('reconnect');
+  const init = { method: 'POST', redirect: 'error' as const, headers: { 'Content-Type': 'application/json' } };
+  const authorization = await studioApiFetch(readCubePath + '/grant', {
+    ...init, body: JSON.stringify({ binding, mode: key ? 'connect' : 'refresh' }),
+  });
+  if (!authorization.ok) throw new Error([403, 409].includes(authorization.status) ? 'reconnect' : 'failed');
+  const { grant } = await parseJsonResponse<ReadCubeGrant>(authorization);
+  if (server !== getStudioApiBaseUrl()) throw new Error('reconnect');
+  const response = await studioApiFetch(readCubePath + '/sync', {
+    ...init, body: JSON.stringify({ binding, grant, key }),
   });
   if (!response.ok) throw new Error([403, 409].includes(response.status) ? 'reconnect' : 'failed');
-  return parseJsonResponse(response);
+  return parseJsonResponse<ReadCubeSync>(response);
 }

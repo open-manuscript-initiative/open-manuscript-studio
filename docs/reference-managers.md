@@ -11,7 +11,7 @@ they are not authoritative stores for the manuscript itself.
 | Zotero personal library | Personal Zotero Web API key | Read/search/import/refresh into OMI |
 | Mendeley personal library | OAuth 2.0 authorization code | Read/search/import/refresh into OMI |
 | ReadCube (Papers) | Local CSV, RIS or BibTeX file | Search and import selected records, export RIS |
-| ReadCube Enterprise | Server-configured HTTPS JSON API, per-user key | Review additions and updates from the library into OMI |
+| ReadCube Enterprise (Preview) | Server-configured HTTPS JSON API, per-user key | Review additions and updates from the library into OMI |
 | RIS file | File import | Import into OMI |
 | BibTeX file | File import | Import into OMI |
 | CSL JSON file | File import | Import into OMI |
@@ -111,6 +111,10 @@ ReadCube help covers [CSV export](https://about.readcube.com/help-center/csv-imp
 and [RIS import](https://about.readcube.com/help-center/import-by-use-of-ris-file-from-external-database-with-pdfs-and-without-pdfs/).
 
 ## ReadCube Enterprise API
+
+**Preview:** the Enterprise mapping has synthetic test coverage only. A real licensed endpoint and native-device acceptance are required before Stable promotion. Local ReadCube file exchange is independent.
+
+The canonical API is `/api/v1/integrations/readcube/enterprise` (GET), with POST `/grant` and `/sync`. The unversioned paths remain shared-handler aliases; both require the same one-use grant for sync. Deploy the API and updated clients together: clients without the grant exchange cannot sync. Each grant expires after 60 seconds and is scoped to the authenticated user, configured endpoint, current personal connection state and connect/refresh operation. No manuscript data or credentials are sent when requesting a grant. Grants are process-local and fail closed on restart or routing to a different process; multi-instance deployment needs shared atomic grant storage. There is no automatic replay. The API records a content-free library-pull audit event; credentials, titles, provider IDs and response bodies are excluded.
 
 Studio supports an optional, user-initiated pull from one library endpoint per
 Studio server. It is independent of the file workflow above. There is no
