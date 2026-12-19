@@ -9,7 +9,9 @@ test.beforeEach(async ({ page }) => {
 
 test('standalone source file keeps UTF-8 BOM, indentation and line endings on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const launch = page.getByRole('button', { name: 'Code editor', exact: true });
+  expect(await launch.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientWidth > 80)).toBe(true);
+  await launch.click();
   const dialog = page.getByRole('dialog', { name: 'Code editor' });
   const buffer = Buffer.from('\uFEFFif True:\r\n    print("árvíz")\r\n');
   await dialog.locator('input[type=file]').setInputFiles({ name: 'sample.py', mimeType: 'text/plain', buffer });

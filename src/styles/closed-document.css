@@ -306,3 +306,14 @@
     flex-basis: calc(25% - .65rem);
   }
 }
+
+/* The standalone code editor has a text label in addition to the menu icon. */
+.closed-document-card .auth-form > .focus-menu-button {
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  min-height: 2.75rem;
+  justify-self: center;
+  gap: .5rem;
+  padding: .5rem 1rem;
+}
