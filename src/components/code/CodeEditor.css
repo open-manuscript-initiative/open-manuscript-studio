@@ -388,3 +388,11 @@
 .omi-code-editor .code-quick li:hover { background: #f5f6f7; }
 .omi-code-editor .code-quick li[aria-selected=true] { border-color: #185e52; background: #e6f3f0; }
 .omi-code-editor .code-files > button:disabled { opacity: .4; cursor: default; }
+
+.omi-code-editor .code-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; max-width: 100%; }
+.omi-code-editor .code-recovery summary { cursor: pointer; color: #6d2130; }
+.omi-code-editor .code-recovery details[open] { max-height: 28dvh; overflow: auto; }
+.omi-code-editor .code-recovery textarea { display: block; width: min(60vw, 36rem); min-height: 5rem; }
+.omi-code-editor .code-search button[aria-pressed=true] { background: #e6f3f0; border-color: #185e52; }
+.omi-code-editor .code-search div > code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.omi-code-editor .code-search select { max-width: 100%; }

@@ -1,3 +1,7 @@
+import { ActionPanel, actionCopy, type Selection } from './checks/ActionPanel';
+import { editedSource, type Plan } from './checks/actionProtocol';
+import { Recovery, useRecoveryStore } from './Recovery';
+import type { Backup } from './draftStorage';
 import { QuickNavigation } from './QuickNavigation';
 import { emptyTrail, mapTrail, remember, type Direction, type Mode, type Trail } from './navigation';
 import { SplitEditor } from './SplitEditor';
@@ -15,7 +19,7 @@ import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -64,17 +68,21 @@ export type BufferState = {
 type Tabs = { secondary?: string; order: string[]; parked: Map<string, BufferState> };
 export default function CodeEditor(props: Props) {
   const id = props.target?.sourceId;
+  const store = useRecoveryStore(!props.target ? 'standalone' : props.target.newSource ? 'new' :
+    props.target.project && id ? 'project' : 'block.' + (id ?? 'new'));
   const [tabs, setTabs] = useState<Tabs>(() => ({ order: id ? [id] : [], parked: new Map() }));
   const [trail, setTrail] = useState(emptyTrail);
   const [automatic, setAutomatic] = useState(true);
   const [markers, setMarkers] = useState(newSession);
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
   return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
+    store={store} onClose={() => { store?.close(); props.onClose(); }}
     automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug, automatic, setAutomatic }:
+function EditorBuffer({ target, store, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug, automatic, setAutomatic }:
   Props & {
+    store: ReturnType<typeof useRecoveryStore>;
     trail: Trail; setTrail: React.Dispatch<React.SetStateAction<Trail>>;
     automatic: boolean; setAutomatic: (value: boolean) => void; debug: DebugSession;
     tabs: Tabs; setTabs: React.Dispatch<React.SetStateAction<Tabs>>;
@@ -127,6 +135,35 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   ] : undefined, [doc, language, workspace, sourceName, sourceId, appendId, openFiles]);
   const [lookup, explore] = useState<Lookup | RenameLookup | undefined>(() => checksFocus?.find ?
     { mode: 'find', options: checksFocus.find } : undefined);
+  const [selection, setSelection] = useState<Selection>();
+  const actionFiles = useMemo(() => project ?? [{ id: '', name, language, source: doc.toString() }],
+    [project, name, language, doc]);
+  const canAct = scripts.includes(language) || language === 'python';
+  function actions() {
+    if (!canAct || busy || !view.current) return;
+    const { from, to } = view.current.state.selection.main;
+    explore(undefined);
+    setSelection({ from, to, files: actionFiles });
+    advance(value => value + 1);
+  }
+  function applyPlan(plan: Plan) {
+    const editor = view.current;
+    if (!editor || busy || selection?.files !== actionFiles || !editor.state.doc.eq(doc) ||
+        (workspace && !workspace.current())) return setError(copy.stale);
+    if (plan.edits.some(edit => edit.index !== 0)) {
+      if (!searchEnabled || draft || otherDrafts) return setError(copy.stale);
+      const changes = actionFiles.flatMap(({ id, source }, i) => {
+        const edits = plan.edits.filter(edit => edit.index === i);
+        return edits.length ? [{ id, before: source, after: editedSource(source, edits) }] : [];
+      });
+      if (destination?.apply({ kind: 'replaceSources', changes })) onClose();
+      else setError(copy.stale);
+      return;
+    }
+    editor.dispatch({ changes: plan.edits, annotations: isolateHistory.of('full'), scrollIntoView: true });
+    setSelection(undefined);
+    editor.focus();
+  }
   const [revision, advance] = useState(0);
   const labels = searchCopy(lang);
   const searchEnabled = !!(sourceId && project && workspace && destination);
@@ -137,6 +174,7 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
   function inspect(mode: Lookup['mode'] | 'rename') {
     const state = view.current?.state;
     if (!state || !project || !searchEnabled || busy) return;
+    setSelection(undefined);
     const { from, to } = state.selection.main;
     if (mode === 'find') {
       const selection = to - from <= 256 ? state.sliceDoc(from, to) : '';
@@ -273,22 +311,68 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
     }
     return parked;
   }
+  function bufferFor(id: string): BufferState | undefined {
+    if (!workspace || !destination) return;
+    const block = linkedSource(workspace.doc, id)?.node;
+    const unit = projectFiles(workspace.doc).find(item => item.id === id);
+    if (!block || !unit || !workspace.current()) return;
+    // Only workspace.select can promote this recovery snapshot for writing.
+    const target = { ...destination, block, sourceId: id, apply: () => false, recapture: () => null };
+    const file = sourceFile(unit.name, unit.source);
+    const snapshot = EditorState.create({ doc: file.doc, extensions: [history()] }).toJSON({ history: historyField });
+    return { target, unit, file, name: file.name, language: unit.language, saved: file.doc, doc: file.doc,
+      draft: false, invalid: false, autoFormat: false, indent, wrap, snapshot, scroll: 0, left: 0 };
+  }
   function split(id?: string) {
     if (busy || !workspace || !destination || id === sourceId) return;
     const parked = snapshotTabs();
     if (id && !parked.has(id)) {
-      const block = linkedSource(workspace.doc, id)?.node;
-      const unit = openFiles?.find(item => item.id === id);
-      if (!block || !unit || !workspace.current()) return setError(copy.stale);
-      // Do not move the manuscript selection when opening a second pane.
-      // Only workspace.select can promote this recovery snapshot for writing.
-      const target = { ...destination, block, sourceId: id, apply: () => false, recapture: () => null };
-      const file = sourceFile(unit.name, unit.source);
-      const snapshot = EditorState.create({ doc: file.doc, extensions: [history()] }).toJSON({ history: historyField });
-      parked.set(id, { target, unit, file, name: file.name, language: unit.language, saved: file.doc, doc: file.doc,
-        draft: false, invalid: false, autoFormat: false, indent, wrap, snapshot, scroll: 0, left: 0 });
+      const buffer = bufferFor(id);
+      if (!buffer) return setError(copy.stale);
+      parked.set(id, buffer);
     }
     setTabs({ parked, order: id && !tabs.order.includes(id) ? [...tabs.order, id] : tabs.order, secondary: id });
+  }
+
+  const originals = useMemo(() => workspace && sourceId ? projectFiles(workspace.doc) : [{
+    id: sourceId ?? '', name: initial.file.name, language: initial.language, source: initial.file.doc.toString(),
+  }], [initial, sourceId, workspace]);
+  const drafts = useMemo(() => {
+    const list: SourceUnit[] = [];
+    if (destination ? draft : dirty) list.push({ id: sourceId ?? '', language, name, source: doc.toString() });
+    for (const [id, tab] of tabs.parked) if (id !== sourceId && tab.draft) list.push({ ...tab.unit, name: tab.name });
+    return list;
+  }, [tabs, draft, destination, dirty, sourceId, language, name, doc]);
+
+  function recover({ drafts: savedDrafts }: Backup) {
+    if (drafts.length || !view.current || busy || (workspace && !workspace.current())) {
+      setError(copy.stale);
+      return false;
+    }
+    const parked = snapshotTabs();
+    const order = [...tabs.order];
+    const current = savedDrafts.find(unit => unit.id === (sourceId ?? ''));
+    for (const unit of savedDrafts) {
+      if (unit === current) continue;
+      const buffer = bufferFor(unit.id);
+      if (!buffer) return false;
+      const state = EditorState.create({ doc: buffer.doc, extensions: [history()] })
+        .update({ changes: { from: 0, to: buffer.doc.length, insert: unit.source } }).state;
+      const { name, language } = unit;
+      parked.set(unit.id, { ...buffer, unit: { id: unit.id, name: projectFileName(name, language), language, source: unit.source },
+        name, language, draft: true, invalid: name.includes('/') && !validProjectPath(name), doc: state.doc,
+        snapshot: state.toJSON({ history: historyField }) });
+      if (!order.includes(unit.id)) order.push(unit.id);
+    }
+    if (current) {
+      setName(current.name);
+      setLanguage(current.language);
+      view.current.dispatch({ changes: { from: 0, to: view.current.state.doc.length, insert: current.source },
+        annotations: isolateHistory.of('full') });
+    }
+    setTabs({ parked, order });
+    setTrail(emptyTrail());
+    return true;
   }
   const changed = new Set(pending);
   if (sourceId && draft) changed.add(sourceId);
@@ -588,6 +672,13 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       onCancel={event => { event.preventDefault(); close(); }}
       onKeyDownCapture={event => {
         if (quick) return;
+        if (canAct && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === '.' &&
+            host.current?.contains(event.target as Node)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) actions();
+          return;
+        }
         if (searchEnabled && !event.nativeEvent.isComposing && !event.getModifierState('AltGraph') && (event.ctrlKey || event.metaKey)) {
           const key = event.key.toLowerCase();
           const mode = key === 'p' && !event.altKey && !event.shiftKey ? 'files' :
@@ -702,7 +793,14 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
           <Columns2 /></button>}
         <button type="button" aria-label={labels.complete} title={labels.complete + ' (Ctrl+Space)'}
           onClick={() => { if (view.current) { view.current.focus(); startCompletion(view.current); } }}><WandSparkles /></button>
-        <label><input type="checkbox" checked={automatic} onChange={event => setAutomatic(event.target.checked)} />{tools.suggest}</label>
+        {canAct && <button type="button" aria-label={actionCopy(lang).title} title={actionCopy(lang).title + ' (Ctrl+.)'}
+          disabled={busy} onClick={actions}><Lightbulb /></button>}
+        {store && <Recovery store={store} lang={lang} originals={originals} drafts={drafts} restore={recover} busy={busy} />}
+        <label onMouseDown={event => {
+          // A pointer toggle should not move the caret past an auto-closed
+          // bracket when the user requests parameter help immediately after it.
+          if (view.current?.hasFocus || side.current?.hasFocus) event.preventDefault();
+        }}><input type="checkbox" checked={automatic} onChange={event => setAutomatic(event.target.checked)} />{tools.suggest}</label>
         {searchEnabled && <button type="button" title={labels.search + ' (Ctrl+Shift+F)'} aria-label={labels.search}
           aria-pressed={lookup?.mode === 'find'} onClick={() => lookup?.mode === 'find' ? explore(undefined) : inspect('find')}><Files /></button>}
         {symbolsEnabled && <>
@@ -747,6 +845,8 @@ function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: naviga
       {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
       {preview?.sourceId && preview.targets.length > 0 &&
         <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
+      {selection && <ActionPanel key={revision} lang={lang} files={actionFiles} workspace={workspace} selection={selection}
+        draft={draft || otherDrafts} busy={busy} apply={applyPlan} close={() => { setSelection(undefined); view.current?.focus(); }} />}
       {searchEnabled && lookup?.mode === 'rename' && <SymbolRenamePanel key={revision} files={project} lang={lang}
         workspace={workspace} lookup={lookup} busy={busy} draft={draft || otherDrafts}
         close={() => { explore(undefined); view.current?.focus(); }}

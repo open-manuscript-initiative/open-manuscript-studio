@@ -1,3 +1,4 @@
+import { readActions, type ActionRequest } from './actionProtocol';
 import { readOutline } from '../navigation';
 import { readSymbols, type SymbolRequest } from './symbols';
 import { readRename } from '../../../model/codeRename';
@@ -29,6 +30,10 @@ export class CheckSession {
     return this.request({ files, previous }, signal, data => readRename(data, files));
   }
 
+  actions(input: ActionRequest, signal: AbortSignal) {
+    return this.request(input, signal, data => readActions(data, input.files));
+  }
+
   outline(files: ProjectFile[], signal: AbortSignal) {
     return this.request({ files, outline: true }, signal, data => readOutline(data, files));
   }
@@ -37,7 +42,7 @@ export class CheckSession {
     return this.request(input, signal, data => readSymbols(data, input));
   }
 
-  private request<T>(input: { files: ProjectFile[]; outline: true } | SymbolRequest | CheckInput | ProjectInput | { files: ProjectFile[]; previous: string }, signal: AbortSignal,
+  private request<T>(input: ActionRequest | { files: ProjectFile[]; outline: true } | SymbolRequest | CheckInput | ProjectInput | { files: ProjectFile[]; previous: string }, signal: AbortSignal,
     read: (data: unknown) => T | undefined): Promise<T | undefined> {
     return new Promise(resolve => {
       if (signal.aborted) { resolve(undefined); return; }
@@ -55,7 +60,7 @@ export class CheckSession {
       const timer = setTimeout(abort, 5000);
       signal.addEventListener('abort', abort, { once: true });
       try {
-        this.worker ??= 'outline' in input
+        this.worker ??= 'outline' in input || 'action' in input
           ? new Worker(new URL('./outline.worker.ts', import.meta.url), { type: 'module', name: 'omi-source-outline' })
           : 'mode' in input && input.files[0]?.language === 'python'
           ? new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'omi-python-symbols' })

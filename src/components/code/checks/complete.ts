@@ -1,6 +1,7 @@
+import { isolateHistory } from '@codemirror/commands';
 import { syntaxTree } from '@codemirror/language';
 import { functionHelp } from './functionHelp';
-import { autocompletion, completeAnyWord, type CompletionSource } from '@codemirror/autocomplete';
+import { autocompletion, completeAnyWord, type Completion, type CompletionSource } from '@codemirror/autocomplete';
 import { EditorState } from '@codemirror/state';
 import type { CodeLanguage } from '../../../model/codeFiles';
 import { scripts, withinBudget, type ProjectFile } from './project';
@@ -23,9 +24,27 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
     context.addEventListener('abort', () => controller.abort(), { onDocChange: true });
     try {
       const result = await session.symbols({ files, position: context.pos, mode: 'complete' }, controller.signal);
-      if (!result || !('names' in result) || !result.names.length) return null;
+      if (!result || !('names' in result)) return null;
       const from = context.matchBefore(/[\p{ID_Continue}$]*$/u)?.from ?? context.pos;
-      return { from, options: result.names.map(label => ({ label, type: 'variable' })) };
+      const options: Completion[] = result.names.map(label => ({ label, type: 'variable' }));
+      if (files.length > 1 && context.pos - from >= 2 && !context.matchBefore(/\.[\p{ID_Continue}$]*$/u)) {
+        const imports = new CheckSession(false);
+        try {
+          const plans = await imports.actions({ files, action: 'suggest', from, to: context.pos }, controller.signal);
+          for (const { title, edits } of plans ?? []) {
+            if (result.names.includes(title) || edits.length !== 2 || edits[1]!.from !== from || edits[1]!.to !== context.pos) continue;
+            options.push({ label: title, type: 'function', detail: edits[0]!.insert.trim(), apply(view) {
+              const current = filesFor(view.state);
+              if (view.state.doc !== context.state.doc || current.length !== files.length ||
+                  current.some((file, i) => file.source !== files[i]?.source || file.name !== files[i]?.name ||
+                    file.language !== files[i]?.language)) return;
+              view.dispatch({ changes: edits, selection: { anchor: from + edits[0]!.insert.length + title.length },
+                annotations: isolateHistory.of('full'), userEvent: 'input.complete' });
+            } });
+          }
+        } finally { imports.dispose(); }
+      }
+      return options.length ? { from, options } : null;
     } finally { session.dispose(); }
   };
   return [autocompletion({ activateOnTyping: automatic, activateOnTypingDelay: 230 }),

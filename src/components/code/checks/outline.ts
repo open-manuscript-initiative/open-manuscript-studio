@@ -4,7 +4,7 @@ import type { SyntaxNode } from '@lezer/common';
 import { fits, withinBudget, type ProjectFile } from './project';
 import { outlineLimit, type Outline, type SymbolKind } from '../navigation';
 
-const grammars = {
+export const grammars = {
   python, javascript: javascriptLanguage.parser, jsx: jsxLanguage.parser,
   typescript: typescriptLanguage.parser, tsx: tsxLanguage.parser,
 };
