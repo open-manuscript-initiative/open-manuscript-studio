@@ -12,7 +12,7 @@ export const ReviewCodeContext = createContext<((resultId: string) => void) | nu
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-export type CheckFocus = { find?: FindOptions; open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
+export type CheckFocus = { tab?: boolean; find?: FindOptions; open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
 export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
@@ -90,7 +90,7 @@ function captureTarget(append = false): CodeTarget {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
       const visual = insertion.kind === 'link' || ('output' in insertion && typeof insertion.output !== 'string');
       if (visual && !canInsertVisual()) return false;
-      const batch = insertion.kind === 'rename' || insertion.kind === 'replaceSources';
+      const batch = insertion.kind === 'rename' || insertion.kind === 'replaceSources' || insertion.kind === 'tabs';
       if (batch && !project) return false;
       if ((visual || batch) && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
       const tr = codeTransaction(snapshot, insertion, shared?.actor, append);
@@ -141,7 +141,7 @@ export function useCodeEditor(locale: string) {
     },
     dialog: session && (
       <Suspense fallback={<span role="status">{label}…</span>}>
-        <CodeEditor key={session.target?.sourceId} target={session.target} locale={locale} checksFocus={session.checks}
+        <CodeEditor target={session.target} locale={locale} checksFocus={session.checks}
           onNavigate={(target, checks) => setSession({ target, checks })} onClose={() => {
           setSession(undefined);
           requestAnimationFrame(() => session.target?.focus());

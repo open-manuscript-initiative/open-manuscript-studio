@@ -284,3 +284,49 @@
 .omi-code-editor .code-search code { white-space: pre-wrap; color: #25282d; }
 .omi-code-editor .code-search mark { background: #ffe2a8; }
 .omi-code-editor .code-search ins { color: #135338; background: #dbf5e1; }
+
+.omi-code-editor .code-files {
+  display: flex;
+  position: relative;
+  background: #f5f6f7;
+  border-bottom: 1px solid #d5d9de;
+  color: #38434b;
+  font-size: 13px;
+}
+.omi-code-editor .code-tabs { display: flex; overflow-x: auto; min-width: 0; }
+.omi-code-editor .code-tabs > div {
+  display: flex;
+  flex: none;
+  border-left: 1px solid #d5d9de;
+  border-top: 2px solid transparent;
+}
+.omi-code-editor .code-tabs > .current { background: white; border-top-color: #6d2130; color: #6d2130; }
+.omi-code-editor .code-files button {
+  background: transparent;
+  cursor: pointer;
+  border: none;
+  padding: 5px 9px;
+  min-height: 34px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.omi-code-editor .code-files button:hover, .omi-code-editor .code-files [aria-current=true] { background: #f5e9ec; }
+.omi-code-editor .code-tabs button { white-space: nowrap; overflow: hidden; max-width: 43vw; text-overflow: ellipsis; }
+.omi-code-editor .code-tabs svg { width: 14px; height: 14px; }
+.omi-code-editor .code-files nav {
+  position: absolute;
+  top: 100%;
+  z-index: 20;
+  background: white;
+  padding: 8px;
+  width: min(320px, 85vw);
+  max-height: 44dvh;
+  overflow: auto;
+  border: 1px solid #d5d9de;
+  box-shadow: 0 6px 14px #25282d18;
+}
+.omi-code-editor .code-files nav summary { cursor: pointer; padding: 6px; font-weight: 600; overflow-wrap: anywhere; }
+.omi-code-editor .code-files nav button { display: block; width: 100%; }
+.omi-code-editor .code-files details > div { margin-left: 12px; border-left: 1px solid #d5d9de; }

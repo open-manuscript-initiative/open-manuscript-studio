@@ -8,7 +8,7 @@ import { closeHistory } from '@tiptap/pm/history';
 import { OMI_VISUAL_NODE } from './continuousManuscriptDocument';
 import { refreshVisualData, type DataVisual } from '../model/refreshVisualData';
 
-import { fileIndex, validInputs, projectFileName, codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
+import { fileIndex, validProjectPath, validInputs, projectFileName, codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
 export { codeLimit, codeLanguages, codeFileName, projectFileName, languages, languageForFile, type CodeLanguage } from '../model/codeFiles';
 
 export function readCodeFile(bytes: ArrayBuffer) {
@@ -225,6 +225,7 @@ export function selectedVisual(state: EditorState) {
 }
 
 export type CodeInsertion =
+  | { kind: 'tabs'; files: SourceUnit[] }
   | { kind: 'replaceSources'; changes: SourceChange[] }
   | { kind: 'rename'; id: string; previous: string; name: string; text: string; edits: RenameEdit[] }
   | { kind: 'visibility'; hidden: boolean }
@@ -242,6 +243,24 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
   if (append && (insertion.kind === 'visibility' || insertion.kind === 'link' ||
       ('refreshId' in insertion && insertion.refreshId !== undefined))) return null;
   if (!type || (!append && !selected && (!$from.depth || !$to.depth))) return null;
+  if (insertion.kind === 'tabs') {
+    if (append || !selectedSourceId(state) || !insertion.files.length) return null;
+    const edits = new Map(insertion.files.map(file => [file.id, file]));
+    const all = projectFiles(state.doc);
+    const index = fileIndex(all.map(file => edits.get(file.id) ?? file));
+    if (edits.size !== insertion.files.length) return null;
+    const tr = closeHistory(state.tr);
+    for (const { id, source, name, language } of insertion.files) {
+      const file = linkedSource(state.doc, id);
+      if (!file || !validProjectPath(name) || !codeLanguages.includes(language) || index.lookup(name).length !== 1 ||
+          source.includes('\0') || new TextEncoder().encode(source).length > codeLimit) return null;
+      const pos = tr.mapping.map(file.pos);
+      if (file.node.attrs.language !== language) tr.setNodeAttribute(pos, 'language', language);
+      if (file.node.attrs.omiSourceName !== name) tr.setNodeAttribute(pos, 'omiSourceName', name);
+      if (source !== file.node.textContent) tr.insertText(source, pos + 1, pos + 1 + file.node.content.size);
+    }
+    return tr.docChanged ? tr : null;
+  }
   if (insertion.kind === 'replaceSources') {
     const { changes } = insertion;
     if (append || !selectedSourceId(state) || !changes.length || changes.length > hitLimit) return null;

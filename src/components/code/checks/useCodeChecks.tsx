@@ -32,7 +32,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
   const copy = checkCopy(lang);
   const { workspace, sourceId, name, focus } = review;
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
-  const others = useMemo(() => siblings(workspace, sourceId), [workspace, sourceId]);
+  const others = useMemo(() => siblings(workspace, sourceId, review.openFiles), [workspace, sourceId, review.openFiles]);
   const [open, expand] = useState(focus?.open ?? !!focus);
   const [auto, toggle] = useState(focus?.auto ?? true);
   const [syntaxSession] = useState(() => new CheckSession(false));

@@ -1268,3 +1268,46 @@ test('symbol lookup distinguishes local bindings and offers typed members from t
   await expect(dialog.getByLabel('File name')).toHaveValue('math.ts');
   await expect(dialog.locator('.code-status')).toContainText('Column 20');
 });
+
+test('file tabs keep separate undo histories, execute both drafts and commit together', async ({ page }) => {
+  await createProject(page, [['lib/n.ts', 'export const n = 1;'], ['main.ts', 'import {n} from "./lib/n"; console.log(n);']]);
+  const { dialog, replace, code } = controls(page);
+  const tabs = dialog.getByRole('group', { name: 'Open files' });
+  await replace('export const n = 40;');
+  await dialog.getByRole('button', { name: 'Project files', exact: true }).click();
+  const tree = dialog.getByRole('navigation', { name: 'Project files' });
+  await expect(tree.locator('summary')).toHaveText('lib');
+  await tree.getByRole('button', { name: 'main.ts' }).click();
+  await replace('import {n} from "./lib/n"; console.log(n + 2);');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.locator('.code-output pre')).toHaveText('42', { timeout: 15000 });
+  await tabs.getByRole('button', { name: 'lib/n.ts', exact: true }).click();
+  await expect(code).toContainText('export const n = 40;');
+  await code.press('Control+z');
+  await expect(code).toContainText('export const n = 1;');
+  await code.press('Control+Shift+z');
+  await expect(code).toContainText('export const n = 40;');
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const blocks = editor.locator('pre code');
+  await expect(blocks.first()).toHaveText('export const n = 1;');
+  await dialog.getByRole('button', { name: 'Apply all drafts (2)' }).click();
+  await expect(blocks.first()).toHaveText('export const n = 40;');
+  await expect(blocks.nth(1)).toContainText('n + 2');
+  await editor.press('Control+z');
+  await expect(blocks.first()).toHaveText('export const n = 1;');
+  await expect(blocks.nth(1)).toContainText('console.log(n);');
+});
+
+test('file tabs protect a parked draft when closing on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [['a.py', 'n = 1'], ['b.py', 'print(2)']]);
+  const { dialog, replace, code } = controls(page);
+  await replace('n = 42');
+  await dialog.getByRole('button', { name: 'Project files', exact: true }).click();
+  await dialog.getByRole('navigation').getByRole('button', { name: 'b.py' }).click();
+  page.once('dialog', message => message.dismiss());
+  await dialog.getByRole('button', { name: 'Close tab · a.py' }).click();
+  await dialog.getByRole('button', { name: 'Close tab · b.py' }).click();
+  await expect(code).toContainText('n = 42');
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});

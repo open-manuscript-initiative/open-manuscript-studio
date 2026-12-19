@@ -1,3 +1,5 @@
+import { SourceTabs } from './SourceTabs';
+import { editorTools } from '../../i18n/editorTools';
 import { searchCopy } from '../../i18n/sourceSearch';
 import { SourceSearch, type Lookup } from './checks/SourceSearch';
 import { scripts } from './checks/project';
@@ -9,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
 import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
@@ -46,23 +48,39 @@ interface Props {
   onNavigate: (target: CodeTarget, focus: CheckFocus) => void;
 }
 
-export default function CodeEditor({ target, locale, onClose, checksFocus, onNavigate }: Props) {
+type BufferState = {
+  file: ReturnType<typeof sourceFile>; language: CodeLanguage; name: string; saved: Text; doc: Text;
+  indent: string; wrap: boolean; draft: boolean; invalid: boolean; unit: SourceUnit;
+  snapshot: ReturnType<EditorState['toJSON']>; scroll: number; left: number;
+};
+type Tabs = { order: string[]; parked: Map<string, BufferState> };
+export default function CodeEditor(props: Props) {
+  const id = props.target?.sourceId;
+  const [tabs, setTabs] = useState<Tabs>(() => ({ order: id ? [id] : [], parked: new Map() }));
+  return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} tabs={tabs} setTabs={setTabs} />;
+}
+
+function EditorBuffer({ target, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs }:
+  Props & { tabs: Tabs; setTabs: (value: Tabs) => void }) {
+  const [restored] = useState(() => target?.sourceId ? tabs.parked.get(target.sourceId) : undefined);
+  const [expanded, expand] = useState(false);
   const lang = locale.toLowerCase().split('-')[0] ?? 'en';
   const copy = codeEditorCopy(lang);
+  const tools = editorTools(lang);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const [settings] = useState(() => new Compartment());
   const [initial] = useState(() => initialSource(target));
-  const [file, setFile] = useState(initial.file);
-  const [name, setName] = useState(file.name);
-  const [language, setLanguage] = useState(initial.language);
-  const [indent, setIndent] = useState('  ');
-  const [wrap, setWrap] = useState(false);
+  const [file, setFile] = useState(restored?.file ?? initial.file);
+  const [name, setName] = useState(restored?.name ?? file.name);
+  const [language, setLanguage] = useState(restored?.language ?? initial.language);
+  const [indent, setIndent] = useState(restored?.indent ?? '  ');
+  const [wrap, setWrap] = useState(restored?.wrap ?? false);
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
-  const [doc, setDoc] = useState(file.doc);
-  const [saved, setSaved] = useState(file.doc);
+  const [doc, setDoc] = useState(restored?.doc ?? file.doc);
+  const [saved, setSaved] = useState(restored?.saved ?? file.doc);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [exported, setExported] = useState(false);
@@ -75,19 +93,25 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   const workspace = destination?.workspace;
   const sourceId = destination?.sourceId;
   const appendId = destination?.newSource?.id;
+  const openFiles = useMemo(() => workspace && projectFiles(workspace.doc).map(file => {
+    const buffer = tabs.parked.get(file.id);
+    return file.id !== sourceId && buffer?.draft ? buffer.unit : file;
+  }), [workspace, tabs, sourceId]);
+  const pending = new Set([...tabs.parked].filter(([id, tab]) => id !== sourceId && tab.draft).map(([id]) => id));
+  const otherDrafts = pending.size > 0;
   const project = useMemo(() => workspace && sourceName ? [
     { id: sourceId ?? appendId ?? '', name: sourceName, source: doc.toString(), language },
-    ...projectFiles(workspace.doc).filter(file => file.id !== sourceId),
-  ] : undefined, [doc, language, workspace, sourceName, sourceId, appendId]);
+    ...openFiles!.filter(file => file.id !== sourceId),
+  ] : undefined, [doc, language, workspace, sourceName, sourceId, appendId, openFiles]);
   const [lookup, explore] = useState<Lookup | undefined>(() => checksFocus?.find ?
     { mode: 'find', options: checksFocus.find } : undefined);
   const [revision, advance] = useState(0);
   const labels = searchCopy(lang);
   const searchEnabled = !!(sourceId && project && workspace && destination);
   const symbolsEnabled = searchEnabled && scripts.includes(language);
-  const suggests = useMemo(() => completions(language, workspace ?
-    projectFiles(workspace.doc).filter(file => file.id !== sourceId) : [], sourceName ?? 'source'),
-    [workspace, sourceId, sourceName, language]);
+  const suggests = useMemo(() => completions(language, openFiles ?
+    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? 'source'),
+    [openFiles, sourceId, sourceName, language]);
   function inspect(mode: Lookup['mode']) {
     const state = view.current?.state;
     if (!state || !project || !searchEnabled || busy) return;
@@ -116,8 +140,8 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
 
   // Exporting a file to disk does not update the Project copy.
   const draft = !!updatedMetadata || !doc.eq(initial.file.doc);
-  const execution = useLocalRun(doc, language, copy, locale, destination && !busy && !invalidPath ? insertOutput : undefined,
-    preview, outdated > 0, project, (sourceId || appendId) && doc.length ? {
+  const execution = useLocalRun(doc, language, copy, locale, destination && !busy && !invalidPath && !otherDrafts ? insertOutput : undefined,
+    preview, outdated > 0, project, !otherDrafts && (sourceId || appendId) && doc.length ? {
       label: appendId ? copy.addAndReview : draft ? copy.applyAndReview : copy.openAndReview,
       open: reviewAtEntry,
     } : undefined);
@@ -129,10 +153,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   }, []);
 
   useLayoutEffect(() => {
-    const editor = new EditorView({
-      parent: host.current!,
-      doc: file.doc,
-      extensions: [
+    const extensions = [
         lineNumbers(), highlightActiveLineGutter(), drawSelection(), highlightActiveLine(),
         history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
         syntaxHighlighting(defaultHighlightStyle), search({ top: true }), settings.of([]),
@@ -145,12 +166,22 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
             setCursor({ line: line.number, column: head - line.from + 1 });
           }
         }),
-      ],
-    });
+    ];
+    const tab = file === restored?.file ? restored : undefined;
+    const state = tab ? EditorState.fromJSON(tab.snapshot, { extensions }, { history: historyField })
+      : EditorState.create({ doc: file.doc, extensions });
+    const editor = new EditorView({ parent: host.current!, state });
+    if (tab) {
+      const head = state.selection.main.head;
+      const line = state.doc.lineAt(head);
+      setCursor({ line: line.number, column: head - line.from + 1 });
+      editor.scrollDOM.scrollTop = tab.scroll;
+      editor.scrollDOM.scrollLeft = tab.left;
+    }
     view.current = editor;
     editor.focus();
     return () => { editor.destroy(); view.current = null; };
-  }, [file, settings]);
+  }, [file, settings, restored]);
 
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: settings.reconfigure([
@@ -162,22 +193,22 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
   }, [file, settings, language, indent, wrap, lang, copy.title, suggests]);
 
   useEffect(() => {
-    if (!dirty && !updatedMetadata) return;
+    if (!dirty && !updatedMetadata && !otherDrafts && !(sourceId && draft)) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty, updatedMetadata]);
+  }, [dirty, updatedMetadata, otherDrafts, draft, sourceId]);
 
   useLayoutEffect(() => {
     const editor = view.current;
-    if (!editor || !checksFocus || file !== initial.file || checksFocus.to > editor.state.doc.length) return;
+    if (!editor || !checksFocus || checksFocus.tab || (file !== initial.file && file !== restored?.file) || checksFocus.to > editor.state.doc.length) return;
     editor.dispatch({ selection: { anchor: checksFocus.from, head: checksFocus.to },
       effects: EditorView.scrollIntoView(checksFocus.from, { y: 'center' }) });
-  }, [checksFocus, file, initial]);
+  }, [checksFocus, file, initial, restored]);
 
   const checks = useCodeChecks(view, doc, language, lang, {
     workspace: destination?.workspace, sourceId: destination?.sourceId, name: sourceName,
-    draft, focus: checksFocus, busy, targets: workspace?.results,
+    openFiles, draft: draft || otherDrafts, focus: checksFocus, busy, targets: workspace?.results,
     entryId: execution.entryId, selectEntry: execution.selectEntry,
     create(name, entryId, focus) {
       if (busy || draft || !sourceId) return;
@@ -192,8 +223,52 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
     },
   });
 
+  const changed = new Set(pending);
+  if (sourceId && draft) changed.add(sourceId);
+  function onNavigate(next: CodeTarget, focus: CheckFocus, discard = false) {
+    const id = next?.sourceId;
+    const editor = view.current;
+    if (id && sourceId && project && editor && next.workspace?.doc.eq(workspace!.doc)) {
+      const parked = new Map(tabs.parked);
+      const order = tabs.order.filter(item => !discard || item !== sourceId);
+      if (discard) parked.delete(sourceId);
+      else parked.set(sourceId, { file, language, name, saved, doc, indent, wrap, draft, invalid: !!invalidPath,
+        unit: project[0]!, snapshot: editor.state.toJSON({ history: historyField }),
+        scroll: editor.scrollDOM.scrollTop, left: editor.scrollDOM.scrollLeft });
+      if (!order.includes(id)) order.push(id);
+      setTabs({ parked, order });
+    } else setTabs({ order: id ? [id] : [], parked: new Map() });
+    navigate(next, focus);
+  }
+  function switchTab(id: string, discard = false) {
+    if (busy) return;
+    if (id === sourceId) { expand(false); view.current?.focus(); return; }
+    const next = workspace?.select(id);
+    if (!next) return setError(copy.stale);
+    onNavigate(next, { ...checks.settings, from: 0, to: 0, tab: true }, discard);
+  }
+  function closeTab(id: string) {
+    if (busy || (changed.has(id) && !window.confirm(tools.discard))) return;
+    const order = tabs.order.filter(item => item !== id);
+    if (id === sourceId) {
+      if (!order.length) onClose();
+      else switchTab(order.at(-1)!, true);
+      return;
+    }
+    const parked = new Map(tabs.parked);
+    parked.delete(id);
+    setTabs({ order, parked });
+  }
+  function applyTabs() {
+    if (!workspace?.current()) return setError(copy.stale);
+    if (invalidPath || [...pending].some(id => tabs.parked.get(id)?.invalid)) return setError(tools.invalid);
+    const files = project!.filter(item => changed.has(item.id));
+    if (destination?.apply({ kind: 'tabs', files })) onClose();
+    else setError(tools.invalid);
+  }
+
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata) || window.confirm(copy.confirm));
-  const close = () => { if (canDiscard()) onClose(); };
+  const close = () => { if (!busy && (otherDrafts ? window.confirm(tools.confirm) : canDiscard())) onClose(); };
   const reset = (next: typeof file) => {
     setNotice('');
     execution.resetEntry();
@@ -337,6 +412,8 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
         <span>{project && project.length > 1 && (execution.preview || canRun(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
       </div>
+      {searchEnabled && <SourceTabs lang={lang} files={project} active={sourceId} changed={changed}
+        order={tabs.order} expanded={expanded} toggle={() => expand(!expanded)} busy={busy} open={switchTab} close={closeTab} />}
       <div className="code-tools">
         <input ref={input} hidden type="file" onChange={event => {
           const selected = event.target.files?.[0];
@@ -397,7 +474,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
         {execution.control}
       </div>
       {invalidPath && <p role="alert">{projectTools(lang).path}</p>}
-      {!invalidPath && workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
+      {!otherDrafts && !invalidPath && workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
         language === initial.language && doc.length > 0 &&
         <RenameReview files={project} previous={initial.file.name} lang={lang} workspace={workspace} busy={busy}
           apply={edits => {
@@ -409,7 +486,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
       {preview?.sourceId && preview.targets.length > 0 &&
         <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
       {searchEnabled && lookup && <SourceSearch key={revision} files={project} lang={lang} workspace={workspace}
-        lookup={lookup} busy={busy} draft={draft} close={() => { explore(undefined); view.current?.focus(); }}
+        lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
         jump={({ index, from, to }, find) => {
           if (!index) {
             view.current?.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
@@ -421,7 +498,7 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
           }
         }}
         apply={changes => {
-          if (!draft && destination.apply({ kind: 'replaceSources', changes })) onClose();
+          if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
           else setError(copy.stale);
         }} />}
       <div className="code-surface" ref={host} />
@@ -429,11 +506,13 @@ export default function CodeEditor({ target, locale, onClose, checksFocus, onNav
       {execution.panel}
       {notice && <div className="code-inserted" role="status">{notice}</div>}
       {error && <div className="code-error" role="alert">{error}</div>}
+      {otherDrafts && <div className="code-outdated">{tools.pending}</div>}
       <div className="code-status">
         <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}</span>
         <span>UTF-8 · {file.eol === '\r\n' ? 'CRLF' : file.eol === '\r' ? 'CR' : 'LF'}</span>
         <span role="status">{dirty || updatedMetadata ? copy.unsaved : exported ? copy.saved : ''}</span>
-        {destination && <button className="code-apply" type="button" disabled={!doc.length || busy || invalidPath}
+        {otherDrafts ? <button className="code-apply" type="button" disabled={busy}
+          onClick={applyTabs}>{tools.all} ({changed.size})</button> : destination && <button className="code-apply" type="button" disabled={!doc.length || busy || invalidPath}
           onClick={apply}>{destination.block ? copy.update : copy.insert}</button>}
       </div>
     </dialog>, document.body);

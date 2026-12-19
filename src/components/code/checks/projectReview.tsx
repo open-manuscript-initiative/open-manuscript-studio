@@ -12,6 +12,7 @@ import { missingSourceName, fileLimit, isTyped, projectLimit, scripts, type Proj
 import type { CheckSession } from './workerSession';
 
 export interface Review {
+  openFiles?: Unit[];
   workspace?: NonNullable<CodeTarget>['workspace'];
   sourceId?: string;
   name?: string;
@@ -29,9 +30,9 @@ type Unit = ProjectFile & { id: string };
 
 // The edited file is always index zero. IDs are used only for navigation,
 // never as compiler paths or substitutes for an ambiguous file name.
-export function siblings(workspace: Review['workspace'], sourceId?: string) {
+export function siblings(workspace: Review['workspace'], sourceId?: string, openFiles?: Unit[]) {
   if (!workspace) return;
-  const sources = projectFiles(workspace.doc).filter(file => file.id !== sourceId);
+  const sources = (openFiles ?? projectFiles(workspace.doc)).filter(file => file.id !== sourceId);
   const size = sources.reduce((sum, file) => sum + file.source.length, 0);
   return size > projectLimit || sources.length >= fileLimit ? 'projectLimit' : sources;
 }
