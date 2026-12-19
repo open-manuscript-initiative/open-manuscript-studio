@@ -25,11 +25,11 @@ export function useLocalRun(
   doc: Text, draftLanguage: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
   locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) => void,
   destination?: CodeTarget, rerun = false, files?: SourceUnit[],
-  review?: { changed: boolean; open: (sources: SourceUnit[], output: string, inputs: string[]) => void },
+  review?: { label: string; open: (sources: SourceUnit[], output: string, inputs: string[]) => void },
 ) {
   // Keep the draft first for editing and result links. Only the worker snapshot
   // is reordered. Choose by block ID so a rename cannot redirect a run.
-  const [entryId, chooseEntry] = useState('');
+  const [entryId, chooseEntry] = useState(destination?.newSource?.entryId ?? '');
   const project = useMemo(() => files && entryId ? entryFirst(files, entryId) : files, [files, entryId]);
   const entry = project?.[0];
   const preview = !!entryId;
@@ -126,7 +126,7 @@ export function useLocalRun(
           <span>{usesDraft ? copy.included : copy.unused} {transfer ? copy.reviewHint : copy.previewRun}</span>
           {transfer && <button type="button" disabled={!insertOutput} onClick={() =>
             transfer.review.open(transfer.project, transfer.output, transfer.inputs)}>
-            {transfer.review.changed ? copy.applyAndReview : copy.openAndReview}
+            {transfer.review.label}
             <ArrowRight size={15} aria-hidden="true" />
           </button>}
         </small>}

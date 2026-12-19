@@ -18,6 +18,8 @@ export type CodeTarget = null | {
   project: boolean;
   sourceId?: string;
   preferredId?: string;
+  // A new Project file needs an identity for preview checks before it is stored.
+  newSource?: { id: string; name?: string; entryId?: string };
   // Transient output carried across an explicit editor navigation, never serialized.
   reviewedRun?: { output: string; inputs: string[] };
   workspace?: {
@@ -25,6 +27,7 @@ export type CodeTarget = null | {
     subscribe: (notify: () => void) => () => void;
     current: () => boolean;
     select: (id: string) => CodeTarget;
+    addDependency: (name: string, entryId: string) => CodeTarget;
   };
   targets: ReturnType<typeof refreshTargets>;
   recapture: () => CodeTarget;
@@ -56,6 +59,7 @@ function captureTarget(append = false): CodeTarget {
   if (!append && (!$from.depth || !$to.depth) && !selectedVisual(snapshot)) return null;
   return {
     block, project, sourceId: append ? undefined : selectedSourceId(snapshot), canInsertVisual: canInsertVisual(),
+    newSource: append ? { id: crypto.randomUUID() } : undefined,
     workspace: project && block?.attrs.language !== 'output' ? {
       doc: snapshot.doc,
       subscribe(notify) {
@@ -64,6 +68,11 @@ function captureTarget(append = false): CodeTarget {
         return () => { editor.off('transaction', notify); editor.off('destroy', notify); };
       },
       current: () => !editor.isDestroyed && snapshot.doc.eq(editor.state.doc),
+      addDependency(name, entryId) {
+        if (append || !available() || !snapshot.doc.eq(editor.state.doc) || !linkedSource(snapshot.doc, entryId)) return null;
+        const next = captureTarget(true);
+        return next?.newSource ? { ...next, newSource: { ...next.newSource, name, entryId } } : null;
+      },
       select(sourceId) {
         if (!available() || !snapshot.doc.eq(editor.state.doc)) return null;
         const source = linkedSource(snapshot.doc, sourceId);

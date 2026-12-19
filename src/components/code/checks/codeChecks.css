@@ -63,3 +63,10 @@
   text-align: start;
 }
 .omi-code-editor .code-file-report button:disabled { cursor: default; color: #555; }
+.omi-code-editor .code-file-report li .code-create-source {
+  width: fit-content;
+  margin-block: .15rem .4rem;
+  background: #e8f1f3;
+  color: #214853;
+  font-weight: 600;
+}

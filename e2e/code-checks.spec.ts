@@ -543,3 +543,117 @@ test('narrow screen can carry a transitive JSON edit to the program and insert a
   await editor.getByRole('button', { name: 'Open source to rerun' }).click();
   await expect(dialog.getByLabel('File name')).toHaveValue('main.ts');
 });
+
+test('create a missing helper from checks, run the draft once and link the table to the importer', async ({ page }) => {
+  await createProject(page, [
+    ['main.ts', 'import {n} from "./calc"; console.table([["N","Count"],["X",n]])'],
+  ]);
+  const { dialog, replace, panel, code } = controls(page);
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const sources = editor.locator('pre code');
+  const output = dialog.locator('.code-output');
+  const create = panel.getByRole('button', { name: 'Create file · calc.ts' });
+  await expect(create).toBeEnabled({ timeout: 15000 });
+  await create.click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('calc.ts');
+  await expect(dialog.getByLabel('Language', { exact: true })).toHaveValue('typescript');
+  await expect(dialog.getByLabel('Entry file', { exact: true }).locator('option:checked')).toHaveText('main.ts');
+  await expect(sources).toHaveCount(1);
+  await expect(output).toHaveCount(0);
+  await replace('export const n: number = 42;');
+  await dialog.getByLabel('Hide source in publication').check();
+  await expect(panel).not.toContainText('Local dependency not found');
+  const executions: string[] = [];
+  page.on('worker', worker => {
+    if (worker.url().includes('source.worker')) executions.push(worker.url());
+  });
+  await code.press('Control+Enter');
+  await expect(output.locator('table')).toContainText('42', { timeout: 15000 });
+  await expect(sources).toHaveCount(1);
+  await output.getByRole('button', { name: 'Add source and open entry file' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.ts');
+  await expect(sources).toHaveCount(2);
+  await expect(sources.nth(1)).toHaveText('export const n: number = 42;');
+  await expect(editor.locator('.omi-visual-block--table')).toHaveCount(0);
+  await output.getByRole('button', { name: 'Insert table', exact: true }).click();
+  expect(executions).toHaveLength(1);
+  await expect(editor.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('42');
+  await expect(editor.locator('.omi-linked-status')).toHaveCount(0);
+  await sources.nth(1).dblclick();
+  await expect(dialog.getByLabel('Hide source in publication')).toBeChecked();
+  await replace('export const n = 43;');
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  await editor.getByRole('button', { name: 'Open source to rerun' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.ts');
+});
+
+test('missing file actions protect unapplied drafts and cancelling never adds a source', async ({ page }) => {
+  await createProject(page, [
+    ['main.js', 'import "./data.json"; import "../secret"; import "external";'],
+  ]);
+  const { dialog, panel, replace } = controls(page);
+  const create = panel.getByRole('button', { name: /Create file/ });
+  await expect(create).toHaveCount(1);
+  await expect(create).toContainText('data.json');
+  await replace('import "./other.json";');
+  await expect(create).toContainText('other.json');
+  await expect(create).toBeDisabled();
+  await replace('import "./data.json"; import "../secret"; import "external";');
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('data.json');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.omi-continuous-tiptap-editor pre code')).toHaveCount(1);
+});
+
+test('a manually added SQL dependency cannot be saved from an invalidated preview', async ({ page }) => {
+  await createProject(page, [['main.sql', '-- omi:include data.sql\nSELECT * FROM data;']]);
+  const { dialog, code, replace } = controls(page);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Add source', exact: true }).click();
+  await dialog.getByLabel('File name').fill('data.sql');
+  await replace('CREATE TABLE data(n); INSERT INTO data VALUES(42);');
+  await dialog.getByLabel('Entry file', { exact: true }).selectOption({ label: 'main.sql' });
+  await code.press('Control+Enter');
+  const output = dialog.locator('.code-output');
+  await expect(output.locator('table')).toContainText('42', { timeout: 15000 });
+  await expect(output.getByRole('button', { name: 'Add source and open entry file' })).toBeVisible();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.evaluate(element => {
+    const { editor } = element as HTMLElement & { editor: import('@tiptap/core').Editor };
+    editor.commands.insertContent('concurrent');
+  });
+  await expect(editor).toContainText('concurrent');
+  await expect(output).toHaveCount(0);
+  await expect(editor.locator('pre code')).toHaveCount(1);
+  await expect(code).toContainText('CREATE TABLE');
+});
+
+test('a finding in another file selects the Python importer and preserves the original selection content', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [
+    ['other.js', 'throw Error("unrelated")'],
+    ['main.py', 'from .calc import value\nprint(value)'],
+  ]);
+  const { dialog, panel, replace, code } = controls(page);
+  await expect(dialog.getByLabel('File name')).toHaveValue('other.js');
+  const create = panel.getByRole('button', { name: 'Create file · calc.py' });
+  await expect(create).toBeEnabled();
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await create.click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('calc.py');
+  await expect(dialog.getByLabel('Entry file', { exact: true }).locator('option:checked')).toHaveText('main.py');
+  await replace('value = 42');
+  await code.press('Control+Enter');
+  const output = dialog.locator('.code-output');
+  await expect(output.locator('pre')).toHaveText('42', { timeout: 15000 });
+  await output.getByRole('button', { name: 'Add source and open entry file' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.py');
+  await expect(output.locator('pre')).toHaveText('42');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  const sources = page.locator('.omi-continuous-tiptap-editor pre code');
+  await expect(sources).toHaveCount(3);
+  await expect(sources.first()).toHaveText('throw Error("unrelated")');
+  await expect(sources.last()).toHaveText('value = 42');
+});

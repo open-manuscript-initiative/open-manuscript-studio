@@ -45,6 +45,18 @@ Pythonban és a fenti négy nyelven a Stúdió figyelmeztet a közvetlenül null
 3. Kattints egy fájlnévre a megnyitásához, vagy egy találatra a megfelelő sor kijelöléséhez. Az F8 az éppen szerkesztett fájlon belül léptet. A vázlatot a fájlváltás előtt illeszd be a Projektbe vagy frissítsd a kódblokkot. A helyi fájl letöltése önmagában nem frissíti a Projektet.
 4. A Stúdió gépeléskor a nyitott fájl és a fájlnév aktuális változatát veszi figyelembe. A többi forrást a Projektből olvassa. Így egy függvény átírásának hatását már a változtatás elfogadása előtt láthatod. Ha közben egy társszerző módosítja a dokumentumot, a korábbi jelentés eltűnik. Mentsd el a vázlatot, majd nyisd meg újra a szerkesztőt.
 
+#### Hiányzó helyi fájl létrehozása
+
+Ha a `main.ts` fájlban szerepel az `import { duplaz } from "./szamitas"` sor, de a hozzá tartozó fájl még hiányzik, kövesd az alábbi lépéseket.
+
+1. A **Kódellenőrzés** panelen kattints a **Fájl létrehozása · szamitas.ts** gombra. A Stúdió megnyit egy üres vázlatot, és indítófájlként kiválasztja a hivatkozást tartalmazó `main.ts` fájlt. A Projekt ekkor még változatlan.
+2. Írd be a vázlatba az `export function duplaz(n: number) { return 2 * n }` sort. Ha a főprogram az import után meghívja a `console.log(duplaz(21))` utasítást, a **Helyi futtatás** gombbal már most láthatod a 42-es eredményt.
+3. Válaszd a **Forrás hozzáadása és az indítófájl megnyitása** gombot. Ezzel hozzáadod a segédfájlt a Projekthez, és a főprogramban áttekintheted ugyanazt az eredményt. A kimenet beszúrását külön hagyd jóvá.
+
+A Stúdió egyszerű helyi fájlneveket ajánl fel JavaScript, TypeScript, Python, Lua és SQL forrásokban. A kiterjesztés nélküli `./szamitas` importhoz a hivatkozó program nyelvétől függően `.ts` vagy `.js` kiterjesztést javasol. A `./adatok.json` hivatkozásnál megtartja a JSON formátumot. Pythonban a `from .szamitas import duplaz` egyértelmű helyi hivatkozás. Külső csomaghoz, könyvtárútvonalhoz és többértelmű névhez nincs létrehozási gomb. A szerkesztett forrás módosításait fájlváltás előtt alkalmazd a Projektben.
+
+#### A típusellenőrzés példája
+
 Tegyük fel, hogy a `szamitas.ts` egy `export function duplaz(n: number) { return 2 * n }` függvényt tartalmaz. A `main.ts` fájlban az `import { duplaz } from "./szamitas"` után a `duplaz("12")` hívásnál típushiba jelenik meg. A javítás `duplaz(12)`. Ha átnevezed a függvényt, a Stúdió az importáló fájlban is jelzi a hiányzó exportot.
 
 A fájlok közös névtérben vannak, a kis- és nagybetűk számítanak. A Stúdió a statikusan azonosítható hivatkozásokat követi. A kiterjesztés nélküli JavaScript- és TypeScript-importnál több megfelelő fájl esetén írd ki a kiterjesztést.
@@ -106,12 +118,13 @@ Ha másik fájlt indítasz, a **Helyi kimenet** panelen előnézetet kapsz. A pa
 
 #### Az előnézet átvitele az indítófájlhoz
 
-Ha egy már beillesztett segédfájlt szerkesztesz, és a kiválasztott program függ tőle, sikeres futtatás után átviheted a kimenetet az indítófájlhoz. A program ilyenkor nem fut le újra. Így például a véletlen mintavétel eredménye változatlan marad.
+Ha egy segédfájlt szerkesztesz, és a kiválasztott program függ tőle, sikeres futtatás után átviheted a kimenetet az indítófájlhoz. A program ilyenkor nem fut le újra. Így például a véletlen mintavétel eredménye változatlan marad.
 
+- Új segédfájlnál a **Forrás hozzáadása és az indítófájl megnyitása** gomb beilleszti a fájlt a Projektbe. A publikációból való kihagyás beállítását is megőrzi. Ez a lehetőség a **Forráskód hozzáadása** gombbal megnyitott vázlatban is elérhető.
 - Az **Indítófájl megnyitása az eredménnyel** gomb a kézirat módosítása nélkül átléptet a főprogramhoz.
 - Ha módosítottad a segédfájlt, a **Módosítások alkalmazása és az indítófájl megnyitása** gomb először frissíti a segédfájl kódblokkját a Projektben. Ez a módosítás akkor is megmarad, ha a főprogramnál végül nem frissíted a táblázatot vagy a grafikont.
 
-Az átvitelhez a Projekt forrásainak egyezniük kell a futtatáskor használt változattal. Ha közben valaki módosítja a kéziratot, a Stúdió érvényteleníti az előnézetet. A még be nem illesztett fájlt először add hozzá a Projekthez. Másik programhoz tartozó segédfájl szerkesztésekor csak előnézetet kapsz.
+Az átvitelhez a Projekt forrásainak egyezniük kell a futtatáskor használt változattal. Ha közben valaki módosítja a kéziratot, a Stúdió érvényteleníti az előnézetet. Másik programhoz tartozó segédfájl szerkesztésekor csak előnézetet kapsz.
 
 #### Kipróbálható példa két Python-fájllal
 

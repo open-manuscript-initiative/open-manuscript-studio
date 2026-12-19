@@ -1,5 +1,6 @@
 export { fileIndex } from '../../../model/codeFiles';
-import { checkLimit, readReport, type CheckInput, type Report } from './protocol';
+import { languageForFile } from '../../../model/codeFiles';
+import { checkLimit, readReport, type CheckInput, type Report, type Issue } from './protocol';
 
 export type ProjectFile = CheckInput & { name: string };
 export type ProjectInput = { files: ProjectFile[]; typed: boolean; js: boolean };
@@ -11,6 +12,27 @@ export const scripts = ['typescript', 'tsx', 'javascript', 'jsx'];
 export function isTyped(file: CheckInput, input: ProjectInput) {
   return ['typescript', 'tsx'].includes(file.language) ? input.typed :
     ['javascript', 'jsx'].includes(file.language) && input.js;
+}
+
+// Only offer an editable draft for literal, flat local references. Do not
+// reinterpret package names, escaped strings, subdirectories or URLs as files.
+export function missingSourceName(file: ProjectFile, item: Issue) {
+  if (item.rule !== 'missing' || item.to - item.from > 256) return;
+  const literal = file.source.slice(item.from, item.to);
+  const script = file.language === 'javascript' || file.language === 'typescript';
+  let name: string;
+  if (script || file.language === 'lua') {
+    const path = /^(['"])\.\/(.+)\1$/u.exec(literal)?.[2];
+    if (!path) return;
+    name = path;
+    if (file.language === 'lua' && !name.endsWith('.lua')) name += '.lua';
+    if (script && !name.includes('.')) name += file.language === 'typescript' ? '.ts' : '.js';
+  } else if (file.language === 'python') name = literal + '.py';
+  else if (file.language === 'sql') name = literal.replace(/^\.\//, '');
+  else return;
+  if (!/^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. -]*$/u.test(name) || name.length > 255) return;
+  const language = languageForFile(name);
+  if (script ? ['javascript', 'typescript', 'json'].includes(language) : language === file.language) return name;
 }
 
 export function fits(source: string) {

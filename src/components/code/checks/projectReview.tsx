@@ -3,7 +3,7 @@ import { projectFiles } from '../../../editor/codeDocument';
 import type { checkCopy } from '../../../i18n/codeChecks';
 import type { CheckFocus, CodeTarget } from '../useCodeEditor';
 import { combineReports, severity, supportsSyntax, type Issue } from './protocol';
-import { fileLimit, isTyped, projectLimit, scripts, type ProjectFile, type ProjectInput, type ProjectReport } from './project';
+import { missingSourceName, fileLimit, isTyped, projectLimit, scripts, type ProjectFile, type ProjectInput, type ProjectReport } from './project';
 import type { CheckSession } from './workerSession';
 
 export interface Review {
@@ -14,6 +14,7 @@ export interface Review {
   busy: boolean;
   focus?: CheckFocus;
   navigate: (id: string, focus: CheckFocus) => void;
+  create: (name: string, entryId: string, focus: CheckFocus) => void;
 }
 
 type Unit = ProjectFile & { id: string };
@@ -83,12 +84,17 @@ export function ProjectReview({ files, reports, copy, review, settings, jump }: 
         {text && <ol>{report.issues.map((item, index) => {
           const line = text.lineAt(item.from);
           const error = severity(item.rule) === 'error';
+          const name = review.sourceId && files.length < fileLimit && missingSourceName(file, item);
           return <li key={index}><button type="button" onClick={() => go(i, item)}
             disabled={i !== 0 && (review.draft || review.busy)}>
             <b className={error ? 'code-check-error' : 'code-check-warning'}>{error ? copy.error : copy.warning}</b>
             <code>{line.number}:{item.from - line.from + 1}</code>
             {message(copy, item)}
-          </button></li>;
+          </button>
+          {name && <button className="code-create-source" type="button" disabled={review.draft || review.busy}
+            onClick={() => review.create(name, file.id, { ...settings, from: 0, to: 0 })}>
+            {copy.createSource} · {name}
+          </button>}</li>;
         })}</ol>}
       </div>;
     })}

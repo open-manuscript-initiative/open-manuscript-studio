@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyzeProject } from '../src/components/code/checks/analyzeProject.ts';
-import { fileIndex, fileLimit, readProject, withinBudget, type ProjectFile } from '../src/components/code/checks/project.ts';
+import { missingSourceName, fileIndex, fileLimit, readProject, withinBudget, type ProjectFile } from '../src/components/code/checks/project.ts';
 import { languageForFile } from '../src/model/codeFiles.ts';
 import { analyze } from '../src/components/code/checks/analyze.ts';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -275,4 +275,37 @@ test('research scripts and LaTeX track literal sources and skip commented or com
   const reports = analyzeProject(input);
   assert.deepEqual(reports.map(r => r.links), [[1], [], [3], [], [5], [], [7], [], [9], [], [11], []]);
   assert.deepEqual(reports.flatMap(r => r.issues), []);
+});
+
+test('file suggestions use the missing local reference and a compatible project extension', () => {
+  for (const [file, source, expected] of [
+    ['main.js', 'import "./calc"', 'calc.js'],
+    ['main.ts', "import { x } from './árvíz'", 'árvíz.ts'],
+    ['main.js', 'const data = require("./data.json")', 'data.json'],
+    ['main.ts', 'import "./calc.js"', 'calc.js'],
+    ['main.lua', 'return require("./calc")', 'calc.lua'],
+    ['main.py', 'from .calc import x', 'calc.py'],
+    ['main.py', 'from . import adatok', 'adatok.py'],
+    ['main.sql', '-- omi:include ./data set.sql\nSELECT 1;', 'data set.sql'],
+  ] as const) {
+    const input = project([file, source]);
+    const issues = analyzeProject(input)[0]!.issues;
+    assert.deepEqual(issues.map(issue => missingSourceName(input.files[0]!, issue)), [expected], source);
+  }
+});
+
+test('missing file actions exclude packages, paths, ambiguous modules and unsafe or incompatible names', () => {
+  for (const [file, source] of [
+    ['main.ts', 'import "./a"; import "outside"; import "../secret"; import "./dir/file";'],
+    ['main.js', 'import "https://example.invalid/x"; import "./wrong.py"; import "./bad?.js"'],
+    ['main.py', 'import statistics'],
+    ['main.lua', 'require("package")'],
+    ['main.sql', '-- omi:include ../setup.sql\n-- omi:include data.csv\nSELECT 1'],
+    ['main.ts', 'import "./' + 'x'.repeat(256) + '"'],
+  ]) {
+    const input = project([file!, source!], ['a.js', ''], ['a.ts', '']);
+    const issues = analyzeProject(input)[0]!.issues;
+    assert.ok(issues.length);
+    for (const issue of issues) assert.equal(missingSourceName(input.files[0]!, issue), undefined);
+  }
 });
