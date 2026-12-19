@@ -10,6 +10,7 @@ import { checkCopy } from '../../../i18n/codeChecks';
 import { languageNames } from '../../../i18n/codeLanguages';
 import { checkLimit, combineReports, severity, supportsSyntax, type Issue, type Report } from './protocol';
 import { ResultImpact } from './ResultImpact';
+import { TrialRun } from './TrialRun';
 import { CheckSession } from './workerSession';
 import { inspectProject, message, ProjectReview, siblings, type Review } from './projectReview';
 import { withinBudget, type ProjectReport } from './project';
@@ -159,6 +160,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
         {copy.errors} {errors} · {copy.warnings} {warnings} {typeStatus && copy[typeStatus]}
         {!project && typeof result === 'object' && result.truncated && <strong>{copy.truncated}</strong>}
       </> : summary}</div>
+      {project && <TrialRun {...project} review={review} lang={lang} />}
       <ResultImpact files={project?.files} review={review} lang={lang} />
       {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} repair={repair} settings={{ auto, typed, js }} />
         : issues.length > 0 && <ol>{issues.map((item, index) => {

@@ -181,3 +181,11 @@
   border-color: #b5cdd1;
   background: white;
 }
+
+.omi-code-editor .code-trial { margin-block: .4rem; overflow-wrap: anywhere; }
+.omi-code-editor .code-trial summary { cursor: pointer; font-weight: 600; padding-block: .3rem; }
+.omi-code-editor .code-trial fieldset, .omi-code-editor .code-trial article {
+  min-width: 0; border: 1px solid #d5d9de; background: white; border-radius: .4rem; margin: .25rem 0; padding: .5rem;
+}
+.omi-code-editor .code-trial button { display: inline-flex; background: #e8f1f3; margin: .2rem; }
+.omi-code-editor .code-trial pre { white-space: pre-wrap; max-height: 12rem; overflow: auto; }

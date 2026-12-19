@@ -101,31 +101,33 @@ export async function previewResults(
   let completed = 0;
   for (const group of groups.values()) {
     signal.throwIfAborted();
-    const { text, language, digest, project } = group[0]!.source!;
+    const { text, language, project } = group[0]!.source!;
     if (!canRun(language)) continue;
     progress(completed++, groups.size);
     const outcome = await run(language, text, project);
     signal.throwIfAborted();
-    const data = outcome.status === 'done' ? readDataOutput(outcome.output, language) : undefined;
-    for (const item of group) {
-      if (!data) {
-        proposals.push({ item, error: outcome.status === 'done' ? 'noData' : outcome.status });
-        continue;
-      }
-      const incoming = item.data.kind === 'chart'
-        ? chartResult(data, data.header, item.data.chartType) : tableResult(data, data.header);
-      const next = incoming && refreshVisualData(item.data, incoming);
-      if (!next || outcome.status !== 'done') {
-        proposals.push({ item, error: 'conflict' });
-        continue;
-      }
-      next.sourceCodeDigest = runDigest(digest, outcome.inputs, project);
-      if (outcome.inputs?.length) next.sourceCodeInputs = outcome.inputs;
-      else delete next.sourceCodeInputs;
-      proposals.push({ item, next });
-    }
+    proposals.push(...proposeResults(group, group[0]!.source!, outcome));
   }
   return proposals;
+}
+
+export function proposeResults(group: CheckedResult[], { language, project, digest }: Source, outcome: LocalOutcome) {
+  const data = outcome.status === 'done' ? readDataOutput(outcome.output, language) : undefined;
+  return group.map((item): Proposal => {
+    if (!data) {
+      return { item, error: outcome.status === 'done' ? 'noData' : outcome.status };
+    }
+    const incoming = item.data.kind === 'chart'
+      ? chartResult(data, data.header, item.data.chartType) : tableResult(data, data.header);
+    const next = incoming && refreshVisualData(item.data, incoming);
+    if (!next || outcome.status !== 'done') {
+      return { item, error: 'conflict' };
+    }
+    next.sourceCodeDigest = runDigest(digest, outcome.inputs, project);
+    if (outcome.inputs?.length) next.sourceCodeInputs = outcome.inputs;
+    else delete next.sourceCodeInputs;
+    return { item, next };
+  });
 }
 
 // Only approved results get an author and timestamp. A batch has one time

@@ -1070,3 +1070,21 @@ test('draft result preview follows a renamed input after the static link is lost
   await expect(panel).toContainText('project changed');
   await expect(preview).toHaveCount(0);
 });
+
+test('trial run executes affected entries once each and drops previews on edit', async ({ page }) => {
+  await createProject(page, [
+    ['shared.js', 'export const n = 1'],
+    ['a.js', 'import {n} from "./shared"; console.log(n + 1)'],
+    ['b.js', 'import {n} from "./shared"; console.log(n + 2)'],
+    ['other.js', 'throw Error("unrelated")'],
+  ]);
+  const { panel, replace } = controls(page);
+  await replace('export const n = 40');
+  const trial = panel.locator('.code-trial').filter({ hasText: 'Trial run' });
+  await trial.locator('summary').first().click();
+  await trial.getByRole('button', { name: 'Run selected programs (2)' }).click();
+  await expect(trial.locator('article pre')).toHaveText(['41', '42'], { timeout: 15000 });
+  await replace('export const n = 42');
+  await expect(panel.locator('.code-trial article')).toHaveCount(0);
+  await expect(page.locator('.omi-continuous-tiptap-editor pre code').first()).toContainText('n = 1');
+});
