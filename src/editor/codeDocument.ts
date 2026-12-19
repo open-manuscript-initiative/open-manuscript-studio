@@ -53,9 +53,23 @@ export interface RefreshTarget {
   id: string;
   pos: number;
   data: DataVisual;
+  linked: boolean;
+}
+
+// Only top-level manuscript blocks have persistent IDs. Never infer a
+// relationship from adjacency, file names, code text or guest output.
+export function selectedSourceId(state: EditorState): string | undefined {
+  const block = codeAtSelection(state);
+  const id = block?.attrs.omiBlockId;
+  if (state.selection.$from.depth !== 1 || block?.attrs.language === 'output'
+      || typeof id !== 'string' || !id.trim()) return;
+  let count = 0;
+  state.doc.forEach(node => { if (node.attrs.omiBlockId === id) count++; });
+  return count === 1 ? id : undefined;
 }
 
 export function refreshTargets(state: EditorState) {
+  const sourceId = selectedSourceId(state);
   const targets: RefreshTarget[] = [];
   const seen = new Set<string>();
   const ambiguous = new Set<string>();
@@ -65,7 +79,7 @@ export function refreshTargets(state: EditorState) {
     if (seen.has(id)) ambiguous.add(id);
     seen.add(id);
     if (node.type.name === OMI_VISUAL_NODE && (data?.kind === 'table' || data?.kind === 'chart')) {
-      targets.push({ id, pos, data });
+      targets.push({ id, pos, data, linked: !!sourceId && sourceId === data.sourceCodeBlockId });
     }
   });
   return targets.filter(target => !ambiguous.has(target.id));
@@ -77,9 +91,10 @@ export function selectedVisual(state: EditorState) {
 }
 
 export type CodeInsertion =
+  | { kind: 'link'; targetId: string; enabled: boolean }
   | { kind: 'source'; text: string; language: CodeLanguage }
-  | { kind: 'output'; output: CodeOutput; refreshId?: string }
-  | { kind: 'both'; text: string; language: CodeLanguage; output: CodeOutput; refreshId?: string };
+  | { kind: 'output'; output: CodeOutput; refreshId?: string; linkSource?: boolean }
+  | { kind: 'both'; text: string; language: CodeLanguage; output: CodeOutput; refreshId?: string; linkSource?: boolean };
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
 // Never interpret source as HTML, and never replace a selection containing notes or citations.
@@ -88,11 +103,26 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
   const type = state.schema.nodes.codeBlock;
   const selected = selectedVisual(state);
   if (!type || (!selected && (!$from.depth || !$to.depth))) return null;
+  if (insertion.kind === 'link') {
+    const sourceId = selectedSourceId(state);
+    const target = refreshTargets(state).find(item => item.id === insertion.targetId);
+    if (!sourceId || !target || target.linked === insertion.enabled) return null;
+    const data = { ...target.data };
+    if (insertion.enabled) data.sourceCodeBlockId = sourceId;
+    else delete data.sourceCodeBlockId;
+    return closeHistory(state.tr).setNodeAttribute(target.pos, 'omiVisual', data);
+  }
   const previous = insertion.kind === 'output' ? null : codeAtSelection(state);
   const refreshId = insertion.kind === 'source' ? undefined : insertion.refreshId;
   if (refreshId !== undefined && insertion.kind === 'both' && !previous) return null;
   const empty = $from.depth === 1 && $from.sameParent($to) && $from.parent.type.name === 'paragraph' && !$from.parent.content.size;
   const attrs = previous || empty ? $from.parent.attrs : {};
+  const link = insertion.kind !== 'source' && insertion.linkSource && typeof insertion.output !== 'string';
+  let sourceId = link ? selectedSourceId(state) : undefined;
+  if (link && !sourceId) {
+    if (insertion.kind !== 'both' || previous) return null;
+    sourceId = (empty && attrs.omiBlockId) || crypto.randomUUID();
+  }
   const tr = closeHistory(state.tr);
   let start = previous || empty ? $from.before() : selected ? $to.pos : $to.after(1);
 
@@ -100,7 +130,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
     const { text } = insertion;
     if (!text.length || text.includes('\0')) return null;
     const language = previous?.attrs.language === 'output' && insertion.language === 'text' ? 'output' : insertion.language;
-    const code = type.createChecked({ ...attrs, language }, state.schema.text(text));
+    const code = type.createChecked({ ...attrs, ...(sourceId ? { omiBlockId: sourceId } : {}), language }, state.schema.text(text));
     if (previous || empty) tr.replaceWith(start, $from.after(), code);
     else tr.insert(start, code);
     tr.setSelection(TextSelection.create(tr.doc, start + 1 + text.length));
@@ -134,9 +164,12 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion) {
       const visual = state.schema.nodes[OMI_VISUAL_NODE];
       if (!visual || (output.kind !== 'table' && output.kind !== 'chart')) return null;
       const id = (replaceEmpty && attrs.omiBlockId) || crypto.randomUUID();
+      const data = { ...output };
+      if (sourceId) data.sourceCodeBlockId = sourceId;
+      else delete data.sourceCodeBlockId;
       const node = visual.createChecked({
         omiBlockId: id, omiAnchorId: id, omiBlockType: output.kind,
-        omiSectionId: (selected ?? $to.node(1)).attrs.omiSectionId, omiVisual: output,
+        omiSectionId: (selected ?? $to.node(1)).attrs.omiSectionId, omiVisual: data,
       });
       tr.replaceWith(start, end, node);
       tr.setSelection(NodeSelection.create(tr.doc, start));

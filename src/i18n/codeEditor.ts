@@ -1,4 +1,9 @@
 const en = {
+  links: 'Linked results', chooseLink: 'Table or chart to link', linked: 'Linked',
+  link: 'Link to this code block', unlink: 'Unlink result', relink: 'Move link to this code block',
+  linkBoth: 'Link when inserting code and result together', linkNew: 'Link to this code block',
+  linkAdded: 'Result linked. The data is unchanged.', linkRemoved: 'Link removed. The result remains in the manuscript.',
+  suggested: 'Linked result selected. Review the preview before updating.',
   destination: 'Output destination', createNew: 'Insert as new',
   refreshTable: 'Update table', refreshChart: 'Update chart',
   refreshBothTable: 'Update code and table', refreshBothChart: 'Update code and chart',
@@ -28,6 +33,11 @@ const en = {
   ready: 'Insert after the current block', edit: 'Editing a manuscript code block', standalone: 'Standalone file',
 };
 const hu: typeof en = {
+  links: 'Kapcsolt eredmények', chooseLink: 'Kapcsolandó táblázat vagy grafikon', linked: 'Kapcsolt',
+  link: 'Kapcsolás ehhez a kódblokkhoz', unlink: 'Kapcsolat megszüntetése', relink: 'Kapcsolat áthelyezése erre a kódblokkra',
+  linkBoth: 'Összekapcsolás a kód és az eredmény együttes beszúrásakor', linkNew: 'Kapcsolás ehhez a kódblokkhoz',
+  linkAdded: 'A kapcsolat létrejött. Az adatok változatlanok.', linkRemoved: 'A kapcsolat megszűnt. Az eredmény a kéziratban maradt.',
+  suggested: 'A kapcsolt eredményt választottuk ki. Frissítés előtt ellenőrizd az előnézetet.',
   destination: 'Kimenet helye', createNew: 'Beszúrás új elemként',
   refreshTable: 'Táblázat frissítése', refreshChart: 'Grafikon frissítése',
   refreshBothTable: 'Kód és táblázat frissítése', refreshBothChart: 'Kód és grafikon frissítése',
@@ -57,6 +67,11 @@ const hu: typeof en = {
   ready: 'Beszúrás az aktuális blokk után', edit: 'Kéziratbeli kódblokk szerkesztése', standalone: 'Önálló fájl',
 };
 const de: typeof en = {
+  links: 'Verknüpfte Ergebnisse', chooseLink: 'Tabelle oder Diagramm zum Verknüpfen', linked: 'Verknüpft',
+  link: 'Mit diesem Codeblock verknüpfen', unlink: 'Verknüpfung aufheben', relink: 'Verknüpfung auf diesen Codeblock übertragen',
+  linkBoth: 'Beim gemeinsamen Einfügen von Code und Ergebnis verknüpfen', linkNew: 'Mit diesem Codeblock verknüpfen',
+  linkAdded: 'Ergebnis verknüpft. Die Daten bleiben unverändert.', linkRemoved: 'Verknüpfung aufgehoben. Das Ergebnis bleibt im Manuskript.',
+  suggested: 'Verknüpftes Ergebnis ausgewählt. Prüfen Sie vor der Aktualisierung die Vorschau.',
   destination: 'Ausgabeziel', createNew: 'Neu einfügen',
   refreshTable: 'Tabelle aktualisieren', refreshChart: 'Diagramm aktualisieren',
   refreshBothTable: 'Code und Tabelle aktualisieren', refreshBothChart: 'Code und Diagramm aktualisieren',

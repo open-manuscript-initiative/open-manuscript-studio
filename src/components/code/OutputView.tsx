@@ -4,9 +4,10 @@ import type { CodeLanguage, CodeOutput } from '../../editor/codeDocument';
 import type { codeEditorCopy } from '../../i18n/codeEditor';
 import { getVisualElementsCopy } from '../../i18n/visualElements';
 import type { OmiChartType } from '../../types/omi';
-import { refreshVisualData, type DataVisual } from '../../model/refreshVisualData';
+import { refreshVisualData } from '../../model/refreshVisualData';
 import type { CodeTarget } from './useCodeEditor';
 import { ChartPreview } from '../ChartPreview';
+import { dimensions, ResultOptions } from './ResultLinks';
 import { chartLabels, chartResult, readDataOutput, tableResult } from './visualOutput';
 
 interface Props {
@@ -14,28 +15,20 @@ interface Props {
   language: CodeLanguage;
   locale: string;
   copy: ReturnType<typeof codeEditorCopy>;
-  insert?: (output: CodeOutput, includeSource: boolean, refreshId?: string) => void;
+  insert?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) => void;
   destination?: CodeTarget;
-}
-
-function dimensions(data: DataVisual) {
-  return data.cells.length + ' × ' + (data.cells[0]?.length ?? 0);
-}
-
-function description(data: DataVisual) {
-  const name = (data.kind === 'chart' && data.title) || data.caption ||
-    data.cells[0]?.slice(0, 3).map(cell => cell.slice(0, 36)).join(' · ') || '';
-  return name.slice(0, 80) + ' (' + dimensions(data) + ')';
 }
 
 export function OutputView({ output, language, locale, copy, insert, destination }: Props) {
   const canInsertVisual = destination?.canInsertVisual;
   const targets = destination?.targets ?? [];
-  const [targetId, setTargetId] = useState('');
-  const target = targets.find(item => item.id === targetId);
-  const previous = target?.data;
   const visual = useMemo(() => getVisualElementsCopy(locale), [locale]);
   const data = useMemo(() => readDataOutput(output, language), [output, language]);
+  const [chosenId, setChosenId] = useState<string>();
+  const [linkSource, setLinkSource] = useState(true);
+  const targetId = chosenId ?? targets.find(item => item.linked)?.id ?? '';
+  const target = data ? targets.find(item => item.id === targetId) : undefined;
+  const previous = target?.data;
   const [header, setHeader] = useState(data?.header ?? true);
   const [newType, setType] = useState<OmiChartType>(data?.chartType ?? 'bar');
   const type = previous?.kind === 'chart' ? previous.chartType : newType;
@@ -57,13 +50,9 @@ export function OutputView({ output, language, locale, copy, insert, destination
       <div className="code-data-options">
         {!!targets.length && <label className="code-destination">
           {copy.destination}
-          <select aria-label={copy.destination} value={targetId} onChange={event => setTargetId(event.target.value)}>
+          <select aria-label={copy.destination} value={targetId} onChange={event => setChosenId(event.target.value)}>
             <option value="">{copy.createNew}</option>
-            {targets.map(({ id, data: item }, index) => (
-              <option key={id} value={id}>
-                {index + 1}. {item.kind === 'chart' ? visual.chart : visual.table} — {description(item)}
-              </option>
-            ))}
+            <ResultOptions targets={targets} locale={locale} />
           </select>
         </label>}
         {!previous && <select aria-label={copy.format} value={format} onChange={event => setFormat(event.target.value)}>
@@ -80,6 +69,12 @@ export function OutputView({ output, language, locale, copy, insert, destination
             {chartTypes.map(id => <option key={id} value={id}>{visual[chartLabels[id]]}</option>)}
           </select>
         )}
+        {insert && canInsertVisual && !target && format !== 'text' && (!destination?.block || destination.sourceId) && (
+          <label><input type="checkbox" checked={linkSource} onChange={event => setLinkSource(event.target.checked)} />
+            {destination?.sourceId ? copy.linkNew : copy.linkBoth}
+          </label>
+        )}
+        {target?.linked && <small className="code-suggested" role="status">{copy.suggested}</small>}
         {previous && result && typeof result !== 'string' && <small role="status">
           {copy.refreshHint} {dimensions(previous)} → {dimensions(result)}
         </small>}
@@ -112,11 +107,11 @@ export function OutputView({ output, language, locale, copy, insert, destination
     )}
     {insert && !target && result && (typeof result === 'string' || canInsertVisual) && (
       <div className="code-output-actions">
-        <button type="button" onClick={() => insert(result, false)}>
+        <button type="button" onClick={() => insert(result, false, undefined, !!destination?.sourceId && linkSource)}>
           <Icon size={16} aria-hidden="true" />
           {format === 'table' ? copy.insertTable : format === 'chart' ? copy.insertChart : copy.insertOutput}
         </button>
-        <button type="button" onClick={() => insert(result, true)}>
+        <button type="button" onClick={() => insert(result, true, undefined, linkSource && (!destination?.block || !!destination.sourceId))}>
           {format === 'table' ? copy.bothTable : format === 'chart' ? copy.bothChart : copy.insertBoth}
         </button>
       </div>

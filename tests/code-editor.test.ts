@@ -11,6 +11,9 @@ import { buildContinuousManuscriptDocument, projectContinuousManuscriptDocument,
 import { renderHtmlArticle } from '../src/services/exportHtml.ts';
 import { renderJatsArticle } from '../src/services/exportJats.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
+import { createInitialVersioningEnvelope, extractManuscriptState } from '../src/model/versioning.ts';
+import { buildOmiContainer } from '../src/services/omiContainer.ts';
+import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import { refreshVisualData } from '../src/model/refreshVisualData.ts';
 import type { OmiTableBlockData, OmiChartBlockData } from '../src/types/omi.ts';
 
@@ -296,4 +299,76 @@ test('only the chosen visual is refreshed across code size changes, OMI projecti
   const duplicate = EditorState.create({ doc: schema.node('doc', null, [code, chart('same'), chart('same')]) });
   assert.deepEqual(refreshTargets(duplicate), []);
   assert.equal(codeTransaction(duplicate, { ...both, refreshId: 'same' }), null);
+});
+
+test('a linked chart survives an OMI archive round-trip, a move and a source edit', async () => {
+  const original = paragraphState();
+  const data = readDataOutput('Year,Count\n1700,42\n', 'python')!;
+  const output = chartResult(data, true, 'bar')!;
+  const pair = original.apply(codeTransaction(original, { kind: 'both', output, linkSource: true,
+    language: 'python', text: 'print(42)' })!);
+  const sourceId = pair.doc.child(1).attrs.omiBlockId;
+  assert.ok(sourceId);
+  assert.notEqual(sourceId, 'original');
+  assert.equal(pair.doc.lastChild!.attrs.omiVisual.sourceCodeBlockId, sourceId);
+  const manuscript = createTestManuscript();
+  manuscript.sections = projectContinuousManuscriptDocument(pair.doc.toJSON(), []);
+  const state = extractManuscriptState(manuscript);
+  const envelope = createInitialVersioningEnvelope(state, { summary: 'Linked example', timestamp: state.updatedAt, completeness: 'complete' });
+  const archive = await buildOmiContainer({ ...state, ...envelope });
+  assert.equal(archive.validForExport, true, JSON.stringify(archive.diagnostics));
+  const loaded = await inspectOmiContainer(archive.bytes);
+  assert.equal(loaded.validForImport, true, JSON.stringify(loaded.diagnostics));
+  const reopened = schema.nodeFromJSON(buildContinuousManuscriptDocument(loaded.manuscript!.sections));
+  const moved = schema.node('doc', null, [reopened.lastChild!, reopened.firstChild!, reopened.child(1)]);
+  const selected = EditorState.create({ doc: moved,
+    selection: TextSelection.create(moved, moved.content.size - 1) });
+  const edited = selected.apply(codeTransaction(selected, { kind: 'source', language: 'python', text: 'print(1200)' })!);
+  const [target] = refreshTargets(edited);
+  assert.equal(target?.linked, true);
+  assert.equal(target?.pos, 0);
+  assert.equal(target?.id, pair.doc.lastChild!.attrs.omiBlockId);
+  const updated = edited.apply(codeTransaction(edited, { kind: 'output', refreshId: target!.id,
+    output: { ...output, cells: [['Year', 'Count'], ['1700', '1200']] } })!);
+  assert.equal(updated.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, sourceId);
+  assert.equal(updated.doc.firstChild!.attrs.omiVisual.cells[1][1], '1200');
+});
+
+test('linking existing results uses the selected source ID, protects other links and supports undo', () => {
+  const code = (id: string) => schema.node('codeBlock', { omiBlockId: id, language: 'sql' }, schema.text('SELECT 1'));
+  const table = (id: string, sourceCodeBlockId?: string) => schema.node(OMI_VISUAL_NODE, {
+    omiBlockId: id, omiBlockType: 'table', omiVisual: { kind: 'table', cells: [['1']], sourceCodeBlockId },
+  });
+  const doc = schema.node('doc', null, [code('a'), code('b'), table('old', 'a'), table('own', 'b'), table('new')]);
+  const start = EditorState.create({ doc, selection: TextSelection.create(doc, code('a').nodeSize + 1), plugins: [history()] });
+  const linked = (state: EditorState) => refreshTargets(state).filter(item => item.linked).map(item => item.id);
+  assert.deepEqual(linked(start), ['own']);
+  assert.equal(codeTransaction(start, { kind: 'link', targetId: 'old', enabled: false }), null);
+  assert.equal(codeTransaction(start, { kind: 'link', targetId: 'missing', enabled: true }), null);
+  const next = start.apply(codeTransaction(start, { kind: 'link', targetId: 'new', enabled: true })!);
+  assert.deepEqual(linked(next), ['own', 'new']);
+  assert.ok(undo(next, tr => assert.ok(next.apply(tr).doc.eq(start.doc))));
+  const moved = next.apply(codeTransaction(next, { kind: 'link', targetId: 'old', enabled: true })!);
+  assert.deepEqual(linked(moved), ['old', 'own', 'new']);
+  const detached = moved.apply(codeTransaction(moved, { kind: 'link', targetId: 'own', enabled: false })!);
+  assert.deepEqual(linked(detached), ['old', 'new']);
+  assert.deepEqual(detached.doc.child(3).attrs.omiVisual, { kind: 'table', cells: [['1']] });
+  const duplicate = schema.node('doc', null, [code('b'), code('b'), table('own', 'b')]);
+  const ambiguous = EditorState.create({ doc: duplicate });
+  assert.deepEqual(linked(ambiguous), []);
+  assert.equal(codeTransaction(ambiguous, { kind: 'link', targetId: 'own', enabled: true }), null);
+  const other = EditorState.create({ doc: schema.node('doc', null, [code('c'), table('own', 'b')]) });
+  assert.deepEqual(linked(other), []);
+});
+
+test('output-only linking requires an embedded source, and guest data cannot create a link', () => {
+  const blank = paragraphState(true);
+  const output: OmiTableBlockData = { kind: 'table', cells: [['one']], sourceCodeBlockId: 'untrusted' };
+  const detached = blank.apply(codeTransaction(blank, { kind: 'output', output })!);
+  assert.equal(detached.doc.firstChild!.attrs.omiVisual.sourceCodeBlockId, undefined);
+  assert.equal(codeTransaction(blank, { kind: 'output', output, linkSource: true }), null);
+  const source = blank.apply(codeTransaction(blank, { kind: 'source', language: 'sql', text: 'SELECT 1' })!);
+  const attached = source.apply(codeTransaction(source, { kind: 'output', output, linkSource: true })!);
+  assert.equal(attached.doc.lastChild!.attrs.omiVisual.sourceCodeBlockId, 'original');
+  assert.ok(source.doc.firstChild!.eq(attached.doc.firstChild!));
 });

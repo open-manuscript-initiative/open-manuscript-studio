@@ -19,7 +19,7 @@ interface Run {
 
 export function useLocalRun(
   doc: Text, language: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
-  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string) => void, destination?: CodeTarget,
+  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) => void, destination?: CodeTarget,
 ) {
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);

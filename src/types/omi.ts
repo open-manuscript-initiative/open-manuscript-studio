@@ -434,6 +434,8 @@ export type OmiTableRowHeight = {mode:'auto'} | {mode:'minimum'|'exact';heightPt
 
 export interface OmiTableBlockData {
   kind: 'table';
+  /** Optional manuscript code block for user-confirmed refresh suggestions. */
+  sourceCodeBlockId?: string;
   /** Rectangular cell matrix. Cell text is scholarly data, not presentation HTML. */
   cells: string[][];
   headerRows?: number;
@@ -468,6 +470,8 @@ export type OmiChartStyle = 'color' | 'editorial' | 'monochrome' | 'contrast';
 
 export interface OmiChartBlockData {
   kind: 'chart';
+  /** Optional manuscript code block for user-confirmed refresh suggestions. */
+  sourceCodeBlockId?: string;
   chartType: OmiChartType;
   /** Presentation only: source cells remain canonical and editable. */
   stylePreset?: OmiChartStyle;

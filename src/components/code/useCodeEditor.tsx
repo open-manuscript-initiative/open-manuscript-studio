@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
-import { codeAtSelection, codeTransaction, refreshTargets, selectedVisual, type CodeInsertion } from '../../editor/codeDocument';
+import { codeAtSelection, codeTransaction, refreshTargets, selectedSourceId, selectedVisual, type CodeInsertion } from '../../editor/codeDocument';
 import { codeEditorCopy } from '../../i18n/codeEditor';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
@@ -10,6 +10,7 @@ const CodeEditor = lazy(() => import('./CodeEditor'));
 export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
+  sourceId?: string;
   targets: ReturnType<typeof refreshTargets>;
   recapture: () => CodeTarget;
   apply: (insertion: CodeInsertion) => boolean;
@@ -36,15 +37,19 @@ function captureTarget(): CodeTarget {
   const { $from, $to } = snapshot.selection;
   if ((!$from.depth || !$to.depth) && !selectedVisual(snapshot)) return null;
   return {
-    block, canInsertVisual: canInsertVisual(),
+    block, sourceId: selectedSourceId(snapshot), canInsertVisual: canInsertVisual(),
     targets: canInsertVisual() ? refreshTargets(snapshot) : [],
     recapture: () => available() ? captureTarget() : null,
     apply(insertion: CodeInsertion) {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
-      const visual = insertion.kind !== 'source' && typeof insertion.output !== 'string';
+      const visual = insertion.kind === 'link' || (insertion.kind !== 'source' && typeof insertion.output !== 'string');
       if (visual && !canInsertVisual()) return false;
       const tr = codeTransaction(snapshot, insertion);
       if (!tr) return false;
+      if (insertion.kind === 'link') {
+        editor.view.dispatch(tr);
+        return tr.doc.eq(editor.state.doc);
+      }
       const visualPos = tr.selection.from;
       // A result-only edit must leave an open source block available for
       // further changes, even when the result is elsewhere in the document.

@@ -53,10 +53,26 @@ A **Helyi kimenet** panel a szabályos adatsorokat előnézetben mutatja. A **Ki
 - A kéziratban közvetlenül átírhatod a táblázat celláit. A grafikon alatt nyisd le a forrásadatokat, és módosítsd a számokat vagy a feliratokat. A diagram az adatokat követi. A cím, a típus, a színezés és a jelmagyarázat később is változtatható.
 - A beillesztett táblázat és grafikon saját adatokat tárol a kéziratban. A kód újrafuttatása nem írja felül az előző eredményt. A beszúráshoz vizuális elemek szerkesztésére is jogosultnak kell lenned.
 
+#### Táblázat vagy grafikon kapcsolása a forráskódhoz
+
+Ha a **Kód és táblázat beszúrása** vagy a **Kód és grafikon beszúrása** gombot választod, az összekapcsolás alapból be van jelölve. A jelölést beszúrás előtt törölheted. Már megnyitott kéziratbeli kódblokknál az új eredményt a **Kapcsolás ehhez a kódblokkhoz** jelölőnégyzettel akkor is hozzárendelheted, ha csak az eredményt szúrod be.
+
+Korábban beszúrt eredményt is összekapcsolhatsz a forrásával.
+
+1. Kattints duplán a kézirat kódblokkjára, és nyisd le a **Kapcsolt eredmények** panelt.
+2. Válaszd ki a táblázatot vagy grafikont az aktuális tanulmányból. Kattints a **Kapcsolás ehhez a kódblokkhoz** gombra. A kapcsolat mentéséhez nem kell futtatni a kódot, és az adatok változatlanok maradnak.
+3. Módosítsd a kódot, majd indítsd el a **Helyi futtatás** műveletet. Felismerhető táblázatos kimenetnél a Stúdió előre kiválasztja a kapcsolt eredményt. Ellenőrizd az előnézetet, majd a megfelelő frissítőgombbal hagyd jóvá a cserét.
+
+Egy kódblokkhoz több eredmény is tartozhat. Ilyenkor a **Kimenet helye** lista a kézirat sorrendje szerinti első kapcsolt elemet ajánlja fel. A többit a **Kapcsolt** jelölésről ismered fel. Egyszerre csak a kiválasztott elem frissül. Ha új példányt szeretnél, válaszd a **Beszúrás új elemként** lehetőséget.
+
+Egy eredménynek egyszerre egy forrása lehet. A **Kapcsolt eredmények** panelen a kapcsolat másik kódblokkhoz rendelhető vagy megszüntethető. A **Kapcsolat megszüntetése** mindkét elemet megőrzi.
+
+A kapcsolatot a Stúdió a kéziratbeli kódblokk azonosítójával menti az `.omi` fájlba. Ha a forrás csak külön fájlban van, a tartós kapcsolathoz előbb szúrd be a kódot a kéziratba. A fájl nevét és elérési útját a Stúdió nem használja az eredmény azonosítására. A kézirat megnyitása nem futtatja a kódot.
+
 #### Korábbi eredmény frissítése
 
 1. Kattints duplán a kézirat kódblokkjára. Ha a forrást külön fájlba mentetted, nyisd meg a kódszerkesztőt a kéziratból, majd töltsd be a fájlt.
-2. Módosítsd a kódot, és válaszd a **Helyi futtatás** gombot. A **Kimenet helye** listában keresd meg a korábbi táblázatot vagy grafikont. A sorszám, a cím vagy a fejléc és a méret segít azonosítani. Az alapbeállítás a **Beszúrás új elemként**, így a korábbi változatot is megtarthatod.
+2. Módosítsd a kódot, és válaszd a **Helyi futtatás** gombot. A **Kimenet helye** listában keresd meg a korábbi táblázatot vagy grafikont. A sorszám, a cím vagy a fejléc és a méret segít azonosítani. Kapcsolt eredmény hiányában az alapbeállítás a **Beszúrás új elemként**.
 3. Ellenőrizd az előnézetet és a méretváltozást. A **Táblázat frissítése** vagy a **Grafikon frissítése** csak az adatokat cseréli. A kézzel javított értékeket is felülírja. Ha a kéziratban a kódot is módosítani szeretnéd, válaszd a **Kód és táblázat frissítése** vagy a **Kód és grafikon frissítése** gombot. A két módosítást egy lépésben vonhatod vissza.
 
 A grafikon típusa, stílusa, címe, felirata, rácsa, értékjelzése és jelmagyarázata megmarad. Ha az új adatok nem ábrázolhatók a korábbi típussal, válassz másik célt, vagy szúrj be új grafikont.

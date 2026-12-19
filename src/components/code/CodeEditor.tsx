@@ -12,6 +12,7 @@ import { codeEditorCopy, searchPhrases } from '../../i18n/codeEditor';
 import { saveExportText } from '../../services/exportFileDelivery';
 import { languageNames, syntax } from './codeLanguages';
 import type { CodeTarget } from './useCodeEditor';
+import { ResultLinks } from './ResultLinks';
 import { useLocalRun } from './useLocalRun';
 import { canRun } from './runtime/protocol';
 import './CodeEditor.css';
@@ -142,10 +143,10 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
     finally { setBusy(false); }
   }
 
-  function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string) {
+  function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean) {
     if (!destination?.apply(includeSource
-      ? { kind: 'both', output, refreshId, text: doc.toString(), language }
-      : { kind: 'output', output, refreshId })) {
+      ? { kind: 'both', output, refreshId, linkSource, text: doc.toString(), language }
+      : { kind: 'output', output, refreshId, linkSource })) {
       setError(copy.stale);
       return;
     }
@@ -156,6 +157,16 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
       setNotice(refreshId ? copy.refreshed : copy.insertedOutput);
       setDestination(typeof output === 'string' ? null : destination.recapture());
     } else onClose();
+  }
+
+  function changeLink(targetId: string, enabled: boolean) {
+    if (!destination?.apply({ kind: 'link', targetId, enabled })) {
+      setError(copy.stale);
+      return;
+    }
+    setError('');
+    setNotice(enabled ? copy.linkAdded : copy.linkRemoved);
+    setDestination(destination.recapture());
   }
 
   function apply() {
@@ -228,6 +239,8 @@ export default function CodeEditor({ target, locale, onClose }: Props) {
           onClick={() => setWrap(!wrap)}><WrapText /><span>{copy.wrap}</span></button>
         {execution.control}
       </div>
+      {destination?.sourceId && destination.targets.length > 0 &&
+        <ResultLinks locale={locale} targets={destination.targets} onChange={changeLink} busy={busy} />}
       <div className="code-surface" ref={host} />
       {execution.panel}
       {notice && <div className="code-inserted" role="status">{notice}</div>}
