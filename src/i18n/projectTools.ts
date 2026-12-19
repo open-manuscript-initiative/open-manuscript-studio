@@ -1,4 +1,11 @@
 const en = {
+  debug: "Step debugger",
+  record: "Record execution",
+  breaks: "Breakpoints (line numbers)",
+  forward: "Step forward",
+  back: "Step back",
+  resume: "Next breakpoint",
+  traceHint: "Replay up to 200 steps in the open file. Values are recorded before each step.",
   packages: "Local packages",
   local: "Add the library source under vendor and pin its exact version in omi.lock.json. No automatic downloads.",
   lockError: "Check version and file",
@@ -7,6 +14,13 @@ const en = {
   compare: 'Compare with manuscript', affected: 'Select affected programs', none: 'Clear selection',
 };
 const hu: typeof en = {
+  debug: "Lépésenkénti hibakeresés",
+  record: "Futás rögzítése",
+  breaks: "Töréspontok (sorszámok)",
+  forward: "Következő lépés",
+  back: "Előző lépés",
+  resume: "Következő töréspont",
+  traceHint: "Legfeljebb 200 lépést nézhetsz vissza a nyitott fájlban. Az értékek a lépés előtti állapotot mutatják.",
   packages: "Helyi csomagok",
   local: "A könyvtár forrását a vendor mappába tedd, a pontos verziót az omi.lock.json fájlban rögzítsd. Nincs automatikus letöltés.",
   lockError: "Ellenőrizd a verziót és a fájlt",
@@ -15,6 +29,13 @@ const hu: typeof en = {
   compare: 'Összehasonlítás a kézirattal', affected: 'Érintett programok kijelölése', none: 'Kijelölés törlése',
 };
 const de: typeof en = {
+  debug: "Schrittweiser Debugger",
+  record: "Ausführung aufzeichnen",
+  breaks: "Haltepunkte (Zeilennummern)",
+  forward: "Schritt vor",
+  back: "Schritt zurück",
+  resume: "Nächster Haltepunkt",
+  traceHint: "Bis zu 200 Schritte der offenen Datei wiedergeben. Werte vor jedem Schritt.",
   packages: "Lokale Pakete",
   local: "Bibliotheksquellen unter vendor ablegen und die genaue Version in omi.lock.json angeben. Keine automatischen Downloads.",
   lockError: "Version und Datei prüfen",

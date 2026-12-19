@@ -81,7 +81,7 @@ export async function runScript(vm: QuickJS, plan: RunPlan) {
 
 // Transfer project text as data. The finder handles only explicitly supplied
 // virtual modules. The isolated interpreter retains its bundled standard library.
-export const pythonProject = `
+export const pythonProject = (trace = '') => `
 import importlib.util
 entry, source, modules = json.loads(sys.stdin.buffer.read())
 def parent(key):
@@ -121,6 +121,7 @@ for name in sorted(folders):
 sys.meta_path.insert(0, ProjectLoader())
 sys.argv[0] = main.__file__ = entry
 main.__package__ = parent(entry.replace("/", ".")[:-3])
+${trace}
 exec(compile(source, entry, "exec"), main.__dict__)
 `;
 
@@ -138,7 +139,7 @@ export function luaInput(plan: RunPlan) {
   return [...plan.modules, plan.entry].map(file => pack(file.name) + pack(file.source)).join('');
 }
 
-export const luaProject = String.raw`
+export const luaProject = (trace = '') => String.raw`
 local function read()
   local size = io.read("*l")
   if not size then return end
@@ -179,6 +180,7 @@ local function run()
     if not package.preload[name] and not package.loaded[name] then error("Missing Lua module: " .. key) end
     return original(name)
   end
+${trace}
   entry()
 end
 if not xpcall(run, report) then os.exit(1) end

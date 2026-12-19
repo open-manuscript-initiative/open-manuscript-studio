@@ -222,3 +222,18 @@ test('package imports follow the exact local version including its relative depe
   assert.equal((await pinned('2.0.0')).output, '24\n');
   for (const version of ['latest', '^1.0.0', '3.0.0']) assert.equal((await pinned(version)).status, 'failed');
 });
+
+test('debug snapshots reflect local values before the statement in four isolated guests', async () => {
+  for (const [name, source, runtime] of [
+    ['main.py', 'x = 42\nprint(x)', 'python'],
+    ['main.lua', 'local x = 42\nprint(x)', 'lua'],
+    ['main.ts', 'const x: number = 42;\nconsole.log(x);', 'quickjs'],
+    ['main.js', 'let x = 42\nconsole.log(x)', 'quickjs'],
+  ] as const) {
+    const language = languageForFile(name);
+    assert.ok(canRun(language));
+    const result = await execute({ language, source, trace: true, module: await load(runtime), project: [{ name, source, language }] });
+    assert.equal(result.status, 'done', result.output);
+    assert.match(result.output, /@omi:2:.*x = 42/, name + result.output);
+  }
+});

@@ -1,3 +1,4 @@
+import { jsTrace, luaTrace, pythonTrace, traceScript } from './trace';
 import { moduleLoader, runScript, pythonInput, pythonProject, luaInput, luaProject } from './guestModules';
 import { planRun, type RunPlan } from './plan';
 import { ConsoleStdout, File, OpenFile, WASI } from '@bjorn3/browser_wasi_shim';
@@ -8,7 +9,7 @@ import { maxOutput, maxSource, type Job, type Result } from './protocol';
 const utf8 = new TextEncoder();
 
 // Only QuickJS executes user JavaScript. Its loader sees the local plan only.
-async function javascript({ module, source, language }: Job, write: (data: Uint8Array) => void, plan?: RunPlan) {
+async function javascript({ module, source, language, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan) {
   const script = !plan && language === 'typescript' ? transform(source, { transforms: ['typescript'] }).code : source;
   let rejected = 0;
   const vm = await QuickJS.create({ wasm: module, memoryLimit: 32 * 1024 * 1024,
@@ -41,6 +42,10 @@ async function javascript({ module, source, language }: Job, write: (data: Uint8
       })(globalThis.__output);
     `, 'console.js').dispose();
     if (plan) {
+      if (trace) {
+        vm.evalCode(jsTrace, 'trace.js').dispose();
+        plan = { ...plan, entry: { ...plan.entry, source: traceScript(plan.entry) } };
+      }
       await runScript(vm, plan);
       if (rejected > 0) throw new Error(plan.entry.name + ': unhandled promise rejection');
       return;
@@ -74,13 +79,13 @@ main.__file__ = "<stdin>"
 sys.modules["__main__"] = main
 `;
 
-async function command({ module, language, source }: Job, write: (data: Uint8Array) => void, plan?: RunPlan) {
+async function command({ module, language, source, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan) {
   // A fixed SQL prefix prevents SQLite CLI flags or dot commands in the source.
-  const py = pythonMain + (plan && language === 'python' ? pythonProject :
+  const py = pythonMain + (plan && language === 'python' ? pythonProject(trace ? pythonTrace : undefined) :
     'exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)');
   const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-bail', '-header', '-csv', ':memory:',
     ...(plan ? [...plan.modules, plan.entry].map(file => file.source) : [source]).map(sql => '/* SQL */\n' + sql)]
-    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject] : ['lua', '-'];
+    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(trace ? luaTrace : undefined)] : ['lua', '-'];
   const input = language === 'sql' ? '' : !plan ? source : language === 'python' ? pythonInput(plan) : luaInput(plan);
   const stdin = new OpenFile(new File(utf8.encode(input), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.

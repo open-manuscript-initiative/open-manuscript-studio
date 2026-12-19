@@ -1118,3 +1118,16 @@ test('nested TypeScript sources share the same paths in checks and local executi
   await dialog.getByLabel('File name').fill('../start.ts');
   await expect(dialog.getByRole('button', { name: 'Update code block' })).toBeDisabled();
 });
+
+test('debug replay stops on a selected line and steps both ways without applying code', async ({ page }) => {
+  await createProject(page, [['main.js', 'let x = 1;\nx += 1;\nconsole.log(x);']]);
+  const trace = controls(page).panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  await trace.getByLabel('Breakpoints').fill('2,3');
+  await trace.getByRole('button', { name: 'Record execution' }).click();
+  await expect(trace).toContainText('x = 1', { timeout: 15000 });
+  await trace.getByRole('button', { name: 'Next breakpoint' }).click();
+  await expect(trace).toContainText('x = 2');
+  await trace.getByRole('button', { name: 'Step back' }).click();
+  await expect(trace).toContainText('x = 1');
+});
