@@ -127,6 +127,17 @@ Python-, JavaScript-, TypeScript-, JSX- és TSX-projektforrásoknál a kiegész�
 
 A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például egy hiányzó helyi importot vagy egy Python-blokk hiányzó kettőspontját tudja beilleszteni, illetve a `true` alakot `True` értékre javíthatja. A módosítás a piszkozatba kerül.
 
+### Paraméterek átrendezése, importok és nem használt nevek
+
+Pythonban és a JavaScript nyelvcsaládban a **Ctrl+.** megnyitja a **Gyorsjavítás és refaktorálás** panelt.
+
+- **Paraméterek átrendezése** – Állj egy modulszintű függvény nevére. Írd be a neveket a kívánt sorrendben, vesszővel elválasztva. Ha a `def kulonbseg(x, y)` fejlécben `y, x` sorrendet kérsz, a `kulonbseg(45, 3)` hívásból `kulonbseg(3, 45)` lesz. A függvény törzsében a nevek megmaradnak.
+- **Paraméter hozzáadása vagy törlése** – Az új sorrend végére írt `szorzo=1` új paramétert ad a fejléchez, a felismert hívásokhoz pedig hozzáadja az `1` értéket. A függvény törzsében nem használt paraméter törlését a neve elé írt mínuszjellel kérheted, például `x, -y`. Minden régi nevet pontosan egyszer adj meg.
+- **Importok rendezése** – A szerkesztő csoportonként rendezi az egymás melletti, egysoros importokat. Az üres és a megjegyzéses sorok elválasztják a csoportokat. A sorrend módosítása megváltoztathatja a modulok betöltésének hatását, ezért nézd át az előnézetet.
+- **Nem használt kód keresése** – A szerkesztő felsorolja az aktív fájlban azokat a deklarációkat, amelyek nevét csak egyszer találta a projekt forrásaiban. A találatra kattintva a névhez ugorhatsz. A keresés szöveges előfordulásokat számol, így megjegyzések és más, azonos nevű változók is elfedhetnek találatot. Automatikus törlés nincs.
+
+A paramétermódosítás az egyszerű paraméterlistákat és a közvetlen, pozíció szerinti hívásokat kezeli. Összetett argumentum, név szerinti hívás vagy bizonytalan használat esetén elmaradhat a javaslat. A többfájlos módosítás előtt alkalmazd a piszkozatokat. Ellenőrizd a felsorolt fájlokat, a megváltozó hívásokat és az elavuló eredményeket, majd válaszd a **Refaktorálás alkalmazása** gombot. A projekten kívüli és a dinamikusan felépített hívásokat külön ellenőrizd.
+
 ### Kifejezés kiemelése és függvény áthelyezése
 
 1. Jelöld ki például a `return n + 1` sorban az `n + 1` kifejezést. Egyetlen sorban megadott, teljes visszatérési kifejezést vagy egyszerű értékadás jobb oldalát válaszd ki.
@@ -184,7 +195,7 @@ Válassz programnyelvet, vagy nyiss meg egy ismert kiterjesztésű fájlt. Az el
 
 Például a `SELECT FROM telepulesek` lekérdezésnél a Stúdió jelzi, hogy hiányzik a lekérdezett oszlop. Ha beírod a `SELECT nev FROM telepulesek` utasítást, a szintaktikai jelzés eltűnik. A tábla és az oszlop létezése csak futtatáskor derül ki.
 
-**Szintaktikai ellenőrzés** érhető el Python, JavaScript, TypeScript, JSX, TSX, SQL, Lua, JSON, XML, HTML, CSS, PHP, YAML, C, C++, Java, Go és Rust nyelven. A C és a C++ közös nyelvtant használ. Az SQL-elemző a SQLite szintaxisát vizsgálja, amely verziónként eltérhet. A Lua-ellenőrző 5.3-as nyelvtant használ, így az 5.4-es futtató által elfogadott attribútumokat hibának jelölheti.
+**Szintaktikai ellenőrzés** érhető el Python, JavaScript, TypeScript, JSX, TSX, SQL, Lua, JSON, XML, HTML, CSS, PHP, YAML, C, C++, Java, Go és Rust nyelven. Az R-ellenőrző a helyi statisztikai futtató által támogatott részhalmaz nyelvtanát vizsgálja. A C és a C++ közös nyelvtant használ. Az SQL-elemző a SQLite szintaxisát vizsgálja, amely verziónként eltérhet. A Lua-ellenőrző 5.3-as nyelvtant használ, így az 5.4-es futtató által elfogadott attribútumokat hibának jelölheti.
 
 **Alapellenőrzés** esetén a Stúdió az összefésülés után bent maradt ütközésjelölőkre és a rejtett írásirány-vezérlő karakterekre figyelmeztet. Ez a többi kódnyelvnél is működik. Egyszerű szövegnél csak a Projekt fájljai között fut alapellenőrzés.
 
@@ -406,7 +417,8 @@ A fájlok közös névtérben vannak, a kis- és nagybetűk számítanak. A Stú
 | Python, Lua | A helyi modulok neve az `import`, `from`, illetve `require` utasításban. A Projektben nem szereplő csomagok tartalmát az ellenőrző nem ismeri. |
 | HTML, CSS, PHP | Helyi szkript és stíluslap, CSS-import, közvetlenül megadott `include` és `require`. |
 | C, C++, Rust | Idézőjeles `#include`, illetve külön fájlra mutató `mod`. |
-| R, Julia, Ruby, LaTeX, Shell, PowerShell | Egysoros, közvetlen fájlhivatkozások, például `source("adat.R")`, `include("szamitas.jl")`, `require_relative`, `\input`, `\include` és a ponttal betöltött szkriptek. |
+| R | A `source("adat.R")` forrást és az `omi.data("data/adat.json")` adatfájlt követi. |
+| Julia, Ruby, LaTeX, Shell, PowerShell | Egysoros, közvetlen fájlhivatkozások, például `include("szamitas.jl")`, `require_relative`, `\input`, `\include` és a ponttal betöltött szkriptek. |
 
 A többi nyelvnél a szokásos szintaktikai vagy alapellenőrzés fut. Az ellenőrző csak a kódban közvetlenül megadott fájlneveket követi. Az együttes ellenőrzés határa 256 fájl és a fájlnevekkel együtt 4 MiB. A kihagyott vagy csak részben vizsgált forrásokról a panel tájékoztat.
 
@@ -441,10 +453,41 @@ A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban
 | Python | Python 3.12, a csomagolt standard könyvtárral | `print(sum(range(10)))` |
 | JavaScript | QuickJS, konzolos programok | `console.log(6 * 7)` |
 | TypeScript | Sucrase és QuickJS, a szerkesztő típusellenőrzésétől függetlenül | `const n: number = 42; console.log(n)` |
+| R | Helyi statisztikai részhalmaz | `print(mean(c(40, 42, 44)))` |
 | Lua | Lua 5.4 | `print(6 * 7)` |
 | SQL | SQLite, futásonként új, üres adatbázissal | `SELECT 6 * 7 AS eredmeny;` |
 
 A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, a kód beszúrása és az exportálás sem indítja el a programot.
+
+### Teljesítménymérés
+
+Az eszköztár stopperóra gombja vagy a parancspaletta **Teljesítménymérés** parancsa a kiválasztott indítófájlt egyszer futtatja. A kimenet felett látható az eltelt idő és a WebAssembly-futtató által lefoglalt lineáris memória. Az időbe a munkaszálon belüli előkészítés és a mérés többletköltsége is beleszámít. A motor letöltését a Stúdió a mérés előtt végzi. A memóriaméret a vendég környezet teljes foglalása, így a program saját adatain kívül az értelmező és könyvtárai is benne vannak.
+
+A **Leglassabb függvények** táblázatban a név, fájl és sorszám mellett a hívások száma és az összesített idő látható. A mért idő magában foglalja a meghívott függvények idejét is, ezért a sorokat ne add össze. Legfeljebb 20 sor látható. A három pont jelzi a korlátozott vagy félbeszakadt mérést. Pythonban, Luában és R-ben a projektfüggvényekről kapsz adatokat. JavaScriptben és TypeScriptben a szinkron, nem generátorfüggvényeket méri a Stúdió. Az SQL esetében a teljes futás adatait látod. Pontosabb összehasonlításhoz azonos adatokkal ismételd meg a mérést, majd ellenőrizd a kimenetet rendes futtatással is.
+
+### R helyi statisztikai számításokhoz
+
+Az R támogatása egy korlátozott nyelvi részhalmaz. A Stúdió a kifejezéseket saját elemzővel olvassa be és az elkülönített Python/WASI környezetben értékeli ki. Nincs teljes GNU R környezet, csomagtelepítés, hálózati vagy helyi fájlrendszer-hozzáférés. A teljes R-ben érvényes, de itt nem támogatott szerkezetekre a szerkesztő hibát jelezhet. A számábrázolás, a kerekítés és a kiírás eltérhet a GNU R eredményétől.
+
+```r
+ertek <- c(40, 42, 44)
+atlag <- function(x) { return(mean(x)) }
+print(atlag(ertek))
+print(sd(ertek))
+```
+
+A példa átlaga 42, mintaszórása 2. A futtató kezeli a számtani műveleteket, az összehasonlításokat, az egytől induló pozitív és a logikai indexelést, valamint többek között a `seq`, `rep`, `sum`, `mean`, `median`, `sd`, `var`, `cor`, `cov`, `sort`, `unique` és `round` függvényeket. Egy vektor legfeljebb 100 000 elemet tartalmazhat. A munkafüzet celláit a `# %%` sor választja el.
+
+Projektben a `source("seged.R")` a hívó fájl mappájához viszonyítva tölti be a segédprogramot. Az `omi.data` idézőjelben megadott, a projekt gyökeréből induló útvonalat vár. CSV- vagy Excel-importnál az első sorban egyedi, nem üres oszlopneveket használj. A szöveges cellákat az `as.numeric` alakítja számmá. Az alábbi példa egy `nev` és egy `darab` oszlopot tartalmazó táblázatból készít a kéziratba illeszthető kimenetet.
+
+```r
+adat <- omi.data("data/adatok.csv.json")
+n <- as.numeric(adat$darab)
+tabla <- data.frame(nev=adat$nev, arany=n/sum(n))
+write.csv(tabla, row.names=FALSE)
+```
+
+A `write.csv` ebben a környezetben a kimenetre ír. Az eredményből a helyi kimenet panelen szerkeszthető táblázatot vagy grafikont készíthetsz.
 
 ### Munkafüzet a kéziratban
 
@@ -846,6 +889,16 @@ Jelölj ki fájlokat, majd válaszd a **Kijelöltek összehasonlítása** gombot
 - **Mentés a GitHubra** a jóváhagyott helyi forrásokat egyetlen commitban menti a megadott üzenettel. Felülíráskor a távoli fájl UTF-8 BOM-ját és sorvégjelét veszi alapul. Ellenőrizd az előnézetet, különösen nyilvános tárolónál. A commit előzményei és a tároló automatizmusai is hozzáférhetnek a feltöltött adatokhoz.
 
 A két irány egyikében sincs automatikus törlés, átnevezés vagy összefésülés. Ha az ág vagy a projekt közben megváltozik, töltsd be újra a fájlokat és ismételd meg az összehasonlítást. Ha mentés közben megszakad a kapcsolat, ellenőrizd a GitHubon a commitokat. A panel bezárása egy már elküldött kérést nem tud visszavonni.
+
+#### Soronkénti összehasonlítás és részleges commit
+
+1. A **Kijelöltek összehasonlítása** után nyisd le a **Sorok kiválasztása a commithoz** részt. A mínuszjeles sor a GitHubon lévő, a pluszjeles a helyi változatot mutatja. A sorok számozása mindkét változatot követi.
+2. Alapból minden változás ki van jelölve. Vedd ki a jelölést azoknál a soroknál, amelyeket még nem akarsz feltölteni. A párosított régi és új sor együtt választható ki. **A commit előnézete** megmutatja a létrejövő fájlt. Ha egyetlen eltérés sem marad, az adott fájl kimarad a commitból.
+3. Nézd át az eredményt és hagyd jóvá újra a kijelölést. Adj meg commitüzenetet, majd válaszd a **Mentés a GitHubra** gombot. A helyi projekt változatlan marad. A következő összehasonlításban ismét láthatod a kihagyott változásokat.
+
+Részleges kijelölésnél a távoli változat átvétele szünetel. A soronkénti mentés mindkét oldalon létező és írható fájloknál használható. Vegyes sorvégjelek, 500-nál több változás vagy túl nagy összehasonlítás esetén csak a teljes fájl menthető.
+
+A **Fájltörténet** gomb a kiválasztott ág összehasonlításkor rögzített állapotától indul. Az adott útvonal legutóbbi 20 commitjáról megmutatja a rövid azonosítót, az üzenetet, a szerzőt és a dátumot. A hivatkozás a GitHub commitoldalát nyitja meg. Átnevezés előtti bejegyzéseket a korábbi útvonalon keress.
 
 #### Teljes projekt mentése és letöltése
 
