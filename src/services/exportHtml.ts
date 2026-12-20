@@ -1188,7 +1188,10 @@ a { color: inherit; text-decoration-thickness: .08em; text-underline-offset: .12
 .scholarly-chart .chart-data { border-collapse: collapse; width: 100%; margin-top: 0.5rem; }
 .scholarly-chart .chart-data caption { text-align: left; font-weight: 600; }
 .scholarly-chart .chart-data th, .scholarly-chart .chart-data td { border: 1px solid #a6a6a6; padding: 0.3em 0.5em; text-align: left; }
-@media print { .scholarly-chart .omi-chart-svg { max-height: none; } }
+@media print {
+  .scholarly-chart .omi-chart-svg { max-height: none; }
+  .scholarly-chart .scholarly-chart-source { display: none; }
+}
 
 .manuscript-section > h2, .manuscript-section > h3, .manuscript-section > h4, .manuscript-section > h5, .manuscript-section > h6 { break-after: avoid; text-align: left; }
 .section-number { margin-right: .45em; }

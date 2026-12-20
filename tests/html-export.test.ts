@@ -602,6 +602,7 @@ test('function plot exports vector paths and gaps for HTML and PDF input, and po
   manuscript.sections[0]!.blocks = [block];
   for (const html of [renderHtmlArticle(manuscript).html, buildPdfPrintDocument(manuscript)]) {
     assert.match(html, /data-chart-type="function"/);
+    assert.match(html, /@media print\s*\{[^@]*\.scholarly-chart-source \{ display: none; \}/);
     assert.match(html, /<path d="M[^"]+M[^"]+"/);
     assert.match(html, /stroke-dasharray="9 4"/);
     assert.match(html, /&lt;script&gt;t&lt;\/script&gt;/);
