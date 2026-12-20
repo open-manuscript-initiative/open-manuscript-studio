@@ -55,6 +55,7 @@ const expectedModuleIds = [
   'org.omi.experimental-laboratory',
   'org.omi.statistical-analysis',
   'org.omi.mathematics',
+  'org.omi.mechanics',
   'org.omi.psychology',
   'org.omi.medical-sciences',
 ];

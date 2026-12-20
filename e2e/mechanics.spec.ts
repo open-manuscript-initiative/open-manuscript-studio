@@ -1,0 +1,89 @@
+import { expect, test } from '@playwright/test';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+
+test('mechanics recalculates loads, isolates cases and inserts only reviewed results', async ({ page }) => {
+  const activeModuleIds = ['org.omi.mechanics'];
+  await installMockStudioApi(page);
+  await page.route('**/api/v1/modules/policy?*', (route) =>
+    route.fulfill({
+      json: {
+        workspaceId: 'default',
+        revision: 1,
+        enabledModuleIds: activeModuleIds,
+        activeModuleIds,
+      },
+    }),
+  );
+  await page.addInitScript((ids) => {
+    localStorage.setItem(
+      'omi:studio-module-preferences:v1:user%3Ae2e-editor:default',
+      JSON.stringify({ version: 1, activeModuleIds: ids }),
+    );
+  }, activeModuleIds);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const toggle = page.locator('.focus-research-button');
+  await toggle.click();
+  const panel = page.locator('#omi-research-dock .mechanics');
+  await expect(panel.locator('output')).toContainText('18 kN·m');
+  await panel.getByRole('button', { name: /Expand workspace/ }).click();
+  const dialog = page.getByRole('dialog', { name: /Beam 1|Imported beam/ });
+  await expect(dialog.getByRole('img')).toBeVisible();
+  const svgDownload = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'SVG' }).click();
+  expect((await svgDownload).suggestedFilename()).toEqual('beam-1.svg');
+  const analysis = dialog.getByRole('combobox', { name: 'Analysis' });
+  await analysis.selectOption('dynamic');
+  await expect(dialog.locator('output')).toContainText('13.0296');
+  await expect(dialog.locator('output')).toContainText('-3.85714');
+  await dialog.getByRole('slider', { name: /^t =/ }).fill('0.25');
+  await expect(dialog).toContainText('t = 0.05 s');
+  await expect(dialog).toContainText('a(t)');
+  await dialog.getByLabel('E [GPa]').fill('0');
+  await expect(dialog.locator('output')).toHaveCount(0);
+  await dialog.getByLabel('E [GPa]').fill('210');
+  const femDownload = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'FEM · SVG' }).click();
+  expect((await femDownload).suggestedFilename()).toEqual('beam-1-fem.svg');
+  const caseDownload = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Case JSON' }).click();
+  const imported = await (await caseDownload).path();
+  await dialog.locator('input[type=file]').setInputFiles(imported);
+  await expect(dialog.getByRole('combobox', { name: 'Case name' }).locator('option')).toHaveCount(2);
+  await expect(analysis).toHaveValue('dynamic');
+  await expect(dialog.locator('output')).toContainText('13.0296');
+  await dialog.getByRole('textbox', { name: 'Case name' }).fill('Imported beam');
+  await dialog.getByRole('combobox', { name: 'Case name' }).selectOption({ index: 0 });
+  await analysis.selectOption('static');
+  await dialog.getByRole('button', { name: /Close/ }).click();
+  await panel.getByLabel('Fy [kN]').fill('');
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(panel.locator('output')).toHaveCount(0);
+  await panel.getByLabel('Fy [kN]').fill('-8,5');
+  await expect(panel.locator('output')).toContainText('12.75 kN·m');
+  await panel.getByLabel('Source or calculation reference').fill('Statics notebook 5');
+  await panel.getByRole('combobox', { name: 'Model', exact: true }).selectOption('truss');
+  await panel.getByRole('button', { name: /New case/ }).click();
+  await expect(panel.locator('output')).toContainText('Compression');
+  await panel.getByRole('combobox', { name: 'Analysis' }).selectOption('elastic');
+  await expect(panel.getByRole('img')).toHaveCount(2);
+  await expect(panel.locator('output')).toContainText('-0.5 MPa');
+  await toggle.click();
+  await toggle.click();
+  await expect(panel.locator('output')).toContainText('Compression');
+  await toggle.click();
+  await page.getByRole('button', { name: 'Insert', exact: true }).click();
+  const menu = page.locator('.focus-insert-menu-popover');
+  await menu
+    .locator('summary')
+    .filter({ hasText: /^Research modules$/ })
+    .click();
+  await menu.getByRole('button', { name: 'Select saved excerpt: Mechanics' }).click();
+  const preview = menu.locator('.omi-module-excerpt-preview');
+  await preview.locator('select').selectOption({ label: 'Beam 1' });
+  await expect(preview).toContainText('12.75 kN·m');
+  await expect(preview.locator('button')).toBeDisabled();
+  await preview.getByRole('checkbox').check();
+  await preview.locator('button').click();
+  await expect(page.locator('.omi-continuous-tiptap-editor').first()).toContainText('Statics notebook 5');
+});

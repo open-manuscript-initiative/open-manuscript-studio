@@ -1,0 +1,113 @@
+.mechanics {
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.mechanics .discipline-workspace__section,
+.mechanics-fields,
+.mechanics-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 0.75rem;
+}
+.mechanics .discipline-workspace__section-title,
+.mechanics-actions,
+.mechanics-row {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 0.45rem;
+  align-items: end;
+}
+.mechanics-actions label {
+  flex: 1 1 11rem;
+}
+.mechanics-row label {
+  flex: 1 1 5.3rem;
+}
+.mechanics-row strong {
+  align-self: center;
+  font-size: 0.8rem;
+}
+.mechanics-row + .mechanics-row {
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--studio-border, #d8dce3);
+}
+.mechanics svg {
+  display: block;
+  width: 100%;
+  border-radius: 0.4rem;
+}
+.mechanics output {
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.75;
+  font-size: 0.9rem;
+}
+.mechanics [role='alert'] {
+  padding: 0.65rem;
+  border-inline-start: 3px solid #c97528;
+  margin: 0;
+}
+.mechanics .mechanics-output {
+  min-width: 0;
+}
+@container (min-width: 56rem) {
+  .mechanics-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .mechanics-output {
+    position: sticky;
+    top: 0.5rem;
+  }
+}
+.mechanics-dialog {
+  box-sizing: border-box;
+  width: min(96vw, 82rem);
+  max-height: 94dvh;
+  padding: 0 1rem 1rem;
+  border: 1px solid var(--studio-border, #d8dce3);
+  border-radius: 0.75rem;
+  background: var(--studio-surface, white);
+  color: var(--studio-text, #202533);
+  overscroll-behavior: contain;
+}
+.mechanics-dialog::backdrop {
+  background: rgb(20 30 48 / 48%);
+}
+.mechanics-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.mechanics-dialog .mechanics-heading {
+  position: sticky;
+  top: 0;
+  background: var(--studio-surface, white);
+  padding-block: 0.6rem;
+  border-bottom: 1px solid var(--studio-border, #d8dce3);
+  z-index: 2;
+}
+.mechanics-dialog .mechanics-output {
+  top: 4rem;
+}
+.mechanics button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 22rem) {
+  .mechanics .discipline-workspace__section {
+    padding: 0.45rem;
+  }
+  .mechanics .discipline-workspace__section h2 {
+    font-size: 0.94rem;
+  }
+  .mechanics button {
+    font-size: 0.84rem;
+  }
+  .mechanics .mechanics-row label {
+    flex-basis: 6rem;
+  }
+}

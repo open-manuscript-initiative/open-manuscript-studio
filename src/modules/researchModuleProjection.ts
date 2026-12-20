@@ -1,3 +1,6 @@
+import { calculate, isWorkspace, report } from './mechanics/model';
+import { mechanicsCopy } from './mechanics/copy';
+import { normalizeModuleLocale } from './moduleLocale';
 import { parseProject, reviewedExcerpts } from './palaeography/model';
 import { transcriptExcerpts } from './palaeography/transcription';
 import { projectHealthSummary } from './health-research/model';
@@ -12,6 +15,7 @@ export interface ResearchExcerpt {
 }
 
 const storagePrefixes: Readonly<Record<string, string>> = {
+  'org.omi.mechanics': '',
   'org.omi.palaeography': '',
   'org.omi.critical-text-edition': 'omi:critical-edition:v1:',
   'org.omi.literary-studies': '',
@@ -40,7 +44,7 @@ function items(value: unknown): unknown[] {
 }
 
 /** Project data is read only after the researcher opens the selection UI. */
-export function readResearchExcerpts(moduleId: string, userId: string): ResearchExcerpt[] {
+export function readResearchExcerpts(moduleId: string, userId: string, locale = 'en'): ResearchExcerpt[] {
   const prefix = storagePrefixes[moduleId];
   if (prefix === undefined || typeof window === 'undefined') return [];
   const key = prefix + getDisciplineWorkspaceStorageKey(userId, 'default', moduleId);
@@ -60,7 +64,16 @@ export function readResearchExcerpts(moduleId: string, userId: string): Research
   const add = (id: string, label: string, text: string, source: string): void => {
     if (id && label && text) excerpts.push({ id, moduleId, label, text, source });
   };
-  if (moduleId === 'org.omi.psychology' || moduleId === 'org.omi.medical-sciences') {
+  if (moduleId === 'org.omi.mechanics' && isWorkspace(project)) {
+    const t = mechanicsCopy(normalizeModuleLocale(locale));
+    for (const study of project.cases) {
+      try {
+        // Recompute each case from its inputs. Never trust imported output.
+        const result = calculate(study);
+        add(study.id, study.title.trim() || t[study.kind], report(result, t).join('\n'), study.source);
+      } catch { /* An incomplete case does not hide other valid cases. */ }
+    }
+  } else if (moduleId === 'org.omi.psychology' || moduleId === 'org.omi.medical-sciences') {
     const summary = projectHealthSummary(project, moduleId === 'org.omi.psychology' ? 'psychology' : 'medical-sciences');
     if (summary) add('public-summary', summary.title, summary.text, summary.source);
   } else if (moduleId === 'org.omi.critical-text-edition' && project.version === 1) {
