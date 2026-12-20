@@ -219,3 +219,8 @@
 .omi-code-editor .code-tests button { max-width: 100%; text-align: start; }
 .omi-code-editor .code-tests mark { font-family: monospace; background: #ffefbf; color: #442d00; padding-inline: .2em; }
 .omi-code-editor .code-tests fieldset { max-height: 16dvh; overflow-y: auto; }
+.omi-code-editor .cm-line.code-line-hit { box-shadow: inset 4px 0 #147754; background-color: #e3f5ea; }
+.omi-code-editor .cm-line.code-line-miss { box-shadow: inset 4px 0 #b44533; background-color: #fcece6; }
+.omi-code-editor .code-coverage { padding: .5rem; border-inline-start: 3px solid #275d70; }
+.omi-code-editor .code-coverage button[data-hit=true] { color: #15563e; background: #dff3ea; }
+.omi-code-editor .code-coverage button[data-hit=false] { color: #842436; background: #ffeaee; }

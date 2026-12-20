@@ -171,7 +171,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
       {project && <TrialRun {...project} review={review} lang={lang} />}
       {project && <TracePanel debug={debug} view={view} {...project} lang={lang} busy={review.busy} jump={jump} />}
       {project && <PackageList files={project.files} lang={lang} />}
-      {project && <ProjectTests {...project} lang={lang} busy={review.busy} history={testHistory}
+      {project && <ProjectTests {...project} view={view} lang={lang} busy={review.busy} history={testHistory}
         go={(index, pos) => {
           if (review.busy || !workspace?.current()) return;
           if (!index) jump(pos);

@@ -46,7 +46,7 @@ export function debugGutter(id: string, [state, update]: DebugSession, label: st
     return true;
   };
   return [
-    activeStop,
+    activeStop, coverageLines,
     gutter({
       class: 'code-break-gutter',
       initialSpacer: () => empty,
@@ -67,3 +67,18 @@ export function debugGutter(id: string, [state, update]: DebugSession, label: st
     }),
   ];
 }
+
+export const markCoverage = StateEffect.define<[number, boolean][]>();
+export const coverageLines = StateField.define({
+  create: () => Decoration.none,
+  update(value, tr) {
+    if (tr.docChanged) return Decoration.none;
+    for (const effect of tr.effects) {
+      if (!effect.is(markCoverage)) continue;
+      return Decoration.set(effect.value.flatMap(([n, hit]) => n > tr.newDoc.lines ? [] :
+        Decoration.line({ class: hit ? 'code-line-hit' : 'code-line-miss' }).range(tr.newDoc.line(n).from)));
+    }
+    return value;
+  },
+  provide: field => EditorView.decorations.from(field),
+});

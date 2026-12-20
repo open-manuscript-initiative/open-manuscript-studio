@@ -1,4 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { CoveragePanel } from './CoveragePanel';
+import type { EditorView } from '@codemirror/view';
+import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { codeEditorCopy } from '../../../i18n/codeEditor';
 import { checkCopy } from '../../../i18n/codeChecks';
 import { projectTools } from '../../../i18n/projectTools';
@@ -9,13 +11,14 @@ import type { LinkRange, ProjectFile, ProjectReport } from './project';
 
 export type TestHistory = [Set<string>, Dispatch<SetStateAction<Set<string>>>];
 type Props = {
+  view: RefObject<EditorView | null>;
   files: ProjectFile[]; reports: ProjectReport; lang: string; busy: boolean;
   history: TestHistory; go: (file: number, pos: LinkRange) => void;
 };
 type Row = { test: ProjectCase; outcome: LocalOutcome; pass: boolean; diff?: ReturnType<typeof firstDifference> };
 const keys = (cases: ProjectCase[]) => new Set(cases.map(test => test.key));
 
-export function ProjectTests({ files, reports, lang, busy, history, go }: Props) {
+export function ProjectTests({ files, reports, lang, busy, history, go, view }: Props) {
   const copy = projectTools(lang);
   const code = codeEditorCopy(lang);
   const { cases, invalid } = useMemo(() => readCases(files), [files]);
@@ -24,6 +27,8 @@ export function ProjectTests({ files, reports, lang, busy, history, go }: Props)
   const previous = cases.filter(test => failed.has(test.key));
   const [selection, select] = useState(() => keys(cases));
   const selected = cases.filter(test => selection.has(test.key));
+  const [measure, toggle] = useState(false);
+  const [measured, measuredRun] = useState(false);
   const [results, show] = useState<Row[]>([]);
   const [total, count] = useState(0);
   const [running, setRunning] = useState('');
@@ -39,13 +44,14 @@ export function ProjectTests({ files, reports, lang, busy, history, go }: Props)
     active.current = controller;
     show([]);
     count(batch.length);
+    measuredRun(measure);
     try {
       for (const test of batch) {
         setRunning(test.name);
         const project = caseFiles(files, test);
         const { language, source } = project[0]!;
         if (!canRun(language)) break;
-        const outcome: LocalOutcome = await runLocalSource(language, source, signal, cache, undefined, project)
+        const outcome: LocalOutcome = await runLocalSource(language, source, signal, cache, undefined, project, false, measure)
           .catch(() => ({ status: 'unavailable' as const }));
         if (signal.aborted) return;
         const diff = outcome.status === 'done' ? firstDifference(test.expected, outcome.output) : undefined;
@@ -93,6 +99,10 @@ export function ProjectTests({ files, reports, lang, busy, history, go }: Props)
           {copy.failedTests} ({previous.length})</button>
       </div>
       {affected.incomplete && <p className="code-check-warning">{checkCopy(lang).impactPartial}</p>}
+      <label><input type="checkbox" checked={measure} disabled={locked} onChange={event => {
+        toggle(event.target.checked); measuredRun(false);
+      }} />{copy.measure}</label>
+      {measure && <p>{copy.coverageHint}</p>}
       <fieldset disabled={locked}>
         <legend>{copy.selected} · {selected.length} / {cases.length}</legend>
         {cases.map(test => <div key={test.key} className="code-test-case">
@@ -113,6 +123,8 @@ export function ProjectTests({ files, reports, lang, busy, history, go }: Props)
       {running ? copy.running + ' · ' + running : results.length === total ? copy.finished : copy.stopped}
       {' · '}{results.length} / {total} · {copy.pass} {passed} · {copy.fail} {results.length - passed}
     </span>}
+    {measured && !running && <CoveragePanel files={files} lang={lang} results={results}
+      view={view} go={go} locked={locked} incomplete={total !== results.length || results.some(r => r.outcome.status !== 'done')} />}
     {results.map(({ test, outcome, pass, diff }) => <article key={test.key}>
       <strong className={pass ? undefined : 'code-check-error'}>{test.name} · {pass ? copy.pass : copy.fail}</strong>
       {!pass && <>
