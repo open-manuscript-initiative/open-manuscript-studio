@@ -34,7 +34,8 @@ export function readResultHistory(data: DataVisual): OmiResultHistory | undefine
   const history = data.resultHistory;
   if (!data.sourceCodeBlockId || !history || !Array.isArray(history.previous) ||
       history.previous.length > maxVersions || (history.current !== undefined && !validChange(history.current)) ||
-      !history.previous.every(validVersion)) return;
+      !history.previous.every(validVersion) ||
+      history.previous.reduce((bytes, version) => bytes + new TextEncoder().encode(JSON.stringify(version)).byteLength, 0) > maxBytes) return;
   return history;
 }
 

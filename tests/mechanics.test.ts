@@ -1,3 +1,4 @@
+import { createMechanicsProject, loadMechanicsProject, parseMechanicsProject, projectWorkspace, readMechanicsProject, saveMechanicsProject, updateMechanicsProject } from '../src/modules/mechanics/project.ts';
 import {
   harmonicMotion,
   beamFEM,
@@ -160,6 +161,7 @@ test('projection recalculates valid inputs in the requested language and omits b
       value: {
         localStorage: {
           getItem: (key: string) => {
+            if (key.endsWith(':active-project')) return null;
             assert.match(key, /user1:default:org.omi.mechanics$/);
             return JSON.stringify({ selected: '2', cases: [good, draft] });
           },
@@ -362,4 +364,28 @@ test('steady motion converts mm into SI velocity and acceleration over a cycle',
   const b = harmonicMotion(10, 90, 2, 0);
   close(b.displacement, 0);
   close(b.velocity, -0.04 * Math.PI);
+});
+
+test('mechanics project owns its cases; switching projects preserves separate caches and legacy bytes', () => {
+  const data = new Map<string, string>();
+  const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); } };
+  const key = 'user:workspace:mechanics';
+  const w = { selected: 'a', cases: [example('beam', 'a', 'Legacy')] };
+  const fresh = createMechanicsProject(w, 'project-a', 'A');
+  storage.setItem(key, JSON.stringify(w));
+  const first = loadMechanicsProject(storage, key, fresh);
+  const legacyBytes = storage.getItem(key);
+  first.resources.push({ resourceId: 'opaque', resourceType: 'other', schemaVersion: '1', mediaType: 'application/json', inline: { retained: true } });
+  saveMechanicsProject(storage, key, first);
+  const b = createMechanicsProject({ selected: 'b', cases: [example('truss', 'b', 'B')] }, 'project-b', 'B');
+  saveMechanicsProject(storage, key, b);
+  assert.equal(readMechanicsProject(storage, key)?.projectId, 'project-b');
+  assert.equal(projectWorkspace(readMechanicsProject(storage, key)!).cases[0].title, 'B');
+  assert.equal(readMechanicsProject(storage, 'other:user'), undefined);
+  const a = parseMechanicsProject(storage.getItem(key + ':project:project-a')!);
+  assert.equal(a.projectId, 'project-a');
+  assert.deepEqual(updateMechanicsProject(a, w).resources[1].inline, { retained: true });
+  assert.equal(storage.getItem(key), legacyBytes);
+  storage.setItem(key + ':active-project', 'missing');
+  assert.throws(() => loadMechanicsProject(storage, key, fresh), /missing project/);
 });

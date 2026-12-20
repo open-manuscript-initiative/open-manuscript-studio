@@ -6,7 +6,7 @@ const tree = 'b'.repeat(40);
 const oid = 'c'.repeat(40);
 const token = 'example_access_token';
 const sql = 'SELECT 19 AS Total';
-async function project(page: Page) {
+async function project(page: Page, privateRepository = false) {
   await installMockStudioApi(page, { workflowRole: 'researcher' });
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New project/ }).click();
@@ -29,7 +29,7 @@ async function project(page: Page) {
     }));
     const file = files.find(item => path === '/git/blobs/' + item.sha);
     let json;
-    if (path === '') json = { id: 8, full_name: 'team/census', default_branch: 'work/code', private: false };
+    if (path === '') json = { id: 8, full_name: 'team/census', default_branch: 'work/code', private: privateRepository };
     else if (path === '/commits') {
       const query = new URL(req.url()).searchParams;
       expect(query.get('sha')).toBe(head);
@@ -123,8 +123,17 @@ test('GitHub refuses stale writes and commits only reviewed source files on a na
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(token);
 });
 
-test('GitHub full backup requires separate consent and downloads a verified OMI copy', async ({ page }) => {
+test('GitHub refuses a full project upload to a public repository', async ({ page }) => {
   const { state, connect, modal, button } = await project(page);
+  await connect();
+  await button('Full project (.omi)').click();
+  await expect(modal.getByRole('alert')).toContainText('private repository');
+  await expect(button('Prepare backup')).toBeDisabled();
+  expect(state.writes).toEqual([]);
+});
+
+test('GitHub full backup requires separate consent and downloads a verified OMI copy', async ({ page }) => {
+  const { state, connect, modal, button } = await project(page, true);
   await connect();
   await modal.getByLabel(/main.sql/).check();
   await button('Full project (.omi)').click();

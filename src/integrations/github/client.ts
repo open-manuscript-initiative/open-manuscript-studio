@@ -197,6 +197,9 @@ export function github(token: string, signal: AbortSignal) {
     requireValue(files.length && files.length <= fileCountLimit &&
       files.reduce((total, item) => total + item.bytes.length, 0) <= batchLimit, 'limit');
     requireValue(files.length === 1 || files.every(file => sourceFile(file.name)));
+    // Full packages contain private source, metadata, assets and retained revisions.
+    // A public remote must never receive them, even if a caller bypasses the dialog.
+    requireValue(listing.repo.private || files.every(file => !/\.omi$/i.test(file.name)), 'denied');
     const used = new Set<string>();
     const additions = files.map(({ name, bytes }) => {
       const key = name.toLowerCase();
