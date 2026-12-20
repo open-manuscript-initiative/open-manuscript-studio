@@ -1,4 +1,5 @@
-import { beamFEM, trussFEM } from './finiteElements';
+import { strength, strengthGroups, strengthExample, strengthColumns, type StrengthData } from './strength';
+import { beamFEM, trussFEM, stresses } from './finiteElements';
 import {
   check,
   resultant,
@@ -11,9 +12,21 @@ import {
 } from './statics';
 import type { Copy } from './copy';
 
-export const presets = ['beam', 'cantilever', 'gerber', 'truss', 'space'] as const;
+export const presets = [
+  'beam',
+  'cantilever',
+  'gerber',
+  'truss',
+  'space',
+  'profile',
+  'plane',
+  'shaft',
+  'thermal',
+  'plastic',
+] as const;
 export type Preset = (typeof presets)[number];
 export const groups = {
+  ...strengthGroups,
   beam: ['span', 'supports', 'forces', 'loads', 'hinges'],
   truss: ['nodes', 'bars'],
   space: ['origin', 'vectors'],
@@ -21,6 +34,7 @@ export const groups = {
 export type Kind = keyof typeof groups;
 export type Group = (typeof groups)[Kind][number];
 export const columns = {
+  ...strengthColumns,
   span: ['L [m]'],
   supports: ['x [m]', 'type'],
   forces: ['x [m]', 'Fx [kN]', 'Fy [kN]', 'M [kN·m]'],
@@ -29,12 +43,24 @@ export const columns = {
   nodes: ['x [m]', 'y [m]', 'Fx [kN]', 'Fy [kN]', 'type'],
   bars: ['from', 'to'],
   origin: ['x [m]', 'y [m]', 'z [m]'],
-  vectors: ['x [m]', 'y [m]', 'z [m]', 'Fx [kN]', 'Fy [kN]', 'Fz [kN]', 'Mx [kN·m]', 'My [kN·m]', 'Mz [kN·m]'],
+  vectors: [
+    'x [m]',
+    'y [m]',
+    'z [m]',
+    'Fx [kN]',
+    'Fy [kN]',
+    'Fz [kN]',
+    'Mx [kN·m]',
+    'My [kN·m]',
+    'Mz [kN·m]',
+  ],
 };
 export const options = (g: Group) =>
   g === 'nodes' ? (['free', 'pin', 'roller', 'wall'] as const) : (['pin', 'roller', 'fixed'] as const);
 export function limit(g: Group) {
-  return g === 'span' || g === 'origin' ? 1 : g === 'nodes' ? 60 : g === 'bars' ? 120 : 32;
+  if (g === 'nodes') return 60;
+  if (g === 'bars') return 120;
+  return ['supports', 'forces', 'loads', 'hinges', 'vectors', 'parts'].includes(g) ? 32 : 1;
 }
 export const defaultAnalysis = {
   method: 'static' as 'static' | 'elastic' | 'dynamic',
@@ -62,6 +88,14 @@ export interface Workspace {
 }
 export function example(preset: Preset, id: string, title: string): Study {
   const base = { version: 1 as const, id, title, source: '' };
+  if (
+    preset !== 'beam' &&
+    preset !== 'cantilever' &&
+    preset !== 'gerber' &&
+    preset !== 'truss' &&
+    preset !== 'space'
+  )
+    return { ...base, kind: preset, tables: strengthExample(preset) };
   if (preset === 'space')
     return {
       ...base,
@@ -130,7 +164,8 @@ export function isStudy(input: unknown): input is Study {
     !s.id ||
     !short(s.title, 150) ||
     !short(s.source, 500) ||
-    !['beam', 'space', 'truss'].includes(s.kind) ||
+    typeof s.kind !== 'string' ||
+    !Object.hasOwn(groups, s.kind) ||
     !Array.isArray(s.tables)
   )
     return false;
@@ -140,7 +175,7 @@ export function isStudy(input: unknown): input is Study {
       !a ||
       typeof a !== 'object' ||
       Array.isArray(a) ||
-      s.kind === 'space' ||
+      (s.kind !== 'beam' && s.kind !== 'truss') ||
       !['static', 'elastic', 'dynamic'].includes(a.method) ||
       (a.method === 'dynamic' && s.kind !== 'beam') ||
       Object.keys(a).length !== Object.keys(defaultAnalysis).length ||
@@ -162,7 +197,8 @@ export function isStudy(input: unknown): input is Study {
             Array.isArray(row) &&
             row.length === columns[g].length &&
             row.every(
-              (cell, j) => short(cell, 32) && (columns[g][j] !== 'type' || options(g).some((v) => v === cell)),
+              (cell, j) =>
+                short(cell, 32) && (columns[g][j] !== 'type' || options(g).some((v) => v === cell)),
             ),
         )
       );
@@ -204,6 +240,11 @@ export function calculate(study: Study) {
     }));
     return { kind: study.kind, origin, ...resultant(origin, actions) };
   }
+  if (study.kind !== 'beam' && study.kind !== 'truss')
+    return strength(
+      study.kind,
+      t.map((table) => table.map((row) => row.map(num))),
+    );
   const analysis = study.analysis ?? defaultAnalysis;
   const section =
     analysis.method === 'static'
@@ -246,6 +287,39 @@ export function calculate(study: Study) {
   return { kind: study.kind, beam, ...solved };
 }
 export type Result = ReturnType<typeof calculate>;
+// Capture a single one-sided static cut. A snapshot never modifies the beam.
+export function cutStudy(
+  beam: Extract<Result, { kind: 'beam' }>,
+  x: number,
+  right: boolean,
+  title: string,
+  source: string,
+  depth?: number,
+): Study {
+  check(
+    !!beam.fem && x >= 0 && x <= beam.beam.length && (x !== 0 || right) && (x !== beam.beam.length || !right),
+    'geometry',
+  );
+  const { widthMM, heightMM, eGPa } = beam.fem.section;
+  const cut = beam.at(x, right);
+  const snapshot = example(depth === undefined ? 'profile' : 'plane', 'cut', title.slice(0, 150));
+  snapshot.source = source;
+  // Suppress roundoff at zero resultants and keep generated inputs in the parser's range.
+  const value = (n: number) => String(Math.abs(n) < 1e-12 ? 0 : n);
+  if (depth === undefined) {
+    snapshot.tables[0] = [['0', '0', String(widthMM), String(heightMM)]];
+    snapshot.tables[1] = [[value(cut.n), value(cut.m), '0', '0', '0']];
+    snapshot.tables[2][0][0] = String(eGPa);
+    snapshot.tables[2][0][1] = String(beam.beam.length);
+  } else {
+    check(depth >= -1 && depth <= 1, 'geometry');
+    const { top, bottom, shear } = stresses(beam.fem.section, cut);
+    const normal = (top * (1 - depth) + bottom * (1 + depth)) / 2;
+    snapshot.tables[0] = [[value(normal), '0', value(shear * (1 - depth ** 2)), '0']];
+    snapshot.tables[1][0][0] = String(eGPa);
+  }
+  return snapshot;
+}
 export const axes = ['n', 'v', 'm'] as const;
 export function fmt(x: number) {
   return String(Number(x.toPrecision(7)));
@@ -253,7 +327,128 @@ export function fmt(x: number) {
 export function peak(r: Extract<Result, { kind: 'beam' }>, key: (typeof axes)[number]) {
   return r.samples.reduce((a, b) => (Math.abs(a[key]) >= Math.abs(b[key]) ? a : b));
 }
+function strengthReport(data: StrengthData, t: Copy) {
+  const lines = [t[data.model]];
+  if (data.model === 'profile') {
+    const a = data.values;
+    lines.push(
+      'A = ' + fmt(a.A_mm2) + ' mm² · S = (' + fmt(a.yc_mm) + ', ' + fmt(a.zc_mm) + ') mm',
+      'Iy = ' + fmt(a.Iy_mm4) + ' · Iz = ' + fmt(a.Iz_mm4) + ' · Iyz = ' + fmt(a.Iyz_mm4) + ' mm⁴',
+      'I₁ = ' + fmt(a.I1_mm4) + ' · I₂ = ' + fmt(a.I2_mm4) + ' · Ip = ' + fmt(a.Ip_mm4) + ' mm⁴',
+      'θ₁ = ' + (a.theta1_deg === undefined ? t.indeterminate : fmt(a.theta1_deg) + '°'),
+      'N = ' + fmt(a.N_kN) + ' kN · (ey, ez) = (' + fmt(a.ey_mm) + ', ' + fmt(a.ez_mm) + ') mm',
+      'My = ' + fmt(a.MyTotal_kNm) + ' · Mz = ' + fmt(a.MzTotal_kNm) + ' kN·m',
+      'σ [MPa] = ' +
+        fmt(a.sigma0_MPa) +
+        ' + (' +
+        fmt(a.gy_MPaPerMm) +
+        ') Δy + (' +
+        fmt(a.gz_MPaPerMm) +
+        ') Δz',
+      'σmin = ' +
+        fmt(data.min.sigma) +
+        ' MPa · (y, z) = (' +
+        fmt(data.min.y) +
+        ', ' +
+        fmt(data.min.z) +
+        ') mm',
+      'σmax = ' +
+        fmt(data.max.sigma) +
+        ' MPa · (y, z) = (' +
+        fmt(data.max.y) +
+        ', ' +
+        fmt(data.max.z) +
+        ') mm',
+      t.column + ' · i₂ = ' + fmt(a.iMin_mm) + ' mm · KL = ' + fmt(a.Leff_m) + ' m',
+      'E = ' + fmt(a.E_GPa) + ' GPa · fy = ' + fmt(a.fy_MPa) + ' MPa · K = ' + fmt(a.K),
+      'λ = ' + fmt(a.lambda) + ' · λy = ' + fmt(a.lambdaY),
+      'Ncr = ' + fmt(a.NEuler_kN) + ' kN · σcr = ' + fmt(a.sigmaEuler_MPa) + ' MPa',
+      t.eulerLimit,
+      ...(data.aboveYield ? [t.eulerWarning] : []),
+    );
+  } else if (data.model === 'plane') {
+    const a = data.values;
+    lines.push(
+      'σx = ' +
+        fmt(a.sigmaX_MPa) +
+        ' · σz = ' +
+        fmt(a.sigmaZ_MPa) +
+        ' · τxz = ' +
+        fmt(a.tauXZ_MPa) +
+        ' MPa · θ = ' +
+        fmt(a.theta_deg) +
+        '°',
+      'σ₁ = ' + fmt(a.sigma1_MPa) + ' · σ₂ = ' + fmt(a.sigma2_MPa) + ' MPa',
+      'θ₁ = ' + (a.theta1_deg === undefined ? t.indeterminate : fmt(a.theta1_deg) + '°'),
+      'C = ' + fmt(a.center_MPa) + ' · τmax (xz) = ' + fmt(a.tauMaxPlane_MPa) + ' MPa',
+      'σn = ' + fmt(a.sigmaN_MPa) + ' · σt = ' + fmt(a.sigmaT_MPa) + ' · τnt = ' + fmt(a.tauNT_MPa) + ' MPa',
+      'E = ' + fmt(a.E_GPa) + ' GPa · ν = ' + fmt(a.nu) + ' · G = ' + fmt(a.G_GPa) + ' GPa',
+      'α = ' + fmt(a.alpha_microPerK) + ' × 10⁻⁶/K · ΔT = ' + fmt(a.deltaT_K) + ' K',
+      'εx = ' +
+        fmt(a.epsilonX_micro) +
+        ' · εz = ' +
+        fmt(a.epsilonZ_micro) +
+        ' · εy = ' +
+        fmt(a.epsilonY_micro) +
+        ' · γxz = ' +
+        fmt(a.gammaXZ_micro) +
+        ' (10⁻⁶)',
+    );
+  } else if (data.model === 'shaft') {
+    const a = data.values;
+    lines.push(
+      'D = ' +
+        fmt(a.D_mm) +
+        ' · d = ' +
+        fmt(a.d_mm) +
+        ' mm · L = ' +
+        fmt(a.L_m) +
+        ' m · T = ' +
+        fmt(a.T_kNm) +
+        ' kN·m · G = ' +
+        fmt(a.G_GPa) +
+        ' GPa',
+      'J = ' + fmt(a.J_mm4) + ' mm⁴ · Wp = ' + fmt(a.Wp_mm3) + ' mm³',
+      'τ(D/2) = ' + fmt(a.tauOuter_MPa) + ' · τ(d/2) = ' + fmt(a.tauInner_MPa) + ' MPa',
+      'φ = ' + fmt(a.phi_rad) + ' rad = ' + fmt(a.phi_deg) + '° · U = ' + fmt(a.U_J) + ' J',
+    );
+  } else if (data.model === 'thermal') {
+    const a = data.values;
+    lines.push(
+      'A = ' + fmt(a.A_mm2) + ' mm² · L = ' + fmt(a.L_m) + ' m · E = ' + fmt(a.E_GPa) + ' GPa',
+      'α = ' + fmt(a.alpha_microPerK) + ' × 10⁻⁶/K · ΔT = ' + fmt(a.deltaT_K) + ' K',
+      t.free + ' · ε = ' + fmt(a.epsilonFree_micro) + ' × 10⁻⁶ · ΔL = ' + fmt(a.deltaFree_mm) + ' mm · σ = 0',
+      t.restrained +
+        ' · ΔL = 0 · σ = ' +
+        fmt(a.sigmaFixed_MPa) +
+        ' MPa · N = ' +
+        fmt(a.NFixed_kN) +
+        ' kN · U = ' +
+        fmt(a.UFixed_J) +
+        ' J',
+    );
+  } else {
+    const a = data.values;
+    lines.push(
+      'b × h = ' +
+        fmt(a.b_mm) +
+        ' × ' +
+        fmt(a.h_mm) +
+        ' mm · E = ' +
+        fmt(a.E_GPa) +
+        ' GPa · fy = ' +
+        fmt(a.fy_MPa) +
+        ' MPa',
+      'κ = ' + fmt(a.kappa_perM) + ' m⁻¹',
+      'κy = ' + fmt(a.kappaY_perM) + ' m⁻¹ · My = ' + fmt(a.My_kNm) + ' · Mp = ' + fmt(a.Mp_kNm) + ' kN·m',
+      'M = ' + fmt(a.M_kNm) + ' kN·m · σ ↓ = ' + fmt(a.sigmaBottom_MPa) + ' MPa',
+      t.core + ' = ' + fmt(a.core_mm) + ' mm',
+    );
+  }
+  return lines;
+}
 export function report(r: Result, t: Copy) {
+  if (r.kind === 'strength') return strengthReport(r.data, t);
   if (r.kind === 'space')
     return [
       'O = (' + r.origin.map(fmt).join(', ') + ') m',
@@ -265,6 +460,7 @@ export function report(r: Result, t: Copy) {
   if (r.fem) {
     const { eGPa, widthMM, heightMM } = r.fem.section;
     lines.push(
+      t.energy + ' · U = ' + fmt(r.fem.energy) + ' J',
       t.elastic + ' · E = ' + fmt(eGPa) + ' GPa · b × h = ' + fmt(widthMM) + ' × ' + fmt(heightMM) + ' mm',
     );
   }
@@ -365,6 +561,13 @@ export function report(r: Result, t: Copy) {
   return lines;
 }
 export function csv(r: Result) {
+  if (r.kind === 'strength') {
+    const values = Object.entries(r.data.values);
+    return [
+      'model,' + values.map(([k]) => k).join(','),
+      r.data.model + ',' + values.map(([, v]) => v ?? '').join(','),
+    ].join('\r\n');
+  }
   if (r.kind === 'space')
     return ['Rx_kN,Ry_kN,Rz_kN,Mx_kNm,My_kNm,Mz_kNm', [...r.force, ...r.moment].join(',')].join('\r\n');
   if (r.kind === 'beam' && r.fem) {
@@ -392,6 +595,7 @@ export function csv(r: Result) {
         'mode2',
         'mode3',
         'frequency_Hz',
+        'energy_J',
       ],
     ];
     const add = (kind: string, x: number | undefined, offset: number, values: (number | undefined)[]) => {
@@ -403,6 +607,7 @@ export function csv(r: Result) {
       });
       rows.push(row);
     };
+    add('energy', undefined, 21, [r.fem.energy]);
     r.reactions.forEach((f) => add('reaction', f.x, 2, [f.fx, f.fy, f.m]));
     r.samples.forEach((f, i) =>
       add('section', f.x, 5, [f.n, f.v, f.m, stress[i].top, stress[i].bottom, stress[i].shear]),
@@ -433,12 +638,13 @@ export function csv(r: Result) {
   if (r.fem) {
     const { displacements, strains, stress } = r.fem;
     return [
-      'kind,node_i,node_j,N_kN,Fx_kN,Fy_kN,stress_MPa,strain,ux_mm,uy_mm',
+      'kind,node_i,node_j,N_kN,Fx_kN,Fy_kN,stress_MPa,strain,ux_mm,uy_mm,energy_J',
+      ['energy', '', '', '', '', '', '', '', '', '', r.fem.energy].join(','),
       ...r.bars.map(({ from, to }, i) =>
-        ['bar', from, to, r.axial[i], '', '', stress[i], strains[i], '', ''].join(','),
+        ['bar', from, to, r.axial[i], '', '', stress[i], strains[i], '', '', ''].join(','),
       ),
       ...displacements.map((p, i) =>
-        ['node', i + 1, '', '', r.reactions[i].fx, r.reactions[i].fy, '', '', p.ux, p.uy].join(','),
+        ['node', i + 1, '', '', r.reactions[i].fx, r.reactions[i].fy, '', '', p.ux, p.uy, ''].join(','),
       ),
     ].join('\r\n');
   }

@@ -1,4 +1,4 @@
-# Mechanika – tartószerkezetek statikája
+# Mechanika – statika, szilárdságtan és rezgések
 
 A **Kutatási modulok** beállításaiban aktiváld a **Mechanika** modult. A szerkesztő kutatási oldalsávjában válaszd ki, majd kattints a **Munkaterület nagyítása** gombra. A módosítások azonnal újraszámítják az eredményt. A számítás és a teheresetek mentése a készüléken történik. A szerver a modul engedélyezését és kiválasztását kezeli.
 
@@ -57,20 +57,53 @@ A kiinduló, középen 12 kN-nal terhelt 6 m-es gerendánál állíts be 210 GPa
 
 A **FEM · SVG** gomb az alakváltozási és feszültségábrákat, dinamikai módban a rezgésalakokat is menti. A CSV-ben a `node` sorok a csomóponti értékeket, a `curve` sorok a gerenda interpolált elmozdulásait és rezgési adatait, a `section` sorok az igénybevételeket és a feszültségeket adják meg. A JSON a bemeneteket őrzi meg. A kéziratba illesztés előtt a Stúdió újraszámítja az eredményeket.
 
+## Szilárdságtan és stabilitás
+
+A **Modell** listából válassz vizsgálatot, majd kattints az **Új tehereset** gombra. A minta adatait átírhatod. A kiválasztott esethez külön SVG-ábra, CSV-eredmény és JSON-bemenet tartozik. A kéziratba illesztett kivonat az aktuális bemenetből készül.
+
+### Gerendametszet átvétele
+
+1. A kezdőgerendán válaszd a **Rugalmasságtan · VEM** módot. Állítsd a metszetet 3 m-re, majd az ábra alatti táblázatnál nyisd ki az **Új eset ebből a metszetből** részt.
+2. Válaszd ki a metszet bal vagy jobb határértékét. A keresztmetszeti vizsgálat átveszi a téglalap méreteit, a rugalmassági modulust, a hosszt, az N normálerőt és a hajlítónyomatékot. A mintagerendán a szélső szálak feszültsége −27 és +27 MPa. K és fy szerkeszthető mintaérték. Az Euler-vizsgálat előtt add meg az oszlop tényleges kihajlási hosszát meghatározó L és K értéket.
+3. A Mohr-körhöz a csúszkával válassz pontot a szelvény magassága mentén. A 2z/h értéke felül −1, középen 0, alul +1. A program ugyanabban a pontban számol a lineáris normálfeszültséggel és a parabolikus nyírófeszültséggel. Középen a nyírófeszültség balról +0,45 MPa, jobbról −0,45 MPa, a széleken nulla. A minta Poisson-tényezője 0,3.
+
+Az új eset megőrzi a forrásmezőt. A későbbi módosítások nem terjednek át az eredeti és a másolt eset között. Rezgésvizsgálatból is a statikus állapot kerül át. A gerenda és a rácsos tartó statikus alakváltozási energiája U = Fᵀu/2, a megoszló terheket a végeselemek egyenértékű csomóponti terhei képviselik. A mintagerendán U ≈ 23,143 J.
+
+### Keresztmetszet, hajlítás és kihajlás
+
+Az I szelvény mintáját legfeljebb 32, azonos anyagú, tökéletesen együtt dolgozó téglalapból építheted át. Mindegyikhez a bal felső sarok y₀ és z₀ koordinátája, a b szélesség és a h magasság tartozik milliméterben. Az y tengely jobbra, a z lefelé mutat. A részeknek közös élszakaszokon kell kapcsolódniuk. Az átfedést, a pusztán pontszerű érintkezést és a különálló részeket a program elutasítja.
+
+A program a Steiner-tétellel számolja a súlyponti nyomatékokat, az Iyz deviációs nyomatékot is figyelembe véve. A pont a súlypontot, a szaggatott vonalak a főtengelyeket, a piros szakaszok a semleges tengely anyagon belüli részét jelölik. Egyenlő főnyomatékoknál nincs kitüntetett főirány. A feszültség képletében Δy és Δz a súlyponttól mért távolságok mm-ben.
+
+Az N erő húzáskor pozitív. A súlyponttól mért ey és ez külpontosság a megadott hajlítónyomatékokon felül hat. Egységes mértékegységekkel My,össz = My + N·ez és Mz,össz = Mz − N·ey. Ha a külpontosság már szerepel a megadott nyomatékban, hagyd a hozzá tartozó külpontosságot nullán. A szélső feszültségek az összes téglalap sarkainak vizsgálatából adódnak. A modell húzást és nyomást egyaránt átadó anyagot feltételez.
+
+A különálló Euler-számítás ideális, egyenes, központosan nyomott rudat feltételez. Azonos kétirányú kihajlási hossz mellett Ncr = π²EI₂/(KL)², ahol I₂ a kisebb főnyomaték. A K tényező két csukló esetén 1, két befogásnál 0,5, konzolnál 2. A λy = π√(E/fy) összehasonlítási érték. A folyáshatárt elérő vagy meghaladó Euler-feszültséget a program jelzi. A számítás nem kezeli a kezdeti görbeséget, a hajlítás és kihajlás kölcsönhatását, a helyi horpadást és a képlékeny kihajlást.
+
+### További vizsgálatok
+
+| Modell | Értelmezés és ellenőrző példa |
+|---|---|
+| Síkfeszültség · Mohr-kör | A metszet normálisa θ fokkal fordul x felől z felé. A kék pont a kiinduló, a vörös az elforgatott állapot. A főértékek és a legnagyobb nyírófeszültség az xz síkra vonatkoznak. A 80, 20 és 40 MPa bemenet főértékei 100 és 0 MPa. Az izotróp Hooke-törvény σy = 0 mellett a síkra merőleges nyúlást és a szabad hőtágulást is figyelembe veszi. |
+| Körszelvény csavarása | A D külső és d belső átmérőre 0 ≤ d < D. Tömör tengelynél d = 0. A poláris nyomaték J = π(D⁴ − d⁴)/32, az elcsavarodás φ = TL/(GJ). A nyomaték előjelének megfordítása a csavarodást megfordítja, a tárolt energiát változatlanul hagyja. |
+| Szabad és gátolt hőtágulás | Azonos hőmérséklet-változás a teljes rúdon. A minta 3 m-es rúdja 40 K melegítésre szabadon 1,44 mm-rel nyúlik. Teljes tengelyirányú gátlás esetén −100,8 MPa feszültség ébred. A rajz szemléltető, a hosszváltozás nem méretarányos. |
+| Rugalmas–képlékeny hajlítás | Monoton tiszta hajlítás tömör téglalapon, ideálisan képlékeny anyaggal. A görbületből adódik a még rugalmas mag magassága és az aktuális nyomaték. A teljesen képlékeny határnyomaték az első folyáshoz tartozó nyomaték másfélszerese. Tehermentesítési vagy ciklikus folyamatra a modell nem alkalmazható. |
+
 ## Számítás és korlátok
 
 A program a merev test egyensúlyi egyenleteit és a belső csuklók nyomatéki feltételeit, rácsos tartónál a csomóponti egyensúlyt oldja meg. A megoszló terhek eredőjét és első nyomatékát külön integrálja. A V és M szélsőértékeit szakaszonként, a határokon és a deriváltak zérushelyein vizsgálja. A CSV-ben azonos x érték mellett előbb a bal, majd a jobb határérték áll. A tartó két végén csak a belső érték szerepel.
 
 A kijelzett egyensúlyi maradék a legnagyobb abszolút egyenlethiba, a nyomatéki egyenleteknél a tartóhosszal osztva. A negatív támaszreakció ellenőrzést igényel, ha a támasz elemelkedhet. A pontatlan vagy közel szinguláris geometria, illetve a túlzottan eltérő nagyságrendek ronthatják a számítás pontosságát.
 
-A kutatási modell kis elmozdulást, lineárisan rugalmas anyagot és állandó keresztmetszetet feltételez. Karcsú, egyenes gerendákhoz és ideális síkbeli rácsos tartókhoz készült. A gerenda nyírási alakváltozását, a kihajlást, a képlékenységet, a lökésszerű terhelést és a teherbírást nem vizsgálja. Nem helyettesíti a mérnöki ellenőrzést.
+A gerenda és a rácsos tartó végeselemes modellje kis elmozdulást, lineárisan rugalmas anyagot és állandó keresztmetszetet feltételez. Karcsú, egyenes gerendákhoz és ideális síkbeli rácsos tartókhoz készült. A gerenda nyírási alakváltozását, a kihajlást, a képlékenységet, a lökésszerű terhelést és a teherbírást nem vizsgálja. Nem helyettesíti a mérnöki ellenőrzést.
 
-A munkaterületen legfeljebb 30 tehereset lehet. Egy rácsos tartó legfeljebb 60 csomópontból és 120 rúdból állhat. A többi ismételhető táblázat határa 32 sor. A JSON egy tehereset bemeneteit és forrását tartalmazza. Importáláskor külön példány készül. A CSV a számított adatokat, az SVG a gerenda vagy a rácsos tartó vektoros ábráját menti. A böngésző adatainak törlése előtt mentsd ki a fontos tehereseteket.
+A munkaterületen legfeljebb 30 tehereset lehet. Egy rácsos tartó legfeljebb 60 csomópontból és 120 rúdból állhat. A többi ismételhető táblázat határa 32 sor. A JSON egy tehereset bemeneteit és forrását tartalmazza. Importáláskor külön példány készül. A CSV a számított adatokat, az SVG a megjelenített vektoros ábrát menti. A böngésző adatainak törlése előtt mentsd ki a fontos tehereseteket.
 
 ## Szakmai háttér
 
 Dr. Movahedi Rad Majid, Széchenyi István Egyetem, [Tartószerkezetek mechanikája I. – Előadások](https://se.sze.hu/images/Tart%C3%B3szerkezetek%20mechanik%C3%A1ja%20I.%20el%C5%91ad%C3%A1s.pdf). Az egyszerű tartókat a 49–53., a Gerber-tartókat a 82–89., a rácsos tartókat a 91–117., az igénybevételi ábrákat a 119–145., a térbeli erőrendszereket a 147–157. PDF-oldal tárgyalja.
 
+
+Dr. Movahedi Rad Majid, Széchenyi István Egyetem, [Tartószerkezetek mechanikája II. – Előadások](https://se.sze.hu/images/Tart%C3%B3szerkezetek%20mechanik%C3%A1ja%20II.%20el%C5%91ad%C3%A1s.pdf). A keresztmetszeti jellemzőket a 17–52., a csavarást és a képlékeny hajlítást a 87–109., a nyírást, ferde hajlítást és külpontosságot a 110–144., a hőhatást és a feszültségtranszformációt a 145–167., a munkatételeket és a stabilitást a 168–206. PDF-oldal tárgyalja.
 
 A gerendaelem elméletéhez lásd a University of Colorado Boulder [CVEN 4511/5511 jegyzetének 3. fejezetét](https://ceae.colorado.edu/~regueiro/courses/CVEN4511_5511_notes.pdf#page=77). A képletek és a numerikus eredmények összevetése a [modul tesztjeiben](../tests/mechanics.test.ts) követhető.
 

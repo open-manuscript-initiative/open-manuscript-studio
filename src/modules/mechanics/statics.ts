@@ -9,6 +9,9 @@ export type Problem =
   | 'connection'
   | 'material'
   | 'mesh'
+  | 'profileError'
+  | 'diameterError'
+  | 'poissonError'
   | 'vibration';
 export function check(condition: boolean, problem: Problem): asserts condition {
   if (!condition) throw new Error(problem);

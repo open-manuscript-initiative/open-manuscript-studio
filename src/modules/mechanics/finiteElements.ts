@@ -294,7 +294,19 @@ export function beamFEM(beam: Beam, input: Section, divisions: number, excitatio
     : undefined;
   return {
     ...statics,
-    fem: { section, divisions, curve, atX, displacements, deflection, stress, normal, shear, dynamics },
+    fem: {
+      energy: (dot(px, horizontal.u) + dot(py, vertical.u)) / 2,
+      section,
+      divisions,
+      curve,
+      atX,
+      displacements,
+      deflection,
+      stress,
+      normal,
+      shear,
+      dynamics,
+    },
   };
 }
 
@@ -338,6 +350,6 @@ export function trussFEM(nodes: Joint[], bars: Bar[], input: Section) {
     reactions,
     axial,
     residual: residual.map((v, i) => (fixed.has(i) ? 0 : v / 1000)),
-    fem: { section, displacements, strains, stress },
+    fem: { energy: dot(load, u) / 2, section, displacements, strains, stress },
   };
 }

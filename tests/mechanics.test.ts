@@ -1,3 +1,4 @@
+import { mechanicsCopy } from '../src/modules/mechanics/copy.ts';
 import { createMechanicsProject, loadMechanicsProject, parseMechanicsProject, projectWorkspace, readMechanicsProject, saveMechanicsProject, updateMechanicsProject } from '../src/modules/mechanics/project.ts';
 import {
   harmonicMotion,
@@ -11,6 +12,8 @@ import { test } from 'node:test';
 import { resultant, solveBeam, solveTruss, type Beam } from '../src/modules/mechanics/statics.ts';
 import {
   calculate,
+  cutStudy,
+  report,
   defaultAnalysis,
   csv,
   example,
@@ -388,4 +391,201 @@ test('mechanics project owns its cases; switching projects preserves separate ca
   assert.equal(storage.getItem(key), legacyBytes);
   storage.setItem(key + ':active-project', 'missing');
   assert.throws(() => loadMechanicsProject(storage, key, fresh), /missing project/);
+});
+
+function strengthResult(study: ReturnType<typeof example>) {
+  const result = calculate(study);
+  assert.equal(result.kind, 'strength');
+  return result.data;
+}
+
+test('eccentric load on the kern boundary, weak-axis Euler limit and effective length scaling', () => {
+  const s = example('profile', '1', 'column');
+  s.tables[0] = [['0', '0', '120', '240']];
+  s.tables[1] = [['-288', '0', '0', '20', '0']];
+  s.tables[2] = [['200', '6', '1', '235']];
+  const d = strengthResult(s);
+  assert.equal(d.model, 'profile');
+  const a = d.values;
+  close(a.sigmaMin_MPa, -20);
+  close(a.sigmaMax_MPa, 0);
+  close(a.I2_mm4, (240 * 120 ** 3) / 12);
+  close(a.NEuler_kN, (Math.PI ** 2 * 200 * a.I2_mm4) / 6000 ** 2);
+  assert.equal(d.aboveYield, false);
+  s.tables[2][0][2] = '0,5';
+  const fixed = strengthResult(s);
+  assert.equal(fixed.model, 'profile');
+  close(fixed.values.NEuler_kN, 4 * a.NEuler_kN);
+  assert.equal(fixed.aboveYield, true);
+  assert.match(report(calculate(s), mechanicsCopy('hu')).join(' '), /folyáshatárt/);
+});
+
+test('asymmetric L section preserves both moments, trace and centroid under translation', () => {
+  const s = example('profile', '1', 'angle');
+  s.tables[0] = [
+    ['0', '0', '20', '10'],
+    ['0', '10', '10', '10'],
+  ];
+  s.tables[1] = [['0', '0.1', '-0.2', '0', '0']];
+  const result = strengthResult(s);
+  assert.equal(result.model, 'profile');
+  const a = result.values;
+  close(a.yc_mm, 25 / 3);
+  close(a.zc_mm, 25 / 3);
+  close(a.Iyz_mm4, -10000 / 3);
+  close(a.theta1_deg!, 45);
+  close(a.I1_mm4 + a.I2_mm4, a.Ip_mm4);
+  close(a.Iyz_mm4 * a.gy_MPaPerMm + a.Iy_mm4 * a.gz_MPaPerMm, 1e5);
+  close(a.Iz_mm4 * a.gy_MPaPerMm + a.Iyz_mm4 * a.gz_MPaPerMm, 2e5);
+  s.tables[0] = [
+    ['-150', '501', '20', '10'],
+    ['-150', '511', '10', '10'],
+  ];
+  const shifted = strengthResult(s);
+  assert.equal(shifted.model, 'profile');
+  close(shifted.values.I1_mm4, a.I1_mm4);
+  close(shifted.values.sigmaMin_MPa, a.sigmaMin_MPa);
+});
+
+test('invalid, detached, corner-only and overlapping sections never return results', () => {
+  const s = example('profile', '1', 'bad');
+  for (const [y, z] of [
+    [5, 5],
+    [0, 11],
+    [10, 10],
+    [0, 0],
+  ]) {
+    s.tables[0] = [
+      ['0', '0', '10', '10'],
+      [String(y), String(z), '10', '10'],
+    ];
+    assert.throws(() => calculate(s), /profileError/);
+  }
+  s.tables[0] = [];
+  assert.throws(() => calculate(s), /profileError/);
+  s.tables[0] = Array(33).fill(['0', '0', '10', '10']);
+  assert.ok(!isStudy(s));
+  assert.ok(!isStudy({ ...example('shaft', '1', ''), analysis: defaultAnalysis }));
+});
+
+test('Mohr transformation reaches a principal direction and includes out-of-plane thermal strain', () => {
+  const s = example('plane', '1', 'stress');
+  s.tables[0][0][3] = String((Math.atan2(40, 30) * 90) / Math.PI);
+  s.tables[1] = [['200', '0.25', '12', '10']];
+  const d = strengthResult(s);
+  assert.equal(d.model, 'plane');
+  close(d.values.sigma1_MPa, 100);
+  close(d.values.sigma2_MPa, 0);
+  close(d.values.sigmaN_MPa, 100);
+  close(d.values.tauNT_MPa, 0);
+  close(d.values.G_GPa, 80);
+  close(d.values.gammaXZ_micro, 500);
+  close(d.values.epsilonX_micro, 495);
+  close(d.values.epsilonY_micro, -5);
+  s.tables[0] = [['8', '8', '0', '-45']];
+  const equal = strengthResult(s);
+  assert.equal(equal.model, 'plane');
+  assert.equal(equal.values.theta1_deg, undefined);
+  for (const nu of ['-1', '0.5']) {
+    s.tables[1][0][1] = nu;
+    assert.throws(() => calculate(s), /poissonError/);
+  }
+});
+
+test('solid and hollow shafts recover torsional stress, twist sign and positive energy', () => {
+  const s = example('shaft', '1', 'torsion');
+  for (const d of [0, 40]) {
+    s.tables[0][0][1] = String(d);
+    s.tables[1][0][1] = '-1';
+    const a = strengthResult(s);
+    assert.equal(a.model, 'shaft');
+    const J = (Math.PI * (60 ** 4 - d ** 4)) / 32;
+    close(a.values.J_mm4, J);
+    close(a.values.tauOuter_MPa, -30e6 / J);
+    close(a.values.phi_rad, (-1e6 * 2000) / (80000 * J));
+    close(a.values.U_J, -500 * a.values.phi_rad);
+  }
+  for (const d of ['-1', '60', '61']) {
+    s.tables[0][0][1] = d;
+    assert.throws(() => calculate(s), /diameterError/);
+  }
+});
+
+test('free thermal expansion and full restraint reverse under cooling', () => {
+  const s = example('thermal', '1', 'temperature');
+  for (const sign of [-1, 0, 1]) {
+    s.tables[1][0][1] = String(40 * sign);
+    const d = strengthResult(s);
+    assert.equal(d.model, 'thermal');
+    close(d.values.deltaFree_mm, 1.44 * sign);
+    close(d.values.sigmaFixed_MPa, -100.8 * sign);
+    close(d.values.NFixed_kN, -100.8 * sign);
+    close(d.values.UFixed_J, 72.576 * sign ** 2);
+  }
+});
+
+test('rectangular pure bending is continuous at first yield, odd and bounded by Mp', () => {
+  const s = example('plastic', '1', 'yield');
+  s.tables[0] = [['100', '200', '200', '200']];
+  for (const k of [0, 0.005, 0.01, 0.02, -0.02, 1e6]) {
+    s.tables[1][0][0] = String(k);
+    const d = strengthResult(s);
+    assert.equal(d.model, 'plastic');
+    const a = d.values;
+    close(a.kappaY_perM, 0.01);
+    close(a.Mp_kNm, 200);
+    if (Math.abs(k) <= 0.01) close(a.M_kNm, (((200 * 2) / 3) * k) / 0.01);
+    if (Math.abs(k) === 0.02) {
+      close(a.core_mm, 100);
+      close(a.M_kNm, (Math.sign(k) * 200 * 11) / 12);
+    }
+    assert.ok(Math.abs(a.M_kNm) <= a.Mp_kNm);
+  }
+});
+
+test('FEM cut snapshots retain source, do not mix shear limits and use parabolic shear through depth', () => {
+  const s = example('beam', '1', 'beam');
+  s.analysis = { ...defaultAnalysis, method: 'elastic' };
+  const r = calculate(s);
+  assert.equal(r.kind, 'beam');
+  close(r.fem!.energy, (0.5 * 12000 * 12e3 * 6 ** 3) / (48 * 210e9 * ((0.1 * 0.2 ** 3) / 12)));
+  const cut = cutStudy(r, 3, false, 'section', 'S1');
+  assert.equal(cut.source, 'S1');
+  const profile = strengthResult(cut);
+  assert.equal(profile.model, 'profile');
+  close(profile.min.sigma, -27);
+  close(profile.max.sigma, 27);
+  for (const right of [true, false]) {
+    for (const depth of [-1, 0, 0.5, 1]) {
+      const point = strengthResult(cutStudy(r, 3, right, 'point', 'S1', depth));
+      assert.equal(point.model, 'plane');
+      close(point.sx, 27 * depth);
+      close(point.tau, (right ? -1 : 1) * 0.45 * (1 - depth ** 2));
+    }
+  }
+  assert.throws(() => cutStudy(r, 0, false, '', ''), /geometry/);
+  assert.throws(() => cutStudy(r, 3, true, '', '', 1.1), /geometry/);
+  const truss = example('truss', '2', 'truss');
+  truss.analysis = s.analysis;
+  const t = calculate(truss);
+  assert.equal(t.kind, 'truss');
+  close(t.fem!.energy, -8 * t.fem!.displacements[2].uy);
+});
+
+test('strength cases survive whole-project exchange with CSV and localized manuscript reports', () => {
+  const cases = (['profile', 'plane', 'thermal', 'plastic', 'shaft'] as const).map((p) => example(p, p, p));
+  const project = createMechanicsProject({ selected: 'plane', cases }, 'strength', 'Strength II');
+  const p = projectWorkspace(parseMechanicsProject(JSON.stringify(project)));
+  assert.deepEqual(p.cases, cases);
+  for (const s of p.cases) {
+    const r = calculate(s);
+    const [header, row] = csv(r).split('\r\n');
+    assert.equal(row.split(',').length, header.split(',').length);
+    assert.ok(row.startsWith(s.kind + ','));
+    for (const lang of ['hu', 'en', 'de']) {
+      const lines = report(r, mechanicsCopy(lang));
+      assert.equal(lines[0], mechanicsCopy(lang)[s.kind]);
+      assert.doesNotMatch(lines.join(' '), /undefined|Infinity|NaN/);
+    }
+  }
 });
