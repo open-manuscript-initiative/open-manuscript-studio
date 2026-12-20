@@ -345,9 +345,15 @@ A megnyitott fájlban sárga kiemelés jelzi a megállás helyét. Ha a program 
 
 Ha útközben teljesül egy töréspont feltétele, a program ott megáll. A kurzorig futtatáshoz ilyenkor újra válaszd a parancsot. Ha a kijelölt sorra nem jut el a vezérlés, a program a következő töréspontig vagy a végéig fut. A hívás átlépése és a kilépés a látható verem mélységét használja. A 32 bejegyzéses határnál ez a két parancs szünetel.
 
-Üres feltétellel a töréspont minden alkalommal megállítja a programot. Feltételként egy nevet hasonlíthatsz össze számmal, idézőjeles szöveggel, logikai értékkel vagy `null`, `None`, illetve `nil` értékkel. Használhatod az `==` és `!=` jeleket, számoknál a `<`, `<=`, `>`, `>=` jeleket is. A feltétel nem hívhat függvényt. Ha ugyanarra a sorra feltétel nélküli töréspontot is beállítasz, a program mindig megáll ott.
+Üres feltétellel és üres naplóüzenettel a töréspont minden alkalommal megállítja a programot. Feltételként egy nevet hasonlíthatsz össze számmal, idézőjeles szöveggel, logikai értékkel vagy `null`, `None`, illetve `nil` értékkel. Használhatod az `==` és `!=` jeleket, számoknál a `<`, `<=`, `>`, `>=` jeleket is. A feltétel nem hívhat függvényt. Ha ugyanarra a sorra feltétel nélküli töréspontot is beállítasz, a program mindig megáll ott.
 
-Legfeljebb 12 változónevet figyelhetsz. Érdemes indulás előtt megadni őket, hogy a futtató előnyben részesítse a megfigyelt neveket. A pillanatkép legfeljebb 40 egyszerű értéket tartalmaz. A hosszú szövegek, túl nagy számok és az adott helyen nem látható változók kimaradhatnak. Ha a névhez nincs érték a pillanatképben, a rá vonatkozó feltétel nem állítja meg a programot.
+**Naplózási pontok.** Ha a töréspont sorában kitöltöd a **Naplóüzenet** mezőt, a hibakereső a feltétel teljesülésekor kiírja az üzenetet, és tovább fut. Például a `Sor={i}, összeg={adat.sorok[0] + n}` a sor végrehajtása előtti értékeket mutatja. Másik töréspont vagy léptetés ugyanott továbbra is megállíthatja a programot. Az első 100 üzenet marad meg a következő indításig.
+
+**Megállás kivételnél.** Indítás előtt kapcsold be ezt a lehetőséget. Pythonban a hibakereső a kivétel keletkezésénél áll meg, akkor is, ha a program később elkapja. JavaScriptben és TypeScriptben a követett utasításlistákban a `throw` végrehajtása előtt áll meg. Más kezeletlen hibánál az utolsó követett utasítás pillanatképét mutatja, ha van ilyen. Luában a kezeletlen hiba pillanatában látható a verem. A végső hibajelzést a **Futtatás folytatása** után kapod meg.
+
+**Figyelt kifejezések.** Legfeljebb 12, vesszővel elválasztott kifejezést adhatsz meg. Egy kifejezés legfeljebb 128 karakter lehet. Például `adat.sorok[0]`, `adat["összeg"]` vagy `(x + y) / 2`. A számoláshoz a `+`, `-`, `*`, `/` és `%` jeleket használhatod. A hibakereső csak a rögzített pillanatképet olvassa. Függvényt nem hívhatsz, értéket nem adhatsz át a futó programnak.
+
+A megfigyeléseket a **Figyelt változók** mezőben állíthatod be. Érdemes indulás előtt megadni őket, hogy a futtató előnyben részesítse a megfigyelt neveket. A pillanatkép legfeljebb 40 egyszerű értéket tartalmaz. A hosszú szövegek, túl nagy számok és az adott helyen nem látható változók kimaradhatnak. Ha a névhez nincs érték a pillanatképben, a rá vonatkozó feltétel nem állítja meg a programot.
 
 Megálláskor a **Figyelt változók** és az **Összetett változók** részben kattints az érték melletti nyílra. Pythonban többek között szótárakat, listákat, tuple értékeket és egyszerű példánymezőket, JavaScriptben és TypeScriptben objektumokat és tömböket, Luában táblákat bonthatsz ki. Például a `data = {"rows": [42]}` utáni soron megállva nyisd ki a `data`, majd a `rows` elemet. A 0. indexen a 42 látszik.
 
@@ -440,6 +446,22 @@ A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban
 
 A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, a kód beszúrása és az exportálás sem indítja el a programot.
 
+### Munkafüzet a kéziratban
+
+Nyiss meg egy futtatható kódblokkot, és válaszd a **Munkafüzet** gombot. A **Cella hozzáadása** a fájl végére illeszt egy elválasztó sort. Kézzel is írhatsz ilyet a sor elejére, utána címet adhatsz a cellának. Pythonban a jelölés `# %%`, JavaScriptben és TypeScriptben `// %%`, Luában és SQL-ben `-- %%`. Az elválasztókat a forráskóddal együtt menti a Stúdió. Egy fájl legfeljebb 50 cellából állhat, a mérethatár 256 KiB.
+
+```python
+# %% Beolvasás
+ertekek = [12, 14, 16]
+print(len(ertekek))
+# %% Összesítés
+print(sum(ertekek))
+```
+
+A **Cella futtatása** gombbal vagy a nyitott munkafüzetben a **Shift+Enter** billentyűkkel indítsd a második cellát. Az eredmény `42`. Pythonban alapértelmezés szerint a korábbi cellák minden alkalommal újra lefutnak, a korábbi szokásos kimenet rejtve marad. Így a második cellában használható az elsőben létrehozott lista. Véletlenszámok vagy időfüggő adatok újrafuttatáskor változhatnak. Ha kikapcsolod az újrafuttatást, minden cella külön indul, akárcsak a többi nyelvnél.
+
+Az **Összes cella futtatása** sorrendben halad, az első hibánál megáll. A kimenetek ideiglenesek, a forrás módosításakor törlődnek. A **Cellakimenet beszúrása szövegként** a forrást is menti a kéziratba. Kapcsolt, frissíthető táblázathoz vagy grafikonhoz a teljes programot futtasd.
+
 ### Futtatási profilok és interaktív konzol
 
 Nyisd meg a terminál ikonnal a **Futtatási profilok és konzol** panelt. Válaszd ki az indítófájlt. A **Paraméterek** mezőbe soronként egy értéket írj. A soron belüli szóköz az érték része. A **Bemeneti sorok** mező a program által beolvasandó szöveg. A profil megnevezése után a **Profil mentése** a kiválasztott indítófájlt, a paramétereket, az előre megadott bemenetet és az interaktív kapcsoló állását tárolja. A mentés és a profil kiválasztása önmagában nem futtat kódot.
@@ -520,6 +542,29 @@ Az átvitelhez a Projekt forrásainak egyezniük kell a futtatáskor használt v
 
 A projektfájlokat a nevükkel hivatkozd. A futtató a közvetlenül megadott helyi függőségeket követi, külső csomagtárak és menet közben előállított modulnevek feloldása nélkül. A körkörös vagy többértelmű helyi hivatkozás megszakítja a futtatást. Hiányzó függőség vagy futási hiba esetén a hibajelzés megmarad, és a részeredmény nem illeszthető be.
 
+#### Adatfájlok használata a Projektben
+
+Új forrás hozzáadásakor válaszd az **Adatfájl importálása** gombot. CSV-nél ellenőrizd az elválasztójelet, XLSX-nél válaszd ki a munkalapot. A **Betöltés a piszkozatba** után nézd át a kapott JSON-t, majd illeszd be a kéziratba. A fájl alapból rejtett a kiadványban. A projekt és a teljes projektet tartalmazó mentés továbbra is tartalmazza az adatokat.
+
+A CSV és az Excel sorai szöveges cellákból álló tömbökként kerülnek a projektbe, a fejléc is az első sorban marad. Az Excelből a képlet legutóbb mentett értéke kerül át. Ha ez hiányzik, számoltasd újra és mentsd el a munkafüzetet. Az import egy másolatot készít. A külső fájl későbbi módosításai után a projektben lévő JSON-t is frissítened kell. A fájl legfeljebb 4 MiB, a táblázat 10 000 cella, a létrehozott JSON 256 KiB lehet.
+
+Például egy `adatok.csv` fájlban az első oszlop a kategória, a második a darabszám. Egy külön `omi.params.json` fájl tartalma legyen `{"szorzo": 2}`. A projekt gyökerében lévő indítófájlokból így használhatod őket.
+
+```python
+import omi
+sorok = omi.data("data/adatok.csv.json")
+szorzo = omi.data("omi.params.json")["szorzo"]
+print(sum(int(sor[1]) for sor in sorok[1:]) * szorzo)
+```
+
+```javascript
+import sorok from "./data/adatok.csv.json"
+import param from "./omi.params.json"
+console.log(sorok.slice(1).reduce((n, sor) => n + Number(sor[1]), 0) * param.szorzo)
+```
+
+Pythonban az `omi.data` argumentumaként idézőjelben add meg a projekt gyökeréhez viszonyított útvonalat. A JavaScript-példa TypeScriptben is használható. Az `adatok.xlsx` útvonala `data/adatok.xlsx.json`, az `adatok.json` útvonala `data/adatok.json`.
+
 #### Projektmappák és csomagverziók
 
 A fájlnév mezőben írd be például az `app/main.ts` és a `lib/osszeg.ts` nevet. A forrásválasztó mappák szerint csoportosítja a fájlokat. Az útvonalban legfeljebb nyolc mappát használhatsz. A mappák a Projektben élnek. Az önálló fájlmentés továbbra is egy fájlt ment.
@@ -575,6 +620,12 @@ Egy kódblokkhoz több eredmény is tartozhat. A **Kimenet helye** lista a figye
 Egy eredménynek egyszerre egy forrása lehet. A **Kapcsolt eredmények** panelen a kapcsolat másik kódblokkhoz rendelhető vagy megszüntethető. A **Kapcsolat megszüntetése** mindkét elemet megőrzi.
 
 A kapcsolatot a Stúdió a kéziratbeli kódblokk azonosítójával menti az `.omi` fájlba. Ha a forrás csak külön fájlban van, a tartós kapcsolathoz előbb szúrd be a kódot a kéziratba. A fájl nevét és elérési útját a Stúdió nem használja az eredmény azonosítására. A kézirat megnyitása nem futtatja a kódot.
+
+#### Futtatási adatok
+
+Nyisd meg a forráshoz kapcsolt eredmények listáját, válaszd ki a táblázatot vagy grafikont, és nyisd le a **Futtatási adatok** részt. Új futtatásból származó kapcsolt eredménynél megtalálod a rögzítés idejét, az indítófájl nevét és lenyomatát, a futtatókörnyezet verzióját, valamint a feloldott bemenetek útvonalát és SHA-256-lenyomatát. A használt, verzióhoz kötött projektcsomagok verziója is megmarad. A futtató verziójának változása után a Stúdió újrafuttatást jelez.
+
+Ha a kód beolvassa az `omi.params.json` fájlt, annak tartalma 16 384 karakterig az eredménnyel és annak előzményeivel együtt mentődik. Ennél nagyobb fájlnál csak a lenyomat és az útvonal kerül be. Titkos adatot ne írj a paraméterek közé. Az interaktív konzol válaszait a Stúdió nem rögzíti itt. A nyilvános kiadványból a futtatási adatok kimaradnak. Az ismétléshez őrizd meg a projekt adott verzióját a forrásokkal és az adatokkal együtt.
 
 #### Miből látom, hogy újra kell futtatni a kódot?
 
@@ -736,6 +787,7 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Paraméterek és dokumentáció | Ctrl+Shift+Space |
 | Definíció, hivatkozások a projektben | F12, Shift+F12 |
 | Azonosító átnevezése | F2 |
+| Aktuális cella futtatása nyitott munkafüzetben | Shift+Enter |
 | Egyszerű töréspont be- és kikapcsolása projektforrásban | F9 |
 | Kód formázása | Alt+Shift+F |
 | Visszavonás, ismétlés | Ctrl+Z, Ctrl+Shift+Z |
