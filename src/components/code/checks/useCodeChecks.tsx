@@ -1,3 +1,4 @@
+import { development } from '../../../i18n/development';
 import { literalRepair } from './literalRepair';
 import type { DebugSession } from './breakpoints';
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
@@ -163,7 +164,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
         <button type="button" disabled={empty || oversized || stale} onClick={() => check({ revision })}>{copy.run}</button>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={() => expand(false)}><X aria-hidden /></button>
       </div>
-      <p>{workspace ? copy.projectHint : basic ? copy.basicHint : copy.hint} {!workspace && types && copy.typeHint} {language === 'lua' ? copy.lua : language === 'sql' ? copy.sql : ''}</p>
+      <p>{workspace ? copy.projectHint : basic ? copy.basicHint : copy.hint} {!workspace && types && copy.typeHint} {language === 'lua' ? copy.lua : language === 'sql' ? copy.sql : language === 'r' ? development(lang).r : ''}</p>
       <div aria-live="polite">{issues.length ? <>
         {copy.errors} {errors} · {copy.warnings} {warnings} {typeStatus && copy[typeStatus]}
         {!project && typeof result === 'object' && result.truncated && <strong>{copy.truncated}</strong>}

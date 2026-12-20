@@ -13,7 +13,7 @@ export async function liveRun(files: ProjectFile[], settings: Settings, signal: 
   onPause: (frame: LiveFrame) => void, config?: RunInput, onInput?: (question: Question) => void,
   onLog?: (message: string) => void): Promise<LocalOutcome> {
   const { source, language } = files[0]!;
-  if (!canRun(language) || language === 'sql') return unavailable;
+  if (!canRun(language) || language === 'sql' || language === 'r') return unavailable;
   if (config && (!validInput(config) || (config.interactive && (!canAsk(language) || !onInput)))) return unavailable;
   if (!withinBudget(files)) return { status: 'tooLarge' };
   const limits = lineLimits(files);

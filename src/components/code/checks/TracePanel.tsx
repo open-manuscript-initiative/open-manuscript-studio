@@ -45,7 +45,7 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
       if (editor.dom.isConnected) editor.dispatch({ effects: highlightStop.of(0) });
     };
   }, [current, view, name]);
-  if (!canRun(language) || language === 'sql') return null;
+  if (!canRun(language) || language === 'sql' || language === 'r') return null;
   const stops = parseLines(lines);
   const supported = language.endsWith('script') || ('Suspending' in WebAssembly && 'promising' in WebAssembly);
   // A parked, unrelated program must not stop the entry's default first step.

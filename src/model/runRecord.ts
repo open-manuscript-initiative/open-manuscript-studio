@@ -3,7 +3,7 @@ import { sha256HexSync } from './stateDigest';
 import type { OmiCodeRun } from '../types/omi';
 
 const engines = new Map([
-  ['python', 'python-wasi 3.12.0'], ['lua', 'lua-wasi 5.4.6'], ['sql', 'sqlite-wasi 3.44.2'],
+  ['r', 'R numeric subset 1 · python-wasi 3.12.0'], ['python', 'python-wasi 3.12.0'], ['lua', 'lua-wasi 5.4.6'], ['sql', 'sqlite-wasi 3.44.2'],
   ['javascript', 'quickjs-wasi 3.10.0'], ['typescript', 'quickjs-wasi 3.10.0 + sucrase 3.35.1'],
 ]);
 export const runtimeName = (language: string) => engines.get(language);

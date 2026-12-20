@@ -72,7 +72,7 @@ export function planRun(files: ProjectFile[]): RunPlan {
         throw new Error(location() + ' — missing or external dependency: ' + key);
       }
       const j = matches[0]!;
-      if (python && ref.kind === 'data') {
+      if ((python || entry.language === 'r') && ref.kind === 'data') {
         const input = files[j]!;
         if (input.language !== 'json' || !fits(input.source)) throw new Error('Invalid data file: ' + key);
         try { JSON.parse(input.source); } catch { throw new Error('Invalid JSON: ' + key); }
@@ -94,5 +94,5 @@ export function planRun(files: ProjectFile[]): RunPlan {
   visit(0);
   const keys = [...inputs].sort();
   if (!validInputs(keys)) throw new Error('Too many or oversized import names');
-  return { entry, modules, bindings, inputs: keys, commonJS, ...(python && { pythonNames, data }) };
+  return { entry, modules, bindings, inputs: keys, commonJS, ...(python && { pythonNames }), ...((python || entry.language === 'r') && { data }) };
 }

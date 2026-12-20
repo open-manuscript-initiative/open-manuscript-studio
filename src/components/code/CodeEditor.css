@@ -429,3 +429,7 @@
 .omi-code-editor .code-workbook article pre { margin: .25rem 0; border-top: 1px solid #dfebea; }
 .omi-code-editor .code-run-record { overflow-wrap: anywhere; max-height: 23dvh; overflow: auto; padding: .4rem; }
 .omi-code-editor .code-run-record pre { white-space: pre-wrap; }
+.omi-code-editor .code-metrics { max-height: 20dvh; overflow: auto; padding: .5rem 1rem; }
+.omi-code-editor .code-metrics summary { cursor: pointer; font-weight: 600; }
+.omi-code-editor .code-metrics table { width: 100%; text-align: start; font-variant-numeric: tabular-nums; }
+.omi-code-editor .code-metrics :is(th,td) { text-align: start; padding-inline-end: .6rem; overflow-wrap: anywhere; }

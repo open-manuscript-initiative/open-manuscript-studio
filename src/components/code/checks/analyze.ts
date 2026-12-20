@@ -1,3 +1,4 @@
+import { parseR, RSyntaxError } from './rSyntax';
 import { checkPythonTypes } from './pythonSymbols';
 import { sqlIncludes } from './sqlIncludes';
 import { grammarReference, type Collect } from './dependencies';
@@ -153,6 +154,13 @@ export function analyze({ language, source, pythonTypes = true }: CheckInput, co
     if (supportsSyntax(language)) {
       switch (language) {
         case 'javascript': case 'typescript': case 'jsx': case 'tsx': checkScript(language, source, add, collect); break;
+        case 'r':
+          try { parseR(source, collect); }
+          catch (error) {
+            if (!(error instanceof RSyntaxError)) throw error;
+            add(error.at === source.length ? 'incomplete' : 'syntax', error.at);
+          }
+          break;
         case 'lua': checkLua(source, add, collect); break;
         case 'sql': {
           if (collect) sqlIncludes(source, collect);

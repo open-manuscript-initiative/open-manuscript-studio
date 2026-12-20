@@ -1,3 +1,5 @@
+import { rInput, rStatistics } from './rStatistics';
+import { measure, pythonTiming, luaTiming } from './performanceReport';
 import { coverageSession, pythonCoverage, luaCoverage, type Coverage } from './coverage';
 import { validInput, type Ask } from './consoleInput';
 import { livePython, liveLua } from './liveHooks';
@@ -8,6 +10,8 @@ import { ConsoleStdout, File, OpenFile, WASI, WASIProcExit } from '@bjorn3/brows
 import { JSException, QuickJS } from 'quickjs-wasi';
 import { transform } from 'sucrase';
 import { maxOutput, maxSource, type Job, type Result } from './protocol';
+
+type Meter = ReturnType<typeof measure>;
 
 export const guestConsole = `
       ((send) => {
@@ -34,7 +38,8 @@ export const guestConsole = `
 const utf8 = new TextEncoder();
 
 // Only QuickJS executes user JavaScript. Its loader sees the local plan only.
-async function javascript({ module, source, language, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, coverage?: Coverage) {
+async function javascript({ module, source, language, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, coverage?: Coverage, meter?: Meter) {
+  if (meter && plan) plan = meter.javascript(plan);
   if (coverage) plan = coverage.javascript();
   const script = !plan && language === 'typescript' ? transform(source, { transforms: ['typescript'] }).code : source;
   let rejected = 0;
@@ -49,6 +54,14 @@ async function javascript({ module, source, language, trace }: Job, write: (data
     });
     vm.setProp(vm.global, '__output', print);
     print.dispose();
+    if (meter) {
+      const notify = vm.newFunction('time', id => {
+        if (id?.isNumber) meter.tick(id.toNumber());
+        return vm.undefined;
+      });
+      vm.setProp(vm.global, '__omiClock', notify);
+      notify.dispose();
+    }
     vm.evalCode(guestConsole, 'console.js').dispose();
     if (coverage) {
       const notify = vm.newFunction('hit', (file, line) => {
@@ -74,7 +87,7 @@ async function javascript({ module, source, language, trace }: Job, write: (data
     const message = error.toString() + '\n' + (error.stack ?? '');
     error.dispose();
     throw new Error(message, { cause: error });
-  } finally { vm.dispose(); }
+  } finally { meter?.memory(vm.getLinearMemorySize()); vm.dispose(); }
 }
 
 // Executed inside the Python WASM guest. The user's script still arrives on
@@ -97,14 +110,14 @@ sys.modules["__main__"] = main
 `;
 
 export type Pause = (row: string) => Promise<void> | undefined;
-async function command({ module, language, source, trace, config, cellStart, exceptions, priority = [] }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause, ask?: () => Promise<string | null>, coverage?: Coverage) {
+async function command({ module, language, source, trace, config, cellStart, exceptions, priority = [] }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause, ask?: () => Promise<string | null>, coverage?: Coverage, meter?: Meter) {
   // A fixed SQL prefix prevents SQLite CLI flags or dot commands in the source.
-  const py = pythonMain + (plan && language === 'python' ? pythonProject(coverage ? pythonCoverage(coverage.marker) : trace ? (pause ? livePython(priority, exceptions) : pythonTrace) : undefined) :
+  const py = pythonMain + (plan && language === 'python' ? pythonProject(meter ? pythonTiming(meter.marker) : coverage ? pythonCoverage(coverage.marker) : trace ? (pause ? livePython(priority, exceptions) : pythonTrace) : undefined) :
     'exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)');
-  const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-bail', '-header', '-csv', ':memory:',
+  const args = language === 'r' ? ['python', '-I', '-B', '-u', '-c', rStatistics] : language === 'sql' ? ['sqlite3', '-safe', '-batch', '-bail', '-header', '-csv', ':memory:',
     ...(plan ? [...plan.modules, plan.entry].map(file => file.source) : [source]).map(sql => '/* SQL */\n' + sql)]
-    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(coverage ? luaCoverage(coverage.marker) : trace ? (pause ? liveLua(priority, exceptions) : luaTrace) : config ? 'io.stdout:setvbuf("no")' : undefined)] : ['lua', '-'];
-  const input = language === 'sql' ? '' : !plan ? source : (language === 'python' ? pythonInput(plan, config?.args, cellStart) : luaInput(plan, config?.args)) +
+    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(meter ? luaTiming(meter.marker) : coverage ? luaCoverage(coverage.marker) : trace ? (pause ? liveLua(priority, exceptions) : luaTrace) : config ? 'io.stdout:setvbuf("no")' : undefined)] : ['lua', '-'];
+  const input = language === 'r' ? rInput(source, plan, meter?.marker) : language === 'sql' ? '' : !plan ? source : (language === 'python' ? pythonInput(plan, config?.args, cellStart) : luaInput(plan, config?.args)) +
     (config?.stdin ? config.stdin.replace(/\r\n?/g, '\n').replace(/([^\n])$/, '$1\n') : '');
   const stdin = new OpenFile(new File(utf8.encode(input), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.
@@ -118,6 +131,7 @@ async function command({ module, language, source, trace, config, cellStart, exc
     memory.setUint32(size, argumentBytes, true);
     return 0;
   };
+  if (meter) wasi.fds[2] = new ConsoleStdout(bytes => { if (!meter.record(bytes)) write(bytes); });
   if (coverage) {
     // Both guests have access to stdout and
     // stderr, so preserve ordinary errors on that stream.
@@ -177,7 +191,8 @@ async function command({ module, language, source, trace, config, cellStart, exc
   const instance = await WebAssembly.instantiate(module, {
     wasi_snapshot_preview1: wasi.wasiImport, wasi_unstable: wasi.wasiImport,
   });
-  return wasi.start(instance as Parameters<WASI['start']>[0]);
+  try { return wasi.start(instance as Parameters<WASI['start']>[0]); }
+  finally { meter?.memory((instance.exports.memory as WebAssembly.Memory).buffer.byteLength); }
 }
 
 export async function execute(job: Job, pause?: Pause, ask?: Ask): Promise<Result> {
@@ -193,19 +208,21 @@ export async function execute(job: Job, pause?: Pause, ask?: Ask): Promise<Resul
       throw new Error('Output limit');
     }
   }
+  const meter = job.measure && !job.config && !job.trace && !job.coverage ? measure() : undefined;
   let plan: RunPlan | undefined;
   let coverage: Coverage | undefined;
   let status: Result['status'] = 'done';
   try {
+    if (job.language === 'r' && (job.config || job.trace)) throw new Error('Unsupported R execution mode');
     if (job.config && (!job.project || !validInput(job.config))) throw new Error('Invalid run input');
     if (job.source.includes('\0') || utf8.encode(job.source).length > maxSource) throw new Error('Invalid source');
-    if (job.project) {
-      plan = planRun(job.project);
-      if (job.coverage && !job.trace && job.language !== 'sql') coverage = coverageSession(plan);
+    if (job.project || meter) {
+      plan = planRun(job.project ?? [{ name: 'source.' + ({ python: 'py', javascript: 'js', typescript: 'ts', lua: 'lua', sql: 'sql', r: 'r' })[job.language], language: job.language, source: job.source }]);
+      if (job.coverage && !job.trace && job.language !== 'sql' && job.language !== 'r') coverage = coverageSession(plan);
       if (plan.entry.source !== job.source || plan.entry.language !== job.language) throw new Error('Project entry changed');
     }
-    if (job.language === 'javascript' || job.language === 'typescript') await javascript(job, write, plan, coverage);
-    else if (await command(job, write, plan, pause, ask && (() => ask(new TextDecoder().decode(buffer.subarray(0, length)), '')), coverage) !== 0) status = 'failed';
+    if (job.language === 'javascript' || job.language === 'typescript') await javascript(job, write, plan, coverage, meter);
+    else if (await command(job, write, plan, pause, ask && (() => ask(new TextDecoder().decode(buffer.subarray(0, length)), '')), coverage, meter) !== 0) status = 'failed';
   } catch (error) {
     status = 'failed';
     if (!overflow && error instanceof Error) {
@@ -214,6 +231,6 @@ export async function execute(job: Job, pause?: Pause, ask?: Ask): Promise<Resul
       length = Math.min(maxOutput, length + message.length);
     }
   }
-  return { ...(coverage ? { coverage: coverage.finish() } : {}), ...(status === 'done' && !overflow && plan?.inputs.length ? { inputs: plan.inputs } : {}),
+  return { ...(meter && { measurements: meter.finish() }), ...(coverage ? { coverage: coverage.finish() } : {}), ...(status === 'done' && !overflow && plan?.inputs.length ? { inputs: plan.inputs } : {}),
     status: overflow ? 'overflow' : status, output: new TextDecoder().decode(buffer.subarray(0, length)) };
 }

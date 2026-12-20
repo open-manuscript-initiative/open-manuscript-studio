@@ -4,7 +4,7 @@ import type { CodeLanguage } from '../../model/codeFiles';
 import { fits } from './checks/project';
 
 export type Cell = { from: number; to: number; start: number; line: number; label: string };
-export const delimiter = (language: CodeLanguage) => language === 'python' ? '# %%' :
+export const delimiter = (language: CodeLanguage) => language === 'python' || language === 'r' ? '# %%' :
   language.endsWith('script') ? '// %%' : '-- %%';
 
 export function cells(source: string, language: CodeLanguage): Cell[] | undefined {

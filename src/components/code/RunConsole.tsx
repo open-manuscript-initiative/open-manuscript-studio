@@ -7,7 +7,7 @@ import { canRun } from './runtime/protocol';
 import { liveRun } from './runtime/liveRun';
 import type { LocalOutcome } from './runtime/localRun';
 
-export const consoleFile = (file: SourceUnit) => canRun(file.language) && file.language !== 'sql';
+export const consoleFile = (file: SourceUnit) => canRun(file.language) && file.language !== 'sql' && file.language !== 'r';
 type Props = { storage: string; files: SourceUnit[]; lang: string; busy: boolean; initial: string };
 
 export function RunConsole({ storage, files, lang, busy, initial }: Props) {

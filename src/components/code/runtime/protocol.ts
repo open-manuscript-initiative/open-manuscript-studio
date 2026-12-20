@@ -1,8 +1,9 @@
+import { validMeasurements, type Measurements } from './measurements';
 import { validInputs } from '../../../model/codeFiles';
 import type { ProjectFile } from '../checks/project';
 import type { CodeLanguage } from '../../../editor/codeDocument';
 
-export const runnable = ['javascript', 'typescript', 'python', 'lua', 'sql'] as const satisfies readonly CodeLanguage[];
+export const runnable = ['javascript', 'typescript', 'python', 'lua', 'sql', 'r'] as const satisfies readonly CodeLanguage[];
 export type Runnable = typeof runnable[number];
 export const canRun = (language: CodeLanguage): language is Runnable => runnable.some(id => id === language);
 
@@ -11,12 +12,13 @@ export const maxOutput = 64 * 1024;
 export const timeLimit = 5000;
 export const coverageLimit = 12000;
 export type LineReport = { name: string; lines: number[] };
-export type Job = { exceptions?: boolean; cellStart?: number; coverage?: boolean; config?: import('./consoleInput').RunInput; priority?: string[]; trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
-export type Result = { coverage?: LineReport[]; status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
+export type Job = { measure?: boolean; exceptions?: boolean; cellStart?: number; coverage?: boolean; config?: import('./consoleInput').RunInput; priority?: string[]; trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
+export type Result = { measurements?: Measurements; coverage?: LineReport[]; status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
 
 export function decodeResult(data: unknown): Result | undefined {
   if (!data || typeof data !== 'object') return;
-  const { status, output, inputs, coverage } = data as Partial<Result>;
+  const { status, output, inputs, coverage, measurements } = data as Partial<Result>;
+  if (measurements !== undefined && !validMeasurements(measurements)) return;
   if (coverage !== undefined) {
     let count = 0;
     if (!Array.isArray(coverage) || coverage.length > 256 || !coverage.every(row => row &&
@@ -26,7 +28,7 @@ export function decodeResult(data: unknown): Result | undefined {
   }
   if ((status === 'done' || status === 'failed' || status === 'overflow') &&
       typeof output === 'string' && output.length <= maxOutput &&
-    (inputs === undefined || (status === 'done' && validInputs(inputs)))) return { status, output, ...(coverage ? { coverage } : {}), ...(inputs ? { inputs } : {}) };
+    (inputs === undefined || (status === 'done' && validInputs(inputs)))) return { status, output, ...(measurements && { measurements }), ...(coverage ? { coverage } : {}), ...(inputs ? { inputs } : {}) };
 }
 
 // These pinned command-line WASM binaries each declare one private, growable

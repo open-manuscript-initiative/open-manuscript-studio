@@ -1,4 +1,5 @@
 import { runRecord } from '../../model/runRecord';
+import { development } from '../../i18n/development';
 import { computation } from '../../i18n/computation';
 import { Workbook, type CellCommands } from './Workbook';
 import { DataImport } from './DataImport';
@@ -741,7 +742,10 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       add(tools.primary, () => switchTab(second.unit.id));
     } else {
       if (canAct) add(actionCopy(lang).title, actions, 'Ctrl+.');
-      if (execution.runLabel) add(execution.runLabel, () => void execution.run(), 'Ctrl+Enter');
+      if (execution.runLabel) {
+        add(execution.runLabel, () => void execution.run(), 'Ctrl+Enter');
+        add(development(lang).profile, () => void execution.run(true));
+      }
       if (searchEnabled) {
         const nav = navigationCopy(lang);
         add(nav.files, () => showQuick('files'), 'Ctrl+P');
@@ -1020,6 +1024,13 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       {preview?.sourceId && preview.targets.length > 0 &&
         <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
       {selection && <ActionPanel key={revision} lang={lang} files={actionFiles} workspace={workspace} selection={selection}
+        locate={(anchor, head) => {
+          const editor = view.current;
+          if (!editor || !editor.state.doc.eq(doc) || !current) return;
+          setSelection(undefined);
+          editor.dispatch({ selection: { anchor, head }, scrollIntoView: true });
+          editor.focus();
+        }}
         draft={draft || otherDrafts} busy={busy} apply={applyPlan} close={() => { setSelection(undefined); view.current?.focus(); }} />}
       {searchEnabled && lookup?.mode === 'rename' && <SymbolRenamePanel key={revision} files={project} lang={lang}
         workspace={workspace} lookup={lookup} busy={busy} draft={draft || otherDrafts}
