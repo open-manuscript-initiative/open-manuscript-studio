@@ -65,7 +65,7 @@ export function ResearchModuleInsertPanel({
   }
 
   function chooseModule(moduleId: string): void {
-    setCandidates(readResearchExcerpts(moduleId, userId));
+    setCandidates(readResearchExcerpts(moduleId, userId, locale));
     setActiveModuleId(moduleId);
     setSelectedId('');
     setSource('');
@@ -86,7 +86,7 @@ export function ResearchModuleInsertPanel({
       setError(actionCopy.missing);
       return;
     }
-    const current = readResearchExcerpts(activeModuleId, userId)
+    const current = readResearchExcerpts(activeModuleId, userId, locale)
       .find((item) => item.id === selected.id);
     if (!current || current.text !== selected.text || current.label !== selected.label || current.source !== selected.source) {
       setApproved(false);

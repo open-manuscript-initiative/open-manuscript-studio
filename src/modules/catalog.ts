@@ -2,6 +2,7 @@ import { palaeographyModule } from './palaeography/index';
 import { genealogyModule, relationshipNetworkModule } from './genealogy/index';
 import { moduleManifest as psychologyModule } from './psychology/index';
 import { moduleManifest as medicalSciencesModule } from './medical-sciences/index';
+import { mechanicsModule } from './mechanics/index';
 import { moduleManifest as mathematicsModule } from './mathematics/index';
 import { historyArchivesModule } from './history-archives/index';
 import { moduleManifest as religiousTextsModule } from './religious-texts/index';
@@ -39,6 +40,7 @@ export {
   experimentalLaboratoryModule,
   statisticalAnalysisModule,
   mathematicsModule,
+  mechanicsModule,
   psychologyModule,
   medicalSciencesModule,
 };
@@ -61,6 +63,7 @@ export const builtinModuleManifests = [
   experimentalLaboratoryModule,
   statisticalAnalysisModule,
   mathematicsModule,
+  mechanicsModule,
   psychologyModule,
   medicalSciencesModule,
 ] as const;

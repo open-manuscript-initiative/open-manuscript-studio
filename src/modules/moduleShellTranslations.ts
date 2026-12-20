@@ -1,3 +1,4 @@
+import { mechanicsCatalog, mechanicsModule } from './mechanics/index';
 import { palaeographyCatalog, palaeographyModule } from './palaeography/index';
 import { normalizeModuleLocale } from './moduleLocale';
 import { getResearchModuleCopyByLocale } from './moduleTranslationCatalog';
@@ -51,5 +52,6 @@ export function getModuleShellCopy(locale: string): ModuleShellCopy {
   const copies = getResearchModuleCopyByLocale<ModuleShellCopy>('shell/translations');
   const current = copies[normalizeModuleLocale(locale)] ?? copies.en!;
   return { ...current, modules: { ...copies.en!.modules, ...current.modules,
+    [mechanicsModule.id]: mechanicsCatalog(normalizeModuleLocale(locale)),
     [palaeographyModule.id]: palaeographyCatalog(normalizeModuleLocale(locale)) } };
 }

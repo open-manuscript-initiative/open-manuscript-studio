@@ -40,6 +40,7 @@ const MusicologyPanel = lazy(() => import('./musicology/MusicologyPanel').then(m
 const SocialResearchMethodsPanel = lazy(() => import('./social-research-methods/SocialResearchMethodsPanel').then(module => ({ default: module.SocialResearchMethodsPanel })));
 const LegalSourcesPanel = lazy(() => import('./legal-sources/LegalSourcesPanel').then(module => ({ default: module.LegalSourcesPanel })));
 const ResearchReproducibilityPanel = lazy(() => import('./research-reproducibility/ResearchReproducibilityPanel').then(module => ({ default: module.ResearchReproducibilityPanel })));
+const MechanicsPanel = lazy(() => import('./mechanics/MechanicsPanel').then(module => ({ default: module.MechanicsPanel })));
 const SpatialResearchPanel = lazy(() => import('./spatial-research/SpatialResearchPanel').then(module => ({ default: module.SpatialResearchPanel })));
 const ArchaeologyPanel = lazy(() => import('./archaeology/ArchaeologyPanel').then(module => ({ default: module.ArchaeologyPanel })));
 const ExperimentalLaboratoryPanel = lazy(() => import('./experimental-laboratory/ExperimentalLaboratoryPanel').then(module => ({ default: module.ExperimentalLaboratoryPanel })));
@@ -222,6 +223,8 @@ function ModuleManagerContent({
                   <GenealogyNetworkPanel key={userId + ':' + workspaceId + ':' + module.id} mode={module.id === genealogyModule.id ? 'tree' : 'network'} locale={locale} storageKey={getDisciplineWorkspaceStorageKey(userId, workspaceId, genealogyModule.id)} />
                 ) : module.id === 'org.omi.psychology' || module.id === 'org.omi.medical-sciences' ? (
                   <HealthResearchPanel workspaceId={workspaceId} key={userId + ':' + workspaceId + ':' + module.id} discipline={module.id === 'org.omi.psychology' ? 'psychology' : 'medical-sciences'} locale={locale} storageKey={getDisciplineWorkspaceStorageKey(userId, workspaceId, module.id)} />
+                ) : module.id === 'org.omi.mechanics' ? (
+                  <MechanicsPanel key={getDisciplineWorkspaceStorageKey(userId, workspaceId, module.id)} locale={locale} storageKey={getDisciplineWorkspaceStorageKey(userId, workspaceId, module.id)} />
                 ) : module.id === 'org.omi.mathematics' ? (
                   <MathematicsPanel locale={locale} />
                 ) : module.id === historyArchivesModule.id ? (
