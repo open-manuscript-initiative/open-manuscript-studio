@@ -60,7 +60,7 @@ export class CheckSession {
       const timer = setTimeout(abort, 5000);
       signal.addEventListener('abort', abort, { once: true });
       try {
-        this.worker ??= 'outline' in input || 'action' in input
+        this.worker ??= 'outline' in input || ('action' in input && !this.types)
           ? new Worker(new URL('./outline.worker.ts', import.meta.url), { type: 'module', name: 'omi-source-outline' })
           : 'mode' in input && input.files[0]?.language === 'python'
           ? new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'omi-python-symbols' })

@@ -1,5 +1,6 @@
 import { literalRepair } from './literalRepair';
-import { checkPythonTypes } from './pythonSymbols';
+import { organize, reorder, unused, type References } from './reorganize';
+import { checkPythonTypes, pythonSymbols } from './pythonSymbols';
 import type { Report } from './protocol';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import { fileIndex, validProjectPath } from '../../../model/codeFiles';
@@ -227,14 +228,16 @@ function move(request: ActionRequest, tree: Tree): Plan | undefined {
     { index: target, from: other.source.length, to: other.source.length, insert: next }] };
 }
 
-export function codeActions(request: ActionRequest): Plan[] {
+export function codeActions(request: ActionRequest, resolve: References = pythonSymbols): Plan[] {
   const { files, action, from, to } = request;
   if (!withinBudget(files) || from < 0 || to < from || to > files[0]!.source.length) return [];
   const tree = parse(files[0]!);
   if (!tree) return [];
   if (action === 'quick' || action === 'suggest') return quick(request, tree);
   if (broken(tree)) return [];
-  const plan = action === 'move' ? move(request, tree) : extract(request, tree);
+  if (action === 'unused') return unused(request, tree);
+  const plan = action === 'imports' ? organize(tree, files[0]!.source) :
+    action === 'parameters' ? reorder(request, tree, resolve, valid) : action === 'move' ? move(request, tree) : extract(request, tree);
   if (!plan) return [];
   for (const index of new Set(plan.edits.map(e => e.index))) {
     const file = files[index]!;
