@@ -1296,3 +1296,14 @@ test('linked Python outputs depend on the lock and active package, not the unuse
   assert.equal(status([entry, { ...lock, source: lock.source.replace('1.0.0', '2.0.0') }, active, other]), 'outdated');
   assert.equal(status([entry, lock, other]), 'outdated');
 });
+
+test('editor module paths remain distinct on case-insensitive TypeScript builds', async () => {
+  const { readdirSync } = await import('node:fs');
+  const files = readdirSync(new URL('../src/components/code/', import.meta.url), { recursive: true });
+  const paths = new Map<string, string>();
+  for (const file of files.filter(name => /\.tsx?$/.test(name))) {
+    const key = file.replace(/\.tsx?$/, '').normalize().toLowerCase();
+    assert.equal(paths.get(key), undefined, file + ' conflicts with ' + paths.get(key));
+    paths.set(key, file);
+  }
+});

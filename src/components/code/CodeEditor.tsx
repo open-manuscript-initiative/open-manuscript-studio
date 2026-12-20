@@ -1,4 +1,4 @@
-import { Snippets } from './Snippets';
+import { SnippetPanel } from './SnippetPanel';
 import { builtins, expansion, loadTemplates } from './snippets';
 import { FileHistory } from './FileHistory';
 import { RunConsole, consoleFile } from './RunConsole';
@@ -884,7 +884,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         {execution.selector}
         {execution.control}
       </div>
-      {tool === 'snippets' && snippetKey && <Snippets key={snippetKey} storage={snippetKey} language={language}
+      {tool === 'snippets' && snippetKey && <SnippetPanel key={snippetKey} storage={snippetKey} language={language}
         lang={lang} busy={busy || !current} insert={insertSnippet} />}
       {tool === 'versions' && versionKey && <FileHistory key={versionKey} storage={versionKey} name={name}
         lang={lang} source={doc.toString()} busy={busy || !current} restore={value => {

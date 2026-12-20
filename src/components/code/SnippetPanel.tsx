@@ -26,7 +26,7 @@ const de: typeof en = {
 };
 
 const empty = { command: '', body: '' };
-export function Snippets({ storage, language, lang, busy, insert }: {
+export function SnippetPanel({ storage, language, lang, busy, insert }: {
   storage: string; language: string; lang: string; busy: boolean; insert: (body: string) => void;
 }) {
   const copy = lang.startsWith('hu') ? hu : lang.startsWith('de') ? de : en;
