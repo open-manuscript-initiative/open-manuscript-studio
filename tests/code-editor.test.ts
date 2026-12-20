@@ -11,7 +11,7 @@ import { readResultHistory, recordResult } from '../src/model/resultHistory.ts';
 import { approvedResults, restoredResult, checkResults, eligible, previewResults, updatedSections } from '../src/components/code/publicationResults.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EditorState as CodeState } from '@codemirror/state';
+import { EditorSelection, EditorState as CodeState } from '@codemirror/state';
 import { chartResult, readDataOutput, tableResult, chartLabels } from '../src/components/code/visualOutput.ts';
 import { syntax } from '../src/components/code/codeLanguages.ts';
 import { Schema } from '@tiptap/pm/model';
@@ -1306,4 +1306,44 @@ test('editor module paths remain distinct on case-insensitive TypeScript builds'
     assert.equal(paths.get(key), undefined, file + ' conflicts with ' + paths.get(key));
     paths.set(key, file);
   }
+});
+
+test('palette matches unordered words, Hungarian accents and shortcut text', async () => {
+  const { filterCommands } = await import('../src/components/code/selectionEdits.ts');
+  const commands = [{ label: 'Kijelölt sorok növekvő rendezése' }, { label: 'Ugrás a sorra', key: 'Ctrl+Alt+G' }];
+  assert.deepEqual(filterCommands(commands, 'RENDEZES kijelolt'), [commands[0]]);
+  assert.deepEqual(filterCommands(commands, 'ugrás ALT+g'), [commands[1]]);
+  assert.deepEqual(filterCommands(commands, 'missing'), []);
+});
+
+test('selection transforms keep boundaries, direction, numeric order and exact duplicate semantics', async () => {
+  const { selectionEdit } = await import('../src/components/code/selectionEdits.ts');
+  const doc = 'before\nx10\nx2\nx2\nX2\nend';
+  const state = CodeState.create({ doc, selection: { anchor: doc.indexOf('end'), head: doc.indexOf('10') } });
+  for (const [command, expected] of [['sort', 'x2\nx2\nX2\nx10'], ['reverse', 'x10\nX2\nx2\nx2'], ['unique', 'x10\nx2\nX2']] as const) {
+    const change = selectionEdit(state, command, 'en');
+    assert.ok(change && change !== 'limit');
+    const next = state.update(change).state;
+    assert.equal(next.doc.toString(), 'before\n' + expected + '\nend');
+    assert.equal(next.selection.main.head, 7);
+    assert.equal(next.selection.main.anchor, 7 + expected.length);
+  }
+  for (const source of ['ő'.repeat(131073), 'a\n'.repeat(10001)]) {
+    const selected = CodeState.create({ doc: source, selection: { anchor: 0, head: source.length } });
+    assert.equal(selectionEdit(selected, 'sort', 'hu'), 'limit');
+  }
+  assert.equal(selectionEdit(CodeState.create({ doc }), 'unique', 'hu'), undefined);
+});
+
+test('multi-range case editing preserves each selection across Unicode length changes', async () => {
+  const { selectionEdit } = await import('../src/components/code/selectionEdits.ts');
+  const state = CodeState.create({ doc: 'ß őz', extensions: [CodeState.allowMultipleSelections.of(true)],
+    selection: EditorSelection.create([EditorSelection.range(0, 1), EditorSelection.range(4, 2)], 1) });
+  const change = selectionEdit(state, 'upper', 'hu');
+  assert.ok(change && change !== 'limit');
+  const next = state.update(change).state;
+  assert.equal(next.doc.toString(), 'SS ŐZ');
+  assert.deepEqual(next.selection.ranges.map(r => [r.anchor, r.head]), [[0, 2], [5, 3]]);
+  assert.equal(next.selection.mainIndex, 1);
+  assert.equal(selectionEdit(state, 'sort', 'hu'), undefined);
 });
