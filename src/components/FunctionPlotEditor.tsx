@@ -48,7 +48,7 @@ export function FunctionPlotEditor({ locale, initial, code, disabled, onApply }:
     <div>
       <div className="omi-plot-presets">{presets.map(preset =>
         <button type="button" key={preset.expressions} onClick={() => set({ ...form, ...preset })}>
-          {preset.expressions.replace('\n', ', ')}
+          {preset.expressions.replace(/\r\n?|\n/g, ', ')}
         </button>)}</div>
       <label>{copy.expressions}<textarea rows={3} spellCheck={false} maxLength={520} value={form.expressions}
         onChange={event => set({ ...form, expressions: event.target.value })} /></label>
