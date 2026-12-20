@@ -1243,3 +1243,56 @@ test('tab transactions preserve source identities, reject duplicate paths and ca
   assert.equal(next.doc.child(2).textContent, b.source);
   assert.equal(undo(next, tr => assert.ok(next.apply(tr).doc.eq(doc))), true);
 });
+
+test('project regex preserves Unicode offsets, captures, optional groups and zero-width insertions', async () => {
+  const { matchPattern, readPattern, substitution } = await import('../src/model/projectRegex.ts');
+  const sources = ['😀Őrs_42\nŐrs', 'őrs_2'];
+  const files = sources.map((source, i) => ({ id: String(i), source }));
+  const search = (query: string) => matchPattern({ sources, options: { query, exact: false, word: false } });
+  assert.equal(search('['), 'invalid');
+  assert.equal(search('()'.repeat(33)), 'invalid');
+  const report = search('(?<k>őrs)(?:_(\\d+))?');
+  assert.ok(typeof report !== 'string');
+  assert.deepEqual(readPattern(structuredClone(report), sources), report);
+  assert.deepEqual(report.hits.map(h => h.from), [2, 9, 0]);
+  const first = report.hits[0]!;
+  assert.equal(substitution(sources[0]!, first, '$$:$&:$1:$<k>:$2'), '$:Őrs_42:Őrs:Őrs:42');
+  assert.equal(substitution(sources[0]!, first, '$<unknown>'), undefined);
+  assert.equal(substitution(sources[0]!, first, '$1'.repeat(400)), undefined);
+  assert.equal(substitution(sources[0]!, report.hits[1]!, '$2!'), '!');
+  assert.equal(readPattern({ ...report, hits: [{ ...first, to: 42 }] }, sources), undefined);
+  const lines = search('^');
+  assert.ok(typeof lines !== 'string');
+  assert.deepEqual(previewChanges(files, lines.hits, '# ')?.map(c => c.after), ['# 😀Őrs_42\n# Őrs', '# őrs_2']);
+  const many = matchPattern({ sources: ['a'.repeat(400)], options: { query: '(?=a)', word: false, exact: true } });
+  assert.ok(typeof many !== 'string' && many.truncated && many.hits.length === hitLimit);
+});
+
+test('quick commands use complete identifiers and reject duplicate or oversized templates', async () => {
+  const { expansion, validTemplates, builtins } = await import('../src/components/code/snippets.ts');
+  const t = { command: 'ár', body: 'print(#{1:érték})' };
+  const valid = (values: unknown) => validTemplates(values, 'python');
+  assert.ok(valid([t]));
+  assert.equal(expansion('  ár', [t]), t);
+  assert.equal(expansion('vár', [t]), undefined);
+  assert.equal(expansion('fn', builtins('python'))?.command, 'fn');
+  for (const bad of [[t, t], [{ ...t, command: 'fn' }], [{ ...t, command: 'not valid' }], [null],
+    [{ ...t, body: '#{1}'.repeat(33) }], [{ ...t, body: 'x'.repeat(4097) }]]) assert.equal(valid(bad), false);
+});
+
+test('linked Python outputs depend on the lock and active package, not the unused version', () => {
+  const entry: SourceUnit = { id: 'm', name: 'main.py', language: 'python', source: 'from stats import n\nprint(n)' };
+  const lock: SourceUnit = { id: 'l', name: 'omi.lock.json', language: 'json', source: '{"python":{"stats":"1.0.0"}}' };
+  const active: SourceUnit = { id: 'a', name: 'vendor/python/stats/1.0.0/stats.py', language: 'python', source: 'n=1' };
+  const other: SourceUnit = { ...active, id: 'b', name: 'vendor/python/stats/2.0.0/stats.py', source: 'n=2' };
+  const saved = [entry, lock, active, other];
+  const inputs = ['omi.lock.json', 'stats.py'];
+  const data: OmiChartBlockData = { kind: 'chart', chartType: 'line', showGrid: false, cells: [['X', 'N'], ['A', '1']],
+    sourceCodeBlockId: entry.id, sourceCodeInputs: inputs,
+    sourceCodeDigest: runDigest(sourceDigest(entry.language, entry.source), inputs, saved) };
+  const status = (files: SourceUnit[]) => previewResultStatus(saved, files, [{ id: 'chart', data, pos: 0, linked: false }])[0]!.after;
+  assert.equal(status([entry, lock, active, { ...other, source: 'n=3' }]), 'current');
+  assert.equal(status([entry, lock, { ...active, source: 'n=3' }, other]), 'outdated');
+  assert.equal(status([entry, { ...lock, source: lock.source.replace('1.0.0', '2.0.0') }, active, other]), 'outdated');
+  assert.equal(status([entry, lock, other]), 'outdated');
+});

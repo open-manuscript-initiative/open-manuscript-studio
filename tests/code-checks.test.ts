@@ -897,3 +897,29 @@ test('output comparison locates spaces, missing characters, Unicode and normaliz
   assert.deepEqual(firstDifference('x\n\n', 'x'), { line: 1, column: 2, expected: '"\\n"', actual: '∅' });
   assert.equal(firstDifference('a'.repeat(65535), 'a'.repeat(65535) + 'b')?.column, 65536);
 });
+
+test('Python checks container elements, simple unions and explicit defaults conservatively', () => {
+  const source = [
+    'a: list[int] = [1, "two"]', 'b: dict[str, int] = {"ok": 1, "bad": "x"}',
+    'c: tuple[int, str] = (1, 2)', 'd: set[str] = {"hello", 3}', 'x: Optional[int] = None',
+    'y: Union[str, int] = 2', 'z: int | None = "wrong"', 'unknown: int | Custom = "opaque"',
+    'def f(n: int = "bad") -> int | None:', '    return None', 'f(4)',
+  ].join('\n');
+  const issues = analyze({ language: 'python', source }).issues;
+  assert.deepEqual(issues.map(i => source.slice(i.from, i.to)), ['"two"', '"x"', '2', '3', '"wrong"', '"bad"']);
+});
+
+test('Python type checks and navigation use only the pinned version and record the lock edge', () => {
+  const main = 'from stats import calc\ncalc(42)';
+  for (const version of ['1.0.0', '2.0.0']) {
+    const input = project(['main.py', main], ['omi.lock.json', JSON.stringify({ python: { stats: version } })],
+      ['vendor/python/stats/1.0.0/stats.py', 'def calc(x: str): return x'],
+      ['vendor/python/stats/2.0.0/stats.py', 'def calc(x: int): return x']);
+    const index = version === '1.0.0' ? 2 : 3;
+    const reports = analyzeProject(input);
+    assert.deepEqual(reports[0]!.links.sort(), [1, index]);
+    assert.deepEqual(reports[0]!.issues.map(i => i.rule), index === 2 ? ['pyArgument'] : []);
+    assert.ok(readProject(reports, input.files, false));
+    assert.equal(pythonSymbols({ files: input.files, mode: 'definition', position: main.lastIndexOf('calc') })?.hits?.[0]?.index, index);
+  }
+});

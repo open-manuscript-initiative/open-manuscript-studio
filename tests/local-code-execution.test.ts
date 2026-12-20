@@ -412,3 +412,63 @@ test('saved versions deduplicate, bound storage, reject corrupt records and comp
   ]);
   assert.ok(compareVersions('0\n'.repeat(800), '1\n'.repeat(800)).shortened);
 });
+
+test('Python pinned modules resolve relative imports, reject missing versions and prevent shadowing', async () => {
+  const pinned = (version: string, ...extra: [string, string][]) => runProject(
+    ['main.py', 'from stats.calc import add\nprint(add(2))'],
+    ['omi.lock.json', JSON.stringify({ python: { stats: version } })],
+    ['vendor/python/stats/1.0.0/stats/calc.py', 'from .base import n\ndef add(a): return n+a'],
+    ['vendor/python/stats/1.0.0/stats/base.py', 'n = 40'],
+    ['vendor/python/stats/2.0.0/stats/calc.py', 'def add(a): return 22+a'], ...extra);
+  const result = await pinned('1.0.0');
+  assert.equal(result.output, '42\n');
+  assert.deepEqual(result.inputs, ['omi.lock.json', 'stats/base.py', 'stats/calc.py']);
+  assert.equal((await pinned('2.0.0')).output, '24\n');
+  for (const version of ['latest', '3.0.0']) assert.equal((await pinned(version)).status, 'failed');
+  assert.equal((await pinned('1.0.0', ['stats/calc.py', 'def add(a): return -1'])).status, 'failed');
+});
+
+test('live snapshots bound complex locals, skip getters and identify cycles in each runtime', async () => {
+  const { liveScript } = await import('../src/components/code/runtime/liveScript.ts');
+  for (const [name, source, runtime] of [
+    ['main.js', 'let count=0;\nconst data={rows:[42],get test(){count++;return 2}};\ndata.self=data;\nconsole.log(count);', 'js'],
+    ['main.py', 'data={"rows":[42]}\ndata["self"]=data\nprint(0)', 'python'],
+    ['main.lua', 'local data = {rows={42}}\ndata.self=data\nprint(0)', 'lua'],
+  ] as const) {
+    if (runtime !== 'js' && !('Suspending' in WebAssembly)) continue;
+    const language = languageForFile(name);
+    assert.ok(canRun(language));
+    const module = runtime === 'js' ? await WebAssembly.compile(new Uint8Array(readFileSync(
+      new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-asyncify/wasm'))))) : await load(runtime);
+    const rows: Point[] = [];
+    const limits = new Map([[name, source.split('\n').length]]);
+    const result = await (runtime === 'js' ? liveScript : execute)({
+      module, language, source, trace: true, priority: ['data', 'árvíztűrő_tükörfúrógép'], project: [{ name, language, source }],
+    }, row => {
+      const point = decodePoint(row, limits);
+      assert.ok(point, row);
+      rows.push(point);
+      return undefined;
+    });
+    assert.equal(result.output, '0\n');
+    const data = rows.map(r => new Map(r.objects).get('data')).find(t => t?.items.some(([k]) => k === 'self'));
+    assert.ok(data, JSON.stringify(rows));
+    assert.match(JSON.stringify(data.items), /42/);
+    assert.match(JSON.stringify(data.items), /cycle/);
+    if (runtime === 'js') assert.match(JSON.stringify(data.items), /accessor/);
+  }
+});
+
+test('live object payload validation enforces depth, width and total budgets before rendering', () => {
+  const limits = new Map([['main.py', 1]]);
+  const read = (objects: unknown[]) => decodePoint('@omi:' + JSON.stringify({
+    stack: [{ name: 'main', file: 'main.py', line: 1 }], locals: [], objects,
+  }), limits);
+  const wrap = (value: unknown, count = 1) => ({ kind: 'list', items: Array.from({ length: count }, (_, i) => [String(i), value]) });
+  assert.ok(read([['x', wrap(wrap(wrap(1)))]]));
+  assert.equal(read([['x', wrap(wrap(wrap(wrap(wrap(1)))))]]), undefined);
+  assert.equal(read([['x', wrap(0, 9)]]), undefined);
+  assert.equal(read([['x', wrap(wrap(1, 8), 6)]]), undefined);
+  assert.equal(read([['x', { kind: 'unknown', items: [] }]]), undefined);
+  assert.equal(read(Array(13).fill(['x', wrap(1)])), undefined);
+});

@@ -2100,3 +2100,96 @@ test('console supports repeated prompts, EOF, stop and automatic cancellation on
   await run.click();
   await expect(box.locator('pre')).toContainText('42');
 });
+
+test('regex groups preview and replace across files with a single undo', async ({ page }) => {
+  await createProject(page, [['a.py', 'name_21 = 1'], ['b.py', 'name_42 = 2']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  await search.getByLabel('Regular expression').check();
+  await search.getByLabel('Find text').fill('(');
+  await expect(search).toContainText('Invalid expression');
+  await search.getByLabel('Find text').fill('(?<key>name)_(\\d+)');
+  await expect(search.locator('li')).toHaveCount(2);
+  await search.getByRole('button', { name: 'Preview replacement' }).click();
+  const apply = search.getByRole('button', { name: 'Apply selected replacements' });
+  await search.getByLabel('Replace with').fill('$3');
+  await expect(apply).toBeDisabled();
+  await search.getByLabel('Replace with').fill('$<key>[$2]');
+  await expect(search.locator('ins')).toHaveText(['name[21]', 'name[42]']);
+  await apply.click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const sources = editor.locator('pre code');
+  await expect(sources).toHaveText(['name[21] = 1', 'name[42] = 2']);
+  await editor.press('Control+z');
+  await expect(sources).toHaveText(['name_21 = 1', 'name_42 = 2']);
+});
+
+test('quick commands persist locally, expand editable fields, and can be removed', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, language, code, replace } = controls(page);
+  await language.selectOption('python');
+  const toggle = dialog.getByRole('button', { name: 'Code snippets' });
+  await toggle.click();
+  const panel = dialog.getByRole('region', { name: 'Code snippets' });
+  await panel.getByLabel('Quick command').fill('sumtwo');
+  await panel.getByLabel('Template', { exact: true }).fill('print(#{1:x} + #{2:y})');
+  await panel.getByText('Save snippet', { exact: true }).click();
+  await toggle.click();
+  await replace('sumtwo');
+  await code.press('Control+Alt+Space');
+  await expect(code).toHaveText('print(x + y)');
+  await page.keyboard.insertText('20');
+  await code.press('Tab');
+  await page.keyboard.insertText('22');
+  await expect(code).toHaveText('print(20 + 22)');
+  await toggle.click();
+  await panel.getByLabel('Choose snippet').selectOption('sumtwo');
+  await panel.getByText('Delete snippet', { exact: true }).click();
+  await expect(panel.locator('option', { hasText: 'sumtwo' })).toHaveCount(0);
+  await panel.getByLabel('Choose snippet').selectOption('fn');
+  await replace('fn');
+  await code.press('Control+Alt+Space');
+  await expect(code).toContainText('def name(arg):');
+  await code.press('Control+z');
+  await expect(code).toHaveText('fn');
+});
+
+test('live object watches expand nested values and mark circular references', async ({ page }) => {
+  await createProject(page, [['main.py', 'data = {"rows": [42]}\ndata["self"] = data\nprint(data["rows"])'], ['other.py', 'pass']]);
+  const { panel, code } = controls(page);
+  const trace = panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  if (!await page.evaluate(() => 'Suspending' in WebAssembly)) {
+    await expect(trace).toContainText('JSPI');
+    return;
+  }
+  await code.press('Control+End');
+  await code.press('F9');
+  await trace.getByLabel('Watch variables').fill('data');
+  await trace.getByText('Start live debugging').click();
+  const watches = trace.getByRole('region', { name: 'Watch variables' });
+  await watches.getByText('data · dict', { exact: true }).click({ timeout: 15000 });
+  await watches.getByText('rows · list', { exact: true }).click();
+  await expect(watches.getByText('0 = 42', { exact: true })).toBeVisible();
+  await expect(watches).toContainText('self · Circular reference');
+});
+
+test('Python package selector edits only the chosen pin and runs the active version', async ({ page }) => {
+  const lock = '{"python": {"stats": "1.0.0"}, "packages": {}}';
+  await createProject(page, [['main.py', 'from stats import n\nprint(n)'], ['omi.lock.json', lock],
+    ['vendor/python/stats/1.0.0/stats.py', 'n = 42'], ['vendor/python/stats/2.0.0/stats.py', 'n = 24']]);
+  const { panel, dialog, code } = controls(page);
+  const packages = panel.locator('.code-python-packages');
+  await packages.locator('summary').click();
+  await expect(packages.locator('code')).toHaveText('vendor/python/stats/1.0.0/stats.py');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.getByRole('region', { name: 'Local output' }).locator('pre')).toHaveText('42', { timeout: 15000 });
+  await packages.getByText('Edit omi.lock.json').click();
+  await expect(code).toHaveText(lock);
+  await packages.locator('summary').click();
+  await packages.getByLabel('Package version · stats').selectOption('2.0.0');
+  await expect(code).toHaveText(lock.replace('1.0.0', '2.0.0'));
+  await code.press('Control+z');
+  await expect(code).toHaveText(lock);
+});
