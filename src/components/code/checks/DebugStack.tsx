@@ -1,7 +1,19 @@
 import { useState } from 'react';
 import { projectTools } from '../../../i18n/projectTools';
-import type { Point } from '../runtime/debugFrames';
+import type { ObjectTree, Point, Scalar } from '../runtime/debugFrames';
 import type { ProjectFile } from './project';
+
+function Inspect({ name, value, copy }: {
+  name: string; value: ObjectTree | Scalar; copy: ReturnType<typeof projectTools>;
+}) {
+  if (!value || typeof value !== 'object') return <code>{name} = {JSON.stringify(value)}</code>;
+  const kind = value.kind === 'cycle' ? copy.cycle : value.kind === 'accessor' ? copy.accessor :
+    value.kind === 'other' ? copy.otherValue : value.kind;
+  const label = <code>{name} · {kind}{value.cut && ' …'}</code>;
+  return value.items.length ? <details><summary>{label}</summary>
+    {value.items.map(([key, child], i) => <div key={i}><Inspect name={key} value={child} copy={copy} /></div>)}
+  </details> : label;
+}
 
 export function DebugStack({ previous, point, files, lang, watches, jump }: {
   previous?: Point; point: Point; files: ProjectFile[]; lang: string; watches: string[];
@@ -13,18 +25,29 @@ export function DebugStack({ previous, point, files, lang, watches, jump }: {
   const source = files.find(item => item.name === file)!.source;
   const lines = source.split('\n');
   const start = Math.max(0, line - 3);
-  const before = new Map(previous?.locals);
-  const values = new Map(point.locals);
+  const variables = (p?: Point) => new Map<string, Scalar | ObjectTree>([...p?.locals ?? [], ...p?.objects ?? []]);
+  const before = variables(previous);
+  const values = variables(point);
+  const objects = point.objects?.filter(([name]) => !watches.includes(name));
+  const display = (name: string, value: Scalar | ObjectTree | undefined, change?: 'before' | 'after') => {
+    const Tag = change === 'before' ? 'del' : change === 'after' ? 'ins' : 'span';
+    if (value && typeof value === 'object') return <Tag><Inspect name={name} value={value} copy={copy} /></Tag>;
+    const text = JSON.stringify(value) ?? copy.missingValue;
+    return change === 'before' ? <del>{text}</del> : <code>{name} = <Tag>{text}</Tag></code>;
+  };
   return <div className="code-stack">
     {!!watches.length && <section aria-label={copy.watches}>
       <strong>{copy.watches}</strong>
       {watches.map(name => {
-        const current = JSON.stringify(values.get(name)) ?? copy.missingValue;
-        const changed = previous && before.get(name) !== values.get(name);
-        return <div key={name}><code>{name} = {changed ? <ins>{current}</ins> : current}</code>
-          {changed && <small> · {copy.previousValue} <del>{JSON.stringify(before.get(name)) ?? copy.missingValue}</del></small>}
+        const changed = previous && JSON.stringify(before.get(name)) !== JSON.stringify(values.get(name));
+        return <div key={name}>{display(name, values.get(name), changed ? 'after' : undefined)}
+          {changed && <div><small>{copy.previousValue} </small>{display(name, before.get(name), 'before')}</div>}
         </div>;
       })}
+    </section>}
+    {!!objects?.length && <section aria-label={copy.objects}>
+      <strong>{copy.objects}</strong>
+      {objects.map(([name, value]) => <div key={name}><Inspect name={name} value={value} copy={copy} /></div>)}
     </section>}
     <strong>{copy.stack}</strong>
     <ol aria-label={copy.stack}>{point.stack.map((item, index) =>

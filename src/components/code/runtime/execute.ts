@@ -109,6 +109,15 @@ async function command({ module, language, source, trace, config, priority = [] 
   const stdin = new OpenFile(new File(utf8.encode(input), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.
   const wasi = new WASI(args, [], [stdin, new ConsoleStdout(write), new ConsoleStdout(write)], { debug: false });
+  // The shim sizes argv in UTF-16 code units, then copies UTF-8 bytes.
+  // Reserve the full byte count, including non-ASCII watch names.
+  const argumentBytes = args.reduce((size, value) => size + utf8.encode(value).byteLength + 1, 0);
+  wasi.wasiImport.args_sizes_get = (count: number, size: number) => {
+    const memory = new DataView(wasi.inst.exports.memory.buffer);
+    memory.setUint32(count, args.length, true);
+    memory.setUint32(size, argumentBytes, true);
+    return 0;
+  };
   if (coverage) {
     // Both guests have access to stdout and
     // stderr, so preserve ordinary errors on that stream.

@@ -2,7 +2,8 @@ import type { ProjectFile } from '../checks/project';
 
 export type Scalar = string | number | boolean | null;
 export type StackEntry = { file: string; name: string; line: number };
-export type Point = { stack: StackEntry[]; locals: [string, Scalar][] };
+export type ObjectTree = { kind: string; items: [string, Scalar | ObjectTree][]; cut?: boolean };
+export type Point = { objects?: [string, ObjectTree][]; stack: StackEntry[]; locals: [string, Scalar][] };
 export type Stop = { file: string; line: number; condition?: { key: string; op: string; value: Scalar } };
 export type Settings = { stops: Stop[]; watches: string[] };
 export const rowLimit = 32768;
@@ -58,7 +59,7 @@ export function lineLimits(files: ProjectFile[]) {
 // Treat guest output as untrusted, even on the private debug channel.
 export function readPoint(data: unknown, limits: Map<string, number>): Point | undefined {
   if (!data || typeof data !== 'object') return;
-  const { stack, locals } = data as Partial<Point>;
+  const { stack, locals, objects } = data as Partial<Point>;
   if (!Array.isArray(stack) || !stack.length || stack.length > 32 || !Array.isArray(locals) || locals.length > 40) return;
   for (const frame of stack) {
     if (!frame || typeof frame.name !== 'string' || frame.name.length > 96 ||
@@ -68,7 +69,19 @@ export function readPoint(data: unknown, limits: Map<string, number>): Point | u
     if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' ||
         pair[0].length > 96 || !scalar(pair[1])) return;
   }
-  return { stack, locals };
+  if (objects === undefined) return { stack, locals };
+  let remaining = 48;
+  const pair = (row: unknown): row is [string, unknown] =>
+    Array.isArray(row) && row.length === 2 && typeof row[0] === 'string' && row[0].length <= 96;
+  function tree(value: unknown, depth: number): boolean {
+    if (!value || typeof value !== 'object' || depth > 3) return false;
+    const { kind, items, cut } = value as ObjectTree;
+    return ['Array', 'Object', 'dict', 'list', 'tuple', 'table', 'instance', 'cycle', 'accessor', 'other'].includes(kind) &&
+      (cut === undefined || typeof cut === 'boolean') && Array.isArray(items) && items.length <= 8 &&
+      items.every(item => --remaining >= 0 && pair(item) && (scalar(item[1]) || tree(item[1], depth + 1)));
+  }
+  if (!Array.isArray(objects) || objects.length > 12 || !objects.every(p => pair(p) && tree(p[1], 0))) return;
+  return { stack, locals, objects };
 }
 
 export function decodePoint(row: string, limits: Map<string, number>) {

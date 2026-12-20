@@ -224,3 +224,6 @@
 .omi-code-editor .code-coverage { padding: .5rem; border-inline-start: 3px solid #275d70; }
 .omi-code-editor .code-coverage button[data-hit=true] { color: #15563e; background: #dff3ea; }
 .omi-code-editor .code-coverage button[data-hit=false] { color: #842436; background: #ffeaee; }
+.omi-code-editor .code-stack details > div { margin-inline-start: 1rem; border-inline-start: 1px solid #93afb9; padding-inline-start: .45rem; }
+.omi-code-editor .code-stack summary { cursor: pointer; }
+.omi-code-editor .code-stack code { overflow-wrap: anywhere; white-space: pre-wrap; }
