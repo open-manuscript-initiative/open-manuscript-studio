@@ -230,6 +230,17 @@ A **Projekttesztek** részen válaszd a **Tesztek futtatása** gombot. A másodi
 
 Az `entry` és a `fixtures` útvonalai a Projekt gyökeréből indulnak. A Stúdió legfeljebb 64 tesztesetet fogad a `.test.json` végű fájlokból. Az összehasonlítás szöveges. A sorvégek különbsége és egy záró sortörés megengedett, a szóközök számítanak. A tesztfájlt a forrásokkal együtt mentheted. Bizalmas mintaadatoknál ellenőrizd a publikációs láthatóságot és a GitHubra küldendő fájlokat.
 
+#### Kijelölt és korábban sikertelen tesztek futtatása
+
+A **Kódellenőrzés** panelen nyisd le a **Projekttesztek** részt. A Stúdió kezdetben minden esetet kijelöl. A jelölőnégyzetekkel kiválaszthatod, melyek fussanak le. A **Tesztek futtatása** gomb a kijelölt eseteket indítja el. Egy sorban a **Csak ennek a tesztnek a futtatása** gombbal külön is kipróbálhatod az adott esetet.
+
+- Az **Érintett tesztek kijelölése** az aktív fájlból indul ki. Kijelöli azokat az eseteket, amelyek ezt a fájlt futtatják vagy közvetlenül, illetve más modulokon keresztül betöltik. Ha éppen egy tesztfájlt szerkesztesz, annak saját eseteit is kijelöli.
+- A fenti példában nyisd meg az `adat.json` fájlt, majd jelöld ki az érintett teszteket. Csak az **Eredeti adat** marad kijelölve, mert a **Másik adat** saját bemenetet használ. A `main.js` fájlból indulva mindkét eset érintett. Dinamikus importoknál vagy hiányos függőségi lista esetén futtasd le az összes tesztet.
+- A **Korábban sikertelen tesztek kijelölése** azokat az eseteket jelöli ki, amelyek a legutóbbi futtatásukkor hibát jeleztek. Így egy javítás után célzottan ellenőrizheted őket. A szerkesztő a bezárásig a tesztfájl, a tesztnév és az indítófájl alapján azonosítja őket. Az azonos nevű, azonos indítófájlt használó eseteket sorrendjük különbözteti meg. Érdemes egyedi neveket adni.
+- A kijelölés magától nem indít futást. Forrásmódosítás vagy fájlváltás után a megjelenített eredmények törlődnek, és ismét minden teszt ki van jelölve. A **Leállítás** után csak a már befejezett esetek számítanak bele az összesítésbe.
+
+Eltérő kimenetnél az **Első eltérés** sor megmutatja az eltérés helyét (az első sor és az első oszlop száma 1), majd az elvárt és a kapott karaktert. A `␠` szóközt, a `∅` a szöveg végét jelöli. A **Teszt megnyitása** az eset JSON-objektumát jelöli ki. Az **Indítófájl megnyitása** gombbal a programhoz ugorhatsz. A piszkozatok fájlváltás közben megmaradnak. Ha valamelyik tesztfájl hibás, a Stúdió a javításig az egyedi és a csoportos futtatást is letiltja.
+
 #### Lépésenkénti hibakeresés
 
 A **Kódellenőrzés** panelen nyisd ki a **Lépésenkénti hibakeresés** részt. A futás a megnyitott fájlból indul. A forrásfájlokban kétféleképpen jelölheted meg, hol álljon meg a program.
