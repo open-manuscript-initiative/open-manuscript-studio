@@ -2,7 +2,7 @@ import { STUDIO_MODULE_API_VERSION, type StudioModuleManifest } from '../types';
 
 export const mechanicsModule: StudioModuleManifest = {
   id: 'org.omi.mechanics',
-  version: '0.2.0',
+  version: '0.3.0',
   apiVersion: STUDIO_MODULE_API_VERSION,
   titleKey: 'modules.mechanics.title',
   descriptionKey: 'modules.mechanics.description',

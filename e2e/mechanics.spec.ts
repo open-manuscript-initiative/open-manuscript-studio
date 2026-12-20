@@ -75,6 +75,31 @@ test('mechanics recalculates loads, isolates cases and inserts only reviewed res
   await toggle.click();
   await toggle.click();
   await expect(panel.locator('output')).toContainText('Compression');
+  const cases = panel.getByRole('combobox', { name: 'Case name' });
+  await cases.selectOption({ index: 1 });
+  await panel.locator('summary').filter({ hasText: 'New case from this cut' }).click();
+  await panel.getByRole('button', { name: /Section, bending and buckling · Left/ }).click();
+  await expect(panel.locator('output')).toContainText('σmin = -27 MPa');
+  await expect(panel.locator('output')).toContainText('Ncr =');
+  await expect(panel.getByRole('img')).toBeVisible();
+  await cases.selectOption({ index: 1 });
+  await panel.locator('summary').filter({ hasText: 'New case from this cut' }).click();
+  await panel.getByRole('button', { name: /Plane stress · Mohr circle · Right/ }).click();
+  await expect(panel.locator('output')).toContainText('σ₁ = 0.45');
+  await panel.getByLabel('ν', { exact: true }).fill('0.5');
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await panel.getByLabel('ν', { exact: true }).fill('0,3');
+  await expect(panel.getByRole('img')).toBeVisible();
+  for (const [model, value] of [
+    ['shaft', 'τ(D/2)'],
+    ['thermal', '1.44 mm'],
+    ['plastic', 'Mp = 235'],
+  ]) {
+    await panel.getByRole('combobox', { name: 'Model', exact: true }).selectOption(model);
+    await panel.getByRole('button', { name: /New case/ }).click();
+    await expect(panel.locator('output')).toContainText(value);
+    await expect(panel.getByRole('img')).toBeVisible();
+  }
   await toggle.click();
   await page.getByRole('button', { name: 'Insert', exact: true }).click();
   const menu = page.locator('.focus-insert-menu-popover');

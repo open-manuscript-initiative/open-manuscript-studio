@@ -19,9 +19,18 @@ function Arrow({ x, y, dx, dy }: { x: number; y: number; dx: number; dy: number 
   );
 }
 
-export function BeamDiagram({ result: r, t }: { result: BeamResult; t: Copy }) {
+export function BeamDiagram({
+  result: r,
+  t,
+  onSection,
+}: {
+  result: BeamResult;
+  t: Copy;
+  onSection?: (x: number, right: boolean, depth?: number) => void;
+}) {
   const { length, supports, hinges, forces, loads } = r.beam;
   const x = (s: number) => 38 + (524 * s) / length;
+  const [depth, setDepth] = useState(0);
   const [ratio, setRatio] = useState(0.5);
   const [pick, setPick] = useState('');
   const knots = [
@@ -217,6 +226,39 @@ export function BeamDiagram({ result: r, t }: { result: BeamResult; t: Copy }) {
           </tbody>
         </table>
       </div>
+      {r.fem && onSection && (
+        <details>
+          <summary>{t.inspect}</summary>
+          <div className="discipline-workspace__grid">
+            <label>
+              {t.depth} · 2z/h = {fmt(depth)} · z = {fmt((depth * r.fem.section.heightMM) / 2)} mm
+              <input
+                type="range"
+                min="-1"
+                max="1"
+                step="0.01"
+                value={depth}
+                onChange={(e) => setDepth(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <p className="discipline-workspace__hint">{t.snapshotHint}</p>
+          {[false, true].map((right) => {
+            if ((pos === 0 && !right) || (pos === length && right)) return null;
+            const side = right ? t.right : t.left;
+            return (
+              <div key={side} className="mechanics-actions">
+                <button type="button" onClick={() => onSection(pos, right)}>
+                  {t.profile} · {side}
+                </button>
+                <button type="button" onClick={() => onSection(pos, right, depth)}>
+                  {t.plane} · {side}
+                </button>
+              </div>
+            );
+          })}
+        </details>
+      )}
     </>
   );
 }
@@ -260,7 +302,13 @@ export function TrussDiagram({ result: r, t }: { result: TrussResult; t: Copy })
       {r.nodes.map((n, i) => (
         <g key={i}>
           <circle cx={x(i)} cy={y(i)} r="11" stroke={ink} fill={n.type === 'free' ? 'white' : ink} />
-          <text x={x(i)} y={y(i) + 5} textAnchor="middle" fill={n.type === 'free' ? ink : 'white'} fontSize="14">
+          <text
+            x={x(i)}
+            y={y(i) + 5}
+            textAnchor="middle"
+            fill={n.type === 'free' ? ink : 'white'}
+            fontSize="14"
+          >
             {i + 1}
           </text>
           <Arrow

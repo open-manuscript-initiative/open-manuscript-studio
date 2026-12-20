@@ -1,9 +1,9 @@
 import { defaultAnalysis, fmt, type Analysis, type Study, type Result } from './model';
 import type { Copy } from './copy';
 
-type Structural = Exclude<Result, { kind: 'space' }>;
+type Structural = Extract<Result, { kind: 'beam' | 'truss' }>;
 export function AnalysisEditor({ study, change, t }: { study: Study; change: (s: Study) => void; t: Copy }) {
-  if (study.kind === 'space') return null;
+  if (study.kind !== 'beam' && study.kind !== 'truss') return null;
   const settings = study.analysis ?? defaultAnalysis;
   function edit(patch: Partial<Analysis>) {
     change({ ...study, analysis: { ...settings, ...patch } });

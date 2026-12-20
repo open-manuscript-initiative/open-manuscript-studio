@@ -9,13 +9,16 @@ import { createMechanicsProject, loadMechanicsProject, parseMechanicsProject, pr
 import { normalizeModuleLocale } from '../moduleLocale';
 import { mechanicsCopy, type Copy } from './copy';
 import { AnalysisEditor, ElasticPlot, NodalResults } from './ElasticPanel';
+import { StrengthDiagram } from './StrengthDiagram';
 import { BeamDiagram, TrussDiagram } from './Diagram';
 import {
   calculate,
+  cutStudy,
   columns,
   csv,
   example,
   groups,
+  fmt,
   isStudy,
   limit,
   options,
@@ -115,7 +118,7 @@ function Editor({ study, change, t }: { study: Study; change: (s: Study) => void
   });
 }
 
-function Results({ study, t, file }: { study: Study; t: Copy; file: string }) {
+function Results({ study, t, file, add }: { study: Study; t: Copy; file: string; add?: (study:Study)=>void }) {
   const box = useRef<HTMLDivElement>(null);
   let r;
   try {
@@ -151,10 +154,21 @@ function Results({ study, t, file }: { study: Study; t: Copy; file: string }) {
           )}
         </div>
       </div>
-      {r.kind === 'beam' && <BeamDiagram result={r} t={t} />}
+      {r.kind === 'strength' && <StrengthDiagram data={r.data} t={t} />}
+      {r.kind === 'beam' && (
+        <BeamDiagram
+          result={r}
+          t={t}
+          onSection={add && ((x, right, depth) => {
+            const point = depth === undefined ? '' : ' · 2z/h = ' + fmt(depth);
+            const title = study.title.slice(0, 85) + ' · x = ' + fmt(x) + ' m · ' + (right ? t.right : t.left) + point;
+            add(cutStudy(r, x, right, title, study.source, depth));
+          })}
+        />
+      )}
       {r.kind === 'truss' && <TrussDiagram result={r} t={t} />}
       {r.kind === 'space' && <strong>R = ΣF M(O) = Σ(r × F + M)</strong>}
-      {r.kind !== 'space' && r.fem && (
+      {(r.kind === 'beam' || r.kind === 'truss') && r.fem && (
         <>
           <div className="discipline-workspace__section-title">
             <h2>{t.deformed}</h2>
@@ -363,7 +377,7 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
             />
           </label>
         </div>
-        <p className="discipline-workspace__hint">{study.kind === 'space' ? t.spaceHelp : t.help}</p>
+        <p className="discipline-workspace__hint">{study.kind === 'space' ? t.spaceHelp : study.kind === 'beam' || study.kind === 'truss' ? t.help : t[`${study.kind}Help`]}</p>
       </section>
       <div className="mechanics-layout">
         <div className="mechanics-fields">
@@ -371,7 +385,7 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
           <Editor study={study} change={change} t={t} />
         </div>
         <div className="mechanics-output">
-          <Results key={study.id} study={study} t={t} file={file} />
+          <Results key={study.id} study={study} t={t} file={file} add={full ? undefined : add} />
         </div>
       </div>
       <p>
@@ -381,7 +395,14 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
           target="_blank"
           rel="noopener noreferrer"
         >
-          {t.ref} ↗
+          {t.ref} I ↗
+        </a>{' '}
+        <a
+          href="https://se.sze.hu/images/Tart%C3%B3szerkezetek%20mechanik%C3%A1ja%20II.%20el%C5%91ad%C3%A1s.pdf"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t.ref} II ↗
         </a>
       </p>
     </div>
