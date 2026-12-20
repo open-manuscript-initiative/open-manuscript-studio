@@ -10,6 +10,14 @@ A szerkesztő legfeljebb 2 MiB méretű UTF-8 szövegfájlt nyit meg. Megőrzi a
 
 A kód szerkesztése helyben történik. Megnyitáskor a kód nem indul el. Az önálló fájlt bezárás előtt mentsd el.
 
+## A szerkesztőfelület
+
+- A fejlécből indíthatod a kód ellenőrzését és helyi futtatását, ha a kiválasztott nyelv támogatja. A **Ctrl+Shift+P** megnyitja a parancspalettát.
+- Ha több hely kell a kódnak, válaszd a fejlécben a **Szerkesztőeszközök elrejtése** gombot. A fájlműveletek és a megnyitott fájlok fülei továbbra is elérhetők.
+- A bal oldali eszközsávból nyithatod meg például az **Ábra**, a **Munkafüzet** vagy a **Konzol** panelt. Az elérhető eszközök a fájltól és a projekttől függnek. A panelen belül az **Esc** bezárja a panelt, és visszavisz a megnyitó gombra.
+- Keskeny képernyőn az eszközsáv és a megnyitott panel a kód fölé kerül. A **Szerkesztési beállítások** alatt találod a behúzást, az automatikus kiegészítési javaslatokat és a mentési beállításokat.
+- Az alsó állapotsor **−** és **+** gombjával 12 és 28 képpont között állíthatod a kód betűméretét. A méretre kattintva visszaáll a 15 képpontos alapérték. A beállítás osztott nézetben mindkét fájlra érvényes, és fájlváltáskor is megmarad a szerkesztő bezárásáig.
+
 ## Helyi mentés és helyreállítás
 
 A **Helyi automatikus mentés** alapértelmezés szerint be van kapcsolva. A Stúdió 650 ezredmásodperces gépelési szünet után, valamint a lap elrejtésekor megpróbálja elmenteni az aktuális piszkozatokat. A **Helyben mentve** jelzés az eszközön lévő ideiglenes másolatra vonatkozik. A projektfájl, a kézirat és a GitHub tartalma ettől változatlan marad.
