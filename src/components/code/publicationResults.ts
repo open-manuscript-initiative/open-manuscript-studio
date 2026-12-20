@@ -1,3 +1,4 @@
+import { runRecord } from '../../model/runRecord';
 import { readResultHistory, recordResult } from '../../model/resultHistory';
 import type { JSONContent } from '@tiptap/core';
 import { compareResult, entryFirst, projectFileName, runDigest, type SourceUnit, sourceDigest, sourceLanguage, type CodeLanguage, type ResultStatus } from '../../editor/codeDocument';
@@ -111,7 +112,7 @@ export async function previewResults(
   return proposals;
 }
 
-export function proposeResults(group: CheckedResult[], { language, project, digest }: Source, outcome: LocalOutcome) {
+export function proposeResults(group: CheckedResult[], { language, project, digest, name }: Source, outcome: LocalOutcome) {
   const data = outcome.status === 'done' ? readDataOutput(outcome.output, language) : undefined;
   return group.map((item): Proposal => {
     if (!data) {
@@ -123,6 +124,7 @@ export function proposeResults(group: CheckedResult[], { language, project, dige
     if (!next || outcome.status !== 'done') {
       return { item, error: 'conflict' };
     }
+    next.sourceCodeRun = runRecord(language, name, digest, outcome.inputs, project);
     next.sourceCodeDigest = runDigest(digest, outcome.inputs, project);
     if (outcome.inputs?.length) next.sourceCodeInputs = outcome.inputs;
     else delete next.sourceCodeInputs;
@@ -148,6 +150,8 @@ export function restoredResult(data: DataVisual, index: number, actor: string) {
       !chartResult({ cells, header: true }, true, data.chartType))) return;
   const next = refreshVisualData(data, { ...data, cells });
   if (!next) return;
+  if (version.sourceCodeRun) next.sourceCodeRun = version.sourceCodeRun;
+  else delete next.sourceCodeRun;
   if (version.sourceCodeInputs) next.sourceCodeInputs = version.sourceCodeInputs;
   else delete next.sourceCodeInputs;
   if (version.sourceCodeDigest) next.sourceCodeDigest = version.sourceCodeDigest;

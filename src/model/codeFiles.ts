@@ -92,6 +92,7 @@ export function fileIndex(files: readonly { name: string; source?: string; langu
   // Logical Python paths stay stable across version changes. Never select
   // an inactive vendor copy or silently shadow a same-named project module.
   function pythonPin(key: string) {
+    if (!key.endsWith('.py')) return;
     return pythonPins?.get(key.split('/')[0]!.replace(/\.py$/, ''));
   }
   function pythonPath(name: string) {

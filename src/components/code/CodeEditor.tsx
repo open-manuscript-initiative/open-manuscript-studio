@@ -1,3 +1,7 @@
+import { runRecord } from '../../model/runRecord';
+import { computation } from '../../i18n/computation';
+import { Workbook, type CellCommands } from './Workbook';
+import { DataImport } from './DataImport';
 import { CommandPalette, editingCommands, type Palette, type PaletteItem } from './CommandPalette';
 import { editorCommands } from '../../i18n/editorCommands';
 import { navigationCopy } from '../../i18n/codeNavigation';
@@ -27,7 +31,7 @@ import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -155,7 +159,9 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const [selection, setSelection] = useState<Selection>();
   const actionFiles = useMemo(() => project ?? [{ id: '', name, language, source: doc.toString() }],
     [project, name, language, doc]);
-  const [tool, chooseTool] = useState<'console' | 'versions' | 'snippets'>();
+  const calc = computation(lang);
+  const cellCommands = useRef<CellCommands>(null);
+  const [tool, chooseTool] = useState<'data' | 'book' | 'console' | 'versions' | 'snippets'>();
   const current = useSyncExternalStore(workspace?.subscribe ?? idle, workspace?.current ?? stable);
   const local = toolCopy(lang);
   const consoleKey = store?.localKey('profiles', project ? '' : JSON.stringify([name, language]));
@@ -618,7 +624,9 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   }
 
   function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) {
-    const run = { inputs, runDigest: runDigest(digest ?? sourceDigest(language, doc.toString()), inputs, project) };
+    const base = digest ?? sourceDigest(language, doc.toString());
+    const run = { inputs, runDigest: runDigest(base, inputs, project),
+      runRecord: typeof output === 'string' ? undefined : runRecord(language, sourceName ?? name, base, inputs, project) };
     if (!destination?.apply(includeSource
       ? { kind: 'both', ...run, output, refreshId, linkSource, sourceName, hideFromPublication, text: doc.toString(), language }
       : { kind: 'output', ...run, output, refreshId, linkSource })) {
@@ -747,6 +755,8 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         }
         if (!secondary && project.length > 1) add(tools.split, () => split(project[1]!.id));
       }
+      if (canRun(language)) add(calc.book, () => chooseTool('book'));
+      if (appendId) add(calc.data, () => chooseTool('data'));
       if (versionKey) add(local.history, () => chooseTool('versions'));
       if (consoleEnabled) add(local.profiles, () => chooseTool('console'));
       if (snippetKey) add(projectTools(lang).snippets, () => chooseTool('snippets'));
@@ -778,6 +788,13 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       }}
       onKeyDownCapture={event => {
         if (quick || palette) return;
+        if (cellCommands.current && event.shiftKey && event.key === 'Enter' && !event.ctrlKey && !event.altKey &&
+            !event.metaKey && !event.nativeEvent.isComposing && view.current?.contentDOM.contains(event.target as Node)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) cellCommands.current.runHere();
+          return;
+        }
         if (!event.nativeEvent.isComposing && !event.altKey && (event.ctrlKey || event.metaKey) &&
             event.shiftKey && event.key.toLowerCase() === 'p') {
           event.preventDefault();
@@ -955,6 +972,10 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
             {copy.hideCode}
           </label>}
         {checks.control}
+        {appendId && <button type="button" disabled={busy || !current} aria-label={calc.data} title={calc.data}
+          aria-pressed={tool === 'data'} onClick={() => chooseTool(tool === 'data' ? undefined : 'data')}><FileSpreadsheet /></button>}
+        {canRun(language) && <button type="button" aria-label={calc.book} title={calc.book} aria-pressed={tool === 'book'}
+          onClick={() => chooseTool(tool === 'book' ? undefined : 'book')}><BookOpen /></button>}
         {snippetKey && <button type="button" aria-label={projectTools(lang).snippets} title={projectTools(lang).snippets + ' (Ctrl+Alt+Space)'}
           aria-pressed={tool === 'snippets'} onClick={() => chooseTool(tool === 'snippets' ? undefined : 'snippets')}><Braces /></button>}
         {versionKey && <button type="button" aria-label={local.history} title={local.history} aria-pressed={tool === 'versions'}
@@ -964,6 +985,16 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         {execution.selector}
         {execution.control}
       </div>
+      {tool === 'data' && appendId && <DataImport lang={lang} busy={busy || !current}
+        names={actionFiles.slice(1).map(f => f.name)} load={(path, text) => {
+          if (!workspace?.current() || !canDiscard()) return;
+          reset(sourceFile(path, text));
+          setHideOnInsert(true);
+          chooseTool(undefined);
+          setNotice('Python · import omi · omi.data(' + JSON.stringify(path) + ')   JS / TS · import rows from ' + JSON.stringify('./' + path));
+        }} />}
+      {tool === 'book' && canRun(language) && <Workbook lang={lang} files={actionFiles} view={view} controls={cellCommands}
+        busy={busy || !current} insert={destination && !invalidPath && !otherDrafts ? output => insertOutput(output, true) : undefined} />}
       {tool === 'snippets' && snippetKey && <SnippetPanel key={snippetKey} storage={snippetKey} language={language}
         lang={lang} busy={busy || !current} insert={body => insertSnippet(view.current, body)} />}
       {tool === 'versions' && versionKey && <FileHistory key={versionKey} storage={versionKey} name={name}

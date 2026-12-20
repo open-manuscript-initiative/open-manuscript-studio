@@ -1,11 +1,12 @@
-import { relativePath, scriptKey, type fileIndex } from '../../../model/codeFiles';
+import { validProjectPath, relativePath, scriptKey, type fileIndex } from '../../../model/codeFiles';
 import type { Node } from '@babel/types';
 import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common';
 
-export type Reference = { pythonBinding?: 'implicit' | 'nested'; typeOnly?: boolean; commonJS?: boolean; from: number; to: number; name: string; kind: 'script' | 'file' | 'module' | 'relative' };
+export type Reference = { pythonBinding?: 'implicit' | 'nested'; typeOnly?: boolean; commonJS?: boolean; from: number; to: number; name: string; kind: 'data' | 'script' | 'file' | 'module' | 'relative' };
 export type Collect = (ref: Reference) => void;
 
 export function referenceKey(from: string, language: string, ref: Reference) {
+  if (ref.kind === 'data') return validProjectPath(ref.name) && ref.name.endsWith('.json') ? ref.name : undefined;
   if (ref.kind === 'script') return scriptKey(from, ref.name);
   const path = language === 'html' || language === 'css' ? ref.name.split(/[?#]/, 1)[0]! : ref.name;
   return relativePath(ref.kind === 'module' ? '' : from, path);
@@ -14,7 +15,7 @@ export function referenceKey(from: string, language: string, ref: Reference) {
 export function resolveReference(index: ReturnType<typeof fileIndex>, language: string, ref: Reference, from: string) {
   if (language === 'python') {
     const key = referenceKey(index.pythonPath(from) ?? from, language, ref);
-    return key ? index.python(key) : [];
+    return key ? ref.kind === 'data' ? index.lookup(key) : index.python(key) : [];
   }
   const key = referenceKey(from, language, ref);
   return !key ? [] : ref.kind === 'script' ? index.script(key) : index.lookup(key);
@@ -54,6 +55,15 @@ export function grammarReference(language: string, ref: SyntaxNodeRef, source: s
       collect({ from: node.from, to: node.to, name, kind: 'file' });
     }
   };
+  if (language === 'python' && ref.name === 'CallExpression') {
+    const target = ref.node.firstChild;
+    const args = ref.node.getChild('ArgList');
+    const literal = args?.getChild('String');
+    if (target && text(target) === 'omi.data' && literal && args?.firstChild?.nextSibling?.from === literal.from &&
+        /^(['"])[^'"]+\1$/.test(text(literal))) {
+      collect({ from: literal.from, to: literal.to, name: unquote(literal), kind: 'data' });
+    }
+  }
   if (language === 'python' && ref.name === 'ImportStatement') {
     const nodes = children(ref.node);
     const from = nodes[0]?.name === 'from';

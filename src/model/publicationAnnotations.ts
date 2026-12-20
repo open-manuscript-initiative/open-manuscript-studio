@@ -85,11 +85,12 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
     const content = contentView(block.content, true);
     if (!block.visual && block.content && !content) return null;
     let table = block.visual;
-    if ((table?.kind === 'table' || table?.kind === 'chart') && (table.sourceCodeBlockId !== undefined || table.sourceCodeDigest !== undefined || table.sourceCodeInputs !== undefined || table.resultHistory !== undefined)) {
+    if ((table?.kind === 'table' || table?.kind === 'chart') && (table.sourceCodeBlockId !== undefined || table.sourceCodeDigest !== undefined || table.sourceCodeInputs !== undefined || table.sourceCodeRun !== undefined || table.resultHistory !== undefined)) {
       table = { ...table };
       delete table.sourceCodeBlockId;
       delete table.sourceCodeDigest;
       delete table.sourceCodeInputs;
+      delete table.sourceCodeRun;
       delete table.resultHistory;
     }
     if(table?.kind==='table'&&table.cellContent&&(!options.preserveHiddenText||privateIds.size)) return {...block,content,visual:projectTable(table)};

@@ -1,3 +1,4 @@
+import { watchValue } from '../runtime/watch';
 import { useState } from 'react';
 import { projectTools } from '../../../i18n/projectTools';
 import type { ObjectTree, Point, Scalar } from '../runtime/debugFrames';
@@ -25,7 +26,7 @@ export function DebugStack({ previous, point, files, lang, watches, jump }: {
   const source = files.find(item => item.name === file)!.source;
   const lines = source.split('\n');
   const start = Math.max(0, line - 3);
-  const variables = (p?: Point) => new Map<string, Scalar | ObjectTree>([...p?.locals ?? [], ...p?.objects ?? []]);
+  const variables = (p?: Point) => new Map(watches.map(name => [name, watchValue(name, p)?.value]));
   const before = variables(previous);
   const values = variables(point);
   const objects = point.objects?.filter(([name]) => !watches.includes(name));

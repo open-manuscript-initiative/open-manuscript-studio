@@ -424,3 +424,8 @@
   padding-inline: .35rem; font: 12px/1.6 ui-monospace, monospace;
 }
 .omi-code-editor .code-title .code-palette-button + button { margin-left: 0; }
+.omi-code-editor .code-workbook article { border-inline-start: 3px solid #34796f; padding: .3rem .6rem; margin-block: .4rem; background: #f7faf9; }
+.omi-code-editor .code-workbook strong { overflow-wrap: anywhere; min-width: 0; }
+.omi-code-editor .code-workbook article pre { margin: .25rem 0; border-top: 1px solid #dfebea; }
+.omi-code-editor .code-run-record { overflow-wrap: anywhere; max-height: 23dvh; overflow: auto; padding: .4rem; }
+.omi-code-editor .code-run-record pre { white-space: pre-wrap; }

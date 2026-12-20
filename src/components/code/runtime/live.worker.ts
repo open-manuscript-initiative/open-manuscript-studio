@@ -1,12 +1,13 @@
 import { type Ask } from './consoleInput';
 import { execute, type Pause } from './execute';
 import { liveScript } from './liveScript';
-import { decodePoint, lineLimits, shouldPause, type Advance, type Point, type Settings } from './debugFrames';
+import { formatLog, placeholders, watchValue } from './watch';
+import { decodePoint, matchesStop, lineLimits, shouldPause, type Advance, type Point, type Settings } from './debugFrames';
 import type { Job, Result } from './protocol';
 
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent) => void) | null;
-  postMessage: (data: Result | { output: string; prompt: string; sequence: number } | { point: Point; sequence: number }) => void;
+  postMessage: (data: Result | { log: string } | { output: string; prompt: string; sequence: number } | { point: Point; sequence: number }) => void;
 };
 
 scope.onmessage = async ({ data }: MessageEvent<{ job: Job; settings: Settings }>) => {
@@ -14,8 +15,11 @@ scope.onmessage = async ({ data }: MessageEvent<{ job: Job; settings: Settings }
   const { job, settings } = data;
   const limits = lineLimits(job.project!);
   let stops = settings.stops;
-  job.priority = [...new Set([...settings.watches, ...stops.flatMap(s => s.condition ? [s.condition.key] : [])])];
-  let advance: Advance = stops.length ? 'continue' : 'into';
+  job.exceptions = settings.exceptions;
+  let logpoints = stops.filter(stop => stop.log);
+  const expressions = [...settings.watches, ...stops.flatMap(s => placeholders(s.log ?? ''))];
+  job.priority = [...new Set([...expressions.flatMap(expr => watchValue(expr)?.roots ?? []), ...stops.flatMap(s => s.condition ? [s.condition.key] : [])])];
+  let advance: Advance = stops.length || settings.exceptions ? 'continue' : 'into';
   let depth = 0;
   let sequence = 0;
   const ask: Ask | undefined = job.config?.interactive ? (output, prompt) =>
@@ -27,14 +31,15 @@ scope.onmessage = async ({ data }: MessageEvent<{ job: Job; settings: Settings }
       };
       scope.postMessage({ output, prompt, sequence: ++sequence });
     }) : undefined;
-  const pause: Pause = row => {
-    const point = decodePoint(row, limits);
-    if (!point || !shouldPause(point, stops, advance, depth)) return;
+  let last: Point | undefined;
+  let logged = 0;
+  function suspend(point: Point) {
     return new Promise<void>(resume => {
       scope.onmessage = ({ data: command }) => {
         if (command.sequence !== sequence) return;
         scope.onmessage = null;
         stops = command.stops;
+        logpoints = stops.filter(stop => stop.log);
         depth = point.stack.length;
         advance = command.step;
         resume();
@@ -42,9 +47,25 @@ scope.onmessage = async ({ data }: MessageEvent<{ job: Job; settings: Settings }
       scope.postMessage({ point, sequence: ++sequence });
     });
   };
+  const pause: Pause = row => {
+    const point = decodePoint(row, limits);
+    if (!point) return;
+    if (settings.exceptions) last = point;
+    if (point.exception && settings.exceptions && point.exception !== 'throw') return suspend(point);
+    if (logged <= 100) for (const { log, ...stop } of logpoints) {
+      if (!log || !matchesStop(point, [stop])) continue;
+      if (logged++ === 100) { scope.postMessage({ log: '' }); break; }
+      scope.postMessage({ log: (stop.file + ':' + stop.line + ' · ' + formatLog(log, point)).slice(0, 512) });
+    }
+    if ((point.exception && settings.exceptions) || shouldPause(point, stops, advance, depth)) return suspend(point);
+  };
   try {
     const js = job.language === 'javascript' || job.language === 'typescript';
-    scope.postMessage(await (js ? liveScript(job, pause, ask) : execute(job, job.config ? undefined : pause, ask)));
+    const result = await (js ? liveScript(job, pause, ask) : execute(job, job.config ? undefined : pause, ask));
+    if (result.status === 'failed' && last && !last.exception && job.language !== 'python') {
+      await suspend({ ...last, exception: '<failed>' });
+    }
+    scope.postMessage(result);
   } catch (error) {
     scope.postMessage({ status: 'failed', output: String(error).slice(0, 1024) });
   }

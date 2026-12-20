@@ -10,6 +10,7 @@ export interface RunPlan {
   bindings: Map<string, ProjectFile>;
   inputs: string[];
   commonJS: boolean;
+  data?: Map<string, string>;
   pythonNames?: Map<string, string>;
 }
 
@@ -21,6 +22,7 @@ export function planRun(files: ProjectFile[]): RunPlan {
   const entry = files[0]!;
   const script = ['javascript', 'typescript'].includes(entry.language);
   const python = entry.language === 'python';
+  const data = new Map<string, string>();
   const pythonNames = new Map<string, string>();
   if (python && !index.pythonPins && files.some(f => f.name.startsWith('vendor/python/'))) {
     throw new Error('Invalid Python package lock: ' + lockName);
@@ -70,6 +72,13 @@ export function planRun(files: ProjectFile[]): RunPlan {
         throw new Error(location() + ' — missing or external dependency: ' + key);
       }
       const j = matches[0]!;
+      if (python && ref.kind === 'data') {
+        const input = files[j]!;
+        if (input.language !== 'json' || !fits(input.source)) throw new Error('Invalid data file: ' + key);
+        try { JSON.parse(input.source); } catch { throw new Error('Invalid JSON: ' + key); }
+        data.set(key, input.source);
+        continue;
+      }
       if (visiting.has(j)) {
         const path = [...visiting, j];
         const loop = path.slice(path.indexOf(j)).map(n => files[n]!.name).join(' → ');
@@ -85,5 +94,5 @@ export function planRun(files: ProjectFile[]): RunPlan {
   visit(0);
   const keys = [...inputs].sort();
   if (!validInputs(keys)) throw new Error('Too many or oversized import names');
-  return { entry, modules, bindings, inputs: keys, commonJS, ...(python && { pythonNames }) };
+  return { entry, modules, bindings, inputs: keys, commonJS, ...(python && { pythonNames, data }) };
 }

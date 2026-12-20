@@ -87,7 +87,12 @@ export async function runScript(vm: QuickJS, plan: RunPlan) {
 // virtual modules. The isolated interpreter retains its bundled standard library.
 export const pythonProject = (trace = '') => `
 import importlib.util
-entry, source, modules, argv, entry_path = json.loads(sys.stdin.buffer.readline())
+entry, source, modules, argv, entry_path, datasets, cell_start = json.loads(sys.stdin.buffer.readline())
+def project_data(name):
+    if name not in datasets:
+        raise KeyError("Use a literal project JSON path in omi.data()")
+    return json.loads(datasets[name])
+omi.data = project_data
 sys.argv[1:] = argv
 def parent(key):
     return "_omi_project" + ("." + key.rpartition(".")[0] if "." in key else "")
@@ -127,13 +132,23 @@ sys.meta_path.insert(0, ProjectLoader())
 sys.argv[0] = main.__file__ = entry
 main.__package__ = parent(entry_path.replace("/", ".")[:-3])
 ${trace}
+if cell_start:
+    import contextlib, io
+    class Discard(io.TextIOBase):
+        def write(self, text):
+            return len(text)
+    lines = source.split("\\n")
+    with contextlib.redirect_stdout(Discard()):
+        exec(compile("\\n".join(lines[:cell_start]), entry, "exec"), main.__dict__)
+    source = "\\n" * cell_start + "\\n".join(lines[cell_start:])
 exec(compile(source, entry, "exec"), main.__dict__)
 `;
 
-export function pythonInput(plan: RunPlan, args: string[] = []) {
+export function pythonInput(plan: RunPlan, args: string[] = [], cellStart = 0) {
   const modules = Object.create(null) as Record<string, string[]>;
   for (const file of plan.modules) modules[(plan.pythonNames?.get(file.name) ?? file.name).replace(/\.py$/i, '').replaceAll('/', '.')] = [file.name, file.source];
-  return JSON.stringify([plan.entry.name, plan.entry.source, modules, args, plan.pythonNames?.get(plan.entry.name) ?? plan.entry.name]) + '\n';
+  return JSON.stringify([plan.entry.name, plan.entry.source, modules, args, plan.pythonNames?.get(plan.entry.name) ?? plan.entry.name,
+    Object.fromEntries(plan.data ?? []), cellStart]) + '\n';
 }
 
 // A byte-length framed stdin stream keeps filenames and bodies out of the
@@ -151,7 +166,12 @@ local function read()
   if size == "0" then return "" end
   return assert(io.read(tonumber(size)))
 end
+local onFailure
 local function report(message)
+  if onFailure then
+    debug.sethook()
+    onFailure("exception")
+  end
   io.stderr:write(debug.traceback(tostring(message), 2), "\n")
   io.stderr:flush()
 end

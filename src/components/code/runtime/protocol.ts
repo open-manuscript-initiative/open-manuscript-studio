@@ -11,7 +11,7 @@ export const maxOutput = 64 * 1024;
 export const timeLimit = 5000;
 export const coverageLimit = 12000;
 export type LineReport = { name: string; lines: number[] };
-export type Job = { coverage?: boolean; config?: import('./consoleInput').RunInput; priority?: string[]; trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
+export type Job = { exceptions?: boolean; cellStart?: number; coverage?: boolean; config?: import('./consoleInput').RunInput; priority?: string[]; trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
 export type Result = { coverage?: LineReport[]; status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
 
 export function decodeResult(data: unknown): Result | undefined {

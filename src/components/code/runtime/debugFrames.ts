@@ -1,11 +1,12 @@
+import { placeholders, watchValue } from './watch';
 import type { ProjectFile } from '../checks/project';
 
 export type Scalar = string | number | boolean | null;
 export type StackEntry = { file: string; name: string; line: number };
 export type ObjectTree = { kind: string; items: [string, Scalar | ObjectTree][]; cut?: boolean };
-export type Point = { objects?: [string, ObjectTree][]; stack: StackEntry[]; locals: [string, Scalar][] };
-export type Stop = { file: string; line: number; condition?: { key: string; op: string; value: Scalar } };
-export type Settings = { stops: Stop[]; watches: string[] };
+export type Point = { exception?: string; objects?: [string, ObjectTree][]; stack: StackEntry[]; locals: [string, Scalar][] };
+export type Stop = { log?: string; file: string; line: number; condition?: { key: string; op: string; value: Scalar } };
+export type Settings = { exceptions?: boolean; stops: Stop[]; watches: string[] };
 export const rowLimit = 32768;
 
 const identifier = /^[$_\p{ID_Start}][$\p{ID_Continue}]{0,47}$/u;
@@ -14,13 +15,18 @@ const scalar = (v: unknown) => v === null || typeof v === 'boolean' ||
   (typeof v === 'string' && v.length <= 128);
 
 export function settings(entry: string, lines: Set<number>, watches: string,
-  rows: { file: string; line: number; condition: string }[], limits: Map<string, number>): Settings | undefined {
+  rows: { file: string; line: number; condition: string; log?: string }[], limits: Map<string, number>): Settings | undefined {
   const stops: Stop[] = [...lines].map(line => ({ file: entry, line }));
-  const names = [...new Set(watches.split(/[,\s]+/).filter(Boolean))];
-  if (names.length > 12 || names.some(name => !identifier.test(name))) return;
-  for (const { file, line, condition } of rows) {
+  const names = [...new Set(watches.split(',').flatMap(text => {
+    const words = text.trim().split(/\s+/);
+    return words.every(word => identifier.test(word)) ? words : [text.trim()];
+  }).filter(Boolean))];
+  if (names.length > 12 || names.some(name => !watchValue(name))) return;
+  for (const { file, line, condition, log } of rows) {
+    const target = log?.trim() ? { file, line, log } : { file, line };
+    if (log && (log.length > 192 || placeholders(log).some(expr => !watchValue(expr)))) return;
     if (!Number.isInteger(line) || line < 1 || line > (limits.get(file) ?? 0)) return;
-    if (!condition.trim()) { stops.push({ file, line }); continue; }
+    if (!condition.trim()) { stops.push(target); continue; }
     const match = /^(\S+?)\s*(==|!=|>=|<=|>|<)\s*(.+)$/u.exec(condition.trim());
     if (!match || !identifier.test(match[1]!)) return;
     const [, key, op, literal] = match;
@@ -31,14 +37,15 @@ export function settings(entry: string, lines: Set<number>, watches: string,
       else value = JSON.parse(/^(True|False)$/.test(literal!) ? literal!.toLowerCase() : literal!);
     } catch { return; }
     if (!scalar(value) || (typeof value !== 'number' && !['==', '!='].includes(op!))) return;
-    stops.push({ file, line, condition: { key: key!, op: op!, value } });
+    stops.push({ ...target, condition: { key: key!, op: op!, value } });
   }
   return { stops, watches: names };
 }
 
 export function matchesStop({ stack, locals }: Point, stops: Stop[]) {
   const top = stack[0]!;
-  return stops.some(({ file, line, condition }) => {
+  return stops.some(({ file, line, condition, log }) => {
+    if (log) return false;
     if (file !== top.file || line !== top.line) return false;
     if (!condition) return true;
     const { key, op, value } = condition;
@@ -59,7 +66,8 @@ export function lineLimits(files: ProjectFile[]) {
 // Treat guest output as untrusted, even on the private debug channel.
 export function readPoint(data: unknown, limits: Map<string, number>): Point | undefined {
   if (!data || typeof data !== 'object') return;
-  const { stack, locals, objects } = data as Partial<Point>;
+  const { stack, locals, objects, exception } = data as Partial<Point>;
+  if (exception !== undefined && (typeof exception !== 'string' || exception.length > 96)) return;
   if (!Array.isArray(stack) || !stack.length || stack.length > 32 || !Array.isArray(locals) || locals.length > 40) return;
   for (const frame of stack) {
     if (!frame || typeof frame.name !== 'string' || frame.name.length > 96 ||
@@ -69,7 +77,8 @@ export function readPoint(data: unknown, limits: Map<string, number>): Point | u
     if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' ||
         pair[0].length > 96 || !scalar(pair[1])) return;
   }
-  if (objects === undefined) return { stack, locals };
+  const base = exception ? { stack, locals, exception } : { stack, locals };
+  if (objects === undefined) return base;
   let remaining = 48;
   const pair = (row: unknown): row is [string, unknown] =>
     Array.isArray(row) && row.length === 2 && typeof row[0] === 'string' && row[0].length <= 96;
@@ -81,7 +90,7 @@ export function readPoint(data: unknown, limits: Map<string, number>): Point | u
       items.every(item => --remaining >= 0 && pair(item) && (scalar(item[1]) || tree(item[1], depth + 1)));
   }
   if (!Array.isArray(objects) || objects.length > 12 || !objects.every(p => pair(p) && tree(p[1], 0))) return;
-  return { stack, locals, objects };
+  return { ...base, objects };
 }
 
 export function decodePoint(row: string, limits: Map<string, number>) {

@@ -5,7 +5,7 @@ export const liveJS = (paths: string[]) => String.raw`
 ((send, paths) => {
   delete globalThis.__pause;
   const known = new Set(paths);
-  globalThis.__omiStep = (line, watches, index) => {
+  globalThis.__omiStep = (line, watches, index, throwing) => {
     const stack = [];
     for (const row of new Error().stack.split("\n").slice(1)) {
       const match = /^\s*at (.*?) \((.*):(\d+):\d+\)$/.exec(row);
@@ -47,12 +47,12 @@ export const liveJS = (paths: string[]) => String.raw`
         else if (v && typeof v === "object" && objects.length < 12 && remaining > 0) objects.push([key,inspect(v,0)]);
       } catch {}
     }
-    const row = JSON.stringify({stack, locals, objects});
+    const row = JSON.stringify({stack, locals, objects, exception: throwing ? "throw" : undefined});
     send("@omi:" + (row.length <= 32760 ? row : JSON.stringify({stack,locals})));
   };
 })(globalThis.__pause, ${JSON.stringify(paths)});`;
 
-export const livePython = (names: string[]) => String.raw`
+export const livePython = (names: string[], exceptions = false) => String.raw`
 import os
 paths = {entry, *(pair[0] for pair in modules.values())}
 priority = ${JSON.stringify(names)}
@@ -86,7 +86,7 @@ def snapshot(value, depth, ancestors, budget):
 def trace(frame, event, arg):
     if frame.f_code.co_filename not in paths:
         return None
-    if event == "line":
+    if event == "line" or (event == "exception" and ${exceptions ? 'True' : 'False'} and arg[2].tb_next is None):
         stack, values, objects, budget = [], [], [], [48]
         current = frame
         while current and len(stack) < 32:
@@ -109,6 +109,7 @@ def trace(frame, event, arg):
                 except Exception: pass
             if len(values) >= 40: break
         row = dict(stack=stack, locals=values, objects=objects)
+        if event == "exception": row["exception"] = arg[0].__name__[:96]
         encoded = json.dumps(row,separators=(",",":")).encode()
         if len(encoded) > 32760:
             del row["objects"]
@@ -118,14 +119,14 @@ def trace(frame, event, arg):
 sys.settrace(trace)
 `;
 
-export const liveLua = (names: string[]) => String.raw`
+export const liveLua = (names: string[], exceptions = false) => String.raw`
   local function quote(s)
     return '"' .. s:gsub('[%z\1-\31"\\]', function(c)
       return string.format("\\u%04x", string.byte(c))
     end) .. '"'
   end
   local priority = {${names.map(name => JSON.stringify(name)).join(',')}}
-  debug.sethook(function(_, line)
+  local function capture(event)
     local stack, vars, seen, objects, ancestors = {}, {}, {}, {}, {}
     local budget = 48
     local function inspect(v, depth)
@@ -159,22 +160,25 @@ export const liveLua = (names: string[]) => String.raw`
       end
       if encoded then table.insert(vars, "["..quote(key)..","..encoded.."]") end
     end
+    local current
     for level = 2, 128 do
       local info = debug.getinfo(level, "nSl")
       if not info or #stack >= 32 then break end
       if sources[info.source] and info.currentline > 0 then
+        current = current or level
         table.insert(stack, '{"file":'..quote(info.source:sub(2))..',"line":'..info.currentline..
           ',"name":'..quote((info.name or info.what):sub(1,48))..'}')
-      elseif level == 2 then return end
+      elseif level == 2 and event ~= "exception" then return end
     end
+    if not current then return end
     local env, keys = {}, {}
     for i = 1, 256 do
-      local key, v = debug.getlocal(2, i)
+      local key, v = debug.getlocal(current, i)
       if not key then break end
       env[key] = {v}
       table.insert(keys, key)
     end
-    local fn = debug.getinfo(2, "f").func
+    local fn = debug.getinfo(current, "f").func
     for i = 1, 256 do
       local key, v = debug.getupvalue(fn, i)
       if not key then break end
@@ -186,8 +190,11 @@ export const liveLua = (names: string[]) => String.raw`
     end
     for _, key in ipairs(keys) do add(key, env[key][1]) end
     local head = '@omi:{"stack":['..table.concat(stack,",")..'],"locals":['..table.concat(vars,",")..']'
+    if event == "exception" then head = head..',"exception":"Lua"' end
     local extra = ',"objects":['..table.concat(objects,",")..']'
     io.stderr:write(head..(#head + #extra < 32760 and extra or "")..'}')
     io.stderr:flush()
-  end, "l")
+  end
+  ${exceptions ? 'onFailure = capture' : ''}
+  debug.sethook(capture, "l")
 `;

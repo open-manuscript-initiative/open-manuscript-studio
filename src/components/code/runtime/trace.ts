@@ -4,7 +4,8 @@ import type { ProjectFile } from '../checks/project';
 
 // Instrument only statement lists, inside the worker. Do not insert statements
 // into an unbraced if/loop, directive prologue, or a string literal.
-export function traceScript(file: ProjectFile, index?: number, priority: string[] = [], cover?: (line: number) => void) {
+export function traceScript(file: ProjectFile, index?: number, priority: string[] = [], cover?: (line: number) => void, exceptions = false) {
+  const throws = new Set<number>();
   const { source, language } = file;
   const root = parse(source, { sourceType: 'unambiguous', attachComment: false,
     plugins: language === 'typescript' ? ['typescript'] : [] }).program;
@@ -18,6 +19,7 @@ export function traceScript(file: ProjectFile, index?: number, priority: string[
     const node = stack.pop()!;
     if (node.type === 'Program' || node.type === 'BlockStatement') {
       for (const statement of node.body) {
+        if (exceptions && statement.start != null && statement.type === 'ThrowStatement') throws.add(statement.start);
         if (statement.start != null && statement.loc && !statement.type.startsWith('TS') &&
             statement.type !== 'ImportDeclaration') sites.set(statement.start, statement.loc.start.line);
       }
@@ -47,7 +49,7 @@ export function traceScript(file: ProjectFile, index?: number, priority: string[
     if (cover) {
       cover(line);
       script += ';globalThis.__omiHit(' + index + ',' + line + ');';
-    } else script += ';globalThis.__omiStep(' + line + ',[' + watched + '],' + (index ?? 0) + ');';
+    } else script += ';globalThis.__omiStep(' + line + ',[' + watched + '],' + (index ?? 0) + (throws.has(offset) ? ',true' : '') + ');';
     cursor = offset;
     if (script.length > 1024 * 1024) throw new RangeError('Debug trace too large');
   }

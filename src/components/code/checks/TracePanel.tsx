@@ -1,3 +1,4 @@
+import { computation } from '../../../i18n/computation';
 import { EditorView } from '@codemirror/view';
 import { highlightStop } from './debugGutter';
 import { newSession, parseLines, withLines, type DebugSession } from './breakpoints';
@@ -16,6 +17,8 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
   files: (ProjectFile & { id: string })[]; lang: string; busy: boolean; jump: (pos: { from: number; to: number }) => void;
 }) {
   const copy = projectTools(lang);
+  const calc = computation(lang);
+  const [logs, setLogs] = useState<string[]>([]);
   const code = codeEditorCopy(lang);
   const { language, source, id, name } = files[0]!;
   const [frame, pause] = useState<LiveFrame>();
@@ -68,12 +71,14 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
     const controller = new AbortController();
     active.current = controller;
     remember(undefined);
+    setLogs([]);
     setLive(true);
     setRunning(true);
     load([]);
     report('');
     try {
-      const result = await liveRun(files, config, controller.signal, pause);
+      const result = await liveRun(files, { ...config, exceptions: markers.exceptions }, controller.signal, pause,
+        undefined, undefined, message => setLogs(current => [...current, message || calc.more]));
       report(controller.signal.aborted ? code.stopped : code[result.status] +
         ('output' in result && result.output ? '\n' + result.output : ''));
     } catch { report(controller.signal.aborted ? code.stopped : code.unavailable); }
@@ -114,8 +119,10 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
     <small>{copy.toggleStop}</small>
     {supported && others.length > 0 && <p>{copy.otherStops} {others.map(item => item.file + ':' + item.line).join(', ')}</p>}
     {(markers.lines.size > 0 || rows.length > 0) && <button type="button" disabled={running && !frame}
-      onClick={() => setMarkers({ ...newSession(), watch })}>{copy.clearStops}</button>}
+      onClick={() => setMarkers({ ...newSession(), watch, exceptions: markers.exceptions })}>{copy.clearStops}</button>}
     {supported && <fieldset className="code-debug-options" disabled={running && !frame}>
+      <label><input type="checkbox" disabled={running} checked={!!markers.exceptions}
+        onChange={event => setMarkers({ ...markers, exceptions: event.target.checked })} />{calc.exception}</label>
       {rows.map((row, i) => {
         const target = candidates.find(file => file.id === row.id);
         if (!target) return null;
@@ -126,6 +133,8 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
           </select>
           <input aria-label={copy.stopLine} type="number" min={1} max={limits.get(target.name)} value={row.line || ''}
             onChange={event => change({ line: Number(event.target.value) })} />
+          <input aria-label={calc.log} placeholder={calc.log} maxLength={192} value={row.log ?? ''}
+            onChange={event => change({ log: event.target.value })} />
           <input aria-label={copy.condition} placeholder="x >= 2" maxLength={192} value={row.condition}
             onChange={event => change({ condition: event.target.value })} />
           <button type="button" aria-label={copy.removeStop} onClick={() => update(rows.filter(item => item !== row))}>×</button>
@@ -137,12 +146,15 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
         const value = event.target.value;
         setMarkers(prev => ({ ...prev, watch: value }));
       }} /></label>
-      <small>{copy.watchHint}</small>
+      <small>{copy.watchHint} {calc.logHint}</small>
       {!config && <p role="alert">{copy.badStop}</p>}
     </fieldset>}
     {supported && !running && <button type="button" disabled={!config || busy || !source.trim()} onClick={start}>{copy.live}</button>}
     {live && <strong role="status">{frame ? copy.paused + ' · ' + frame.stack[0]!.line + ' · ' + frame.stack[0]!.file : code.running}</strong>}
+    {!!logs.length && <section aria-label={calc.logs}><strong>{calc.logs}</strong><pre>{logs.join('\n')}</pre></section>}
     {frame && <>
+      {frame.exception && <p>{frame.exception === '<failed>' ? calc.failed : calc.raised + ' · ' + frame.exception}</p>}
+      {frame.exception !== '<failed>' && <>
       {frame.stack.length >= 32 && <p>{copy.depthLimit}</p>}
       <button type="button" disabled={!config} onClick={() => resume('into')}>{copy.single}</button>
       <button type="button" disabled={!config || frame.stack.length >= 32} onClick={() => resume('over')}>{copy.over}</button>
@@ -152,6 +164,7 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
         const state = view.current?.state;
         if (state) resume({ file: name, line: state.doc.lineAt(state.selection.main.head).number });
       }}>{copy.toCursor}</button>
+      </>}
       <button type="button" disabled={!config} onClick={() => resume('continue')}>{copy.continueRun}</button>
     </>}
     {running ? <button type="button" onClick={() => active.current?.abort()}>{code.stop}</button> :

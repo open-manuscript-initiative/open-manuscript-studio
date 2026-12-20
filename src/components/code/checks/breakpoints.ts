@@ -3,7 +3,8 @@ import type { Dispatch, SetStateAction } from 'react';
 
 export type Breakpoints = {
   lines: Map<string, string>;
-  rows: { id: string; line: number; condition: string }[];
+  exceptions?: boolean;
+  rows: { log?: string; id: string; line: number; condition: string }[];
   watch: string;
 };
 export type DebugSession = [Breakpoints, Dispatch<SetStateAction<Breakpoints>>];

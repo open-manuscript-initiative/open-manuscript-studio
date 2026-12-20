@@ -42,7 +42,7 @@ export async function liveScript(job: Job, pause: Pause, ask?: Ask): Promise<Res
     // Strip types before adding reads of imports. A type-only usage would
     // otherwise turn into a live import of a symbol that does not exist.
     const js: ProjectFile = { ...file, source: script(file), language: 'javascript' };
-    return { ...js, source: traceScript(js, index, job.priority) };
+    return { ...js, source: traceScript(js, index, job.priority, undefined, job.exceptions) };
   }
   if (!job.config) {
     plan.entry = instrument(plan.entry, 0);

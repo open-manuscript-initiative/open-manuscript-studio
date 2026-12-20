@@ -10,7 +10,8 @@ export type LiveFrame = Point & { resume: (step: Advance, stops: Stop[]) => void
 const unavailable = { status: 'unavailable' } as const;
 
 export async function liveRun(files: ProjectFile[], settings: Settings, signal: AbortSignal,
-  onPause: (frame: LiveFrame) => void, config?: RunInput, onInput?: (question: Question) => void): Promise<LocalOutcome> {
+  onPause: (frame: LiveFrame) => void, config?: RunInput, onInput?: (question: Question) => void,
+  onLog?: (message: string) => void): Promise<LocalOutcome> {
   const { source, language } = files[0]!;
   if (!canRun(language) || language === 'sql') return unavailable;
   if (config && (!validInput(config) || (config.interactive && (!canAsk(language) || !onInput)))) return unavailable;
@@ -29,6 +30,7 @@ export async function liveRun(files: ProjectFile[], settings: Settings, signal: 
     let started = performance.now();
     let sequence = 0;
     let inputLength = 0;
+    let logs = 0;
     let paused = false;
     const timeout = () => finish({ status: 'timeout' });
     let timer = setTimeout(timeout, remaining);
@@ -45,6 +47,7 @@ export async function liveRun(files: ProjectFile[], settings: Settings, signal: 
     worker.onerror = worker.onmessageerror = abort;
     worker.onmessage = ({ data }) => {
       if (finished || paused) return;
+      if (!config && typeof data?.log === 'string' && data.log.length <= 512 && logs++ <= 100) return onLog?.(data.log);
       clearTimeout(timer);
       remaining -= performance.now() - started;
       if (remaining <= 0) return timeout();

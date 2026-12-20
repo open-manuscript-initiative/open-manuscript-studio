@@ -1,3 +1,5 @@
+import { runtimeName, validRun } from '../model/runRecord';
+import type { OmiCodeRun } from '../types/omi';
 import { hitLimit, type SourceChange } from '../model/projectSearch';
 import { readRename, validRename, type RenameEdit } from '../model/codeRename';
 import { recordResult } from '../model/resultHistory';
@@ -153,6 +155,8 @@ export type ResultStatus = 'current' | 'outdated' | 'unverified' | 'missingSourc
 export function compareResult(data: DataVisual, digest: string): ResultStatus {
   const saved = data.sourceCodeDigest;
   if (!saved || saved === 'linked:' + digest) return 'unverified';
+  if (data.sourceCodeRun && (!validRun(data.sourceCodeRun) ||
+      runtimeName(data.sourceCodeRun.language) !== data.sourceCodeRun.runtime)) return 'outdated';
   return saved === digest ? 'current' : 'outdated';
 }
 
@@ -231,8 +235,8 @@ export type CodeInsertion =
   | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
   | { kind: 'source'; appendId?: string; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean }
-  | { kind: 'output'; output: CodeOutput; runDigest?: string; inputs?: string[]; refreshId?: string; linkSource?: boolean }
-  | { kind: 'both'; runDigest?: string; inputs?: string[]; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
+  | { kind: 'output'; output: CodeOutput; runDigest?: string; inputs?: string[]; runRecord?: OmiCodeRun; refreshId?: string; linkSource?: boolean }
+  | { kind: 'both'; runDigest?: string; inputs?: string[]; runRecord?: OmiCodeRun; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
 // Never interpret source as HTML, and never replace a selection containing notes or citations.
@@ -313,6 +317,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
     if (!sourceId || !target || target.linked === insertion.enabled) return null;
     const data = { ...target.data };
     delete data.resultHistory;
+    delete data.sourceCodeRun;
     delete data.sourceCodeInputs;
     if (insertion.enabled) {
       data.sourceCodeBlockId = sourceId;
@@ -365,7 +370,9 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
     const setRun = (data: DataVisual, linked: boolean) => {
       delete data.sourceCodeInputs;
       delete data.sourceCodeDigest;
+      delete data.sourceCodeRun;
       if (!linked) return;
+      if (validRun(insertion.runRecord)) data.sourceCodeRun = insertion.runRecord;
       data.sourceCodeDigest = insertion.runDigest ?? (insertion.kind === 'both'
         ? sourceDigest(insertion.language, insertion.text) : blockDigest($from.parent));
       if (insertion.inputs?.length && validInputs(insertion.inputs)) data.sourceCodeInputs = insertion.inputs;
