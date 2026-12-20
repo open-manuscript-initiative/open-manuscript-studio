@@ -49,7 +49,7 @@ export async function liveRun(files: ProjectFile[], settings: Settings, signal: 
     }
     const abort = () => finish(unavailable);
     signal.addEventListener('abort', abort, { once: true });
-    if (signal.aborted) return abort();
+    if (signal.aborted) { abort(); return; }
     worker.onerror = worker.onmessageerror = abort;
     worker.onmessage = ({ data }) => {
       if (finished || paused) return;

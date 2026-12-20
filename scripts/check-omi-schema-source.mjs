@@ -6,13 +6,27 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(readFileSync(resolve(root, 'src/schemas/omi-schema-source.json'), 'utf8'));
+const requiredSources = new Map([
+  ['src/schemas/omi-manuscript-0.3.schema.json', 'static/schemas/omi-manuscript-0.3.schema.json'],
+  ['src/schemas/text-box-content-0.1.schema.json', 'static/schemas/text-box-content-0.1.schema.json'],
+  ['src/schemas/fixtures/text-box-content-0.1.json', 'static/examples/text-box-content/0.1.json'],
+  ['src/schemas/research-project-0.1.schema.json', 'static/schemas/research-project-0.1.schema.json'],
+  ['src/schemas/fixtures/research-project-0.1.json', 'static/examples/research-project/0.1.json'],
+  ['src/schemas/studio-image-authoring-1.schema.json', 'static/schemas/studio-image-authoring-1.schema.json'],
+  ['src/schemas/studio-image-authoring-2.schema.json', 'static/schemas/studio-image-authoring-2.schema.json'],
+  ['src/schemas/studio-image-authoring-3.schema.json', 'static/schemas/studio-image-authoring-3.schema.json'],
+  ['server/src/contracts/omi-jats-images-1.schema.json', 'static/schemas/omi-jats-images-1.schema.json'],
+  ['server/src/contracts/omi-svg-static-v1.json', 'static/profiles/omi-svg-static-v1.json'],
+  ['tests/fixtures/omi-svg-static-v1.json', 'static/examples/omi-svg-static-v1.json'],
+  ['tests/fixtures/omi-jats-images-1.json', 'static/examples/omi-jats-images-1.json'],
+  ['src/schemas/studio-code-authoring-1.schema.json', 'static/schemas/studio-code-authoring-1.schema.json'],
+  ['src/schemas/fixtures/studio-code-authoring-1.json', 'static/examples/studio-code-authoring/1.json'],
+]);
 if (manifest.repository !== 'open-manuscript-initiative/omi' || !/^[a-f0-9]{40}$/.test(manifest.revision)
-  || !Array.isArray(manifest.schemas) || new Set(manifest.schemas.map(schema => schema.path)).size !== 12
-  || manifest.schemas.length !== 12
-  || !manifest.schemas.some(schema => schema.path === 'src/schemas/studio-image-authoring-2.schema.json'
-    && schema.sourcePath === 'static/schemas/studio-image-authoring-2.schema.json')
-  || !manifest.schemas.some(schema => schema.path === 'src/schemas/studio-image-authoring-3.schema.json'
-    && schema.sourcePath === 'static/schemas/studio-image-authoring-3.schema.json')) throw new Error('Invalid immutable OMI schema source manifest.');
+  || !Array.isArray(manifest.schemas) || manifest.schemas.length !== requiredSources.size
+  || new Set(manifest.schemas.map(schema => schema.path)).size !== requiredSources.size
+  || !manifest.schemas.every(schema => requiredSources.get(schema.path) === schema.sourcePath
+    && /^[a-f0-9]{64}$/.test(schema.sha256))) throw new Error('Invalid immutable OMI schema source manifest.');
 const sourceArgument = process.argv.find(arg => arg.startsWith('--source='));
 const sourceRoot = sourceArgument ? resolve(sourceArgument.slice('--source='.length)) : null;
 if (sourceRoot && execFileSync('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== manifest.revision) {

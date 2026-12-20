@@ -330,7 +330,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
             </div>}
         </> : <>
           <p>{copy.hint}</p>
-          {!hasLocalResultsOwner(id) && <p role="alert">{copy.sharedUploadRestricted}</p>
+          {!hasLocalResultsOwner(id) && <p role="alert">{copy.sharedUploadRestricted}</p>}
           {!reviews ? <>
             {snapshot.sources.skipped.length > 0 && <p className="notice">{copy.skipped} · {snapshot.sources.skipped.join(', ')}</p>}
             {!snapshot.sources.pairs.length && <p>{copy.empty}</p>}
