@@ -1,3 +1,5 @@
+import { coverageSession, pythonCoverage, luaCoverage, type Coverage } from './coverage';
+import { validInput, type Ask } from './consoleInput';
 import { livePython, liveLua } from './liveHooks';
 import { jsTrace, luaTrace, pythonTrace, traceScript } from './trace';
 import { moduleLoader, runScript, pythonInput, pythonProject, luaInput, luaProject } from './guestModules';
@@ -18,6 +20,9 @@ export const guestConsole = `
         };
         const log = (...args) => send(args.map(show).join(" "));
         globalThis.print = log;
+        globalThis.scriptArgs ??= [];
+        globalThis.readline ??= () => null;
+        globalThis.prompt ??= globalThis.readline;
         globalThis.console = {
           log, info: log, warn: log, error: log, debug: log,
           table: cells => log({ kind: "table", cells }),
@@ -29,7 +34,8 @@ export const guestConsole = `
 const utf8 = new TextEncoder();
 
 // Only QuickJS executes user JavaScript. Its loader sees the local plan only.
-async function javascript({ module, source, language, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan) {
+async function javascript({ module, source, language, trace }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, coverage?: Coverage) {
+  if (coverage) plan = coverage.javascript();
   const script = !plan && language === 'typescript' ? transform(source, { transforms: ['typescript'] }).code : source;
   let rejected = 0;
   const vm = await QuickJS.create({ wasm: module, memoryLimit: 32 * 1024 * 1024,
@@ -44,6 +50,14 @@ async function javascript({ module, source, language, trace }: Job, write: (data
     vm.setProp(vm.global, '__output', print);
     print.dispose();
     vm.evalCode(guestConsole, 'console.js').dispose();
+    if (coverage) {
+      const notify = vm.newFunction('hit', (file, line) => {
+        if (file?.isNumber && line?.isNumber) coverage.hit(file.toNumber(), line.toNumber());
+        return vm.undefined;
+      });
+      vm.setProp(vm.global, '__omiHit', notify);
+      notify.dispose();
+    }
     if (plan) {
       if (trace) {
         vm.evalCode(jsTrace, 'trace.js').dispose();
@@ -83,37 +97,69 @@ sys.modules["__main__"] = main
 `;
 
 export type Pause = (row: string) => Promise<void> | undefined;
-async function command({ module, language, source, trace, priority = [] }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause) {
+async function command({ module, language, source, trace, config, priority = [] }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause, ask?: () => Promise<string | null>, coverage?: Coverage) {
   // A fixed SQL prefix prevents SQLite CLI flags or dot commands in the source.
-  const py = pythonMain + (plan && language === 'python' ? pythonProject(trace ? (pause ? livePython(priority) : pythonTrace) : undefined) :
+  const py = pythonMain + (plan && language === 'python' ? pythonProject(coverage ? pythonCoverage(coverage.marker) : trace ? (pause ? livePython(priority) : pythonTrace) : undefined) :
     'exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)');
   const args = language === 'sql' ? ['sqlite3', '-safe', '-batch', '-bail', '-header', '-csv', ':memory:',
     ...(plan ? [...plan.modules, plan.entry].map(file => file.source) : [source]).map(sql => '/* SQL */\n' + sql)]
-    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(trace ? (pause ? liveLua(priority) : luaTrace) : undefined)] : ['lua', '-'];
-  const input = language === 'sql' ? '' : !plan ? source : language === 'python' ? pythonInput(plan) : luaInput(plan);
+    : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(coverage ? luaCoverage(coverage.marker) : trace ? (pause ? liveLua(priority) : luaTrace) : config ? 'io.stdout:setvbuf("no")' : undefined)] : ['lua', '-'];
+  const input = language === 'sql' ? '' : !plan ? source : (language === 'python' ? pythonInput(plan, config?.args) : luaInput(plan, config?.args)) +
+    (config?.stdin ? config.stdin.replace(/\r\n?/g, '\n').replace(/([^\n])$/, '$1\n') : '');
   const stdin = new OpenFile(new File(utf8.encode(input), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.
   const wasi = new WASI(args, [], [stdin, new ConsoleStdout(write), new ConsoleStdout(write)], { debug: false });
-  if (pause) {
+  if (coverage) {
+    // Both guests have access to stdout and
+    // stderr, so preserve ordinary errors on that stream.
+    wasi.fds[2] = new ConsoleStdout(bytes => {
+      if (!coverage.record(bytes)) write(bytes);
+    });
+  }
+  if (pause || ask) {
     // Suspend the WASM stack at the trace write. Normal stdout remains data.
     const jspi = WebAssembly as typeof WebAssembly & {
       Suspending: new (fn: (...args: number[]) => unknown) => WebAssembly.ImportValue;
       promising: (fn: WebAssembly.ExportValue) => () => Promise<void>;
     };
-    const decoder = new TextDecoder();
-    let pending: Promise<void> | undefined;
-    const channel = 2;
-    wasi.fds[channel] = new ConsoleStdout(bytes => {
-      const row = decoder.decode(bytes);
-      if (row.startsWith('@omi:')) pending ??= pause(row);
-      else write(bytes);
-    });
-    const writeFd = wasi.wasiImport.fd_write!;
-    const imports = { ...wasi.wasiImport, fd_write: new jspi.Suspending((...args) => {
-      pending = undefined;
-      const result = writeFd(...args);
-      return pending ? (pending as Promise<void>).then(() => result) : result;
-    }) };
+    const imports: WebAssembly.ModuleImports = { ...wasi.wasiImport };
+    if (ask) {
+      // The bootstrap and preloaded lines share a framed read-only input.
+      // Suspend only when the guest requests another read at end of file.
+      const read = wasi.wasiImport.fd_read!;
+      let current = stdin;
+      let end = BigInt(utf8.encode(input).length);
+      let eof = false;
+      imports.fd_read = new jspi.Suspending((...args) => {
+        if (args[0] !== 0 || wasi.fds[0] !== current || eof || current.file_pos < end) return read(...args);
+        return ask().then(line => {
+          if (line === null) eof = true;
+          else {
+            const bytes = utf8.encode(line + '\n');
+            end = BigInt(bytes.length);
+            current = new OpenFile(new File(bytes, { readonly: true }));
+            wasi.fds[0] = current;
+          }
+          return read(...args);
+        });
+      });
+    }
+    if (pause) {
+      const decoder = new TextDecoder();
+      let pending: Promise<void> | undefined;
+      const channel = 2;
+      wasi.fds[channel] = new ConsoleStdout(bytes => {
+        const row = decoder.decode(bytes);
+        if (row.startsWith('@omi:')) pending ??= pause(row);
+        else write(bytes);
+      });
+      const writeFd = wasi.wasiImport.fd_write!;
+      imports.fd_write = new jspi.Suspending((...args) => {
+        pending = undefined;
+        const result = writeFd(...args);
+        return pending ? (pending as Promise<void>).then(() => result) : result;
+      });
+    }
     const guest = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: imports, wasi_unstable: imports });
     wasi.inst = guest as typeof wasi.inst;
     try { await jspi.promising(guest.exports._start!)(); return 0; }
@@ -125,7 +171,7 @@ async function command({ module, language, source, trace, priority = [] }: Job, 
   return wasi.start(instance as Parameters<WASI['start']>[0]);
 }
 
-export async function execute(job: Job, pause?: Pause): Promise<Result> {
+export async function execute(job: Job, pause?: Pause, ask?: Ask): Promise<Result> {
   const buffer = new Uint8Array(maxOutput);
   let length = 0;
   let overflow = false;
@@ -139,15 +185,18 @@ export async function execute(job: Job, pause?: Pause): Promise<Result> {
     }
   }
   let plan: RunPlan | undefined;
+  let coverage: Coverage | undefined;
   let status: Result['status'] = 'done';
   try {
+    if (job.config && (!job.project || !validInput(job.config))) throw new Error('Invalid run input');
     if (job.source.includes('\0') || utf8.encode(job.source).length > maxSource) throw new Error('Invalid source');
     if (job.project) {
       plan = planRun(job.project);
+      if (job.coverage && !job.trace && job.language !== 'sql') coverage = coverageSession(plan);
       if (plan.entry.source !== job.source || plan.entry.language !== job.language) throw new Error('Project entry changed');
     }
-    if (job.language === 'javascript' || job.language === 'typescript') await javascript(job, write, plan);
-    else if (await command(job, write, plan, pause) !== 0) status = 'failed';
+    if (job.language === 'javascript' || job.language === 'typescript') await javascript(job, write, plan, coverage);
+    else if (await command(job, write, plan, pause, ask && (() => ask(new TextDecoder().decode(buffer.subarray(0, length)), '')), coverage) !== 0) status = 'failed';
   } catch (error) {
     status = 'failed';
     if (!overflow && error instanceof Error) {
@@ -156,6 +205,6 @@ export async function execute(job: Job, pause?: Pause): Promise<Result> {
       length = Math.min(maxOutput, length + message.length);
     }
   }
-  return { ...(status === 'done' && !overflow && plan?.inputs.length ? { inputs: plan.inputs } : {}),
+  return { ...(coverage ? { coverage: coverage.finish() } : {}), ...(status === 'done' && !overflow && plan?.inputs.length ? { inputs: plan.inputs } : {}),
     status: overflow ? 'overflow' : status, output: new TextDecoder().decode(buffer.subarray(0, length)) };
 }

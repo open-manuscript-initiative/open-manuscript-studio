@@ -9,15 +9,24 @@ export const canRun = (language: CodeLanguage): language is Runnable => runnable
 export const maxSource = 256 * 1024;
 export const maxOutput = 64 * 1024;
 export const timeLimit = 5000;
-export type Job = { priority?: string[]; trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
-export type Result = { status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
+export const coverageLimit = 12000;
+export type LineReport = { name: string; lines: number[] };
+export type Job = { coverage?: boolean; config?: import('./consoleInput').RunInput; priority?: string[]; trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
+export type Result = { coverage?: LineReport[]; status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
 
 export function decodeResult(data: unknown): Result | undefined {
   if (!data || typeof data !== 'object') return;
-  const { status, output, inputs } = data as Partial<Result>;
+  const { status, output, inputs, coverage } = data as Partial<Result>;
+  if (coverage !== undefined) {
+    let count = 0;
+    if (!Array.isArray(coverage) || coverage.length > 256 || !coverage.every(row => row &&
+        typeof row.name === 'string' && row.name.length <= 512 && Array.isArray(row.lines) &&
+        (count += row.lines.length) <= coverageLimit &&
+        row.lines.every((n: number) => Number.isSafeInteger(n) && !!n && Math.abs(n) <= maxSource + 1))) return;
+  }
   if ((status === 'done' || status === 'failed' || status === 'overflow') &&
       typeof output === 'string' && output.length <= maxOutput &&
-    (inputs === undefined || (status === 'done' && validInputs(inputs)))) return { status, output, ...(inputs ? { inputs } : {}) };
+    (inputs === undefined || (status === 'done' && validInputs(inputs)))) return { status, output, ...(coverage ? { coverage } : {}), ...(inputs ? { inputs } : {}) };
 }
 
 // These pinned command-line WASM binaries each declare one private, growable

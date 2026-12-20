@@ -1,3 +1,4 @@
+import { validInput, type Ask } from './consoleInput';
 import { QuickJSAsyncFFI } from '@jitl/quickjs-wasmfile-release-asyncify/ffi';
 import loader from '@jitl/quickjs-wasmfile-release-asyncify/emscripten-module';
 import { newQuickJSAsyncWASMModuleFromVariant, newVariant, type QuickJSAsyncContext, type JSContextPointerPointer } from 'quickjs-emscripten-core';
@@ -33,7 +34,7 @@ async function drain(vm: QuickJSAsyncContext) {
 
 // Asyncify keeps the guest stack intact even inside synchronous functions.
 // Only the isolated guest compiles source. Host callbacks accept strings only.
-export async function liveScript(job: Job, pause: Pause): Promise<Result> {
+export async function liveScript(job: Job, pause: Pause, ask?: Ask): Promise<Result> {
   const plan = planRun(job.project!);
   const paths = [plan.entry, ...plan.modules].map(file => file.name);
   function instrument(file: ProjectFile, index: number): ProjectFile {
@@ -43,8 +44,10 @@ export async function liveScript(job: Job, pause: Pause): Promise<Result> {
     const js: ProjectFile = { ...file, source: script(file), language: 'javascript' };
     return { ...js, source: traceScript(js, index, job.priority) };
   }
-  plan.entry = instrument(plan.entry, 0);
-  plan.modules = plan.modules.map((file, i) => instrument(file, i + 1));
+  if (!job.config) {
+    plan.entry = instrument(plan.entry, 0);
+    plan.modules = plan.modules.map((file, i) => instrument(file, i + 1));
+  }
   const runtime = await newQuickJSAsyncWASMModuleFromVariant(newVariant({
     type: 'async', importFFI: async () => QuickJSAsyncFFI, importModuleLoader: async () => loader,
   }, { wasmModule: job.module }));
@@ -64,12 +67,37 @@ export async function liveScript(job: Job, pause: Pause): Promise<Result> {
     });
     vm.setProp(vm.global, '__output', print);
     print.dispose();
-    const hook = vm.newAsyncifiedFunction('pause', async row => {
-      if (vm.typeof(row) === 'string') await pause(vm.getString(row).slice(0, rowLimit + 1));
-    });
-    vm.setProp(vm.global, '__pause', hook);
-    hook.dispose();
-    vm.unwrapResult(vm.evalCode(guestConsole + liveJS(paths), '<omi:debug>')).dispose();
+    if (job.config) {
+      if (!validInput(job.config)) throw new Error('Invalid run input');
+      const { args, stdin } = job.config;
+      const lines = stdin ? stdin.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n') : [];
+      let eof = false;
+      const read = vm.newAsyncifiedFunction('readline', async prompt => {
+        const label = prompt && vm.typeof(prompt) === 'string' ? vm.getString(prompt).slice(0, 512) : '';
+        const value = lines.length ? lines.shift()! : ask && !eof ? await ask(output(), label) : null;
+        if (value === null) eof = true;
+        return value === null ? vm.null : vm.newString(value);
+      });
+      vm.setProp(vm.global, 'readline', read);
+      vm.setProp(vm.global, 'prompt', read);
+      read.dispose();
+      const values = vm.newArray();
+      args.forEach((value, i) => {
+        const arg = vm.newString(value);
+        vm.setProp(values, i, arg);
+        arg.dispose();
+      });
+      vm.setProp(vm.global, 'scriptArgs', values);
+      values.dispose();
+      vm.unwrapResult(vm.evalCode(guestConsole, '<omi:console>')).dispose();
+    } else {
+      const hook = vm.newAsyncifiedFunction('pause', async row => {
+        if (vm.typeof(row) === 'string') await pause(vm.getString(row).slice(0, rowLimit + 1));
+      });
+      vm.setProp(vm.global, '__pause', hook);
+      hook.dispose();
+      vm.unwrapResult(vm.evalCode(guestConsole + liveJS(paths), '<omi:debug>')).dispose();
+    }
     if (plan.commonJS) {
       const factories = vm.newObject();
       try {

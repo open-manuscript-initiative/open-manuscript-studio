@@ -87,7 +87,8 @@ export async function runScript(vm: QuickJS, plan: RunPlan) {
 // virtual modules. The isolated interpreter retains its bundled standard library.
 export const pythonProject = (trace = '') => `
 import importlib.util
-entry, source, modules = json.loads(sys.stdin.buffer.read())
+entry, source, modules, argv = json.loads(sys.stdin.buffer.readline())
+sys.argv[1:] = argv
 def parent(key):
     return "_omi_project" + ("." + key.rpartition(".")[0] if "." in key else "")
 class ProjectLoader:
@@ -129,18 +130,18 @@ ${trace}
 exec(compile(source, entry, "exec"), main.__dict__)
 `;
 
-export function pythonInput(plan: RunPlan) {
+export function pythonInput(plan: RunPlan, args: string[] = []) {
   const modules = Object.create(null) as Record<string, string[]>;
   for (const file of plan.modules) modules[file.name.replace(/\.py$/i, '').replaceAll('/', '.')] = [file.name, file.source];
-  return JSON.stringify([plan.entry.name, plan.entry.source, modules]);
+  return JSON.stringify([plan.entry.name, plan.entry.source, modules, args]) + '\n';
 }
 
 // A byte-length framed stdin stream keeps filenames and bodies out of the
 // bootstrap program, including quotes, Unicode and arbitrary newlines.
-export function luaInput(plan: RunPlan) {
+export function luaInput(plan: RunPlan, args: string[] = []) {
   const encoder = new TextEncoder();
   const pack = (value: string) => encoder.encode(value).length + '\n' + value;
-  return [...plan.modules, plan.entry].map(file => pack(file.name) + pack(file.source)).join('');
+  return pack(String(args.length)) + args.map(pack).join('') + [...plan.modules, plan.entry].map(file => pack(file.name) + pack(file.source)).join('') + '0\n';
 }
 
 export const luaProject = (trace = '') => String.raw`
@@ -156,10 +157,13 @@ local function report(message)
 end
 local function run()
   local entry
-  local sources = {}
+  arg = {}
+  for i = 1, tonumber(read()) do arg[i] = read() end
+  local sources, position = {}, 0
   while true do
     local name = read()
-    if not name then break end
+    if not name or name == "" then break end
+    arg[0] = name
     local body = read()
     local key = name:gsub("%.lua$", "")
     local function scopedRequire(path)
@@ -175,10 +179,12 @@ local function run()
       return require(table.concat(parts, "/"))
     end
     local env = setmetatable({require = scopedRequire}, {__index = _G, __newindex = _G})
-    sources["@" .. name] = true
+    position = position + 1
+    sources["@" .. name] = position
     entry = assert(load(body, "@" .. name, "t", env))
     package.preload[key] = entry
   end
+  sources["@" .. arg[0]] = 0
   package.path, package.cpath = "", ""
   local original = require
   function require(key)

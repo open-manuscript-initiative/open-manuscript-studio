@@ -11,6 +11,9 @@ const runtime = [
   'declare const console: { log(...args: unknown[]): void; info(...args: unknown[]): void;',
   '  warn(...args: unknown[]): void; error(...args: unknown[]): void; debug(...args: unknown[]): void;',
   '  table(cells: unknown): void; chart(kind: string, cells: unknown, title?: string): void };',
+  'declare const scriptArgs: string[];',
+  'declare function readline(message?: string): string | null;',
+  'declare function prompt(message?: string): string | null;',
   'declare function print(...args: unknown[]): void;',
   'declare namespace JSX { interface Element {} interface IntrinsicElements { [tag: string]: any } }',
 ].join('\n');

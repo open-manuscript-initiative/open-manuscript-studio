@@ -4,7 +4,7 @@ import type { ProjectFile } from '../checks/project';
 
 // Instrument only statement lists, inside the worker. Do not insert statements
 // into an unbraced if/loop, directive prologue, or a string literal.
-export function traceScript(file: ProjectFile, index?: number, priority: string[] = []) {
+export function traceScript(file: ProjectFile, index?: number, priority: string[] = [], cover?: (line: number) => void) {
   const { source, language } = file;
   const root = parse(source, { sourceType: 'unambiguous', attachComment: false,
     plugins: language === 'typescript' ? ['typescript'] : [] }).program;
@@ -43,7 +43,11 @@ export function traceScript(file: ProjectFile, index?: number, priority: string[
   let cursor = 0;
   let script = '';
   for (const [offset, line] of [...sites].sort((a, b) => a[0] - b[0])) {
-    script += source.slice(cursor, offset) + ';globalThis.__omiStep(' + line + ',[' + watched + '],' + (index ?? 0) + ');';
+    script += source.slice(cursor, offset);
+    if (cover) {
+      cover(line);
+      script += ';globalThis.__omiHit(' + index + ',' + line + ');';
+    } else script += ';globalThis.__omiStep(' + line + ',[' + watched + '],' + (index ?? 0) + ');';
     cursor = offset;
     if (script.length > 1024 * 1024) throw new RangeError('Debug trace too large');
   }
