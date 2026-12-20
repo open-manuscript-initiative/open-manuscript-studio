@@ -2416,3 +2416,55 @@ test('linked result retains project parameters and runtime on reopening the sour
   await expect(details).toContainText('omi.params.json');
   await expect(details).toContainText('{"inc":2}');
 });
+
+test('R project runs local statistical functions and reports time and linear memory', async ({ page }) => {
+  await createProject(page, [['main.R', 'source("helper.R")\nx <- c(40, 42, 44)\nprint(average(x))'],
+    ['helper.R', 'average <- function(x) { return(mean(x)) }']]);
+  const { dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Profile run' }).click();
+  await expect(dialog.locator('.code-output pre')).toHaveText('[1] 42', { timeout: 15000 });
+  await expect(dialog.locator('.code-metrics')).toContainText('WASM memory');
+  await expect(dialog.locator('.code-metrics')).toContainText('average · helper.R:1');
+});
+
+test('project profiling ranks functions and clears details after source changes', async ({ page }) => {
+  await createProject(page, [['main.py', 'from calc import inc\nprint(inc(inc(40)))'], ['calc.py', 'def inc(x): return x+1']]);
+  const { dialog, code } = controls(page);
+  await dialog.getByRole('button', { name: 'Profile run' }).click();
+  const stats = dialog.locator('.code-metrics');
+  await expect(stats).toContainText('inc · calc.py:1', { timeout: 15000 });
+  await expect(stats.locator('tbody td').nth(1)).toHaveText('2');
+  await expect(dialog.locator('.code-output pre')).toHaveText('42');
+  await code.press('Control+End');
+  await code.press('Space');
+  await expect(stats).toHaveCount(0);
+});
+
+for (const py of [true, false]) test('reorder parameters and project callers in ' + (py ? 'Python' : 'TypeScript'), async ({ page }) => {
+  await createProject(page, py ? [['calc.py', 'def sub(x, y): return x-y'], ['app.py', 'from calc import sub\nprint(sub(45, 3))']]
+    : [['calc.ts', 'export function sub(x: number, y: number) { return x-y }'], ['app.ts', 'import { sub } from "./calc"; console.log(sub(45, 3))']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Home');
+  for (let i = 0; i < (py ? 5 : 17); i++) await code.press('ArrowRight');
+  await code.press('Control+.');
+  await dialog.getByRole('button', { name: 'Reorder parameters' }).click();
+  await dialog.getByLabel(/New order/).fill('y, x');
+  await expect(dialog.locator('ins')).toContainText([py ? 'y, x' : 'y: number, x: number', '3, 45']);
+  await dialog.getByRole('button', { name: 'Apply refactoring' }).click();
+  await expect(dialog).toHaveCount(0);
+  const blocks = page.locator('.omi-continuous-tiptap-editor').first().locator('pre code');
+  await expect(blocks.nth(1)).toContainText('sub(3, 45)');
+});
+
+test('unused names are advisory and sorted imports undo as one edit', async ({ page }) => {
+  await createProject(page, [['main.py', 'import sys\nimport os\nignored = 2\nprint(sys.version, os)']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+.');
+  await dialog.getByText('Find unused code').click();
+  await expect(dialog.locator('.code-search')).toContainText('ignored');
+  await dialog.getByText('Sort imports').click();
+  await dialog.getByRole('button', { name: 'Apply refactoring' }).click();
+  await expect(code.locator('.cm-line').first()).toHaveText('import os');
+  await code.press('Control+z');
+  await expect(code.locator('.cm-line').first()).toHaveText('import sys');
+});

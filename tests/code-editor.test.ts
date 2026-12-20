@@ -1380,3 +1380,14 @@ test('result metadata resolves locked packages and captures only used project pa
   assert.equal(record.inputs.length, 2);
   assert.equal(validRun({ ...record, digest: 'bad' }), false);
 });
+
+test('partial commits preserve individual additions, replacements, deletions and trailing newlines', async () => {
+  const { lineChanges, stagedText } = await import('../src/integrations/github/lineChanges.ts');
+  for (const [remote, local] of [['a\nb\nc\n', 'A\nb\nC'], ['x\ny', 'x\nz\nw\ny'], ['a\nb\nc', 'c'], ['', 'a\nb\n'], ['a', '']] as const) {
+    const changes = lineChanges(remote, local)!;
+    assert.equal(stagedText(remote, changes, new Set()), local);
+    assert.equal(stagedText(remote, changes, new Set(changes.keys())), remote);
+  }
+  assert.equal(stagedText('a\nb\nc', lineChanges('a\nb\nc', 'a\nv\nw\nb\nc')!, new Set([0])), 'a\nw\nb\nc');
+  assert.equal(lineChanges('x\n'.repeat(1000), 'y\n'.repeat(1000)), undefined);
+});

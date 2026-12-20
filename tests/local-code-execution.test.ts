@@ -16,7 +16,7 @@ async function load(runtime: string) {
 }
 
 async function run(language: Runnable, source: string) {
-  const runtime = language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language;
+  const runtime = language === 'r' ? 'python' : language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language;
   return execute({ language, source, module: await load(runtime) });
 }
 
@@ -97,7 +97,7 @@ async function runProject(...pairs: [string, string][]) {
   const project = pairs.map(([name, source]) => ({ name, source, language: languageForFile(name) }));
   const { language, source } = project[0]!;
   assert.ok(canRun(language));
-  const module = await load(language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language);
+  const module = await load(language === 'r' ? 'python' : language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language);
   return execute({ language, source, module, project });
 }
 
@@ -513,4 +513,44 @@ test('recorded engine versions match the shipped runtime packages', async () => 
     lua: '@antonz/lua-wasi', javascript: 'quickjs-wasi', typescript: 'sucrase' })) {
     assert.ok(runtimeName(language)?.includes(pkg.split('/').pop() + ' ' + dependencies[pkg]));
   }
+});
+
+test('R statistics run inside WASI using local source files, numeric vectors and data frames', async () => {
+  const result = await runProject(['main.r', 'source("helper.r")\nprint(mean(values))\nprint(sd(1:3))\ncat(sum(values[values>1]),"\\n",sep="")'],
+    ['helper.r', 'values <- c(1,2,3)']);
+  assert.equal(result.output, '[1] 2\n[1] 1\n5\n');
+  assert.deepEqual(result.inputs, ['helper.r']);
+  const data = await run('r', 'v <- 1:3\nx <- data.frame(category=c("A","B","C"), value=v^2)\nwrite.csv(x, row.names=FALSE)');
+  assert.equal(data.output, 'category,value\nA,1\nB,4\nC,9\n');
+  for (const script of ['source("../secret.r")','system("date")','1:99999999','a <- [1','library(stats)']) {
+    assert.equal((await run('r', script)).status, 'failed');
+  }
+});
+
+test('opt-in elapsed, linear memory and function totals stay separate from program output', async () => {
+  for (const [file, source] of [
+    ['main.py', 'def inc(n):\n    return n+1\nprint(inc(inc(40)))'],
+    ['main.js', 'function inc(n){return n+1;} console.log(inc(inc(40)))'],
+    ['main.ts', 'const inc = (n:number) => (n+1); console.log(inc(inc(40)))'],
+    ['main.lua', 'local function inc(n) return n+1 end\nprint(inc(inc(40)))'],
+    ['main.sql', 'SELECT 42 AS n;'],
+  ] as const) {
+    const language = languageForFile(file);
+    assert.ok(canRun(language));
+    const module = await load(language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language);
+    const result = await execute({ language, source, module, measure: true });
+    assert.equal(result.status, 'done', file + result.output);
+    assert.equal(result.output.trim(), language === 'sql' ? 'n\n42' : '42');
+    const stats = decodeResult(result)?.measurements;
+    assert.ok(stats && stats.ms >= 0 && stats.bytes > 0, JSON.stringify(result));
+    if (language !== 'sql') assert.equal(stats.functions.find(row => row.name === 'inc')?.calls, 2, JSON.stringify(stats));
+  }
+  assert.equal(decodeResult({ status: 'done', output: '', measurements: { bytes: -1 } }), undefined);
+});
+
+test('R reads imported project tables by column and records JSON inputs', async () => {
+  const result = await runProject(['main.R', 'd <- omi.data("data/n.csv.json")\np <- omi.data("omi.params.json")\nprint(sum(as.numeric(d$value))*p$k)'],
+    ['data/n.csv.json', '[["value"],["8"],["13"]]'], ['omi.params.json', '{"k":2}']);
+  assert.equal(result.output, '[1] 42\n');
+  assert.deepEqual(result.inputs, ['data/n.csv.json', 'omi.params.json']);
 });

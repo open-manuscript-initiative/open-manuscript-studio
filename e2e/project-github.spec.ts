@@ -30,6 +30,12 @@ async function project(page: Page) {
     const file = files.find(item => path === '/git/blobs/' + item.sha);
     let json;
     if (path === '') json = { id: 8, full_name: 'team/census', default_branch: 'work/code', private: false };
+    else if (path === '/commits') {
+      const query = new URL(req.url()).searchParams;
+      expect(query.get('sha')).toBe(head);
+      expect(query.get('path')).toBe('main.sql');
+      json = [{ sha: head, commit: { author: { name: 'Researcher', date: '2026-09-01T10:00:00Z' }, message: 'Previous census' } }];
+    }
     else if (path === '/branches') json = [{ name: 'work/code' }];
     else if (path === '/git/ref/heads/work/code') json = { object: { sha: state.head, type: 'commit' }, node_id: 'REF', ref: 'refs/heads/work/code' };
     else if (path === '/git/commits/' + state.head) json = { sha: state.head, tree: { sha: tree } };
@@ -305,4 +311,32 @@ test('three-way review blocks a partial tree and refuses to advance after a conc
   await resolve();
   await expect(modal.getByRole('alert')).toContainText('target changed');
   expect(calls).toEqual(['/git/trees', '/git/commits']);
+});
+
+test('file history and partial commit preserve unchecked remote lines without editing the project', async ({ page }) => {
+  const { state, connect, toolbar, modal, button } = await project(page);
+  state.files.set('main.sql', Buffer.from('\uFEFFSELECT 5 AS Total\r\n-- remote\r\n'));
+  await toolbar.getByRole('button', { name: 'Edit source' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  await dialog.locator('.cm-content').press('Control+a');
+  await page.keyboard.insertText('SELECT 42 AS Total\n-- local\n');
+  await dialog.getByRole('button', { name: 'Update code block' }).click();
+  await connect();
+  await modal.getByLabel(/main.sql/).check();
+  await button('Compare selection (1)').click();
+  await button('File history · main.sql').click();
+  await expect(modal.getByRole('link', { name: /Previous census/ })).toHaveAttribute('href', 'https://github.com/team/census/commit/' + head);
+  await modal.getByText(/Select lines for commit/).click();
+  const approval = modal.getByLabel(/I reviewed/);
+  await approval.check();
+  await modal.locator('.github-lines input').nth(1).uncheck();
+  await expect(approval).not.toBeChecked();
+  await expect(button('Apply to project')).toHaveCount(0);
+  await approval.check();
+  await modal.getByLabel('Commit message').fill('Only the total');
+  await button('Commit to GitHub').click();
+  await expect(modal.getByRole('link')).toHaveAttribute('href', 'https://github.com/team/census/commit/' + oid);
+  expect(state.files.get('main.sql')!.toString()).toBe('\uFEFFSELECT 42 AS Total\r\n-- remote\r\n');
+  await button('Close').click();
+  await expect(page.locator('.omi-continuous-tiptap-editor').first().locator('pre code').first()).toContainText('-- local');
 });

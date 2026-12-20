@@ -30,6 +30,7 @@ const examples: Record<SyntaxLanguage, [string, string]> = {
   jsx: ['const a = <p/>', 'const a = <p></b>'],
   tsx: ['const a: JSX.Element = <p/>', 'const a = <a>'],
   json: ['{"x": true}', '{"x":1,}'],
+  r: ['n <- 1:3\nprint(mean(n))', 'print(mean(1:3)'],
   lua: ['print(12)', 'if a then print(1)'],
   sql: ['SELECT 1; SELECT 2;', 'SELECT FROM t'],
   python: ['def f():\n    return 42', 'if x\n    pass'],
@@ -88,8 +89,8 @@ test('duplicate JSON keys account for escapes and scope, and are separate from s
 });
 
 test('basic checks warn on conflict markers and invisible direction controls, never claim unsupported grammars', () => {
-  assert.equal(supportsSyntax('r'), false);
-  assert.deepEqual(analyze({ language: 'r', source: '<<<<<<< branch\nx <- "\u202e"\n>>>>>>> main' }).issues.map(i => i.rule),
+  assert.equal(supportsSyntax('julia'), false);
+  assert.deepEqual(analyze({ language: 'julia', source: '<<<<<<< branch\nx <- "\u202e"\n>>>>>>> main' }).issues.map(i => i.rule),
     ['conflict', 'direction', 'conflict']);
   assert.deepEqual(analyze({ language: 'text', source: '<<<<<<< example' }).issues, []);
   assert.deepEqual(analyze({ language: 'json', source: '  \n' }).issues, []);
@@ -921,5 +922,39 @@ test('Python type checks and navigation use only the pinned version and record t
     assert.deepEqual(reports[0]!.issues.map(i => i.rule), index === 2 ? ['pyArgument'] : []);
     assert.ok(readProject(reports, input.files, false));
     assert.equal(pythonSymbols({ files: input.files, mode: 'definition', position: main.lastIndexOf('calc') })?.hits?.[0]?.index, index);
+  }
+});
+
+test('parameter permutations follow declarations and direct references across files and reject side effects', () => {
+  for (const py of [true, false]) {
+    const files = py ? project(['calc.py', 'def sub(x: int, y: int):\n    return x-y'], ['app.py', 'from calc import sub\nprint(sub(45, 3))']).files :
+      project(['calc.ts', 'export function sub(x: number, y: number) { return x-y }'], ['app.ts', 'import { sub } from "./calc"; console.log(sub(45, 3))']).files;
+    const from = files[0]!.source.indexOf('sub');
+    const change = () => codeActions({ files, action: 'parameters', name: 'y, x', from, to: from }, py ? undefined : typeCheck.symbols);
+    const plan = change()[0];
+    assert.ok(plan, files[0]!.source);
+    assert.equal(plan.edits.length, 2, JSON.stringify(plan));
+    assert.match(plan.edits[0]!.insert, /^y: \w+, x:/);
+    assert.equal(plan.edits[1]!.insert, '3, 45');
+    files[1]!.source = files[1]!.source.replace('45', 'getNumber()');
+    assert.deepEqual(change(), []);
+  }
+});
+
+test('import organization preserves barriers and unused code is only reported', () => {
+  const source = 'import sys\nimport os\n# group\nimport re\nprint(sys.version, os, re)\nunread = 2';
+  const req = { files: project(['main.py', source]).files, from: 0, to: 0 };
+  const sorted = codeActions({ ...req, action: 'imports' })[0]!;
+  assert.equal(editedSource(source, sorted.edits), source.replace('import sys\nimport os', 'import os\nimport sys'));
+  assert.deepEqual(codeActions({ ...req, action: 'unused' }).map(p => p.title), ['unread']);
+});
+
+test('signature changes account for every parameter and never silently drop an argument', () => {
+  const file = 'def f(x, y): return x\nprint(f(42, 0))';
+  const req = { files: project(['main.py', file]).files, action: 'parameters' as const, from: 4, to: 4 };
+  const proposal = codeActions({ ...req, name: 'x, -y, scale=1' })[0]!;
+  assert.equal(editedSource(file, proposal.edits), 'def f(x, scale = 1): return x\nprint(f(42, 1))');
+  for (const name of ['x', 'y, -x', 'x,x', '-y, x, x=1', 'x, y, bad=eval()']) {
+    assert.deepEqual(codeActions({ ...req, name }), []);
   }
 });
