@@ -1,4 +1,5 @@
-import { pythonChecks, type Signature } from './pythonTypes';
+import { fileIndex } from '../../../model/codeFiles';
+import { annotationType, pythonChecks, type Signature } from './pythonTypes';
 import type { Report } from './protocol';
 import { parser } from '@lezer/python';
 import type { SyntaxNode } from '@lezer/common';
@@ -45,9 +46,16 @@ export function pythonSymbols(request: SymbolRequest) {
 }
 
 export function checkPythonTypes(files: SymbolRequest['files'], reports: Report[]) {
-  const valid = files.flatMap((file, i) => file.language === 'python' && fits(file.source) &&
-    !reports[i]?.issues.some(issue => ['syntax', 'incomplete', 'indent', 'colon', 'duplicateFile'].includes(issue.rule)) ? [i] : []);
+  const paths = fileIndex(files);
+  const valid = files.flatMap((file, i) => {
+    const key = paths.pythonPath(file.name);
+    return key && paths.python(key).length === 1 && file.language === 'python' && fits(file.source) &&
+    !reports[i]?.issues.some(issue => ['syntax', 'incomplete', 'indent', 'colon', 'duplicateFile'].includes(issue.rule)) ? [i] : [];
+  });
   if (!valid.length) return;
+  if (files.some(file => file.language === 'json' && file.name === 'omi.lock.json')) {
+    files.forEach((file, i) => { if (file.name === 'omi.lock.json') valid.push(i); });
+  }
   const checks: (() => void)[] = [];
   analyzePython({ files: valid.map(i => files[i]!), mode: 'references', position: 0 },
     { reports: valid.map(i => reports[i]!), checks });
@@ -59,6 +67,7 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
   const renaming = mode === 'rename';
   let unsafe = false;
   let call: { args: SyntaxNode; fn: () => Binding | undefined } | undefined;
+  const paths = fileIndex(files);
   const modules = new Map<string, Binding>();
   const uses: { site: Location; resolve: () => Binding | undefined }[] = [];
   let active: Scope | undefined;
@@ -106,7 +115,12 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
   for (const [index, file] of files.entries()) {
     if (file.language !== 'python') continue;
     if (!fits(file.source)) return;
-    const path = file.name.replace(/\.py$/i, '').replaceAll('/', '.');
+    const key = paths.pythonPath(file.name);
+    if (!key || paths.python(key).length !== 1) {
+      if (index === 0 || renaming && key) return;
+      continue;
+    }
+    const path = key.replace(/\.py$/i, '').replaceAll('/', '.');
     const root = moduleAt(path);
     if (root.site) return;
     root.site = { index, from: 0, to: 0 };
@@ -116,7 +130,7 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
       const key = text(node);
       const existing = env.names.get(key);
       if (existing?.alias || (existing && node.parent?.name === 'ImportStatement')) unsafe = true;
-      const item = existing ?? { site: site(node) };
+      const item: Binding = existing ?? { site: site(node) };
       env.names.set(key, item);
       return item;
     };
@@ -135,7 +149,10 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
       }
       if (node.name === 'TypeDef') {
         const annotation = node.lastChild;
-        return expression(annotation?.lastChild?.name === 'Subscript' ? annotation.firstChild : annotation, env);
+        const resolved = expression(annotation?.lastChild?.name === 'Subscript' ? annotation.firstChild : annotation, env);
+        const kind = annotation && annotationType(text(annotation));
+        if (kind && (kind.includes('[') || kind.includes('|'))) return { ...resolved, primitive: kind };
+        return resolved;
       }
       if (node.name === 'ParenthesizedExpression' || node.name === 'UnaryExpression' && ['+', '-'].includes(node.firstChild?.name ?? '')) {
         return expression(node.firstChild?.nextSibling ?? null, env);
@@ -207,7 +224,7 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
       if (checker && node.name === 'ReturnStatement' && env.fn?.returns && !node.getChild(',')) {
         const value = node.firstChild?.nextSibling;
         diagnostics!.checks.push(() => checker.compare('pyReturn', value ?? node, env.fn?.returns?.()?.primitive,
-          value ? infer(value, env) : 'None'));
+          value ? infer(value, env) : 'None', child => infer(child, env)));
       }
       if (inside && node.name === 'ArgList' && node.parent?.name === 'CallExpression' && position > node.from &&
           (node.lastChild?.name !== ')' || position < node.to)) {
@@ -262,6 +279,9 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
                 else if (annotation?.name === 'AssignOp') param.value = () => expression(annotation.nextSibling, env);
                 else if (env.owner && ['self', 'cls'].includes(text(arg))) param.value = () => env.owner;
                 const optional = (typed ? annotation.nextSibling : annotation)?.name === 'AssignOp';
+                const fallback = typed && optional && annotation.nextSibling?.nextSibling;
+                if (checker && fallback) diagnostics!.checks.push(() =>
+                  checker.compare('pyAssignment', fallback, param.declared?.()?.primitive, infer(fallback, env), child => infer(child, env)));
                 item.signature?.params.set(text(arg), { type: () => param.declared?.()?.primitive, optional });
                 visit(arg, nested);
               } else visit(arg, env);
@@ -292,7 +312,7 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
           const value = lastOp?.nextSibling;
           const declared = item.declared;
           if (checker && declared && value && !node.getChild(',')) diagnostics!.checks.push(() =>
-            checker.compare('pyAssignment', value, declared()?.primitive, infer(value, env)));
+            checker.compare('pyAssignment', value, declared()?.primitive, infer(value, env), child => infer(child, env)));
         }
       }
       if (node.name === 'ForStatement') {

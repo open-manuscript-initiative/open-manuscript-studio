@@ -80,7 +80,7 @@ export function useLocalRun(
   const usesDraft = useMemo(() => {
     if (!preview || !project || !files || !result?.inputs) return false;
     const index = fileIndex(project);
-    const resolve = language === 'javascript' || language === 'typescript' ? index.script : index.lookup;
+    const resolve = language === 'javascript' || language === 'typescript' ? index.script : language === 'python' ? index.python : index.lookup;
     return result.inputs.some(key => {
       const match = resolve(key);
       return match.length === 1 && project[match[0]!] === files[0];

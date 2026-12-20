@@ -12,6 +12,10 @@ export function referenceKey(from: string, language: string, ref: Reference) {
 }
 
 export function resolveReference(index: ReturnType<typeof fileIndex>, language: string, ref: Reference, from: string) {
+  if (language === 'python') {
+    const key = referenceKey(index.pythonPath(from) ?? from, language, ref);
+    return key ? index.python(key) : [];
+  }
   const key = referenceKey(from, language, ref);
   return !key ? [] : ref.kind === 'script' ? index.script(key) : index.lookup(key);
 }

@@ -122,7 +122,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
     editor.focus();
   }
 
-  function repair(item: Issue, choice: Repair) {
+  function repair(item: Pick<Issue, 'from' | 'to'>, choice: Repair) {
     const editor = view.current;
     const { from, to } = item;
     if (!editor || review.busy || (workspace && !workspace.current()) || editor.state.doc !== doc ||
@@ -170,7 +170,10 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
       </> : summary}</div>
       {project && <TrialRun {...project} review={review} lang={lang} />}
       {project && <TracePanel debug={debug} view={view} {...project} lang={lang} busy={review.busy} jump={jump} />}
-      {project && <PackageList files={project.files} lang={lang} />}
+      {project && <PackageList files={project.files} lang={lang} busy={review.busy} open={index => {
+        if (!review.busy && workspace?.current()) review.navigate(project.files[index]!.id,
+          { from: 0, to: 0, auto, typed, js, pythonTypes, open: true });
+      }} change={(field, version) => repair(field, { name: version, before: field.before, after: JSON.stringify(version) })} />}
       {project && <ProjectTests {...project} view={view} lang={lang} busy={review.busy} history={testHistory}
         go={(index, pos) => {
           if (review.busy || !workspace?.current()) return;

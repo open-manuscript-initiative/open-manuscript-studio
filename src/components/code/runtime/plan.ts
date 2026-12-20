@@ -10,6 +10,7 @@ export interface RunPlan {
   bindings: Map<string, ProjectFile>;
   inputs: string[];
   commonJS: boolean;
+  pythonNames?: Map<string, string>;
 }
 
 // Entry first, dependency-first output. Only literal references reachable
@@ -19,6 +20,11 @@ export function planRun(files: ProjectFile[]): RunPlan {
   const index = fileIndex(files);
   const entry = files[0]!;
   const script = ['javascript', 'typescript'].includes(entry.language);
+  const python = entry.language === 'python';
+  const pythonNames = new Map<string, string>();
+  if (python && !index.pythonPins && files.some(f => f.name.startsWith('vendor/python/'))) {
+    throw new Error('Invalid Python package lock: ' + lockName);
+  }
   const bindings = new Map<string, ProjectFile>();
   const modules: ProjectFile[] = [];
   const done = new Set<number>();
@@ -35,6 +41,9 @@ export function planRun(files: ProjectFile[]): RunPlan {
     if (script ? !['javascript', 'typescript', 'json'].includes(file.language) : file.language !== entry.language) {
       throw new Error('Incompatible project module: ' + file.name);
     }
+    const logical = python ? index.pythonPath(file.name) : file.name;
+    if (!logical) throw new Error('Inactive Python package: ' + file.name);
+    if (python) pythonNames.set(file.name, logical);
     visiting.add(i);
     const refs: Reference[] = [];
     if (file.language !== 'json') {
@@ -43,10 +52,12 @@ export function planRun(files: ProjectFile[]): RunPlan {
     }
     for (const ref of refs) {
       if (ref.typeOnly) continue;
-      const key = referenceKey(file.name, file.language, ref);
+      const key = referenceKey(logical, file.language, ref);
       if (!key) throw new Error(file.name + ':' + file.source.slice(0, ref.from).split('\n').length +
         ' — missing or external dependency: ' + ref.name);
-      const matches = script ? index.script(key) : index.lookup(key);
+      const pinned = python && index.pythonPin(key);
+      if (pinned) inputs.add(lockName);
+      const matches = script ? index.script(key) : python ? index.python(key) : index.lookup(key);
       const location = () => file.name + ':' + file.source.slice(0, ref.from).split('\n').length;
       if (matches.length > 1) throw new Error(location() + ' — ambiguous dependency: ' + key);
       if (ref.commonJS) commonJS = true;
@@ -55,7 +66,7 @@ export function planRun(files: ProjectFile[]): RunPlan {
       if (inputs.size > 512) throw new Error('Too many import names');
       if (!matches.length) {
         // The bundled Python and Lua runtimes also provide built-in modules.
-        if (ref.kind === 'module') continue;
+        if (ref.kind === 'module' && !pinned) continue;
         throw new Error(location() + ' — missing or external dependency: ' + key);
       }
       const j = matches[0]!;
@@ -74,5 +85,5 @@ export function planRun(files: ProjectFile[]): RunPlan {
   visit(0);
   const keys = [...inputs].sort();
   if (!validInputs(keys)) throw new Error('Too many or oversized import names');
-  return { entry, modules, bindings, inputs: keys, commonJS };
+  return { entry, modules, bindings, inputs: keys, commonJS, ...(python && { pythonNames }) };
 }

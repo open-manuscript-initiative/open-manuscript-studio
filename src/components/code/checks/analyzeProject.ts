@@ -3,7 +3,7 @@ import { lockName } from '../../../model/projectPackages';
 import { importers } from './dependencyImpact';
 import { streamReferences } from './streamReferences';
 import { analyze } from './analyze';
-import { resolveReference, type Reference } from './dependencies';
+import { referenceKey, resolveReference, type Reference } from './dependencies';
 import { fileIndex, fits, withinBudget, type FileReport, type ProjectInput } from './project';
 import { issueLimit, type Rule } from './protocol';
 
@@ -31,9 +31,10 @@ export function analyzeProject({ files, pythonTypes = true }: ProjectInput): Fil
     for (const ref of refs) {
       const { name, kind, from, to } = ref;
       const script = kind === 'script';
-      const pinned = script && index.pins?.has(name);
+      const key = file.language === 'python' && referenceKey(index.pythonPath(file.name) ?? file.name, file.language, ref);
+      const pinned = script ? index.pins?.has(name) : key && !!index.pythonPin(key);
       if (pinned) edges[i]!.set(index.lookup(lockName)[0]!, ref);
-      const optional = kind === 'module' || (script && !pinned && !name.startsWith('.'));
+      const optional = (kind === 'module' && !pinned) || (script && !pinned && !name.startsWith('.'));
       const found = resolveReference(index, file.language, ref, file.name);
       if (!found.length) add(report, optional ? 'outside' : 'missing', from, to, optional ? undefined : ref.pythonBinding);
       else if (found.length > 1) add(report, 'ambiguous', from, to);

@@ -87,7 +87,7 @@ export async function runScript(vm: QuickJS, plan: RunPlan) {
 // virtual modules. The isolated interpreter retains its bundled standard library.
 export const pythonProject = (trace = '') => `
 import importlib.util
-entry, source, modules, argv = json.loads(sys.stdin.buffer.readline())
+entry, source, modules, argv, entry_path = json.loads(sys.stdin.buffer.readline())
 sys.argv[1:] = argv
 def parent(key):
     return "_omi_project" + ("." + key.rpartition(".")[0] if "." in key else "")
@@ -112,7 +112,7 @@ for key in modules:
     if key in sys.modules or key in sys.builtin_module_names:
         raise ImportError("Reserved module name: " + key)
 folders = set()
-for filename in [entry] + [path for path, _ in modules.values()]:
+for filename in [entry_path] + [key.replace(".", "/") for key in modules]:
     parts = filename.split("/")[:-1]
     for depth in range(1, len(parts)+1):
         folders.add(".".join(parts[:depth]))
@@ -125,15 +125,15 @@ for name in sorted(folders):
     setattr(sys.modules[parent(name)], name.rpartition(".")[2], folder)
 sys.meta_path.insert(0, ProjectLoader())
 sys.argv[0] = main.__file__ = entry
-main.__package__ = parent(entry.replace("/", ".")[:-3])
+main.__package__ = parent(entry_path.replace("/", ".")[:-3])
 ${trace}
 exec(compile(source, entry, "exec"), main.__dict__)
 `;
 
 export function pythonInput(plan: RunPlan, args: string[] = []) {
   const modules = Object.create(null) as Record<string, string[]>;
-  for (const file of plan.modules) modules[file.name.replace(/\.py$/i, '').replaceAll('/', '.')] = [file.name, file.source];
-  return JSON.stringify([plan.entry.name, plan.entry.source, modules, args]) + '\n';
+  for (const file of plan.modules) modules[(plan.pythonNames?.get(file.name) ?? file.name).replace(/\.py$/i, '').replaceAll('/', '.')] = [file.name, file.source];
+  return JSON.stringify([plan.entry.name, plan.entry.source, modules, args, plan.pythonNames?.get(plan.entry.name) ?? plan.entry.name]) + '\n';
 }
 
 // A byte-length framed stdin stream keeps filenames and bodies out of the

@@ -115,6 +115,10 @@ function quick(request: ActionRequest, tree: Tree) {
   files.forEach((unit, i) => {
     if (!i || (py ? unit.language !== 'python' : !scripts.includes(unit.language)) ||
         index.lookup(unit.name).length !== 1 || !unit.source.includes(word)) return;
+    if (py) {
+      const key = index.pythonPath(unit.name);
+      if (!key || index.python(key).length !== 1) return;
+    }
     const other = parse(unit);
     if (!other || broken(other)) return;
     for (let root = other.topNode.firstChild; root; root = root.nextSibling) {
@@ -133,7 +137,8 @@ function quick(request: ActionRequest, tree: Tree) {
   for (const [name, hits] of candidates) {
     if (plans.length >= 100) break;
     if (hits.length !== 1 || (word !== name && bound(tree, name, source))) continue;
-    const statement = importText(file, files[hits[0]!]!, name);
+    const unit = files[hits[0]!]!;
+    const statement = importText(file, py ? { ...unit, name: index.pythonPath(unit.name)! } : unit, name);
     if (!statement) continue;
     const edits: Edit[] = [{ index: 0, from: pos, to: pos, insert: statement + '\n' }];
     if (action === 'suggest') edits.push(replace(token, name));

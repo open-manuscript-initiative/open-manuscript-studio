@@ -65,6 +65,7 @@ export function scriptKey(from: string, specifier: string) {
 
 export function fileIndex(files: readonly { name: string; source?: string; language?: string }[]) {
   const pins = packagePins(files);
+  const pythonPins = packagePins(files, true);
   const names = new Map<string, number[]>();
   files.forEach(({ name }, i) => {
     const key = name.normalize();
@@ -88,5 +89,23 @@ export function fileIndex(files: readonly { name: string; source?: string; langu
     if (/\.jsx?$/.test(key)) return ['.ts', '.tsx'].flatMap(ext => lookup(key.replace(/\.jsx?$/, ext)));
     return ['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.json'].flatMap(ext => lookup(key + ext));
   }
-  return { lookup, script, pins };
+  // Logical Python paths stay stable across version changes. Never select
+  // an inactive vendor copy or silently shadow a same-named project module.
+  function pythonPin(key: string) {
+    return pythonPins?.get(key.split('/')[0]!.replace(/\.py$/, ''));
+  }
+  function pythonPath(name: string) {
+    if (!name.startsWith('vendor/python/')) return name;
+    const prefix = pythonPins?.get(name.split('/')[2]!)?.path;
+    if (!prefix || !name.startsWith(prefix)) return;
+    const key = name.slice(prefix.length);
+    if (pythonPin(key)?.path === prefix && key.endsWith('.py')) return key;
+  }
+  function python(key: string) {
+    const pin = pythonPin(key);
+    if (!pin) return lookup(key);
+    const vendor = lookup(pin.path + key);
+    return vendor.length ? [...vendor, ...lookup(key)] : [];
+  }
+  return { lookup, script, pins, pythonPins, pythonPin, pythonPath, python };
 }

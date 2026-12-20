@@ -120,7 +120,7 @@ function projectDigests(files: readonly SourceUnit[], hashes: Map<SourceUnit, st
   return (entry: SourceUnit, base: string, inputs: string[]) => {
     const script = ['javascript', 'typescript'].includes(entry.language);
     const dependencies = inputs.map(key => {
-      const matches = script ? index.script(key) : index.lookup(key);
+      const matches = script ? index.script(key) : entry.language === 'python' ? index.python(key) : index.lookup(key);
       if (matches.length !== 1) return [key, matches.length];
       const file = files[matches[0]!]!;
       if (!hashes.has(file)) hashes.set(file, sourceDigest(file.language, file.source));
