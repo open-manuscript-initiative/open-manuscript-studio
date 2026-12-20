@@ -1,3 +1,5 @@
+import { samplePlot } from '../src/model/functionPlot.ts';
+import { renderJatsArticle } from '../src/services/exportJats.ts';
 import { buildPdfPrintDocument } from '../src/services/exportPdf.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -591,4 +593,23 @@ test('renders stored rich note bodies in HTML, paged PDF input and local notes',
   assert.match(paged, /class="omi-page-footnote"[^>]*role="doc-footnote"[^>]*>[\s\S]*?<strong><em>Formatted 0/);
   assert.match(paged, /id="note-rich-1" role="doc-endnote"/);
   assert.equal(JSON.stringify(manuscript), before);
+});
+
+test('function plot exports vector paths and gaps for HTML and PDF input, and portable JATS data', () => {
+  const manuscript = createTestManuscript();
+  const plot = samplePlot({ expressions: ['1/x', 'x^2'], xMin: -1, xMax: 1, yMin: -5, yMax: 5, xLabel: '<script>t</script>' })!;
+  const block = createChartBlock(plot.cells, { functionPlot: plot.functionPlot, stylePreset: 'monochrome' });
+  manuscript.sections[0]!.blocks = [block];
+  for (const html of [renderHtmlArticle(manuscript).html, buildPdfPrintDocument(manuscript)]) {
+    assert.match(html, /data-chart-type="function"/);
+    assert.match(html, /<path d="M[^"]+M[^"]+"/);
+    assert.match(html, /stroke-dasharray="9 4"/);
+    assert.match(html, /&lt;script&gt;t&lt;\/script&gt;/);
+    assert.doesNotMatch(html, /NaN|Infinity|<script>t/);
+    assert.match(html, /<th scope="row">0<\/th><td><\/td><td>0<\/td>/);
+  }
+  const { xml } = renderJatsArticle(manuscript, getPublicationProfile('omi-generic-scholarly')!);
+  const payload = JSON.parse(decodeURIComponent(xml.match(/data:application\/vnd\.omi\.chart\+json,([^"]+)/)![1]!));
+  assert.deepEqual(payload.functionPlot, plot.functionPlot);
+  assert.deepEqual(payload.cells, plot.cells);
 });

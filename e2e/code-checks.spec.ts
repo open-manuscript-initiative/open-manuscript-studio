@@ -2468,3 +2468,23 @@ test('unused names are advisory and sorted imports undo as one edit', async ({ p
   await code.press('Control+z');
   await expect(code.locator('.cm-line').first()).toHaveText('import sys');
 });
+
+test('function plot inserts TypeScript without running it and keeps a linked manuscript chart', async ({ page }) => {
+  await createProject(page, [['main.ts', 'const a = 1;']]);
+  const { dialog, button, code } = controls(page);
+  await button.click();
+  await dialog.getByRole('button', { name: 'Function plot', exact: true }).click();
+  const plot = dialog.locator('.omi-plot-editor');
+  await plot.getByLabel('Functions (one per line)').fill('sin(x)\ncos(x)');
+  await plot.getByLabel('Chart title').fill('Waves');
+  await plot.getByRole('button', { name: 'Insert plot code' }).click();
+  await expect(code).toContainText('console.plot');
+  const output = dialog.locator('.code-output');
+  await expect(output).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(output.locator('svg[data-chart-type="function"]')).toHaveAccessibleName(/Waves.*sin.*cos/, { timeout: 15000 });
+  await output.getByRole('button', { name: 'Insert chart', exact: true }).click();
+  const chart = page.locator('.omi-continuous-tiptap-editor .omi-chart-block').first();
+  await expect(chart.locator('svg[data-chart-type="function"]')).toBeVisible();
+  await expect(chart).toContainText('Edit the functions in the linked code');
+});

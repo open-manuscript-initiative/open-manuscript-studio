@@ -1,3 +1,4 @@
+import { samplePlot, validPlotCells } from '../src/model/functionPlot.ts';
 import { findSources, hitLimit, previewChanges } from '../src/model/projectSearch.ts';
 import { assembled, reconcile, type Conflict } from '../src/integrations/github/threeWay.ts';
 import { github, GitHubError, parseRepo, sourceFile, type Listing } from '../src/integrations/github/client.ts';
@@ -1390,4 +1391,57 @@ test('partial commits preserve individual additions, replacements, deletions and
   }
   assert.equal(stagedText('a\nb\nc', lineChanges('a\nb\nc', 'a\nv\nw\nb\nc')!, new Set([0])), 'a\nw\nb\nc');
   assert.equal(lineChanges('x\n'.repeat(1000), 'y\n'.repeat(1000)), undefined);
+});
+
+test('function plots use mathematical precedence, real domains and gaps for poles between samples', () => {
+  const plot = (...expressions: string[]) => samplePlot({ expressions, xMin: -2, xMax: 2 })!.cells;
+  const cells = plot('-x^2', '2^-2', '2**3^2', 'sin(pi/2)+log10(1e2)');
+  assert.deepEqual(cells[1], ['-2', '-4', '0.25', '512', '3']);
+  assert.deepEqual(cells[401], ['2', '-4', '0.25', '512', '3']);
+  const gaps = plot('sqrt(x)', '1/x', '1/(x-0.123)', '100*x');
+  assert.equal(gaps[1]![1], '');
+  assert.equal(gaps[201]![1], '0');
+  assert.equal(gaps[201]![2], '');
+  assert.equal(gaps[214]![3], '');
+  assert.equal(gaps.filter(row => row[4] === '').length, 0);
+  assert.equal(plot('1/(1/x)')[201]![1], '');
+  assert.ok(plot('tan(x)').some(row => row[1] === ''));
+});
+
+test('function plots reject untrusted code, out-of-range specifications and inconsistent samples', () => {
+  const base = { expressions: ['x'], xMin: -5, xMax: 5 };
+  for (const expression of ['x;alert(1)', 'x.constructor', 'sin(x', 'sin', '1 2', 'x+', 'x[1]', '1/0',
+    'sqrt(-1)', '1e999', 'unknown(x)', 'Math.sin(x)', '-'.repeat(100) + 'x', 'x'.repeat(129)]) {
+    assert.equal(samplePlot({ ...base, expressions: [expression] }), undefined, expression);
+  }
+  for (const overrides of [{ xMax: -5 }, { xMin: -Infinity }, { yMin: 6, yMax: 7 }, { xMin: '1' }, { yMin: -1 }, { yMin: 1, yMax: 1 },
+    { expressions: [] }, { expressions: Array(5).fill('x') }, { xLabel: {} }]) assert.equal(samplePlot({ ...base, ...overrides }), undefined);
+  const { cells, functionPlot } = samplePlot({ ...base, sourceCodeBlockId: 'forged' })!;
+  assert.deepEqual(functionPlot, base);
+  assert.ok(validPlotCells(base, cells));
+  assert.equal(validPlotCells(base, cells.slice(0, -1)), false);
+  cells[20]![0] = 'NaN';
+  assert.equal(validPlotCells(base, cells), false);
+});
+
+test('linked plots refresh and restore ranges and equations together with samples while keeping manuscript style', () => {
+  function chart(expression: string, limit: number) {
+    const data = readDataOutput(JSON.stringify({ kind: 'plot', expressions: [expression], xMin: -limit, xMax: limit,
+      sourceCodeBlockId: 'forged', stylePreset: 'color' }), 'python')!;
+    assert.equal(chartResult(data, true, 'bar'), undefined);
+    return chartResult(data, true, 'line')!;
+  }
+  const first = { ...chart('1/x', 2), sourceCodeBlockId: 'real', stylePreset: 'monochrome' as const, caption: 'Original' };
+  const incoming = chart('x^2', 4);
+  assert.equal(incoming.sourceCodeBlockId, undefined);
+  assert.equal(refreshVisualData(first, { ...incoming, functionPlot: undefined }), undefined);
+  const next = recordResult(first, refreshVisualData(first, incoming)!, 'Editor');
+  assert.equal(next.kind, 'chart');
+  assert.deepEqual(next.functionPlot, incoming.functionPlot);
+  assert.equal(next.stylePreset, 'monochrome');
+  const restored = restoredResult(next, 0, 'Editor')!;
+  assert.equal(restored.kind, 'chart');
+  assert.deepEqual(restored.functionPlot, first.functionPlot);
+  assert.deepEqual(restored.cells, first.cells);
+  assert.equal(restored.caption, 'Original');
 });

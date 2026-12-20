@@ -1,3 +1,4 @@
+import { plotSource } from '../src/components/code/plotSource.ts';
 import { combineLines } from '../src/components/code/checks/lineCoverage.ts';
 import { addVersion, compareVersions, readVersions, versionLimit } from '../src/components/code/fileVersions.ts';
 import { readProfiles } from '../src/components/code/localTools.ts';
@@ -553,4 +554,20 @@ test('R reads imported project tables by column and records JSON inputs', async 
     ['data/n.csv.json', '[["value"],["8"],["13"]]'], ['omi.params.json', '{"k":2}']);
   assert.equal(result.output, '[1] 42\n');
   assert.deepEqual(result.inputs, ['data/n.csv.json', 'omi.params.json']);
+});
+
+test('plot helpers accept literal arguments in all three runtimes and emit one editable plot', async () => {
+  const functionPlot = { expressions: ['sqrt(x)', 'cos(π*x)'], xMin: -2, xMax: 2, yMin: -3, yMax: 3, xLabel: 't', yLabel: 'f(t)' };
+  const title = 'A "line"\\test\nÁbra';
+  for (const lang of ['python', 'javascript', 'typescript'] as const) {
+    const source = plotSource({ kind: 'chart', chartType: 'line', cells: [], functionPlot, title }, lang === 'python');
+    const result = await run(lang, source);
+    assert.equal(result.status, 'done', result.output);
+    const data = readDataOutput(result.output, lang)!;
+    assert.deepEqual(data.functionPlot, functionPlot);
+    assert.equal(data.title, title);
+    assert.deepEqual(data.cells[201], ['0', '0', '1']);
+  }
+  const single = await run('python', 'import omi\nomi.plot("x^2")');
+  assert.deepEqual(readDataOutput(single.output, 'python')?.functionPlot, { expressions: ['x^2'], xMin: -5, xMax: 5 });
 });
