@@ -1001,8 +1001,9 @@ test('project batch refresh fingerprints only the imported files and guards newe
   const loaded = await inspectOmiContainer(archive.bytes);
   assert.ok(loaded.validForImport, JSON.stringify(loaded.diagnostics));
   const saved = loaded.manuscript!;
-  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(saved).sections), /sourceCodeInputs|data\.sql|sourceCodeDigest/);
+  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(saved).sections), /sourceCodeInputs|data\.sql|sourceCodeDigest|sourceCodeRun/);
   for (const item of checkResults(saved.sections, true)) {
+    assert.equal(item.data.sourceCodeRun?.inputs[0]?.path, 'data.sql');
     assert.equal(item.status, 'current');
     assert.deepEqual(item.data.sourceCodeInputs, ['data.sql']);
     const old = restoredResult(item.data, 0, 'Third')!;
@@ -1346,4 +1347,36 @@ test('multi-range case editing preserves each selection across Unicode length ch
   assert.deepEqual(next.selection.ranges.map(r => [r.anchor, r.head]), [[0, 2], [5, 3]]);
   assert.equal(next.selection.mainIndex, 1);
   assert.equal(selectionEdit(state, 'sort', 'hu'), undefined);
+});
+
+test('dataset conversion keeps quoted cells, validates JSON and rejects invalid paths', async () => {
+  const { projectData } = await import('../src/components/code/projectData.ts');
+  assert.deepEqual(projectData('stats.csv', 'x;y\n"a;b";042', ';'), { name: 'data/stats.csv.json', source: '[["x","y"],["a;b","042"]]' });
+  assert.equal(projectData('omi.params.json', '{"n":42}').name, 'omi.params.json');
+  assert.throws(() => projectData('file.json', '{'));
+  assert.throws(() => projectData('../file.json', '{}'));
+  assert.throws(() => projectData('huge.csv', 'x\n'.repeat(10001)));
+});
+
+test('notebook markers ignore quoted code, preserve line offsets and bound the cell count', async () => {
+  const { cells } = await import('../src/components/code/cells.ts');
+  assert.deepEqual(cells('# %% A\nx="""\n# %% ignored\n"""\n# %% B\npass', 'python')?.map(c => [c.label, c.line]), [['A', 1], ['B', 5]]);
+  assert.equal(cells('const x = `\n// %%\n`;\n// %% B', 'typescript')?.length, 2);
+  assert.equal(cells('-- %%\nselect 1;\n'.repeat(51), 'sql'), undefined);
+});
+
+test('result metadata resolves locked packages and captures only used project parameters', async () => {
+  const { runRecord, validRun } = await import('../src/model/runRecord.ts');
+  const params = '{"inc":2}';
+  const record = runRecord('python', 'main.py', '1'.repeat(64), ['stats/calc.py', 'omi.params.json'], [
+    { name: 'omi.lock.json', language: 'json', source: '{"python":{"stats":"1.0.0"}}' },
+    { name: 'vendor/python/stats/1.0.0/stats/calc.py', language: 'python', source: 'n=40' },
+    { name: 'omi.params.json', language: 'json', source: params },
+    { name: 'other.json', language: 'json', source: '{}' },
+  ]);
+  assert.equal(validRun(record), true);
+  assert.deepEqual(record.packages, ['stats@1.0.0']);
+  assert.equal(record.parameters, params);
+  assert.equal(record.inputs.length, 2);
+  assert.equal(validRun({ ...record, digest: 'bad' }), false);
 });

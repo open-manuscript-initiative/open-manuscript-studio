@@ -1,3 +1,4 @@
+import { createStoreZip, textZipEntry } from '../src/services/simpleZip';
 import { test, expect, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -2328,4 +2329,90 @@ test('Alt drag selects a rectangular column for one undoable edit', async ({ pag
   await expect(code.locator('.cm-line')).toHaveText(['a0x', 'b0y', 'c0z']);
   await code.press('Control+z');
   await expect(code.locator('.cm-line')).toHaveText(['a11x', 'b22y', 'c33z']);
+});
+
+for (const ext of ['csv', 'xlsx']) test('project dataset feeds Python from ' + ext, async ({ page }) => {
+  await createProject(page, [['main.py', 'import omi\nprint(omi.data("data/stats.' + ext + '.json")[1][0])']]);
+  const { dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  const toolbar = page.getByRole('group', { name: 'Project sources' });
+  await toolbar.getByRole('button', { name: 'Add source' }).click();
+  await dialog.getByRole('button', { name: 'Import data' }).click();
+  const data = ext === 'csv' ? Buffer.from('x\n42') : Buffer.from(createStoreZip([
+    textZipEntry('xl/workbook.xml', '<workbook xmlns:r="urn:r"><sheets><sheet name="A" r:id="a"/><sheet name="Stats" r:id="b"/></sheets></workbook>'),
+    textZipEntry('xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="a" Target="worksheets/sheet1.xml"/><Relationship Id="b" Target="worksheets/sheet2.xml"/></Relationships>'),
+    textZipEntry('xl/worksheets/sheet1.xml', '<worksheet/>'),
+    textZipEntry('xl/worksheets/sheet2.xml', '<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="A2"><f>6*7</f><v>42</v></c></row></sheetData></worksheet>'),
+  ]));
+  await dialog.getByLabel('Data file', { exact: true }).setInputFiles({ name: 'stats.' + ext, mimeType: 'application/octet-stream', buffer: data });
+  if (ext === 'xlsx') {
+    await dialog.getByRole('button', { name: 'Worksheet' }).click();
+    await dialog.getByLabel('Worksheet').selectOption({ label: 'Stats' });
+  }
+  await dialog.getByText('Load into draft').click();
+  await expect(dialog.getByLabel('Hide source in publication')).toBeChecked();
+  await expect(dialog.getByLabel('File name')).toHaveValue('data/stats.' + ext + '.json');
+  await dialog.getByRole('button', { name: 'Insert into manuscript' }).click();
+  await toolbar.getByRole('button', { name: 'Check project' }).click();
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.locator('.code-output pre')).toHaveText('42', { timeout: 15000 });
+});
+
+test('notebook replays Python, isolates output and clears it after edits', async ({ page }) => {
+  await createProject(page, [['main.py', 'n = 41\nprint(n)\n# %% Next\nprint(n+1)']]);
+  const { dialog, code } = controls(page);
+  await dialog.getByRole('button', { name: 'Notebook' }).click();
+  await dialog.getByText('Run cell 2').click();
+  const output = dialog.locator('article pre');
+  await expect(output).toHaveText('42', { timeout: 15000 });
+  await dialog.getByText('Run all cells').click();
+  await expect(output).toHaveText(['41', '42'], { timeout: 15000 });
+  await dialog.getByText('Edit cell 2').click();
+  await code.press('End');
+  await code.press('Space');
+  await expect(output).toHaveCount(0);
+  await code.press('Shift+Enter');
+  await expect(output).toHaveText('42', { timeout: 15000 });
+  await dialog.getByText('Insert cell output as text').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('pre code.language-output')).toHaveText('42');
+});
+
+for (const [file, program, message] of [
+  ['main.py', 'data = {"rows": [42]}\nprint(1)\n1/0', 'ZeroDivisionError'],
+  ['main.js', 'const data = {rows:[42]};\nconsole.log(1);\nthrow Error("test");', 'throw'],
+  ['main.lua', 'local data = {rows={[0]=42}}\nprint(1)\nerror("test")', 'Exception · Lua'],
+] as const) test('exception stops and snapshot logpoints in ' + file, async ({ page }) => {
+  await createProject(page, [[file, program]]);
+  const trace = controls(page).panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  if (!file.endsWith('js') && !await page.evaluate(() => 'Suspending' in WebAssembly)) return;
+  await trace.getByText('Add breakpoint').click();
+  await trace.getByLabel('Line number', { exact: true }).fill('2');
+  await trace.getByLabel('Log message').fill('v={data.rows[0]}');
+  await trace.getByLabel('Watch variables').fill('data.rows[0] + 1');
+  await trace.getByLabel('Pause on exception').check();
+  await trace.getByText('Start live debugging').click();
+  await expect(trace.getByRole('status')).toContainText('3 · ' + file, { timeout: 15000 });
+  await expect(trace).toContainText(message);
+  await expect(trace.getByRole('region', { name: 'Logpoints' })).toContainText('v=42');
+  await expect(trace.getByRole('region', { name: 'Watch variables' })).toContainText('= 43');
+  await trace.getByText('Continue execution').click();
+  await expect(trace.getByText('Continue execution')).toHaveCount(0);
+});
+
+test('linked result retains project parameters and runtime on reopening the source', async ({ page }) => {
+  await createProject(page, [['main.py', 'import omi\nn=omi.data("omi.params.json")["inc"]\nomi.table([["X","Y"],["A",40+n]])'],
+    ['omi.params.json', '{"inc":2}']]);
+  const { dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  const result = dialog.getByRole('region', { name: 'Local output' });
+  await result.getByRole('button', { name: 'Insert code and table' }).click({ timeout: 15000 });
+  await page.getByRole('group', { name: 'Project sources' }).getByRole('button', { name: 'Check project' }).click();
+  await dialog.getByText('Linked results (1)').click();
+  await dialog.getByText('Run details').click();
+  const details = dialog.locator('.code-run-record');
+  await expect(details).toContainText('python-wasi');
+  await expect(details).toContainText('omi.params.json');
+  await expect(details).toContainText('{"inc":2}');
 });

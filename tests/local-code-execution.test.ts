@@ -472,3 +472,45 @@ test('live object payload validation enforces depth, width and total budgets bef
   assert.equal(read([['x', { kind: 'unknown', items: [] }]]), undefined);
   assert.equal(read(Array(13).fill(['x', wrap(1)])), undefined);
 });
+
+test('Python reads declared JSON data in dependencies and returns only consumed inputs', async () => {
+  const result = await runProject(['main.py', 'from lib import n\nprint(n)'],
+    ['lib.py', 'import omi\nn=int(omi.data("data/a.csv.json")[1][0])+omi.data("omi.params.json")["inc"]'],
+    ['data/a.csv.json', '[["x"],["41"]]'], ['omi.params.json', '{"inc":1}'], ['data/b.json', 'null']);
+  assert.equal(result.output, '42\n');
+  assert.deepEqual(result.inputs, ['data/a.csv.json', 'lib.py', 'omi.params.json', 'omi.py']);
+  for (const path of ['missing.json', '../outside.json', 'other.py']) {
+    assert.equal((await runProject(['main.py', 'import omi\nprint(omi.data("' + path + '"))'], ['other.py', 'pass'])).status, 'failed');
+  }
+});
+
+test('Python cell replay retains state without mixing earlier standard output into the cell', async () => {
+  const source = 'print(1)\nx=41\n# %% Second\nprint(x+1)';
+  const result = await execute({ language: 'python', module: await load('python'), source, cellStart: 2,
+    project: [{ name: 'main.py', language: 'python', source }] });
+  assert.equal(result.output, '42\n');
+});
+
+test('snapshot expressions observe nested values and arithmetic without evaluating arbitrary code', async () => {
+  const { watchValue, formatLog } = await import('../src/components/code/runtime/watch.ts');
+  const point: Point = { stack: [{ name: 'main', file: 'a', line: 2 }], locals: [['n', 3]],
+    objects: [['obj', { kind: 'dict', items: [['v', { kind: 'list', items: [['0', 4]] }]] }]] };
+  assert.equal(watchValue('(obj["v"][0] + n) * -2', point)?.value, -14);
+  assert.equal(formatLog('n={n}, result={obj.v[0]+2*n}', point), 'n=3, result=10');
+  assert.equal(watchValue('obj.constructor', point)?.value, undefined);
+  assert.equal(watchValue('n / 0', point)?.value, undefined);
+  for (const expr of ['x()', 'n++', 'x[bad()]', 'n=1', 'a +', 'x'.repeat(129)]) assert.equal(watchValue(expr, point), undefined);
+  const config = settings('a', new Set(), 'foo bar, obj.v[0] + n', [{ file: 'a', line: 2, log: '{n}', condition: 'n >= 2' }], new Map([['a', 2]]));
+  assert.deepEqual(config?.watches, ['foo', 'bar', 'obj.v[0] + n']);
+  assert.equal(matchesStop(point, config!.stops), false);
+  assert.equal(decodePoint('@omi:' + JSON.stringify({ ...point, exception: 'x'.repeat(97) }), new Map([['a', 2]])), undefined);
+});
+
+test('recorded engine versions match the shipped runtime packages', async () => {
+  const { runtimeName } = await import('../src/model/runRecord.ts');
+  const { dependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const [language, pkg] of Object.entries({ python: '@antonz/python-wasi', sql: '@antonz/sqlite-wasi',
+    lua: '@antonz/lua-wasi', javascript: 'quickjs-wasi', typescript: 'sucrase' })) {
+    assert.ok(runtimeName(language)?.includes(pkg.split('/').pop() + ' ' + dependencies[pkg]));
+  }
+});
