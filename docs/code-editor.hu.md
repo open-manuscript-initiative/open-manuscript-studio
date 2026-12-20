@@ -21,6 +21,16 @@ A **Helyi automatikus mentés** alapértelmezés szerint be van kapcsolva. A St�
 
 A mentés a böngésző vagy az alkalmazás helyi tárhelyén, olvasható szövegként marad meg. A Stúdió felhasználónként és dokumentumonként különíti el a másolatokat. Közös eszközön vagy érzékeny forrásoknál kapcsold ki a helyi mentést. A kikapcsolás az aktuális munkamenet másolatát törli, a korábban felajánlott példányokat külön törölheted. Szabályos bezáráskor, illetve a változtatások elvetésekor az aktuális ideiglenes példány törlődik. A hét napnál régebbi mentések a következő ellenőrzéskor törlődnek. Ha a tárhely megtelt vagy nem elérhető, a szerkesztő figyelmeztet. A legutolsó gépelés, a visszavonási előzmények, a töréspontok és az eredeti fájl bájtszintű formázása elveszhetnek. A tartós mentéshez továbbra is mentsd el a fájlt vagy a projektet.
 
+## Helyi fájlelőzmények
+
+1. A szerkesztett fájlban nyisd meg a **Helyi fájlelőzmények** panelt az óra ikonnal. A **Verzió mentése** gombbal rögzítheted a pillanatnyi szöveget. A kézi mentési pont szabályos bezárás után is megmarad.
+2. Szerkeszd tovább a kódot, majd válassz egy mentést a listából. A legújabb áll legfelül. A mínuszjel a mentett példányból elhagyott sort jelöli, a pluszjel a jelenlegi piszkozatba bekerült sort. A szám az adott változat sorszáma. A lenyitható részben a két teljes szöveget is összevetheted. Nagy eltérésnél a Stúdió rövidíti vagy kihagyja a soronkénti listát.
+3. A **Visszaállítás piszkozatként** csak az aktív szerkesztő szövegét cseréli ki. A műveletet a **Ctrl+Z** visszavonja. Az eredeti fájl vagy kézirat módosításához mentsd vagy alkalmazd a piszkozatot. A **Verzió törlése** a kijelölt helyi másolatot törli.
+
+Fájlonként legfeljebb 10 különböző szövegváltozat marad meg, egyenként 512 KiB, együtt 1,5 MiB UTF-8 szövegig. A keret beteltekor a legrégebbiek kiesnek. A kézi mentésekre nem vonatkozik a helyreállítási másolatok hétnapos lejárata. A böngésző adatainak törlése a helyi változatokat is eltávolítja.
+
+A verziók és a futtatási profilok az adott felhasználó böngészőprofiljában, olvasható formában maradnak. A projektfájlokat a Stúdió belső azonosítójuk alapján különíti el. Önálló fájlban a fájlnév és a nyelv azonosítja az előzményeket. Két külön mappából megnyitott azonos nevű, azonos nyelvű fájl emiatt közös előzményt használhat. Visszaállítás előtt nézd át a szöveget. Közös eszközön érzékeny adatokról ne készíts helyi másolatot.
+
 ## Projektfájlok és szerkesztőfülek
 
 Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Projektfájlok** gombbal nyithatod meg a mappafát. Válassz egy forrást az új fül megnyitásához. A fülek az útvonalat mutatják. Keskeny kijelzőn oldalra görgetheted a fülsort.
@@ -241,6 +251,14 @@ A **Kódellenőrzés** panelen nyisd le a **Projekttesztek** részt. A Stúdió 
 
 Eltérő kimenetnél az **Első eltérés** sor megmutatja az eltérés helyét (az első sor és az első oszlop száma 1), majd az elvárt és a kapott karaktert. A `␠` szóközt, a `∅` a szöveg végét jelöli. A **Teszt megnyitása** az eset JSON-objektumát jelöli ki. Az **Indítófájl megnyitása** gombbal a programhoz ugorhatsz. A piszkozatok fájlváltás közben megmaradnak. Ha valamelyik tesztfájl hibás, a Stúdió a javításig az egyedi és a csoportos futtatást is letiltja.
 
+#### Tesztlefedettség
+
+A **Projekttesztek** részen kapcsold be a **Sorlefedettség mérése** lehetőséget, majd indíts el egy vagy több tesztet. Az összesítés a kiválasztott futásokban legalább egyszer végrehajtott sorokat számolja. A többször bejárt sor egyszer számít. Az aktív fájlban a zöld jelölés a végrehajtott, a piros a kihagyott sorokat mutatja. A fájlnevet lenyitva a **Végrehajtva** és **Kihagyva** listák sorszámaira kattintva a megfelelő forráshoz ugorhatsz.
+
+A mérést a Stúdió a kijelölt programokra és a felismert helyi függőségeikre végzi. A többi projektfájl kimarad a nevezőből. Szerkesztés és fájlváltás után a jelölések törlődnek. Megszakított vagy hiányos futásnál a panel külön figyelmeztet. Egy mérés legfeljebb 12 000 különböző sor adatait összesíti.
+
+A JavaScript és a TypeScript esetében az utasításlisták mérhető sorai számítanak. A Python az értelmező soradatait, a Lua a felismert utasítások kezdősorait és a futtató sorjelzéseit használja. Az SQL-hez nincs sormérés. Egy soron több elágazás is lehet, ezért 100%-os sorlefedettségnél is maradhat kipróbálatlan ág. A mérés többletmunkát igényel, és a program saját nyomkövetője befolyásolhatja. Ellenőrizd a teszteket kikapcsolt méréssel is.
+
 #### Lépésenkénti hibakeresés
 
 A **Kódellenőrzés** panelen nyisd ki a **Lépésenkénti hibakeresés** részt. A futás a megnyitott fájlból indul. A forrásfájlokban kétféleképpen jelölheted meg, hol álljon meg a program.
@@ -381,6 +399,33 @@ A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban
 | SQL | SQLite, futásonként új, üres adatbázissal | `SELECT 6 * 7 AS eredmeny;` |
 
 A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, a kód beszúrása és az exportálás sem indítja el a programot.
+
+### Futtatási profilok és interaktív konzol
+
+Nyisd meg a terminál ikonnal a **Futtatási profilok és konzol** panelt. Válaszd ki az indítófájlt. A **Paraméterek** mezőbe soronként egy értéket írj. A soron belüli szóköz az érték része. A **Bemeneti sorok** mező a program által beolvasandó szöveg. A profil megnevezése után a **Profil mentése** a kiválasztott indítófájlt, a paramétereket, az előre megadott bemenetet és az interaktív kapcsoló állását tárolja. A mentés és a profil kiválasztása önmagában nem futtat kódot.
+
+Például egy Python-fájlba írd be az alábbi programot.
+
+```python
+import sys
+hely = input("Település? ")
+darab = int(input("Darabszám? "))
+print(sys.argv[1], hely, darab)
+```
+
+Adj meg paraméterként egy évszámot, például `1720`-at, a bemeneti sorokhoz pedig írd be, hogy `Kolozsvár`. Kapcsold be az **Interaktív adatbevitel** lehetőséget. A **Futtatás a konzolon** gombbal indítsd el a programot. Az első beolvasás felhasználja a mentett városnevet. A másodiknál a futás megáll. A **Konzolbemenet** mezőbe írj be egy számot, majd nyomj Entert. A futás közben beírt válaszok nem kerülnek a mentett profilba.
+
+| Nyelv | Első paraméter | Egy sor beolvasása |
+|---|---|---|
+| Python | `sys.argv[1]` | `input()` |
+| JavaScript, TypeScript | `scriptArgs[0]` | `readline()` vagy `prompt("Név?")` |
+| Lua | `arg[1]` | `io.read()` |
+
+A **Bemenet lezárása** fájlvéget jelez. Ilyenkor a Python `input()` függvénye `EOFError` kivételt ad, a JavaScript és a TypeScript `null`, a Lua `nil` értéket kap. A **Leállítás**, a panel bezárása vagy a forrás módosítása megszakítja a futást. A konzol a bemenetkéréseknél és a futás végén mutatja a kimenetet. A várakozás nem számít bele az öt másodperces futási keretbe.
+
+Python és Lua esetén az élő adatbevitel WebAssembly JSPI-t igényel. Enélkül a bemeneti sorokat előre megadhatod. Az SQL továbbra is a **Helyi futtatás** gombbal futtatható. A konzol külön előnézetet ad. A kézirat kapcsolt eredményeit változatlanul hagyja.
+
+Legfeljebb 16 profil menthető. A paraméterek száma legfeljebb 64, összesített JSON-hosszuk és az előre megadott bemenet hossza külön-külön legfeljebb 16 384 UTF-16 kódegység. Futás közben legfeljebb 128 kérés fogadható, válaszonként 4096, a sortörésekkel együtt összesen 16 384 kódegységig. A helyi profilokat a **Profil törlése** gombbal távolíthatod el. Jelszót, hozzáférési kulcsot vagy bizalmas kutatási adatot ne ments profilba.
 
 ### Több fájl futtatása a Projektben
 
