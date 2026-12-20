@@ -1,3 +1,4 @@
+import { samplePlot, validPlotCells } from '../../model/functionPlot';
 import { MAX_TABLE_CELLS, parseChartNumber, parseDelimitedTable, strictChartNumber } from '../../model/visualBlocks';
 import type { OmiChartBlockData, OmiChartType, OmiTableBlockData } from '../../types/omi';
 import { manuscriptOutput, type CodeLanguage } from '../../editor/codeDocument';
@@ -12,6 +13,7 @@ export interface DataOutput {
   cells: string[][];
   header: boolean;
   chartType?: OmiChartType;
+  functionPlot?: OmiChartBlockData['functionPlot'];
   title?: string;
   caption?: string;
 }
@@ -31,6 +33,15 @@ function scalar(value: unknown) {
 // guest object into a block, style, rich-text document or editor attributes.
 function jsonData(value: unknown): DataOutput | undefined {
   const descriptor = record(value) ? value : undefined;
+  if (descriptor?.kind === 'plot') {
+    const sample = samplePlot(descriptor);
+    if (!sample) return;
+    return {
+      ...sample, header: true, chartType: 'line',
+      title: typeof descriptor.title === 'string' ? manuscriptOutput(descriptor.title) : undefined,
+      caption: typeof descriptor.caption === 'string' ? manuscriptOutput(descriptor.caption) : undefined,
+    };
+  }
   if (descriptor && descriptor.kind !== 'chart' && descriptor.kind !== 'table') return;
   const rows = descriptor ? descriptor.cells : value;
   if (!Array.isArray(rows) || !rows.length) return;
@@ -90,6 +101,11 @@ export function tableResult(data: DataOutput, header: boolean): OmiTableBlockDat
 }
 
 export function chartResult(data: DataOutput, header: boolean, type: OmiChartType): OmiChartBlockData | undefined {
+  if (data.functionPlot) {
+    if (type !== 'line' || !header || !validPlotCells(data.functionPlot, data.cells)) return;
+    return { kind: 'chart', chartType: type, cells: data.cells, functionPlot: data.functionPlot,
+      ...resultCaption(data), ...(data.title === undefined ? {} : { title: data.title }) };
+  }
   const width = data.cells[0]!.length;
   const rows = header ? data.cells.slice(1) : data.cells;
   if (width < 2 || !rows.length || (rows.length + 1) * width > MAX_TABLE_CELLS) return;

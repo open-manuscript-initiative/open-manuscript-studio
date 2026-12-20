@@ -60,11 +60,11 @@ export function OutputView({ output, language, locale, copy, insert, destination
           <option value="table">{visual.table}</option>
           <option value="chart">{visual.chart}</option>
         </select>}
-        {format !== 'text' && previous?.kind !== 'table' && <label>
+        {format !== 'text' && previous?.kind !== 'table' && !data?.functionPlot && <label>
           <input type="checkbox" checked={header} onChange={event => setHeader(event.target.checked)} />
           {copy.header}
         </label>}
-        {format === 'chart' && (
+        {format === 'chart' && !data?.functionPlot && (
           <select aria-label={visual.chartType} disabled={!!previous} value={type} onChange={event => setType(event.target.value as OmiChartType)}>
             {chartTypes.map(id => <option key={id} value={id}>{visual[chartLabels[id]]}</option>)}
           </select>

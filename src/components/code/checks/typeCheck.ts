@@ -10,6 +10,8 @@ const namesByLanguage = { javascript: 'js', typescript: 'ts', jsx: 'jsx', tsx: '
 const runtime = [
   'declare const console: { log(...args: unknown[]): void; info(...args: unknown[]): void;',
   '  warn(...args: unknown[]): void; error(...args: unknown[]): void; debug(...args: unknown[]): void;',
+  '  plot(expressions: string | string[], xMin?: number, xMax?: number, options?: { yMin?: number; yMax?: number;',
+  '    xLabel?: string; yLabel?: string; title?: string; caption?: string }): void;',
   '  table(cells: unknown): void; chart(kind: string, cells: unknown, title?: string): void };',
   'declare const scriptArgs: string[];',
   'declare function readline(message?: string): string | null;',

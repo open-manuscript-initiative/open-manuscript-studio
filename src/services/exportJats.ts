@@ -1,3 +1,4 @@
+import { readPlot } from '../model/functionPlot';
 import { indent } from './indentPublicationMarkup';
 import { tableMergeLayout, tableHeaderRows, tableCellDocument, cellNestedTable } from '../model/tableLayout';
 import { visualTextBoxText, visualTextBoxDiagnostics } from '../model/textBoxes';
@@ -827,6 +828,7 @@ function renderChart(block: OmiBlock, state: RenderState): string {
   const caption = block.visual.caption?.trim() || block.visual.title?.trim();
   const chartPayload = JSON.stringify({
     chartType: block.visual.chartType,
+    functionPlot: readPlot(block.visual.functionPlot),
     stylePreset: block.visual.stylePreset,
     showGrid: block.visual.showGrid,
     showValues: block.visual.showValues,

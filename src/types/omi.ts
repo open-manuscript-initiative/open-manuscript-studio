@@ -450,7 +450,18 @@ export interface OmiCodeRun {
   parameters?: string;
 }
 
+export interface OmiFunctionPlot {
+  expressions: string[];
+  xMin: number;
+  xMax: number;
+  yMin?: number;
+  yMax?: number;
+  xLabel?: string;
+  yLabel?: string;
+}
+
 export interface OmiResultVersion {
+  functionPlot?: OmiFunctionPlot;
   cells: string[][];
   sourceCodeDigest?: string;
   /** Editor-only import keys used for dependency freshness. */
@@ -508,6 +519,8 @@ export type OmiChartType = 'bar' | 'horizontal-bar' | 'stacked-bar' | 'stacked-1
 export type OmiChartStyle = 'color' | 'editorial' | 'monochrome' | 'contrast';
 
 export interface OmiChartBlockData {
+  /** Cartesian coordinates in cells, with empty ordinates marking gaps. */
+  functionPlot?: OmiFunctionPlot;
   kind: 'chart';
   /** Optional manuscript code block for user-confirmed refresh suggestions. */
   sourceCodeBlockId?: string;

@@ -32,7 +32,10 @@ import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { FunctionPlotEditor } from '../FunctionPlotEditor';
+import { plotCopy } from '../../i18n/functionPlot';
+import { plotSource } from './plotSource';
+import { ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -162,13 +165,15 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     [project, name, language, doc]);
   const calc = computation(lang);
   const cellCommands = useRef<CellCommands>(null);
-  const [tool, chooseTool] = useState<'data' | 'book' | 'console' | 'versions' | 'snippets'>();
+  const [tool, chooseTool] = useState<'plot' | 'data' | 'book' | 'console' | 'versions' | 'snippets'>();
   const current = useSyncExternalStore(workspace?.subscribe ?? idle, workspace?.current ?? stable);
   const local = toolCopy(lang);
   const consoleKey = store?.localKey('profiles', project ? '' : JSON.stringify([name, language]));
   const snippetKey = store?.snippetKey(language);
   const versionKey = store?.localKey('versions', sourceId || appendId || JSON.stringify([name, language]));
   const consoleEnabled = current && consoleKey && actionFiles.some(consoleFile);
+  const canPlot = language === 'javascript' || language === 'typescript' || language === 'python';
+  const plotLabel = plotCopy(lang).plot;
   const canAct = scripts.includes(language) || language === 'python';
   function actions() {
     if (!canAct || busy || !view.current) return;
@@ -759,6 +764,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         }
         if (!secondary && project.length > 1) add(tools.split, () => split(project[1]!.id));
       }
+      if (canPlot) add(plotLabel, () => chooseTool('plot'));
       if (canRun(language)) add(calc.book, () => chooseTool('book'));
       if (appendId) add(calc.data, () => chooseTool('data'));
       if (versionKey) add(local.history, () => chooseTool('versions'));
@@ -978,6 +984,8 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         {checks.control}
         {appendId && <button type="button" disabled={busy || !current} aria-label={calc.data} title={calc.data}
           aria-pressed={tool === 'data'} onClick={() => chooseTool(tool === 'data' ? undefined : 'data')}><FileSpreadsheet /></button>}
+        {canPlot && <button type="button" aria-label={plotLabel} title={plotLabel} aria-pressed={tool === 'plot'}
+          onClick={() => chooseTool(tool === 'plot' ? undefined : 'plot')}><ChartSpline /></button>}
         {canRun(language) && <button type="button" aria-label={calc.book} title={calc.book} aria-pressed={tool === 'book'}
           onClick={() => chooseTool(tool === 'book' ? undefined : 'book')}><BookOpen /></button>}
         {snippetKey && <button type="button" aria-label={projectTools(lang).snippets} title={projectTools(lang).snippets + ' (Ctrl+Alt+Space)'}
@@ -997,6 +1005,16 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
           chooseTool(undefined);
           setNotice('Python · import omi · omi.data(' + JSON.stringify(path) + ')   JS / TS · import rows from ' + JSON.stringify('./' + path));
         }} />}
+      {tool === 'plot' && canPlot && <FunctionPlotEditor locale={lang} code disabled={busy || !current} onApply={chart => {
+        const editor = view.current;
+        if (!editor || busy || !current) return;
+        const line = editor.state.doc.lineAt(editor.state.selection.main.to);
+        const insert = (line.length ? '\n' : '') + plotSource(chart, language === 'python');
+        editor.dispatch({ changes: { from: line.to, insert }, selection: { anchor: line.to + insert.length },
+          annotations: isolateHistory.of('full'), scrollIntoView: true });
+        chooseTool(undefined);
+        editor.focus();
+      }} />}
       {tool === 'book' && canRun(language) && <Workbook lang={lang} files={actionFiles} view={view} controls={cellCommands}
         busy={busy || !current} insert={destination && !invalidPath && !otherDrafts ? output => insertOutput(output, true) : undefined} />}
       {tool === 'snippets' && snippetKey && <SnippetPanel key={snippetKey} storage={snippetKey} language={language}

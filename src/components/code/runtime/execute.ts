@@ -30,6 +30,9 @@ export const guestConsole = `
         globalThis.console = {
           log, info: log, warn: log, error: log, debug: log,
           table: cells => log({ kind: "table", cells }),
+          plot: (expressions, xMin = -5, xMax = 5, options = {}) => log({
+            ...options, kind: "plot", expressions: typeof expressions === "string" ? [expressions] : expressions, xMin, xMax
+          }),
           chart: (chartType, cells, title) => log({ kind: "chart", chartType, cells, title }),
         };
       })(globalThis.__output);
@@ -100,7 +103,14 @@ def table(cells, *, header=True, caption=None):
 def chart(chart_type, cells, title=None, *, caption=None):
     print(json.dumps(dict(kind="chart", chartType=chart_type, cells=cells, title=title, caption=caption),
                      ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+def plot(expressions, x_min=-5, x_max=5, *, y_min=None, y_max=None, x_label=None, y_label=None, title=None, caption=None):
+    if isinstance(expressions, str):
+        expressions = [expressions]
+    print(json.dumps(dict(kind="plot", expressions=expressions, xMin=x_min, xMax=x_max, yMin=y_min,
+                          yMax=y_max, xLabel=x_label, yLabel=y_label, title=title, caption=caption),
+                     ensure_ascii=False, allow_nan=False, separators=(",", ":")))
 omi = types.ModuleType("omi")
+omi.plot = plot
 omi.table, omi.chart = table, chart
 sys.modules["omi"] = omi
 sys.argv[0] = "-"

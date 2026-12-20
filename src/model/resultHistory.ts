@@ -1,3 +1,4 @@
+import { validPlotCells } from './functionPlot';
 import { validRun } from './runRecord';
 import { validInputs } from './codeFiles';
 import type { OmiResultChange, OmiResultHistory, OmiResultVersion } from '../types/omi';
@@ -20,6 +21,7 @@ function validVersion(version: OmiResultVersion) {
   return width > 0 && width * version.cells.length <= MAX_TABLE_CELLS &&
     version.cells.every(row => Array.isArray(row) && row.length === width &&
       row.every(cell => typeof cell === 'string' && cell.length <= maxBytes)) &&
+    (version.functionPlot === undefined || validPlotCells(version.functionPlot, version.cells)) &&
     (version.change === undefined || validChange(version.change)) &&
     (version.sourceCodeRun === undefined || validRun(version.sourceCodeRun)) &&
     (version.sourceCodeInputs === undefined || validInputs(version.sourceCodeInputs)) &&
@@ -50,6 +52,7 @@ export function recordResult(previous: DataVisual | undefined, next: DataVisual,
   if (actor) history.current = { actor: actor.slice(0, 256), action, at };
   if (same) {
     const snapshot: OmiResultVersion = { cells: previous.cells };
+    if (previous.kind === 'chart' && previous.functionPlot) snapshot.functionPlot = previous.functionPlot;
     if (previous.sourceCodeDigest) snapshot.sourceCodeDigest = previous.sourceCodeDigest;
     if (validRun(previous.sourceCodeRun)) snapshot.sourceCodeRun = previous.sourceCodeRun;
     if (previous.sourceCodeInputs) snapshot.sourceCodeInputs = previous.sourceCodeInputs;

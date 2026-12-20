@@ -143,12 +143,13 @@ export function approvedResults(plans: Proposal[], actor?: string): Proposal[] {
 export function restoredResult(data: DataVisual, index: number, actor: string) {
   const version = readResultHistory(data)?.previous[index];
   if (!version || !Number.isInteger(index) || index < 0) return;
-  const { cells } = version;
+  const { cells, functionPlot } = version;
+  if (Boolean(data.kind === 'chart' && data.functionPlot) !== Boolean(functionPlot)) return;
   // A scatter chart must already contain the label, X and Y columns.
   // Restoring an existing version must not synthesize labels or reshape data.
   if (data.kind === 'chart' && ((data.chartType === 'scatter' && cells[0]!.length !== 3) ||
-      !chartResult({ cells, header: true }, true, data.chartType))) return;
-  const next = refreshVisualData(data, { ...data, cells });
+      !chartResult({ cells, functionPlot, header: true }, true, data.chartType))) return;
+  const next = refreshVisualData(data, data.kind === 'chart' ? { ...data, cells, functionPlot } : { ...data, cells });
   if (!next) return;
   if (version.sourceCodeRun) next.sourceCodeRun = version.sourceCodeRun;
   else delete next.sourceCodeRun;

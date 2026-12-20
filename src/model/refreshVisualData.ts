@@ -1,3 +1,4 @@
+import { readPlot, validPlotCells } from './functionPlot';
 import type { OmiChartBlockData, OmiTableBlockData } from '../types/omi';
 import {
   parseTableCellContent, prunePublicationCellOverrides, prunePublicationCellStyles, pruneTableCellFormats,
@@ -36,7 +37,7 @@ function refreshRichCells(table: OmiTableBlockData, cells: string[][]) {
 }
 
 // The existing manuscript owns presentation, identifiers and captions. The
-// runner supplies only the new rectangular data matrix, never editor metadata.
+// runner supplies only the data matrix and plot coordinates, never editor metadata.
 export function refreshVisualData(previous: DataVisual, incoming: DataVisual): DataVisual | undefined {
   const { cells } = incoming;
   const width = cells[0]?.length;
@@ -44,6 +45,11 @@ export function refreshVisualData(previous: DataVisual, incoming: DataVisual): D
       !cells.every(row => row.length === width && row.every(cell => typeof cell === 'string'))) return;
   if (previous.kind === 'chart') {
     if (incoming.kind !== 'chart' || previous.chartType !== incoming.chartType) return;
+    if (previous.functionPlot || incoming.functionPlot) {
+      const functionPlot = readPlot(incoming.functionPlot);
+      if (!previous.functionPlot || !functionPlot || !validPlotCells(functionPlot, cells)) return;
+      return { ...previous, functionPlot, cells };
+    }
     return { ...previous, cells };
   }
   if (incoming.kind !== 'table') return;

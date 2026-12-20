@@ -203,6 +203,13 @@ export default function ResultComparison({ manuscriptId, blockId, locale, data, 
         <div><strong>{copy.previous} · {version.cells.length} × {version.cells[0].length}</strong>{previousInfo}</div>
         <div><strong>{copy.current} · {data.cells.length} × {data.cells[0].length}</strong>{currentInfo}</div>
       </div>
+      {data.kind === 'chart' && data.functionPlot && version.functionPlot && <div className="omi-diff-native">
+        <div>
+          <div><strong>{copy.previous}</strong><ChartPreview data={{ ...data, cells: version.cells,
+            functionPlot: version.functionPlot }} emptyLabel="—" /></div>
+          <div><strong>{copy.current}</strong><ChartPreview data={data} emptyLabel="—" /></div>
+        </div>
+      </div>}
       <div className="omi-diff-key">
         <label>{copy.key}
           <select value={keys[0] ?? ''} onChange={event => {
