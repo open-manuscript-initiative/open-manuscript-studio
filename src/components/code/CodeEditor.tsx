@@ -1,3 +1,6 @@
+import { FileHistory } from './FileHistory';
+import { RunConsole, consoleFile } from './RunConsole';
+import { toolCopy } from './localTools';
 import { ActionPanel, actionCopy, type Selection } from './checks/ActionPanel';
 import { editedSource, type Plan } from './checks/actionProtocol';
 import { Recovery, useRecoveryStore } from './Recovery';
@@ -17,9 +20,9 @@ import { scripts } from './checks/project';
 import { completions } from './checks/complete';
 import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -67,6 +70,9 @@ export type BufferState = {
   snapshot: ReturnType<EditorState['toJSON']>; scroll: number; left: number;
 };
 type Tabs = { secondary?: string; order: string[]; parked: Map<string, BufferState> };
+const stable = () => true;
+const idle = () => () => {};
+
 export default function CodeEditor(props: Props) {
   const id = props.target?.sourceId;
   const store = useRecoveryStore(!props.target ? 'standalone' : props.target.newSource ? 'new' :
@@ -141,6 +147,12 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const [selection, setSelection] = useState<Selection>();
   const actionFiles = useMemo(() => project ?? [{ id: '', name, language, source: doc.toString() }],
     [project, name, language, doc]);
+  const [tool, chooseTool] = useState<'console' | 'versions'>();
+  const current = useSyncExternalStore(workspace?.subscribe ?? idle, workspace?.current ?? stable);
+  const local = toolCopy(lang);
+  const consoleKey = store?.localKey('profiles', project ? '' : JSON.stringify([name, language]));
+  const versionKey = store?.localKey('versions', sourceId || appendId || JSON.stringify([name, language]));
+  const consoleEnabled = current && consoleKey && actionFiles.some(consoleFile);
   const canAct = scripts.includes(language) || language === 'python';
   function actions() {
     if (!canAct || busy || !view.current) return;
@@ -833,9 +845,23 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
             {copy.hideCode}
           </label>}
         {checks.control}
+        {versionKey && <button type="button" aria-label={local.history} title={local.history} aria-pressed={tool === 'versions'}
+          onClick={() => chooseTool(tool === 'versions' ? undefined : 'versions')}><History /></button>}
+        {consoleEnabled && <button type="button" aria-label={local.profiles} title={local.profiles} aria-pressed={tool === 'console'}
+          onClick={() => chooseTool(tool === 'console' ? undefined : 'console')}><Terminal /></button>}
         {execution.selector}
         {execution.control}
       </div>
+      {tool === 'versions' && versionKey && <FileHistory key={versionKey} storage={versionKey} name={name}
+        lang={lang} source={doc.toString()} busy={busy || !current} restore={value => {
+          const editor = view.current;
+          if (!editor || busy || editor.state.doc !== doc || (workspace && !workspace.current())) return setError(copy.stale);
+          editor.dispatch({ changes: { from: 0, to: doc.length, insert: value }, selection: { anchor: 0 },
+            annotations: isolateHistory.of('full'), scrollIntoView: true });
+          editor.focus();
+        }} />}
+      {tool === 'console' && consoleEnabled && <RunConsole key={consoleKey} storage={consoleKey!} files={actionFiles}
+        lang={lang} busy={busy} initial={execution.entryId} />}
       {invalidPath && <p role="alert">{projectTools(lang).path}</p>}
       {!otherDrafts && !invalidPath && workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
         language === initial.language && doc.length > 0 &&

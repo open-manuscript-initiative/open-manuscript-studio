@@ -50,6 +50,7 @@ export function recoveryStore(user: string, document: string, kind: string) {
   const preference = 'omi.code.autosave.' + digest(user);
   let closed = false;
   return {
+    localKey(tool: string, file: string) { return "omi.code." + tool + ".v1." + digest([scope, file]); },
     enabled() {
       try { return localStorage.getItem(preference) !== 'off'; } catch { return false; }
     },
