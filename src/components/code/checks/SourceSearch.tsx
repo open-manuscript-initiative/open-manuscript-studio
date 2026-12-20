@@ -1,3 +1,5 @@
+import { usePattern } from './usePattern';
+import { substitution } from '../../../model/projectRegex';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { X } from 'lucide-react';
 import { previewResultStatus, type SourceUnit } from '../../../editor/codeDocument';
@@ -29,7 +31,7 @@ function rows(files: SourceUnit[], report: SearchReport) {
     const label = name + ' · ' + line + ':' + (hit.from - start + 1);
     const before = source.slice(Math.max(start, hit.from - 48), hit.from);
     const after = source.slice(hit.to, hit.to + 48).split('\n')[0];
-    return { hit, label, before, match: source.slice(hit.from, hit.to), after };
+    return { hit, label, before, match: hit.to - hit.from > 256 ? source.slice(hit.from, hit.from + 256) + '…' : source.slice(hit.from, hit.to), after };
   });
 }
 
@@ -57,15 +59,20 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
     });
     return () => { controller.abort(); session.dispose(); };
   }, [lookup, stale, available]);
-  const report = useMemo(() => literal && available ? findSources(files, options) : symbols,
-    [literal, available, files, options, symbols]);
+  const pattern = usePattern(files, options, !!options.regex && literal && available && !stale);
+  const report = useMemo(() => options.regex ? (typeof pattern === 'string' ? undefined : pattern) :
+    literal && available ? findSources(files, options) : symbols, [pattern, literal, available, files, options, symbols]);
   const matches = useMemo(() => report ? rows(files, report) : [], [files, report]);
   const canReplace = !!(literal && !draft && !stale && report && !report.truncated && matches.length);
   const preview = replace && canReplace;
+  const inserts = useMemo(() => preview ? matches.map(({ hit }) =>
+    substitution(files[hit.index]!.source, hit, replacement)) : [], [files, matches, preview, replacement]);
   const changes = useMemo(() => {
     if (!preview) return [];
-    return previewChanges(files, matches.filter((_, i) => !excluded.has(i)).map(m => m.hit), replacement);
-  }, [preview, files, matches, excluded, replacement]);
+    const selected = matches.flatMap(({ hit }, i) => excluded.has(i) ? [] : [{ ...hit, insert: inserts[i] }]);
+    if (selected.some(item => item.insert === undefined)) return;
+    return previewChanges(files, selected, item => item.insert!);
+  }, [preview, files, matches, excluded, inserts]);
   const impact = useMemo(() => {
     if (!changes?.length) return 0;
     const byId = new Map(changes.map(item => [item.id, item.after]));
@@ -85,9 +92,11 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
         <input ref={input} aria-label={copy.query} placeholder={copy.query} value={options.query} maxLength={256}
           onChange={event => update({ query: event.target.value })} />
         <label><input type="checkbox" checked={options.exact} onChange={() => update({ exact: !options.exact })} />{copy.exact}</label>
+        <label><input type="checkbox" checked={!!options.regex} onChange={() => update({ regex: !options.regex })} />{copy.regex}</label>
         <label><input type="checkbox" checked={options.word} onChange={() => update({ word: !options.word })} />{copy.word}</label>
       </>}
       <span role="status">{stale ? copy.stale : !available ? copy.size : report === null ? copy.failed :
+        typeof pattern === 'string' ? copy[pattern] : options.regex && !report ? copy.searching :
         !report ? copy.loading : copy.matches + ' · ' + matches.length + (report.truncated ? '+ ' + copy.limit : '')}</span>
       {canReplace && <button type="button" aria-expanded={preview} onClick={() => setReplace(!replace)}>{copy.replace}</button>}
       <button type="button" aria-label={copy.close} onClick={close}><X /></button>
@@ -98,10 +107,11 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
         onChange={event => setReplacement(event.target.value)} />
       <label><input type="checkbox" checked={!excluded.size} onChange={() =>
         exclude(excluded.size ? new Set() : new Set(matches.keys()))} />{copy.select}</label>
-      {changes && impact !== undefined ? <span>{copy.changes} · {changes.length} · {copy.results} · {impact}</span> : copy.size}
+      {changes && impact !== undefined ? <span>{copy.changes} · {changes.length} · {copy.results} · {impact}</span> :
+        inserts.some((item, i) => item === undefined && !excluded.has(i)) ? copy.badGroup : copy.size}
       <button type="button" className="code-replace" disabled={busy || !changes?.length || impact === undefined}
         onClick={() => changes && apply(changes)}>{copy.apply}</button>
-      <small>{copy.review}</small>
+      <small>{options.regex ? copy.groups : copy.review}</small>
     </div>}
     {!stale && matches.length > 0 && <ol>{matches.map(({ hit, label, before, match, after }, i) =>
       <li key={i}>
@@ -112,8 +122,8 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
         }} />}
         <button type="button" disabled={busy}
           onClick={() => jump(hit, literal ? options : undefined)}>
-          <b>{label}</b> <code>{before}<mark>{match}</mark>{after}</code>
-          {preview && !excluded.has(i) && <code> → {replacement ? <ins>{replacement}</ins> : copy.remove}</code>}
+          <b>{label}</b> <code>{before}<mark>{match || '│'}</mark>{after}</code>
+          {preview && !excluded.has(i) && <code> → {inserts[i] === undefined ? copy.badGroup : inserts[i] ? <ins>{inserts[i]}</ins> : copy.remove}</code>}
         </button>
       </li>)}</ol>}
   </section>;

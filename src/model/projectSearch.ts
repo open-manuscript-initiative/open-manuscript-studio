@@ -1,7 +1,7 @@
 import { codeLimit } from './codeFiles';
 
-export type FindOptions = { query: string; exact: boolean; word: boolean };
-export type Location = { index: number; from: number; to: number };
+export type FindOptions = { regex?: boolean; query: string; exact: boolean; word: boolean };
+export type Location = { captures?: import('./projectRegex').Captures; index: number; from: number; to: number };
 export type SearchReport = { hits: Location[]; truncated: boolean };
 export const hitLimit = 300;
 type Source = { id: string; source: string };
@@ -43,7 +43,7 @@ export function previewChanges<T extends Location>(files: Source[], hits: T[], r
       const { from, to } = hit;
       const text = typeof replacement === 'string' ? replacement : replacement(hit);
       if (text.length > 1024 || text.includes('\0')) return;
-      if (!Number.isInteger(from) || !Number.isInteger(to) || from < cursor || to <= from || to > file.source.length) return;
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < cursor || to < from || (to === from && !hit.captures) || to > file.source.length) return;
       after += file.source.slice(cursor, from) + text;
       cursor = to;
     }

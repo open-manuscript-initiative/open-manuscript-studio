@@ -1,4 +1,10 @@
 const en = {
+  regex: 'Regular expression',
+  invalid: 'Invalid expression or more than 32 groups.',
+  timeout: 'Search unavailable or timed out. Narrow the pattern.',
+  searching: 'Searching…',
+  groups: 'Use $1, $<name>, $& or $$. Review matches in comments and strings too.',
+  badGroup: 'Unknown group or replacement too long',
   search: 'Search project', query: 'Find text', exact: 'Match case', word: 'Whole word',
   close: 'Close results', replace: 'Preview replacement', replacement: 'Replace with',
   select: 'Select all matches', apply: 'Apply selected replacements', remove: 'Delete match',
@@ -11,6 +17,12 @@ const en = {
   review: 'Literal replacement includes comments and strings. Review the selected changes.',
 };
 const hu: typeof en = {
+  regex: 'Reguláris kifejezés',
+  invalid: 'Hibás minta vagy 32-nél több csoport.',
+  timeout: 'A keresés nem érhető el vagy túllépte az időkeretet. Szűkítsd a mintát.',
+  searching: 'Keresés…',
+  groups: 'Használható a $1, $<név>, $& és $$. Ellenőrizd a megjegyzéseket és szövegeket is.',
+  badGroup: 'Ismeretlen csoport vagy túl hosszú csere',
   search: 'Keresés a projektben', query: 'Keresett szöveg', exact: 'Kis- és nagybetűk megkülönböztetése', word: 'Teljes szó',
   close: 'Találatok bezárása', replace: 'Csere előnézete', replacement: 'Csere erre',
   select: 'Minden találat kijelölése', apply: 'Kijelölt cserék alkalmazása', remove: 'Találat törlése',
@@ -23,6 +35,12 @@ const hu: typeof en = {
   review: 'A szöveges csere a megjegyzésekre és a karakterláncokra is kiterjed. Ellenőrizd a kijelölt módosításokat.',
 };
 const de: typeof en = {
+  regex: 'Regulärer Ausdruck',
+  invalid: 'Ungültiger Ausdruck oder mehr als 32 Gruppen.',
+  timeout: 'Suche nicht verfügbar oder Zeitlimit erreicht. Muster eingrenzen.',
+  searching: 'Suche…',
+  groups: 'Mit $1, $<Name>, $& oder $$ ersetzen. Kommentare und Zeichenketten prüfen.',
+  badGroup: 'Unbekannte Gruppe oder Ersetzung zu lang',
   search: 'Projekt durchsuchen', query: 'Suchtext', exact: 'Groß-/Kleinschreibung beachten', word: 'Ganzes Wort',
   close: 'Treffer schließen', replace: 'Ersetzung anzeigen', replacement: 'Ersetzen durch',
   select: 'Alle Treffer auswählen', apply: 'Auswahl ersetzen', remove: 'Treffer löschen',
