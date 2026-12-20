@@ -1,3 +1,5 @@
+import { Snippets } from './Snippets';
+import { builtins, expansion, loadTemplates } from './snippets';
 import { FileHistory } from './FileHistory';
 import { RunConsole, consoleFile } from './RunConsole';
 import { toolCopy } from './localTools';
@@ -22,12 +24,12 @@ import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
-import { closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
+import { snippet, closeCompletion, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
 import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
 import { RenameReview } from './checks/RenameReview';
 import type { TestHistory } from './checks/ProjectTests';
@@ -147,10 +149,11 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const [selection, setSelection] = useState<Selection>();
   const actionFiles = useMemo(() => project ?? [{ id: '', name, language, source: doc.toString() }],
     [project, name, language, doc]);
-  const [tool, chooseTool] = useState<'console' | 'versions'>();
+  const [tool, chooseTool] = useState<'console' | 'versions' | 'snippets'>();
   const current = useSyncExternalStore(workspace?.subscribe ?? idle, workspace?.current ?? stable);
   const local = toolCopy(lang);
   const consoleKey = store?.localKey('profiles', project ? '' : JSON.stringify([name, language]));
+  const snippetKey = store?.snippetKey(language);
   const versionKey = store?.localKey('versions', sourceId || appendId || JSON.stringify([name, language]));
   const consoleEnabled = current && consoleKey && actionFiles.some(consoleFile);
   const canAct = scripts.includes(language) || language === 'python';
@@ -230,7 +233,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   useLayoutEffect(() => {
     const extensions = [
         lineNumbers(), highlightActiveLineGutter(), drawSelection(), highlightActiveLine(),
-        history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
+        EditorState.allowMultipleSelections.of(true), history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
         syntaxHighlighting(defaultHighlightStyle), search({ top: true }), settings.of([]),
         keymap.of([{ key: 'F8', run: nextDiagnostic, shift: previousDiagnostic }, ...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
         EditorView.updateListener.of(({ state, docChanged, selectionSet, changes }) => {
@@ -682,11 +685,38 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     else setError(copy.stale);
   }
 
+  function insertSnippet(body?: string) {
+    const editor = view.current;
+    if (!editor || !snippetKey || busy || !current || editor.state.doc !== doc) return;
+    let { from } = editor.state.selection.main;
+    const { to } = editor.state.selection.main;
+    if (body === undefined) {
+      const entries = loadTemplates(snippetKey, language)?.entries ?? [];
+      const match = from === to && expansion(doc.sliceString(Math.max(0, from - 68), from),
+        [...builtins(language), ...entries]);
+      if (!match) return chooseTool('snippets');
+      from -= match.command.length;
+      body = match.body;
+    }
+    closeCompletion(editor);
+    editor.dispatch({ annotations: isolateHistory.of('full') });
+    snippet(body)(editor, null, from, to);
+    editor.dispatch({ annotations: isolateHistory.of('full') });
+    editor.focus();
+  }
+
   return createPortal(
     <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
       onCancel={event => { event.preventDefault(); close(); }}
       onKeyDownCapture={event => {
         if (quick) return;
+        if (snippetKey && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.altKey &&
+            !event.shiftKey && event.code === 'Space' && host.current?.contains(event.target as Node)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) insertSnippet();
+          return;
+        }
         if (canAct && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === '.' &&
             host.current?.contains(event.target as Node)) {
           event.preventDefault();
@@ -845,6 +875,8 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
             {copy.hideCode}
           </label>}
         {checks.control}
+        {snippetKey && <button type="button" aria-label={projectTools(lang).snippets} title={projectTools(lang).snippets + ' (Ctrl+Alt+Space)'}
+          aria-pressed={tool === 'snippets'} onClick={() => chooseTool(tool === 'snippets' ? undefined : 'snippets')}><Braces /></button>}
         {versionKey && <button type="button" aria-label={local.history} title={local.history} aria-pressed={tool === 'versions'}
           onClick={() => chooseTool(tool === 'versions' ? undefined : 'versions')}><History /></button>}
         {consoleEnabled && <button type="button" aria-label={local.profiles} title={local.profiles} aria-pressed={tool === 'console'}
@@ -852,6 +884,8 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         {execution.selector}
         {execution.control}
       </div>
+      {tool === 'snippets' && snippetKey && <Snippets key={snippetKey} storage={snippetKey} language={language}
+        lang={lang} busy={busy || !current} insert={insertSnippet} />}
       {tool === 'versions' && versionKey && <FileHistory key={versionKey} storage={versionKey} name={name}
         lang={lang} source={doc.toString()} busy={busy || !current} restore={value => {
           const editor = view.current;
