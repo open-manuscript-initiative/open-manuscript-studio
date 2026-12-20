@@ -1,6 +1,15 @@
 // Planar rigid bodies. x right, y up, counterclockwise couples positive.
 // Lengths in m, forces in kN, moments in kN·m.
-export type Problem = 'number' | 'geometry' | 'unstable' | 'redundant' | 'precision' | 'connection';
+export type Problem =
+  | 'number'
+  | 'geometry'
+  | 'unstable'
+  | 'redundant'
+  | 'precision'
+  | 'connection'
+  | 'material'
+  | 'mesh'
+  | 'vibration';
 export function check(condition: boolean, problem: Problem): asserts condition {
   if (!condition) throw new Error(problem);
 }
@@ -83,7 +92,7 @@ function cut(actions: Action[], loads: LineLoad[], x: number, right: boolean) {
   return { x, n, v, m };
 }
 
-export function solveBeam({ length, supports, forces, loads, hinges }: Beam) {
+export function validateBeam({ length, supports, forces, loads, hinges }: Beam) {
   const inside = (x: number) => x >= 0 && x <= length;
   check(
     length > 0 &&
@@ -101,6 +110,16 @@ export function solveBeam({ length, supports, forces, loads, hinges }: Beam) {
       ),
     'geometry',
   );
+}
+
+export function beamEquations({ length, hinges }: Beam, actions: Action[], lines: LineLoad[]) {
+  const end = cut(actions, lines, length, true);
+  return [-end.n, end.v, -end.m / length, ...hinges.map((x) => cut(actions, lines, x, false).m / length)];
+}
+
+export function solveBeam(beam: Beam) {
+  validateBeam(beam);
+  const { length, supports, forces, loads } = beam;
   const units = supports.flatMap(({ x, type }, index) => {
     const y = { index, x, fx: 0, fy: 1, m: 0 };
     const result = [y];
@@ -110,10 +129,7 @@ export function solveBeam({ length, supports, forces, loads, hinges }: Beam) {
   });
   // Overall equilibrium plus one zero bending moment per internal hinge.
   // Normalise all moment equations and reaction couples by beam length.
-  const equations = (actions: Action[], lines: LineLoad[]) => {
-    const end = cut(actions, lines, length, true);
-    return [-end.n, end.v, -end.m / length, ...hinges.map((x) => cut(actions, lines, x, false).m / length)];
-  };
+  const equations = (actions: Action[], lines: LineLoad[]) => beamEquations(beam, actions, lines);
   const columns = units.map((unit) => equations([unit], []));
   const rhs = equations(forces, loads).map((v) => -v);
   const { values, residual } = equilibrate(
@@ -127,6 +143,10 @@ export function solveBeam({ length, supports, forces, loads, hinges }: Beam) {
     r.fy += unit.fy * values[i];
     r.m += unit.m * values[i];
   });
+  return beamSections(beam, reactions, residual);
+}
+
+export function beamSections({ length, forces, loads, hinges }: Beam, reactions: Action[], residual: number[]) {
   const actions = [...forces, ...reactions];
   const at = (x: number, right = true) => cut(actions, loads, x, right);
   const knots = [
@@ -179,7 +199,7 @@ export interface Bar {
   to: number;
 }
 
-export function solveTruss(nodes: Joint[], bars: Bar[]) {
+export function trussGeometry(nodes: Joint[], bars: Bar[]) {
   check(nodes.length >= 2 && new Set(nodes.map((p) => [p.x, p.y].join(','))).size === nodes.length, 'geometry');
   const rows: number[][] = Array.from({ length: nodes.length * 2 }, () => []);
   const edges = new Set<string>();
@@ -205,6 +225,11 @@ export function solveTruss(nodes: Joint[], bars: Bar[]) {
     if (type === 'pin' || type === 'wall') restraints.push(2 * i);
     if (type === 'pin' || type === 'roller') restraints.push(2 * i + 1);
   });
+  return { rows, restraints };
+}
+
+export function solveTruss(nodes: Joint[], bars: Bar[]) {
+  const { rows, restraints } = trussGeometry(nodes, bars);
   rows.forEach((row, i) => row.push(...restraints.map((j) => Number(i === j))));
   const { values, residual } = equilibrate(
     rows,

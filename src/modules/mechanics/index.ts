@@ -2,7 +2,7 @@ import { STUDIO_MODULE_API_VERSION, type StudioModuleManifest } from '../types';
 
 export const mechanicsModule: StudioModuleManifest = {
   id: 'org.omi.mechanics',
-  version: '0.1.0',
+  version: '0.2.0',
   apiVersion: STUDIO_MODULE_API_VERSION,
   titleKey: 'modules.mechanics.title',
   descriptionKey: 'modules.mechanics.description',
@@ -22,18 +22,18 @@ export function mechanicsCatalog(language: string) {
   if (language === 'hu')
     return {
       title: 'Mechanika',
-      overview: 'Tartószerkezetek statikája',
-      description: 'Vizsgáld a terhek hatását a támaszokra, a keresztmetszetekre és a rácsos tartók rúdjaira.',
+      overview: 'Tartószerkezetek mechanikája',
+      description: 'Vizsgáld a támaszerőket, feszültségeket, elmozdulásokat és a gerendák rezgéseit.',
     };
   if (language === 'de')
     return {
       title: 'Mechanik',
-      overview: 'Baustatik',
-      description: 'Lasten, Auflagerreaktionen, Schnittgrößen und Stabkräfte untersuchen.',
+      overview: 'Strukturmechanik',
+      description: 'Auflagerkräfte, Spannungen, Verformungen und Balkenschwingungen untersuchen.',
     };
   return {
     title: 'Mechanics',
-    overview: 'Structural statics',
-    description: 'Explore how loads affect support reactions, internal forces and truss members.',
+    overview: 'Structural mechanics',
+    description: 'Explore reactions, stress, displacement and beam vibrations.',
   };
 }

@@ -7,6 +7,7 @@ import {
 } from '../disciplineWorkspace';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { mechanicsCopy, type Copy } from './copy';
+import { AnalysisEditor, ElasticPlot, NodalResults } from './ElasticPanel';
 import { BeamDiagram, TrussDiagram } from './Diagram';
 import {
   calculate,
@@ -123,9 +124,14 @@ function Results({ study, t, file }: { study: Study; t: Copy; file: string }) {
     return <p role="alert">{t[(e as Error).message as Problem] || t.invalid}</p>;
   }
   const lines = report(r, t);
-  function svg() {
-    const node = box.current?.querySelector('svg');
-    if (node) downloadWorkspaceFile(file + '.svg', new XMLSerializer().serializeToString(node), 'image/svg+xml');
+  function svg(deformed = false) {
+    const node = box.current?.querySelectorAll('svg')[deformed ? 1 : 0];
+    if (node)
+      downloadWorkspaceFile(
+        file + (deformed ? '-fem.svg' : '.svg'),
+        new XMLSerializer().serializeToString(node),
+        'image/svg+xml',
+      );
   }
   return (
     <section className="discipline-workspace__section" ref={box}>
@@ -139,7 +145,7 @@ function Results({ study, t, file }: { study: Study; t: Copy; file: string }) {
             {t.csv}
           </button>
           {r.kind !== 'space' && (
-            <button type="button" onClick={svg}>
+            <button type="button" onClick={() => svg()}>
               SVG
             </button>
           )}
@@ -148,6 +154,18 @@ function Results({ study, t, file }: { study: Study; t: Copy; file: string }) {
       {r.kind === 'beam' && <BeamDiagram result={r} t={t} />}
       {r.kind === 'truss' && <TrussDiagram result={r} t={t} />}
       {r.kind === 'space' && <strong>R = ΣF M(O) = Σ(r × F + M)</strong>}
+      {r.kind !== 'space' && r.fem && (
+        <>
+          <div className="discipline-workspace__section-title">
+            <h2>{t.deformed}</h2>
+            <button type="button" onClick={() => svg(true)}>
+              FEM · SVG
+            </button>
+          </div>
+          <ElasticPlot result={r} t={t} />
+          <NodalResults result={r} t={t} />
+        </>
+      )}
       <output>{lines.join('\n')}</output>
       <p className="discipline-workspace__hint">{t.insert}</p>
     </section>
@@ -205,7 +223,15 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
       if (f.size > 256 * 1024) throw Error();
       const s: unknown = JSON.parse(await f.text());
       if (!isStudy(s)) throw Error();
-      add({ version: 1, id: s.id, title: s.title, source: s.source, kind: s.kind, tables: s.tables });
+      add({
+        version: 1,
+        id: s.id,
+        title: s.title,
+        source: s.source,
+        kind: s.kind,
+        tables: s.tables,
+        analysis: s.analysis,
+      });
       warn(false);
     } catch {
       warn(true);
@@ -315,6 +341,7 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
       </section>
       <div className="mechanics-layout">
         <div className="mechanics-fields">
+          <AnalysisEditor study={study} change={change} t={t} />
           <Editor study={study} change={change} t={t} />
         </div>
         <div className="mechanics-output">

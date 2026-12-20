@@ -1,3 +1,4 @@
+import { stresses, harmonicMotion } from './finiteElements';
 import { useState } from 'react';
 import { axes, fmt, peak, type Result } from './model';
 import type { Copy } from './copy';
@@ -32,10 +33,17 @@ export function BeamDiagram({ result: r, t }: { result: BeamResult; t: Copy }) {
       ...supports.map((f) => f.x),
       ...loads.flatMap((l) => [l.a, l.b]),
       ...axes.map((k) => peak(r, k).x),
+      ...(r.fem ? [r.fem.deflection.x, r.fem.normal.x, r.fem.shear.x] : []),
+      ...(r.fem?.dynamics ? [r.fem.dynamics.peak.x] : []),
     ]),
   ].sort((a, b) => a - b);
   const chosen = pick !== '' && knots.includes(Number(pick));
   const pos = chosen ? Number(pick) : length * ratio;
+  const [cycle, setCycle] = useState(0);
+  const dynamics = r.fem?.dynamics;
+  const harmonic = dynamics?.responseAt(pos);
+  const hz = dynamics?.excitation.hz ?? 0;
+  const motion = harmonic && harmonicMotion(harmonic.amplitude, harmonic.phase, hz, hz ? cycle : 0);
   const q = Math.max(...loads.flatMap((l) => [Math.abs(l.qa), Math.abs(l.qb)])) || 1;
   return (
     <>
@@ -137,6 +145,35 @@ export function BeamDiagram({ result: r, t }: { result: BeamResult; t: Copy }) {
           </select>
         </label>
       </div>
+      {harmonic && motion && (
+        <div className="discipline-workspace__annotation">
+          <strong>
+            {t.amplitude} · x = {fmt(pos)} m
+          </strong>
+          <span>
+            A = {fmt(harmonic.amplitude)} mm · φ = {fmt(harmonic.phase)}°
+          </span>
+          {hz > 0 && (
+            <>
+              <label>
+                t = {fmt(cycle / hz)} s · T = {fmt(1 / hz)} s
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.001"
+                  value={cycle}
+                  onChange={(e) => setCycle(Number(e.target.value))}
+                />
+              </label>
+              <span>
+                u(t) = {fmt(motion.displacement)} mm · v(t) = {fmt(motion.velocity)} m/s · a(t) ={' '}
+                {fmt(motion.acceleration)} m/s²
+              </span>
+            </>
+          )}
+        </div>
+      )}
       <div className="discipline-table-wrap">
         <table className="discipline-table">
           <thead>
@@ -145,18 +182,35 @@ export function BeamDiagram({ result: r, t }: { result: BeamResult; t: Copy }) {
               <th>N [kN]</th>
               <th>V [kN]</th>
               <th>M [kN·m]</th>
+              {r.fem && (
+                <>
+                  <th>uy [mm]</th>
+                  <th>σ ↑ [MPa]</th>
+                  <th>σ ↓ [MPa]</th>
+                  <th>τ [MPa]</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
             {[false, true].map((right) => {
               if ((pos === 0 && !right) || (pos === length && right)) return null;
               const s = r.at(pos, right);
+              const stress = r.fem && stresses(r.fem.section, s);
               return (
                 <tr key={String(right)}>
                   <th>{right ? t.right : t.left}</th>
                   {axes.map((k) => (
                     <td key={k}>{fmt(s[k])}</td>
                   ))}
+                  {stress && r.fem && (
+                    <>
+                      <td>{fmt(r.fem.atX(pos))}</td>
+                      <td>{fmt(stress.top)}</td>
+                      <td>{fmt(stress.bottom)}</td>
+                      <td>{fmt(stress.shear)}</td>
+                    </>
+                  )}
                 </tr>
               );
             })}

@@ -1,7 +1,23 @@
+import {
+  harmonicMotion,
+  beamFEM,
+  trussFEM,
+  stresses,
+  rectangle,
+} from '../src/modules/mechanics/finiteElements.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resultant, solveBeam, solveTruss, type Beam } from '../src/modules/mechanics/statics.ts';
-import { calculate, csv, example, isStudy, isWorkspace, peak, presets } from '../src/modules/mechanics/model.ts';
+import {
+  calculate,
+  defaultAnalysis,
+  csv,
+  example,
+  isStudy,
+  isWorkspace,
+  peak,
+  presets,
+} from '../src/modules/mechanics/model.ts';
 import { readResearchExcerpts } from '../src/modules/researchModuleProjection.ts';
 
 const simple: Beam = {
@@ -160,4 +176,190 @@ test('projection recalculates valid inputs in the requested language and omits b
     if (old) Object.defineProperty(globalThis, 'window', old);
     else Reflect.deleteProperty(globalThis, 'window');
   }
+});
+
+const steel = { eGPa: 210, widthMM: 100, heightMM: 200 };
+const excitation = { density: 7850, hz: 5, dampingPercent: 2 };
+const EI = (210e9 * 0.1 * 0.2 ** 3) / 12;
+const mid = { ...simple, forces: [{ x: 3, fx: 0, fy: -12, m: 0 }] };
+const fixed: Beam = { ...simple, supports: [{ x: 0, type: 'fixed' }], forces: [{ x: 6, fx: 10, fy: -4, m: 0 }] };
+
+test('rectangular section combines axial and bending stress with signed shear in MPa', () => {
+  const section = rectangle(steel);
+  const s = stresses(section, { n: 20, v: -6, m: 18 });
+  close(s.top, -26);
+  close(s.bottom, 28);
+  close(s.shear, -0.45);
+});
+test('simply supported FE deflection and rotations agree with point load solution', () => {
+  const r = beamFEM(mid, steel, 16);
+  close(r.fem.deflection.uy, (-1000 * 12000 * 6 ** 3) / (48 * EI));
+  close(r.fem.atX(3), r.fem.deflection.uy);
+  close(r.fem.displacements[0].right, (-12000 * 6 ** 2) / (16 * EI));
+  close(r.fem.displacements.at(-1)!.uy, 0);
+  close(Math.abs(r.fem.normal.value), 27);
+});
+test('cantilever tip translations and rotation use independent EA and EI terms', () => {
+  const r = beamFEM(fixed, steel, 8);
+  const tip = r.fem.displacements.at(-1)!;
+  close(tip.uy, (-1000 * 4000 * 6 ** 3) / (3 * EI));
+  close(tip.ux, (1000 * 10000 * 6) / (210e9 * 0.02));
+  close(tip.left, (-4000 * 6 ** 2) / (2 * EI));
+  close(r.reactions[0].m, 24);
+});
+test('double clamp and uniform load recover redundant moments and qL⁴/(384EI)', () => {
+  const b: Beam = {
+    ...simple,
+    supports: [
+      { x: 0, type: 'fixed' },
+      { x: 6, type: 'fixed' },
+    ],
+    loads: [{ a: 0, b: 6, qa: -4, qb: -4 }],
+  };
+  assert.throws(() => solveBeam(b), /redundant/);
+  const r = beamFEM(b, steel, 12);
+  close(r.reactions[0].m, 12);
+  close(r.reactions[1].m, -12);
+  close(r.at(3).m, 6);
+  close(r.fem.atX(3), (-1000 * 4000 * 6 ** 4) / (384 * EI));
+});
+test('partial trapezoid, point couple, axial force and overhang match free body equations', () => {
+  const b: Beam = {
+    ...simple,
+    supports: [
+      { x: 1, type: 'pin' },
+      { x: 5, type: 'roller' },
+    ],
+    forces: [{ x: 4.7, fx: 2, fy: 1, m: -8 }],
+    loads: [{ a: 1.3, b: 5.7, qa: -4, qb: 2 }],
+  };
+  const r = beamFEM(b, steel, 10);
+  const reference = solveBeam(b);
+  for (const x of [0, 1.3, 2, 4.7, 5.7, 6])
+    for (const axis of ['n', 'v', 'm'] as const) close(r.at(x)[axis], reference.at(x)[axis]);
+  assert.ok(r.fem.displacements.some((p) => p.x === 4.7));
+});
+test('Gerber joint transmits shear with a shared translation and independent rotations', () => {
+  const gerber = calculate(example('gerber', 'x', 'case'));
+  assert.equal(gerber.kind, 'beam');
+  const r = beamFEM(gerber.beam, steel, 16);
+  const hinge = r.fem.displacements.find((p) => p.x === 4)!;
+  close(r.at(4).m, 0);
+  close(r.at(4).v, 6);
+  assert.ok(Math.abs(hinge.left - hinge.right) > 1e-5);
+  close(r.reactions[0].fy, -2);
+});
+test('FE truss bar extension, normal stress and strain match the axial law', () => {
+  const r = trussFEM(
+    [
+      { x: 0, y: 0, type: 'pin', fx: 0, fy: 0 },
+      { x: 2, y: 0, type: 'roller', fx: 20, fy: 0 },
+    ],
+    [{ from: 1, to: 2 }],
+    steel,
+  );
+  close(r.axial[0], 20);
+  close(r.fem.stress[0], 1);
+  close(r.fem.strains[0], 1 / 210000);
+  close(r.fem.displacements[1].ux, 2000 / 210000);
+  close(r.reactions[0].fx, -20);
+});
+test('redundant truss distributes load in proportion to member stiffness', () => {
+  const r = trussFEM(
+    [
+      { x: 0, y: 0, type: 'pin', fx: 0, fy: 0 },
+      { x: 1, y: 0, type: 'roller', fx: 30, fy: 0 },
+      { x: 3, y: 0, type: 'pin', fx: 0, fy: 0 },
+    ],
+    [
+      { from: 1, to: 2 },
+      { from: 2, to: 3 },
+    ],
+    steel,
+  );
+  close(r.axial[0], 20);
+  close(r.axial[1], -10);
+});
+test('simply supported natural frequencies converge to n²π√(EI/ρA)/(2L²)', () => {
+  const exact = (Math.PI * Math.sqrt(EI / (7850 * 0.02))) / (2 * 6 ** 2);
+  const coarse = beamFEM(mid, steel, 4, excitation).fem.dynamics!;
+  const fine = beamFEM(mid, steel, 16, excitation).fem.dynamics!;
+  assert.equal(fine.modes.length, 3);
+  assert.ok(Math.abs(fine.modes[0].hz - exact) < Math.abs(coarse.modes[0].hz - exact));
+  fine.modes.forEach(({ hz, values }, i) => {
+    assert.ok(Math.abs(hz / (exact * (i + 1) ** 2) - 1) < 0.0001);
+    close(Math.max(...values.map(Math.abs)), 1);
+    close(values[0], 0);
+    close(values.at(-1)!, 0);
+  });
+});
+test('cantilever first mode matches βL=1.875104 and zero-frequency limit matches statics', () => {
+  const f = beamFEM(fixed, steel, 16, { ...excitation, hz: 0 }).fem;
+  const exact = (1.8751040687 ** 2 * Math.sqrt(EI / (7850 * 0.02))) / (2 * Math.PI * 36);
+  assert.ok(Math.abs(f.dynamics!.modes[0].hz / exact - 1) < 1e-5);
+  f.curve.forEach((v, i) => close(f.dynamics!.response[i].amplitude, Math.abs(v.uy)));
+});
+test('modal damping controls resonant amplification and undamped singular response is rejected', () => {
+  const hz = beamFEM(mid, steel, 12, excitation).fem.dynamics!.modes[0].hz;
+  const response = (dampingPercent: number) =>
+    beamFEM(mid, steel, 12, { ...excitation, hz, dampingPercent }).fem.dynamics!.peak;
+  assert.ok(response(2).amplitude > 2 * response(5).amplitude);
+  assert.ok(Math.abs(response(2).phase - 90) < 1);
+  assert.throws(() => response(0), /vibration/);
+});
+test('invalid material, unstable systems, invalid damping and excessive meshes fail closed', () => {
+  assert.throws(() => beamFEM(mid, { ...steel, eGPa: 0 }, 8), /material/);
+  assert.throws(() => beamFEM({ ...mid, supports: [{ x: 0, type: 'pin' }] }, steel, 8), /unstable/);
+  assert.throws(() => beamFEM(mid, steel, 5000), /mesh/);
+  assert.throws(() => beamFEM(mid, steel, 8, { ...excitation, dampingPercent: -2 }), /vibration/);
+  assert.throws(
+    () =>
+      trussFEM(
+        [
+          { x: 0, y: 0, type: 'pin', fx: 0, fy: 0 },
+          { x: 1, y: 1, type: 'free', fx: 0, fy: 0 },
+        ],
+        [{ from: 1, to: 2 }],
+        steel,
+      ),
+    /unstable/,
+  );
+});
+test('dynamic and truss inputs round-trip while legacy statics remains the default', () => {
+  for (const kind of ['beam', 'truss'] as const) {
+    const s = example(kind, '1', 'test');
+    const before = calculate(s);
+    assert.ok(before.kind !== 'space' && !before.fem);
+    s.analysis = { ...defaultAnalysis, method: kind === 'beam' ? 'dynamic' : 'elastic', width: '100,0' };
+    const parsed = JSON.parse(JSON.stringify(s));
+    assert.ok(isStudy(parsed));
+    const r = calculate(parsed);
+    assert.ok(r.kind !== 'space' && r.fem);
+    const rows = csv(r)
+      .split('\r\n')
+      .map((l) => l.split(','));
+    assert.equal(new Set(rows.map((row) => row.length)).size, 1);
+    assert.ok(rows[0].includes('uy_mm'));
+    assert.ok(!isStudy({ ...s, analysis: { ...s.analysis, method: 'arbitrary' } }));
+    assert.ok(!isStudy({ ...s, analysis: { ...s.analysis, e: 5 } }));
+  }
+});
+
+test('interior displacement peak uses the slope root, independently of plot spacing', () => {
+  const b = { ...fixed, forces: [{ x: 6, fx: 0, fy: -4, m: 7 }] };
+  const r = beamFEM(b, steel, 3);
+  const x = 2 * (6 - 7 / 4);
+  // A larger opposing end moment puts the stationary section inside the beam.
+  const inside = beamFEM({ ...fixed, forces: [{ x: 6, fx: 0, fy: -4, m: 14 }] }, steel, 3);
+  close(inside.fem.deflection.x, 5);
+  close(r.fem.deflection.x, Math.min(x, 6));
+});
+test('steady motion converts mm into SI velocity and acceleration over a cycle', () => {
+  const a = harmonicMotion(10, 0, 2, 0);
+  close(a.displacement, 10);
+  close(a.velocity, 0);
+  close(a.acceleration, -0.01 * (4 * Math.PI) ** 2);
+  const b = harmonicMotion(10, 90, 2, 0);
+  close(b.displacement, 0);
+  close(b.velocity, -0.04 * Math.PI);
 });
