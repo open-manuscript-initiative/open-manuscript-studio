@@ -1986,3 +1986,117 @@ test('invalid suites block individual and bulk execution and link to the source 
   await suite.getByRole('alert').getByRole('button', { name: 'Open test definition' }).click();
   await expect(dialog.getByLabel('File name')).toHaveValue('broken.test.json');
 });
+
+for (const [file, source] of [
+  ['main.js', 'console.log(scriptArgs[0],readline()); const x = prompt("Name?"); console.log(x);'],
+  ['main.ts', 'console.log(scriptArgs[0],readline()); const x: string = prompt("Name?"); console.log(x);'],
+  ['main.py', 'import sys\nprint(sys.argv[1],input())\nx=input("Name?")\nprint(x)'],
+  ['main.lua', 'print(arg[1].." "..io.read()); io.write("Name?"); print(io.read())'],
+] as const) {
+  test('console saves parameters and waits for live input in ' + file, async ({ page }) => {
+    await createProject(page, [[file, source]]);
+    const { dialog } = controls(page);
+    const toggle = dialog.getByRole('button', { name: 'Run profiles and console' });
+    await toggle.click();
+    const box = dialog.getByRole('region', { name: 'Run profiles and console' });
+    await box.getByLabel('Profile name').fill('Example');
+    await box.getByLabel('Arguments (one per line)').fill('test arg');
+    await box.getByLabel('Input lines').fill('árvíz');
+    await box.getByText('Save profile', { exact: true }).click();
+    await toggle.click();
+    await toggle.click();
+    await box.getByLabel('Saved profile').selectOption({ label: 'Example' });
+    await expect(box.getByLabel('Input lines')).toHaveValue('árvíz');
+    await box.getByText('Run in console').click();
+    await expect(box.locator('pre')).toContainText('test arg árvíz', { timeout: 15000 });
+    await expect(box.locator('pre')).toContainText('Name?');
+    await box.getByLabel('Console input').fill('Judit');
+    await box.getByText('Send line').click();
+    await expect(box.getByRole('status')).toHaveText('Completed');
+    await expect(box.locator('pre')).toContainText('Judit');
+    await box.getByText('Delete profile').click();
+    await expect(box.getByLabel('Saved profile').locator('option')).toHaveCount(1);
+  });
+}
+
+test('test coverage marks hit and missed lines, unions cases, clears on edits and opens dependencies', async ({ page }) => {
+  const helper = 'export function choose(n) {\n  if (n > 0) {\n    return 42;\n  }\n  return 0;\n}';
+  await createProject(page, [
+    ['lib.js', helper],
+    ['start.js', 'import {choose} from "./lib.js";\nimport data from "./data.json";\nconsole.log(choose(data.n))'],
+    ['data.json', '{"n":1}'],
+    ['cases.test.json', JSON.stringify([{ name: 'positive', entry: 'start.js', expected: '42' },
+      { name: 'negative', entry: 'start.js', expected: '0', fixtures: { 'data.json': '{"n":-1}' } }])],
+  ]);
+  const { dialog, panel, replace } = controls(page);
+  const suite = panel.locator('.code-tests');
+  const summary = suite.getByRole('region', { name: 'Test coverage' });
+  await suite.locator('summary').click();
+  await suite.getByLabel('Measure line coverage').check();
+  await suite.getByRole('button', { name: 'Run this test' }).first().click();
+  await expect(summary).toContainText('lib.js · Executed 3 · Missed 1', { timeout: 15000 });
+  await expect(dialog.locator('.code-line-miss')).toHaveText('  return 0;');
+  await expect(dialog.locator('.code-line-hit')).toHaveCount(3);
+  await suite.getByRole('button', { name: 'Run tests' }).click();
+  await expect(summary).toContainText('(100%)');
+  await expect(dialog.locator('.code-line-miss')).toHaveCount(0);
+  await replace(helper + '\n// new edit');
+  await expect(dialog.locator('.code-line-hit')).toHaveCount(0);
+  await suite.locator('summary').first().click();
+  await suite.getByLabel('Measure line coverage').check();
+  await suite.getByRole('button', { name: 'Run tests' }).click();
+  await summary.locator('summary').filter({ hasText: 'start.js' }).click();
+  await summary.getByRole('button', { name: '3', exact: true }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('start.js');
+});
+
+test('local versions compare lines, restore one undoable draft and remain scoped to the file', async ({ page }) => {
+  await createProject(page, [['a.js', 'let n = 1;\nconsole.log(n);'], ['b.js', 'console.log(0);']]);
+  const { dialog, replace, code } = controls(page);
+  const toggle = dialog.getByRole('button', { name: 'Local file history' });
+  const panel = dialog.getByRole('region', { name: 'Local file history' });
+  await toggle.click();
+  await panel.getByRole('button', { name: 'Save version' }).click();
+  await replace('let n = 2;\nconsole.log(n);');
+  await expect(panel.locator('[data-added=false]')).toContainText('let n = 1;');
+  await expect(panel.locator('[data-added=true]')).toContainText('let n = 2;');
+  await panel.getByRole('button', { name: 'Restore to draft' }).click();
+  await expect(code).toContainText('let n = 1;');
+  await code.press('Control+z');
+  await expect(code).toContainText('let n = 2;');
+  await dialog.getByRole('button', { name: 'Project files', exact: true }).click();
+  const files = dialog.getByRole('navigation', { name: 'Project files' });
+  await files.getByRole('button', { name: 'b.js' }).click();
+  await toggle.click();
+  await expect(panel).toContainText('No local versions yet');
+  await dialog.getByRole('group', { name: 'Open files' }).getByRole('button', { name: 'a.js', exact: true }).click();
+  await toggle.click();
+  await expect(panel.locator('[data-added=false]')).toContainText('let n = 1;');
+  await panel.getByRole('button', { name: 'Delete version' }).click();
+  await expect(panel).toContainText('No local versions yet');
+});
+
+test('console supports repeated prompts, EOF, stop and automatic cancellation on edit', async ({ page }) => {
+  await createProject(page, [['main.js', 'console.log(prompt("First")); console.log(prompt("Second") === null);']]);
+  const { dialog, replace } = controls(page);
+  await dialog.getByRole('button', { name: 'Run profiles and console' }).click();
+  const box = dialog.getByRole('region', { name: 'Run profiles and console' });
+  const run = box.getByText('Run in console');
+  await run.click();
+  await box.getByLabel('Console input').fill('yes');
+  await box.getByLabel('Console input').press('Enter');
+  await expect(box.locator('pre')).toContainText('Second');
+  await box.getByText('End input').click();
+  await expect(box.locator('pre')).toContainText('yes\ntrue');
+  await run.click();
+  await expect(box.getByLabel('Console input')).toBeVisible();
+  await box.getByRole('button', { name: 'Stop' }).click();
+  await expect(box.getByRole('status')).toContainText('Stopped');
+  await run.click();
+  await expect(box.getByLabel('Console input')).toBeVisible();
+  await replace('console.log(42)');
+  await expect(box.getByLabel('Console input')).toHaveCount(0);
+  await expect(box.getByRole('status')).toHaveCount(0);
+  await run.click();
+  await expect(box.locator('pre')).toContainText('42');
+});

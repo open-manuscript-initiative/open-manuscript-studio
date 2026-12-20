@@ -1,3 +1,6 @@
+import { combineLines } from '../src/components/code/checks/lineCoverage.ts';
+import { addVersion, compareVersions, readVersions, versionLimit } from '../src/components/code/fileVersions.ts';
+import { readProfiles } from '../src/components/code/localTools.ts';
 import { decodePoint, shouldPause, lineLimits, matchesStop, settings, type Point } from '../src/components/code/runtime/debugFrames.ts';
 import { languageForFile } from '../src/model/codeFiles.ts';
 import assert from 'node:assert/strict';
@@ -344,4 +347,68 @@ test('stepping respects depth, exact cursor location and nested conditional stop
     assert.ok(shouldPause(inner, [stop], mode, 2));
     assert.equal(shouldPause({ ...inner, locals: [] }, [stop], mode, 2), false);
   }
+});
+
+test('line coverage measures branch bodies across local modules without changing expected output', async () => {
+  for (const [language, name, source, helper, body] of [
+    ['javascript', 'main.js', 'import { f } from "./lib.js";\nconsole.log(f(2));', 'lib.js', 'export function f(x) {\n  if (x > 0) {\n    return 42;\n  }\n  return 0;\n}'],
+    ['typescript', 'main.ts', 'import { f } from "./lib.ts";\nconsole.log(f(2));', 'lib.ts', 'export function f(x: number) {\n  if (x > 0) {\n    return 42;\n  }\n  return 0;\n}'],
+    ['python', 'main.py', 'from lib import f\nprint(f(2))', 'lib.py', 'def f(x):\n    if x > 0:\n        return 42\n    # skipped\n    return 0'],
+    ['lua', 'main.lua', 'local f = require("lib")\nprint(f(2))', 'lib.lua', 'return function(x)\n  if x > 0 then\n    return 42\n  end\n  return 0\nend'],
+  ] as const) {
+    const module = await load(language.endsWith('script') ? 'quickjs' : language);
+    const result = await execute({ language, source, module, coverage: true, project: [
+      { name, language, source }, { name: helper, language, source: body },
+    ] });
+    assert.equal(result.output, '42\n', language + ': ' + JSON.stringify(result));
+    assert.equal(result.status, 'done');
+    const lines = result.coverage?.find(r => r.name === helper)?.lines;
+    assert.ok(lines?.includes(3) && lines.includes(-5) && !lines.includes(-4), language + ': ' + JSON.stringify(result));
+  }
+});
+
+test('profile data is bounded and stays data in preloaded Python and Lua input', async () => {
+  const profile = { title: 'Sample', language: 'python', entry: '1', args: ['"; print(99)', 'ár víz'], stdin: 'ab\ncd', interactive: false };
+  assert.deepEqual(readProfiles(JSON.stringify([profile])), [profile]);
+  for (const change of [{ interactive: 1 }, { stdin: '\0' }, { args: ['x\ny'] }, { args: Array(65).fill('a') }]) {
+    assert.throws(() => readProfiles(JSON.stringify([{ ...profile, ...change }])));
+  }
+  for (const [language, name, source] of [
+    ['python', 'start.py', 'import sys\nprint(sys.argv[1]); print(sys.argv[2]); print(input()); print(input()); print(len(sys.stdin.read()))'],
+    ['lua', 'start.lua', 'print(arg[1]); print(arg[2]); print(io.read()); print(io.read()); print(#io.read("*a"))'],
+  ] as const) {
+    const result = await execute({ language, module: await load(language), source, config: profile, project: [{ language, name, source }] });
+    assert.equal(result.output, '"; print(99)\nár víz\nab\ncd\n0\n');
+    assert.equal(result.status, 'done');
+  }
+});
+
+test('coverage unions lines by source name, reports unsupported results and rejects invalid payloads', () => {
+  const files = ['a.js', 'b.js'].map(name => ({ name, source: 'a\nb', language: 'javascript' as const }));
+  const totals = combineLines(files, [
+    [{ name: 'b.js', lines: [1, -2] }],
+    [{ name: 'a.js', lines: [-1] }, { name: 'b.js', lines: [1, 2] }], undefined,
+  ]);
+  assert.equal(totals.count, 3);
+  assert.equal(totals.reached, 2);
+  assert.equal(totals.partial, true);
+  assert.deepEqual(totals.modules[0], { index: 1, name: 'b.js', lines: [[1, true], [2, true]] });
+  for (const lines of [[0], [1.5], [Infinity], Array(12001).fill(1)]) {
+    assert.equal(decodeResult({ status: 'done', output: '', coverage: [{ name: 'a.js', lines }] }), undefined);
+  }
+});
+
+test('saved versions deduplicate, bound storage, reject corrupt records and compare lines at their original offsets', () => {
+  const versions = Array.from({ length: 10 }, (_, n) => ({ source: String(n), time: 20 - n }));
+  const next = addVersion(versions, 'x', 21)!;
+  assert.equal(next.length, 10);
+  assert.equal(next[9]!.source, '8');
+  assert.equal(addVersion(next, 'x', 22)!.length, 10);
+  assert.equal(addVersion([], 'é'.repeat(versionLimit), 23), undefined);
+  assert.deepEqual(readVersions(JSON.stringify(next)), next);
+  assert.throws(() => readVersions('[{"time":1,"source":42}]'));
+  assert.deepEqual(compareVersions('a\nb\nc', 'a\nd\ne\nc').changes, [
+    { line: 2, added: false, text: 'b' }, { line: 2, added: true, text: 'd' }, { line: 3, added: true, text: 'e' },
+  ]);
+  assert.ok(compareVersions('0\n'.repeat(800), '1\n'.repeat(800)).shortened);
 });
