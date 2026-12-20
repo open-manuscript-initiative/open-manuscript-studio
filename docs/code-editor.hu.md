@@ -648,6 +648,34 @@ A **Helyi kimenet** panel a szabályos adatsorokat előnézetben mutatja. A **Ki
 - A kéziratban közvetlenül átírhatod a táblázat celláit. A grafikon alatt nyisd le a forrásadatokat, és módosítsd a számokat vagy a feliratokat. A diagram az adatokat követi. A cím, a típus, a színezés és a jelmagyarázat később is változtatható.
 - A beillesztett táblázat és grafikon saját adatokat tárol a kéziratban. A kód újrafuttatása nem írja felül az előző eredményt. A beszúráshoz vizuális elemek szerkesztésére is jogosultnak kell lenned.
 
+#### Matematikai függvényábra a kiadványban
+
+Ha már ismered a képletet, a **Beszúrás → Kutatási modulok → Matematika → Függvényábra** útvonalon közvetlenül elkészítheted az ábrát. Ha a Matematika modul hiányzik a menüből, előbb aktiváld a munkaterületen. A már beszúrt ábra kikapcsolt modul mellett is szerkeszthető.
+
+1. Írj soronként egy kifejezést, például `sin(x)` és `cos(x)`. Az `y =` előtagot hagyd el. Legfeljebb négy görbe kerülhet egy ábrára.
+2. Add meg az x tengely alsó és felső határát. Az y tengelyt automatikusan skálázza a Stúdió, ha mindkét határ üres. Az `1/x` ábrázolásához próbáld ki mindkét tengelyen a −5 és 5 közötti tartományt.
+3. Adj címet az ábrának, írd be a tengelyfeliratokat és a képaláírást, majd ellenőrizd az előnézetet. A **Függvényábra beszúrása** a képletet és a mintapontokat is a kéziratba menti.
+4. A beszúrt ábra **Függvényábra** gombjával újra megnyithatod a képleteket. Az **Ábra frissítése** alkalmazza a változtatást. A mintapontokat a forrásadatoknál olvashatod. A diagram beállításainál a rács és a jelmagyarázat ki- és bekapcsolható. Fekete-fehér nyomtatásnál a monokróm stílus eltérő vonalmintákkal különbözteti meg a görbéket.
+
+**Kódból készített ábra.** A Python-, JavaScript- és TypeScript-szerkesztőben a **Függvényábra** eszköz vagy a parancspaletta megnyitja ugyanezt az előnézetet. Az **Ábrázoló kód beszúrása** az aktuális sor után helyezi el a hívást, az üres sort közvetlenül kitölti. A programot külön indítsd el. A futtatás kimenetében csak az ábra szerepeljen.
+
+```python
+import omi
+omi.plot(["sin(x)", "cos(x)"], -6.28, 6.28, x_label="Idő (s)", title="Harmonikus mozgás")
+```
+
+JavaScriptben és TypeScriptben ugyanazt a kifejezésnyelvet használhatod.
+
+```javascript
+console.plot("1/x", -5, 5, { yMin: -5, yMax: 5, title: "Reciprokfüggvény" });
+```
+
+Ha az ábrát összekapcsoltad a forrásával, a képleteket és a tengelyeket a kódban módosítsd. Futtasd újra, majd hagyd jóvá a grafikon frissítését. A kéziratban beállított cím, képaláírás és stílus megmarad. Az eredményelőzményekben a két görbesor a saját tengelyeivel jelenik meg. A korábbi változat visszaállításakor a mintapontokkal együtt a képlet és a tengelybeállítás is visszatér.
+
+**Jelölés és pontosság.** A változó `x`, az állandók `pi`, `π` és `e`. Használható a `+`, `-`, `*`, `/`, `^` vagy `**`, valamint a zárójel. A szorzásjelet írd ki, a képleten belül tizedespontot használj. A `sin`, `cos`, `tan`, `asin`, `acos`, `atan` radiánokkal dolgozik. További függvények a `sqrt`, `abs`, `exp`, a természetes logaritmus (`ln` vagy `log`) és a tízes alapú `log10`. A képlet legfeljebb 128 karakterből és 96 nyelvi elemből állhat.
+
+Görbénként 401 egyenletesen elosztott mintapont készül. A nem értelmezett értékek helye üres marad. A köztes ellenőrzés egyes pólusokat felismer, de egy keskeny csúcs, gyors rezgés vagy szakadás kimaradhat. Kiadás előtt ellenőrizd szűkebb tartományban is a kritikus szakaszokat. A HTML és a PDF nyomtatási nézete vektoros SVG-t kap. A JATS a többi diagramhoz hasonlóan a forrásadatokat és a beállításokat OMI JSON-médiaként tárolja. A végleges JATS-grafikát a kiadói feldolgozásnak kell elkészítenie.
+
 #### Táblázat vagy grafikon kapcsolása a forráskódhoz
 
 Ha a **Kód és táblázat beszúrása** vagy a **Kód és grafikon beszúrása** gombot választod, az összekapcsolás alapból be van jelölve. A jelölést beszúrás előtt törölheted. Már megnyitott kéziratbeli kódblokknál az új eredményt a **Kapcsolás ehhez a kódblokkhoz** jelölőnégyzettel akkor is hozzárendelheted, ha csak az eredményt szúrod be.
