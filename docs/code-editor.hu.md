@@ -44,7 +44,7 @@ Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Proj
 
 1. Nyiss meg egy olyan projektforrást, amely mellett legalább egy másik fájl is van. Válaszd a **Szerkesztő felosztása** gombot. Széles képernyőn egymás mellett, keskeny képernyőn egymás alatt jelenik meg a két fájl.
 2. A **Második fájl** listából válaszd ki például a főprogram által importált modult. Mindkét oldalon szerkeszthetsz. A keresés, a **Ctrl+Z**, a **Ctrl+S** és az **Alt+Shift+F** arra az oldalra vonatkozik, ahol éppen gépelsz. A két oldalnak külön visszavonási előzménye van.
-3. A felső eszköztár az elsődleges fájlt kezeli. Az indítófájlt továbbra is a futtatás melletti listában választhatod ki. Ha a második oldalon szeretnél átnevezni vagy hibát keresni, a **Legyen elsődleges** gombbal cseréld fel a két oldalt.
+3. A felső eszköztár az elsődleges fájlt kezeli. A címsori parancspaletta az utoljára használt panelt követi. Az indítófájlt továbbra is a futtatás melletti listában választhatod ki. Ha a második oldalon szeretnél átnevezni vagy hibát keresni, a **Legyen elsődleges** gombbal cseréld fel a két oldalt.
 4. Az **Osztott nézet bezárása** után a második fájl szerkesztőfüle és a piszkozat megmarad. A fájl külön mentése az eszközödre exportál. A kéziratban az **Összes piszkozat alkalmazása** gombbal frissítheted együtt a módosított fájlokat.
 
 A helyi futtatás, az ellenőrzés és a kódkiegészítés a két fájl aktuális tartalmát látja. Például a második oldalon létrehozott Python-függvényt már a projekt módosításainak alkalmazása előtt meghívhatod az első oldalon.
@@ -64,6 +64,28 @@ A fájlkereső minden projektforrást lát. A szerkezeti lista a Python-, JavaSc
 A **Visszalépés** és az **Előrelépés** gombbal visszajuthatsz egy korábbi ugrás helyére. Ez például az F12-vel megkeresett definíció és a hívás közötti váltáshoz hasznos. A szerkesztő munkamenetenként legfeljebb 60 helyet tart meg. A pozíciók követik a szerkesztéseket. Egy fül bezárásakor a hozzá tartozó helyek törlődnek.
 
 Az elemzés helyben fut, a forráskód végrehajtása nélkül. Legfeljebb 256 fájlt és összesen 4 MiB szöveget vizsgál. Egy 256 KiB-nál nagyobb fájl kimarad a szerkezeti listából. Hiányos kódnál vagy a 4096 azonosítós határ elérésekor figyelmeztetés jelenik meg. A kereső egyszerre az első 100 találatot mutatja, további névrészletekkel szűkítheted a listát.
+
+## Parancspaletta
+
+A **Ctrl+Shift+P** megnyitja a **Parancspalettát**. A kódszerkesztő címsorában lévő gombbal is eléred. Osztott nézetben a fejlécben ellenőrizd a fájl nevét. A parancs az utoljára használt szerkesztőpanelre vonatkozik. A futtatási parancs mellett külön megjelenik a projekt kiválasztott indítófájlja.
+
+1. Írj be névrészleteket vagy egy gyorsbillentyűt. A `rendezes kijelolt` keresés ékezetek nélkül is megtalálja a rendezési műveleteket, ha több sort jelöltél ki.
+2. A fel- és lefelé nyíllal válassz a találatok közül. Az **Enter** végrehajtja a kiválasztott parancsot. Érintőképernyőn koppints a találatra.
+3. Az **Esc** változtatás nélkül visszavisz a szerkesztőbe. Egy parancs megkeresése önmagában nem futtatja a forrást.
+
+A választék a fájltól, a kijelöléstől és a paneltől függ. A keresés, a megjegyzéssé alakítás, a sorok mozgatása és másolása, valamint a kódsablonok közvetlenül elérhetők az őket támogató panelen. Projektművelethez vagy a másik fájl külön futtatásához használd a **Legyen elsődleges** parancsot.
+
+### Többkurzoros szerkesztés és oszlopkijelölés
+
+- Állj egy szóra, és nyomd meg a **Ctrl+D** billentyűket. Újabb lenyomással hozzáadhatod a következő előfordulást. Egyetlen kijelölésből a **Ctrl+Shift+L** az összes azonos szövegrészt kijelöli az adott fájlban. A szöveges egyezések megjegyzéseket és idézőjeles szövegeket is érinthetnek. Egy programozási azonosító átnevezéséhez használd az **F2** műveletet.
+- A **Ctrl+Alt+↑** vagy **Ctrl+Alt+↓** új kurzort helyez el a szomszédos sorban. Az **Alt** billentyűt lenyomva tartva, az egér bal gombjával húzva téglalap alakban jelölhetsz ki szöveget.
+- A gépelés minden kijelölést érint. A palettán kis- vagy nagybetűssé alakíthatod a kijelölt részleteket. Az **Esc** több kurzor esetén csak a fő kijelölést tartja meg. Kódsablont egy kurzorral szúrhatsz be.
+
+### Sorok rendezése
+
+Jelölj ki egyetlen összefüggő, többsoros részletet. A palettán növekvő vagy csökkenő sorrendet választhatsz. A rendezés a felület nyelvét követi, és a számokat érték szerint rendezi, így az `adat2` megelőzi az `adat10` sort. Az **Ismétlődő kijelölt sorok törlése** az első előfordulást tartja meg. Az eltérő szóközök és a kis- és nagybetűk számítanak.
+
+A műveletek egész sorokon dolgoznak. Ha a kijelölés a következő sor legelején ér véget, az a sor kimarad. Rendezéshez, az ismétlődő sorok eltávolításához és a kis- vagy nagybetűs átalakításhoz legfeljebb 10 000 sort és 256 KiB szöveget válassz. A **Ctrl+Z** egy lépésben visszavonja a módosítást. Programkód rendezése megváltoztathatja a végrehajtás sorrendjét.
 
 ## Kódformázás
 
@@ -136,6 +158,8 @@ A **Kódsablonok** panelen a fájl nyelvéhez tartozó sablonok közül választ
 1. Válaszd az **Új kódsablon** lehetőséget. A **Gyorsparancs** mezőbe írj egyedi azonosítót, például `osszeg`.
 2. A **Sablonszöveg** mezőbe írd be a `print(#{1:x} + #{2:y})` sort. A számok a mezők sorrendjét, az `x` és az `y` a kezdőértékeket jelölik.
 3. Kattints a **Sablon mentése** gombra. A szerkesztőben írd be az `osszeg` parancsot, majd használd a fenti billentyűkombinációt. A panelen a mentett sablont később módosíthatod vagy törölheted.
+
+Osztott nézetben mindkét panelen használhatod a **Ctrl+Alt+Szóköz** billentyűket. A parancspalettán a **Sablon beszúrása** kifejezéssel vagy a gyorsparancs nevével megkeresheted az adott fájl nyelvéhez tartozó sablonokat. Saját sablont az elsődleges panelen kezelhetsz.
 
 A parancs legfeljebb 32 karakteres azonosító. Egy sablon legfeljebb 4096 karaktert és 32 mezőt tartalmazhat. A Stúdió felhasználónként és programnyelvenként legfeljebb 32 saját sablont tárol az eszközön, olvasható formában. A sablonokat más projektben is eléred ugyanazon a böngészőprofilon belül. Ne ments beléjük jelszót vagy hozzáférési kulcsot.
 
@@ -686,13 +710,20 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 
 - A futtatás feltétele a WebAssembly és a Web Worker támogatása. Ha a motor nem érhető el, a forrás továbbra is szerkeszthető. Szerveroldali futtatásra nincs átváltás.
 - Egy futtatott fájl legfeljebb 256 KiB UTF-8 szöveg lehet. A Projekt legfeljebb 256 forrásfájlt és a nevekkel együtt összesen 4 MiB kódot adhat át a helyi munkaszálnak. Az időkorlát 5 másodperc a motor előkészítése után. A WebAssembly lineáris memóriájának felső határa 64 MiB, a kimeneté 64 KiB.
-- A program nem kap hozzáférést a Stúdió felületéhez, a teljes kézirathoz, a készülék fájljaihoz, külső hálózathoz vagy rendszerparancsokhoz. Külső csomagok telepítése és interaktív adatbevitel nem támogatott.
+- A program nem kap hozzáférést a Stúdió felületéhez, a teljes kézirathoz, a készülék fájljaihoz, külső hálózathoz vagy rendszerparancsokhoz. A Stúdió nem telepít külső csomagokat. Interaktív adatbevitelhez használd a **Futtatási profilok és konzol** panelt.
 - Csak ellenőrzött forrást indíts el. Minden futtatás friss környezetben kezdődik, az előző futás változói és táblái nem maradnak meg.
 
 ## Gyorsbillentyűk
 
 | Művelet | Billentyű |
 | --- | --- |
+| Parancspaletta | Ctrl+Shift+P |
+| Kódsablon kibontása | Ctrl+Alt+Szóköz |
+| Következő, illetve összes szöveges egyezés kijelölése | Ctrl+D, Ctrl+Shift+L |
+| Kurzor hozzáadása fent vagy lent | Ctrl+Alt+↑, Ctrl+Alt+↓ |
+| Téglalap alakú kijelölés | Alt + húzás az egérrel |
+| Megjegyzés be- és kikapcsolása | Ctrl+/ |
+| Sorok mozgatása vagy másolása | Alt+↑/↓, Alt+Shift+↑/↓ |
 | Helyi futtatás a kódmezőből | Ctrl+Enter |
 | Megnyitás, mentés | Ctrl+O, Ctrl+S |
 | Ugrás projektfájlra vagy sorra | Ctrl+P |
