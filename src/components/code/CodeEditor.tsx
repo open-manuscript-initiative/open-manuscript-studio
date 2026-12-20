@@ -30,12 +30,12 @@ import { scripts } from './checks/project';
 import { completions } from './checks/complete';
 import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type CSSProperties, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { FunctionPlotEditor } from '../FunctionPlotEditor';
 import { plotCopy } from '../../i18n/functionPlot';
 import { plotSource } from './plotSource';
-import { ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -93,19 +93,27 @@ export default function CodeEditor(props: Props) {
   const [tabs, setTabs] = useState<Tabs>(() => ({ order: id ? [id] : [], parked: new Map() }));
   const [trail, setTrail] = useState(emptyTrail);
   const [automatic, setAutomatic] = useState(true);
+  const [textSize, setTextSize] = useState(15);
+  const [preferences, showPreferences] = useState(false);
+  const [compact, setCompact] = useState(false);
   const [markers, setMarkers] = useState(newSession);
   const testHistory = useState(() => new Set<string>());
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
   return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
-    store={store} onClose={() => { store?.close(); props.onClose(); }}
+    textSize={textSize} setTextSize={setTextSize} preferences={preferences} showPreferences={showPreferences}
+    compact={compact} setCompact={setCompact} store={store} onClose={() => { store?.close(); props.onClose(); }}
     testHistory={testHistory} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug, automatic, setAutomatic }:
+function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
+  automatic, setAutomatic, textSize, setTextSize, preferences, showPreferences, compact, setCompact }:
   Props & {
     store: ReturnType<typeof useRecoveryStore>;
     testHistory: TestHistory;
     trail: Trail; setTrail: React.Dispatch<React.SetStateAction<Trail>>;
+    textSize: number; setTextSize: (value: number) => void;
+    preferences: boolean; showPreferences: (value: boolean) => void;
+    compact: boolean; setCompact: (value: boolean) => void;
     automatic: boolean; setAutomatic: (value: boolean) => void; debug: DebugSession;
     tabs: Tabs; setTabs: React.Dispatch<React.SetStateAction<Tabs>>;
   }) {
@@ -166,6 +174,9 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const calc = computation(lang);
   const cellCommands = useRef<CellCommands>(null);
   const [tool, chooseTool] = useState<'plot' | 'data' | 'book' | 'console' | 'versions' | 'snippets'>();
+  const rail = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const optionsId = useId();
   const current = useSyncExternalStore(workspace?.subscribe ?? idle, workspace?.current ?? stable);
   const local = toolCopy(lang);
   const consoleKey = store?.localKey('profiles', project ? '' : JSON.stringify([name, language]));
@@ -174,6 +185,23 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const consoleEnabled = current && consoleKey && actionFiles.some(consoleFile);
   const canPlot = language === 'javascript' || language === 'typescript' || language === 'python';
   const plotLabel = plotCopy(lang).plot;
+  const panels = [
+    { id: 'data', Icon: FileSpreadsheet, label: calc.data, available: appendId },
+    { id: 'plot', Icon: ChartSpline, label: plotLabel, available: canPlot },
+    { id: 'book', Icon: BookOpen, label: calc.book, available: canRun(language) },
+    { id: 'snippets', Icon: Braces, label: projectTools(lang).snippets, available: snippetKey },
+    { id: 'versions', Icon: History, label: local.history, available: versionKey },
+    { id: 'console', Icon: Terminal, label: local.profiles, available: consoleEnabled },
+  ] as const;
+  const availablePanels = panels.filter(panel => panel.available);
+  const activePanel = availablePanels.find(panel => panel.id === tool);
+  function closePanel() {
+    chooseTool(undefined);
+    const trigger = rail.current?.querySelector<HTMLButtonElement>('button[aria-pressed=true]');
+    if (!compact && trigger && !trigger.disabled) trigger.focus();
+    else view.current?.focus();
+  }
+  const toggleLabel = compact ? copy.workspace.showTools : copy.workspace.hideTools;
   const canAct = scripts.includes(language) || language === 'python';
   function actions() {
     if (!canAct || busy || !view.current) return;
@@ -286,12 +314,12 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: settings.reconfigure([
       EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
-      EditorView.contentAttributes.of({ 'aria-label': copy.title, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
+      EditorView.contentAttributes.of({ 'aria-label': copy.title, 'data-empty-hint': copy.workspace.emptyHint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       language === 'text' ? [] : lintGutter(), syntax(language), suggests, indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
       sourceId && canRun(language) && language !== 'sql' ? debugGutter(sourceId, debug, projectTools(lang).toggleStop) : [],
       wrap ? EditorView.lineWrapping : [],
     ]) });
-  }, [file, settings, language, indent, wrap, lang, copy.title, suggests, sourceId, debug]);
+  }, [file, settings, language, indent, wrap, lang, copy.title, copy.workspace.emptyHint, suggests, sourceId, debug]);
 
   useEffect(() => {
     if (!dirty && !updatedMetadata && !otherDrafts && !(sourceId && draft)) return;
@@ -739,6 +767,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     const fileLanguage = second ? second.unit.language : language;
     const items = editingCommands(editor, lang, setNotice);
     function add(label: string, run: () => void, key?: string) { items.push({ label, run, key }); }
+    add(toggleLabel, () => setCompact(!compact));
     if (canFormat(fileLanguage) && editor.state.doc.length) {
       add(tools.format, () => void (second ? editSide(false) : formatCurrent()), 'Alt+Shift+F');
     }
@@ -764,12 +793,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         }
         if (!secondary && project.length > 1) add(tools.split, () => split(project[1]!.id));
       }
-      if (canPlot) add(plotLabel, () => chooseTool('plot'));
-      if (canRun(language)) add(calc.book, () => chooseTool('book'));
-      if (appendId) add(calc.data, () => chooseTool('data'));
-      if (versionKey) add(local.history, () => chooseTool('versions'));
-      if (consoleEnabled) add(local.profiles, () => chooseTool('console'));
-      if (snippetKey) add(projectTools(lang).snippets, () => chooseTool('snippets'));
+      for (const panel of availablePanels) add(panel.label, () => chooseTool(panel.id));
     }
     if (secondary) add(tools.unsplit, () => { split(); view.current?.focus(); });
     if (snippetKey && editor.state.selection.ranges.length === 1) {
@@ -791,6 +815,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
 
   return createPortal(
     <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
+      data-compact={compact} style={{ '--code-size': textSize + 'px' } as CSSProperties}
       onCancel={event => { event.preventDefault(); close(); }}
       onFocusCapture={event => {
         if (side.current?.dom.contains(event.target as Node)) lastPane.current = side.current;
@@ -895,11 +920,16 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         }
       }}>
       <div className="code-title">
-        <CodeXml aria-hidden="true" /><strong>{copy.title}</strong>
-        <span>{project && project.length > 1 && (execution.preview || canRun(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
+        <h2><CodeXml aria-hidden="true" />{copy.title}</h2>
+        <span className="code-context">{project && project.length > 1 && (execution.preview || canRun(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
         <button type="button" className="code-palette-button" disabled={busy || !current} aria-label={commands.title}
           title={commands.title + ' (Ctrl+Shift+P)'}
-          onClick={() => openPalette()}><ListFilter /></button>
+          onClick={() => openPalette()}><ListFilter /><span>{commands.title}</span><kbd>Ctrl + Shift + P</kbd></button>
+        <div className="code-execution">{checks.control}{execution.control}</div>
+        <button type="button" className="code-collapse" title={toggleLabel} aria-label={toggleLabel}
+          aria-expanded={!compact} onClick={() => setCompact(!compact)}>
+          {compact ? <PanelTopOpen /> : <PanelTopClose />}
+        </button>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
       </div>
       {palette && <CommandPalette palette={palette} lang={lang} close={closePalette} />}
@@ -907,7 +937,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         close={() => { showQuick(undefined); view.current?.focus(); }} />}
       {searchEnabled && <SourceTabs lang={lang} trail={trail} revisit={revisit} quick={() => { expand(false); showQuick('files'); }} files={project} active={sourceId} changed={changed}
         order={tabs.order} expanded={expanded} toggle={() => expand(!expanded)} busy={busy} open={switchTab} close={closeTab} />}
-      <div className="code-tools">
+      <div className="code-tools code-file-actions">
         <input ref={input} hidden type="file" onChange={event => {
           const selected = event.target.files?.[0];
           event.target.value = '';
@@ -931,157 +961,188 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
             setName(name.slice(0, name.lastIndexOf('.') + 1) + languages[next][0]);
           }
         }}>
-          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) ? ' ▶' : ''}</option>)}
+          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) ? ' ▶︎' : ''}</option>)}
         </select>
         <button type="button" aria-label={copy.save} title={copy.save} disabled={busy}
           onClick={() => void save()}><Save /><span>{copy.save}</span></button>
+        {execution.selector}
       </div>
-      <div className="code-tools code-options">
-        {([[copy.undo, undo, Undo2], [copy.redo, redo, Redo2], [copy.search, openSearchPanel, Search]] as const)
-          .map(([title, action, Icon]) => <button key={title} type="button" title={title} aria-label={title}
-            onClick={() => { if (view.current) { view.current.focus(); action(view.current); } }}><Icon /></button>)}
-        {searchEnabled && project.length > 1 && <button type="button" disabled={busy} aria-label={tools.split}
-          title={tools.split} aria-pressed={!!secondary} onClick={() => split(secondary ? undefined : project[1]!.id)}>
-          <Columns2 /></button>}
-        <button type="button" aria-label={labels.complete} title={labels.complete + ' (Ctrl+Space)'}
-          onClick={() => { if (view.current) { view.current.focus(); startCompletion(view.current); } }}><WandSparkles /></button>
-        {canAct && <button type="button" aria-label={actionCopy(lang).title} title={actionCopy(lang).title + ' (Ctrl+.)'}
-          disabled={busy} onClick={actions}><Lightbulb /></button>}
-        {store && <Recovery store={store} lang={lang} originals={originals} drafts={drafts} restore={recover} busy={busy} />}
-        <label onMouseDown={event => {
-          // A pointer toggle should not move the caret past an auto-closed
-          // bracket when the user requests parameter help immediately after it.
-          if (view.current?.hasFocus || side.current?.hasFocus) event.preventDefault();
-        }}><input type="checkbox" checked={automatic} onChange={event => setAutomatic(event.target.checked)} />{tools.suggest}</label>
-        {searchEnabled && <button type="button" title={labels.search + ' (Ctrl+Shift+F)'} aria-label={labels.search}
-          aria-pressed={lookup?.mode === 'find'} onClick={() => lookup?.mode === 'find' ? explore(undefined) : inspect('find')}><Files /></button>}
-        {symbolsEnabled && <>
-          <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
-            onClick={() => inspect('rename')}><PencilLine /></button>
-          <button type="button" title={labels.definition + ' (F12)'} aria-label={labels.definition}
-            onClick={() => inspect('definition')}><MapPin /></button>
-          <button type="button" title={labels.references + ' (Shift+F12)'} aria-label={labels.references}
-            onClick={() => inspect('references')}><ListTree /></button>
-        </>}
-        {canFormat(language) && <>
-          <button type="button" aria-label={tools.format} title={tools.format + ' (Alt+Shift+F)'}
-            disabled={busy || !doc.length} onClick={() => void formatCurrent()}><AlignLeft /></button>
-          <label><input type="checkbox" checked={autoFormat} disabled={busy}
-            onChange={event => setAutoFormat(event.target.checked)} />{tools.auto}</label>
-        </>}
-        <select disabled={busy} aria-label={copy.indent} value={indent} onChange={event => setIndent(event.target.value)}>
-          <option value="  ">2 {copy.spaces}</option><option value="    ">4 {copy.spaces}</option>
-          <option value={'\t'}>{copy.tab}</option>
-        </select>
-        <button type="button" title={copy.wrap} aria-label={copy.wrap} aria-pressed={wrap}
-          onClick={() => setWrap(!wrap)}><WrapText /><span>{copy.wrap}</span></button>
+      <div className="code-tools code-options" data-expanded={preferences}>
+        <div className="code-edit-actions">
+          <div className="code-action-group">
+            {([[copy.undo, undo, Undo2], [copy.redo, redo, Redo2], [copy.search, openSearchPanel, Search]] as const)
+              .map(([title, action, Icon]) => <button key={title} type="button" title={title} aria-label={title}
+                onClick={() => { if (view.current) { view.current.focus(); action(view.current); } }}><Icon /></button>)}
+            {searchEnabled && project.length > 1 && <button type="button" disabled={busy} aria-label={tools.split}
+              title={tools.split} aria-pressed={!!secondary} onClick={() => split(secondary ? undefined : project[1]!.id)}>
+              <Columns2 /></button>}
+          </div>
+          <div className="code-action-group">
+            <button type="button" aria-label={labels.complete} title={labels.complete + ' (Ctrl+Space)'}
+              onClick={() => { if (view.current) { view.current.focus(); startCompletion(view.current); } }}><WandSparkles /></button>
+            {canAct && <button type="button" aria-label={actionCopy(lang).title} title={actionCopy(lang).title + ' (Ctrl+.)'}
+              disabled={busy} onClick={actions}><Lightbulb /></button>}
+            {canFormat(language) && <button type="button" aria-label={tools.format} title={tools.format + ' (Alt+Shift+F)'}
+              disabled={busy || !doc.length} onClick={() => void formatCurrent()}><AlignLeft /></button>}
+            <button type="button" title={copy.wrap} aria-label={copy.wrap} aria-pressed={wrap}
+              onClick={() => setWrap(!wrap)}><WrapText /><span>{copy.wrap}</span></button>
+          </div>
+          {searchEnabled && <div className="code-action-group">
+            <button type="button" title={labels.search + ' (Ctrl+Shift+F)'} aria-label={labels.search}
+              aria-pressed={lookup?.mode === 'find'} onClick={() => lookup?.mode === 'find' ? explore(undefined) : inspect('find')}><Files /></button>
+            {symbolsEnabled && <>
+              <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
+                onClick={() => inspect('rename')}><PencilLine /></button>
+              <button type="button" title={labels.definition + ' (F12)'} aria-label={labels.definition}
+                onClick={() => inspect('definition')}><MapPin /></button>
+              <button type="button" title={labels.references + ' (Shift+F12)'} aria-label={labels.references}
+                onClick={() => inspect('references')}><ListTree /></button>
+            </>}
+          </div>}
+        </div>
+        <button type="button" className="code-options-toggle" aria-label={copy.workspace.preferences}
+          title={copy.workspace.preferences} aria-expanded={preferences} aria-controls={optionsId}
+          onClick={() => showPreferences(!preferences)}><SlidersHorizontal /></button>
+        <div id={optionsId} className="code-preferences">
+          {store && <Recovery store={store} lang={lang} originals={originals} drafts={drafts} restore={recover} busy={busy} />}
+          <label className="code-pref" onMouseDown={event => {
+            // A pointer toggle should not move the caret past an auto-closed
+            // bracket when the user requests parameter help immediately after it.
+            if (view.current?.hasFocus || side.current?.hasFocus) event.preventDefault();
+          }}><input type="checkbox" checked={automatic} onChange={event => setAutomatic(event.target.checked)} />{tools.suggest}</label>
+          {canFormat(language) && <label className="code-pref"><input type="checkbox" checked={autoFormat} disabled={busy}
+            onChange={event => setAutoFormat(event.target.checked)} />{tools.auto}</label>}
+          <select disabled={busy} aria-label={copy.indent} value={indent} onChange={event => setIndent(event.target.value)}>
+            <option value="  ">2 {copy.spaces}</option><option value="    ">4 {copy.spaces}</option>
+            <option value={'\t'}>{copy.tab}</option>
+          </select>
+        </div>
+      </div>
+      <div className="code-workspace">
+        {availablePanels.length > 0 && <div ref={rail} className="code-rail" role="group" aria-label={copy.workspace.toolbox}>
+          {availablePanels.map(({ id, label, Icon }) =>
+            <button type="button" key={id} disabled={busy || !current} aria-label={label}
+              title={label + (id === 'snippets' ? ' (Ctrl+Alt+Space)' : '')}
+              aria-pressed={tool === id} aria-controls={tool === id ? panelId : undefined}
+              onClick={() => chooseTool(tool === id ? undefined : id)}>
+              <Icon aria-hidden="true" /><span>{copy.workspace[id]}</span>
+            </button>)}
+        </div>}
+        {activePanel && <div className="code-dock" key={activePanel.id} id={panelId}
+          onKeyDown={event => {
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closePanel();
+          }}>
+          <div className="code-dock-title">
+            <activePanel.Icon aria-hidden="true" /><strong>{activePanel.label}</strong>
+            <button type="button" title={copy.workspace.closeTool} aria-label={copy.workspace.closeTool}
+              onClick={closePanel}><X /></button>
+          </div>
+          {tool === 'data' && appendId && <DataImport lang={lang} busy={busy || !current}
+            names={actionFiles.slice(1).map(f => f.name)} load={(path, text) => {
+              if (!workspace?.current() || !canDiscard()) return;
+              reset(sourceFile(path, text));
+              setHideOnInsert(true);
+              chooseTool(undefined);
+              setNotice('Python · import omi · omi.data(' + JSON.stringify(path) + ')   JS / TS · import rows from ' + JSON.stringify('./' + path));
+            }} />}
+          {tool === 'plot' && canPlot && <FunctionPlotEditor locale={lang} code disabled={busy || !current} onApply={chart => {
+            const editor = view.current;
+            if (!editor || busy || !current) return;
+            const line = editor.state.doc.lineAt(editor.state.selection.main.to);
+            const insert = (line.length ? '\n' : '') + plotSource(chart, language === 'python');
+            editor.dispatch({ changes: { from: line.to, insert }, selection: { anchor: line.to + insert.length },
+              annotations: isolateHistory.of('full'), scrollIntoView: true });
+            chooseTool(undefined);
+            editor.focus();
+          }} />}
+          {tool === 'book' && canRun(language) && <Workbook lang={lang} files={actionFiles} view={view} controls={cellCommands}
+            busy={busy || !current} insert={destination && !invalidPath && !otherDrafts ? output => insertOutput(output, true) : undefined} />}
+          {tool === 'snippets' && snippetKey && <SnippetPanel key={snippetKey} storage={snippetKey} language={language}
+            lang={lang} busy={busy || !current} insert={body => insertSnippet(view.current, body)} />}
+          {tool === 'versions' && versionKey && <FileHistory key={versionKey} storage={versionKey} name={name}
+            lang={lang} source={doc.toString()} busy={busy || !current} restore={value => {
+              const editor = view.current;
+              if (!editor || busy || editor.state.doc !== doc || (workspace && !workspace.current())) return setError(copy.stale);
+              editor.dispatch({ changes: { from: 0, to: doc.length, insert: value }, selection: { anchor: 0 },
+                annotations: isolateHistory.of('full'), scrollIntoView: true });
+              editor.focus();
+            }} />}
+          {tool === 'console' && consoleEnabled && <RunConsole key={consoleKey} storage={consoleKey!} files={actionFiles}
+            lang={lang} busy={busy} initial={execution.entryId} />}
+        </div>}
+        <div className="code-center">
+          {invalidPath && <p role="alert">{projectTools(lang).path}</p>}
+          {!otherDrafts && !invalidPath && workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
+            language === initial.language && doc.length > 0 &&
+            <RenameReview files={project} previous={initial.file.name} lang={lang} workspace={workspace} busy={busy}
+              apply={edits => {
+                if (destination.apply({ kind: 'rename', id: sourceId, previous: initial.file.name, name: sourceName,
+                  text: doc.toString(), edits })) onClose();
+                else setError(copy.stale);
+              }} />}
+          {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
+          {preview?.sourceId && preview.targets.length > 0 &&
+            <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
+          {selection && <ActionPanel key={revision} lang={lang} files={actionFiles} workspace={workspace} selection={selection}
+            locate={(anchor, head) => {
+              const editor = view.current;
+              if (!editor || !editor.state.doc.eq(doc) || !current) return;
+              setSelection(undefined);
+              editor.dispatch({ selection: { anchor, head }, scrollIntoView: true });
+              editor.focus();
+            }}
+            draft={draft || otherDrafts} busy={busy} apply={applyPlan} close={() => { setSelection(undefined); view.current?.focus(); }} />}
+          {searchEnabled && lookup?.mode === 'rename' && <SymbolRenamePanel key={revision} files={project} lang={lang}
+            workspace={workspace} lookup={lookup} busy={busy} draft={draft || otherDrafts}
+            close={() => { explore(undefined); view.current?.focus(); }}
+            apply={changes => {
+              if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
+              else setError(copy.stale);
+            }} />}
+          {searchEnabled && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision} files={project} lang={lang} workspace={workspace}
+            lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
+            jump={({ index, from, to }, find) => jump(project[index]!.id, { from, to }, undefined, find)}
+            apply={changes => {
+              if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
+              else setError(copy.stale);
+            }} />}
+          <div className={secondary ? 'code-panes split' : 'code-panes'}>
+            <section className="code-pane" aria-label={tools.firstPane}>
+              {secondary && <div className="code-pane-title"><strong>{tools.firstPane}</strong> {sourceName}</div>}
+              <div className="code-surface" ref={host} />
+            </section>
+            {secondary && project && <SplitEditor key={secondary.unit.id} tab={secondary} files={project} lang={lang}
+              side={side} debug={debug} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
+              promote={() => switchTab(secondary.unit.id)} />}
+          </div>
+          {checks.panel}
+          {execution.panel}
+          {notice && <div className="code-inserted" role="status">{notice}</div>}
+          {error && <div className="code-error" role="alert">{error}</div>}
+          {otherDrafts && <div className="code-outdated">{tools.pending}</div>}
+        </div>
+      </div>
+      <div className="code-status">
+        <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}{cursor.count > 1 && ' · ' + commands.cursors + ' ' + cursor.count}</span>
+        <span>UTF-8 · {file.eol === '\r\n' ? 'CRLF' : file.eol === '\r' ? 'CR' : 'LF'}</span>
+        <span role="status">{dirty || updatedMetadata ? copy.unsaved : exported ? copy.saved : ''}</span>
+        <div className="code-zoom">
+          <button type="button" aria-label={copy.workspace.smaller} title={copy.workspace.smaller}
+            disabled={textSize <= 12} onClick={() => setTextSize(textSize - 1)}><Minus /></button>
+          <button type="button" aria-label={copy.workspace.resetSize} title={copy.workspace.resetSize}
+            onClick={() => setTextSize(15)}>{textSize} px</button>
+          <button type="button" aria-label={copy.workspace.larger} title={copy.workspace.larger}
+            disabled={textSize >= 28} onClick={() => setTextSize(textSize + 1)}><Plus /></button>
+        </div>
         {destination && destination.block?.attrs.language !== 'output' &&
           <label className="code-publication" title={copy.hideHint}>
             <input type="checkbox" checked={hideFromPublication} disabled={busy}
               onChange={event => changeVisibility(event.target.checked)} />
             {copy.hideCode}
           </label>}
-        {checks.control}
-        {appendId && <button type="button" disabled={busy || !current} aria-label={calc.data} title={calc.data}
-          aria-pressed={tool === 'data'} onClick={() => chooseTool(tool === 'data' ? undefined : 'data')}><FileSpreadsheet /></button>}
-        {canPlot && <button type="button" aria-label={plotLabel} title={plotLabel} aria-pressed={tool === 'plot'}
-          onClick={() => chooseTool(tool === 'plot' ? undefined : 'plot')}><ChartSpline /></button>}
-        {canRun(language) && <button type="button" aria-label={calc.book} title={calc.book} aria-pressed={tool === 'book'}
-          onClick={() => chooseTool(tool === 'book' ? undefined : 'book')}><BookOpen /></button>}
-        {snippetKey && <button type="button" aria-label={projectTools(lang).snippets} title={projectTools(lang).snippets + ' (Ctrl+Alt+Space)'}
-          aria-pressed={tool === 'snippets'} onClick={() => chooseTool(tool === 'snippets' ? undefined : 'snippets')}><Braces /></button>}
-        {versionKey && <button type="button" aria-label={local.history} title={local.history} aria-pressed={tool === 'versions'}
-          onClick={() => chooseTool(tool === 'versions' ? undefined : 'versions')}><History /></button>}
-        {consoleEnabled && <button type="button" aria-label={local.profiles} title={local.profiles} aria-pressed={tool === 'console'}
-          onClick={() => chooseTool(tool === 'console' ? undefined : 'console')}><Terminal /></button>}
-        {execution.selector}
-        {execution.control}
-      </div>
-      {tool === 'data' && appendId && <DataImport lang={lang} busy={busy || !current}
-        names={actionFiles.slice(1).map(f => f.name)} load={(path, text) => {
-          if (!workspace?.current() || !canDiscard()) return;
-          reset(sourceFile(path, text));
-          setHideOnInsert(true);
-          chooseTool(undefined);
-          setNotice('Python · import omi · omi.data(' + JSON.stringify(path) + ')   JS / TS · import rows from ' + JSON.stringify('./' + path));
-        }} />}
-      {tool === 'plot' && canPlot && <FunctionPlotEditor locale={lang} code disabled={busy || !current} onApply={chart => {
-        const editor = view.current;
-        if (!editor || busy || !current) return;
-        const line = editor.state.doc.lineAt(editor.state.selection.main.to);
-        const insert = (line.length ? '\n' : '') + plotSource(chart, language === 'python');
-        editor.dispatch({ changes: { from: line.to, insert }, selection: { anchor: line.to + insert.length },
-          annotations: isolateHistory.of('full'), scrollIntoView: true });
-        chooseTool(undefined);
-        editor.focus();
-      }} />}
-      {tool === 'book' && canRun(language) && <Workbook lang={lang} files={actionFiles} view={view} controls={cellCommands}
-        busy={busy || !current} insert={destination && !invalidPath && !otherDrafts ? output => insertOutput(output, true) : undefined} />}
-      {tool === 'snippets' && snippetKey && <SnippetPanel key={snippetKey} storage={snippetKey} language={language}
-        lang={lang} busy={busy || !current} insert={body => insertSnippet(view.current, body)} />}
-      {tool === 'versions' && versionKey && <FileHistory key={versionKey} storage={versionKey} name={name}
-        lang={lang} source={doc.toString()} busy={busy || !current} restore={value => {
-          const editor = view.current;
-          if (!editor || busy || editor.state.doc !== doc || (workspace && !workspace.current())) return setError(copy.stale);
-          editor.dispatch({ changes: { from: 0, to: doc.length, insert: value }, selection: { anchor: 0 },
-            annotations: isolateHistory.of('full'), scrollIntoView: true });
-          editor.focus();
-        }} />}
-      {tool === 'console' && consoleEnabled && <RunConsole key={consoleKey} storage={consoleKey!} files={actionFiles}
-        lang={lang} busy={busy} initial={execution.entryId} />}
-      {invalidPath && <p role="alert">{projectTools(lang).path}</p>}
-      {!otherDrafts && !invalidPath && workspace && project && sourceId && sourceName && sourceName !== initial.file.name &&
-        language === initial.language && doc.length > 0 &&
-        <RenameReview files={project} previous={initial.file.name} lang={lang} workspace={workspace} busy={busy}
-          apply={edits => {
-            if (destination.apply({ kind: 'rename', id: sourceId, previous: initial.file.name, name: sourceName,
-              text: doc.toString(), edits })) onClose();
-            else setError(copy.stale);
-          }} />}
-      {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
-      {preview?.sourceId && preview.targets.length > 0 &&
-        <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
-      {selection && <ActionPanel key={revision} lang={lang} files={actionFiles} workspace={workspace} selection={selection}
-        locate={(anchor, head) => {
-          const editor = view.current;
-          if (!editor || !editor.state.doc.eq(doc) || !current) return;
-          setSelection(undefined);
-          editor.dispatch({ selection: { anchor, head }, scrollIntoView: true });
-          editor.focus();
-        }}
-        draft={draft || otherDrafts} busy={busy} apply={applyPlan} close={() => { setSelection(undefined); view.current?.focus(); }} />}
-      {searchEnabled && lookup?.mode === 'rename' && <SymbolRenamePanel key={revision} files={project} lang={lang}
-        workspace={workspace} lookup={lookup} busy={busy} draft={draft || otherDrafts}
-        close={() => { explore(undefined); view.current?.focus(); }}
-        apply={changes => {
-          if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
-          else setError(copy.stale);
-        }} />}
-      {searchEnabled && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision} files={project} lang={lang} workspace={workspace}
-        lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
-        jump={({ index, from, to }, find) => jump(project[index]!.id, { from, to }, undefined, find)}
-        apply={changes => {
-          if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
-          else setError(copy.stale);
-        }} />}
-      <div className={secondary ? 'code-panes split' : 'code-panes'}>
-        <section className="code-pane" aria-label={tools.firstPane}>
-          {secondary && <div className="code-pane-title"><strong>{tools.firstPane}</strong> {sourceName}</div>}
-          <div className="code-surface" ref={host} />
-        </section>
-        {secondary && project && <SplitEditor key={secondary.unit.id} tab={secondary} files={project} lang={lang}
-          side={side} debug={debug} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
-          promote={() => switchTab(secondary.unit.id)} />}
-      </div>
-      {checks.panel}
-      {execution.panel}
-      {notice && <div className="code-inserted" role="status">{notice}</div>}
-      {error && <div className="code-error" role="alert">{error}</div>}
-      {otherDrafts && <div className="code-outdated">{tools.pending}</div>}
-      <div className="code-status">
-        <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}{cursor.count > 1 && ' · ' + commands.cursors + ' ' + cursor.count}</span>
-        <span>UTF-8 · {file.eol === '\r\n' ? 'CRLF' : file.eol === '\r' ? 'CR' : 'LF'}</span>
-        <span role="status">{dirty || updatedMetadata ? copy.unsaved : exported ? copy.saved : ''}</span>
         {otherDrafts ? <button className="code-apply" type="button" disabled={busy}
           onClick={applyTabs}>{tools.all} ({changed.size})</button> : destination && <button className="code-apply" type="button" disabled={!doc.length || busy || invalidPath}
           onClick={apply}>{destination.block ? copy.update : copy.insert}</button>}

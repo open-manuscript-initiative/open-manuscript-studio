@@ -1,4 +1,3 @@
-.omi-code-editor .code-tools .code-check-button[aria-expanded=true] { color: #6d2130; background: #f5e9ec; }
 .omi-code-editor .code-check-button b { display: inline-flex; align-items: center; gap: .25rem; }
 .omi-code-editor .code-check-error { color: #a62232; }
 .omi-code-editor .code-check-warning { color: #855000; }

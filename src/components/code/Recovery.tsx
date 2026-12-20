@@ -68,12 +68,12 @@ export function Recovery({ store, lang, originals, drafts, restore, busy }: {
     try { store.remove(record!); refresh(store.read()); } catch { fail(true); }
   }
   return <>
-    <label title={copy.hint}><input type="checkbox" checked={enabled} onChange={event => {
+    <label className="code-pref" title={copy.hint}><input type="checkbox" checked={enabled} onChange={event => {
       try { store.toggle(event.target.checked); enable(event.target.checked); fail(false); }
       catch { fail(true); }
     }} />{copy.auto}</label>
-    {failed ? <span role="alert">{copy.failed}</span> : enabled &&
-      <span style={{ visibility: drafts.length && saved === drafts ? 'visible' : 'hidden' }}>{copy.saved}</span>}
+    {failed ? <span role="alert">{copy.failed}</span> : enabled && !!drafts.length && saved === drafts &&
+      <span className="code-local-saved">{copy.saved}</span>}
     {record && <div className="code-recovery">
       <details><summary>{copy.found} ({record.backup.drafts.length}) · {new Date(record.backup.time).toLocaleString(lang)}</summary>
         {!compatible && <p>{copy.changed}</p>}

@@ -1,6 +1,7 @@
-/* Shared dimensions and colours for the publication and artwork workspaces. */
+/* Shared dimensions and colours for the publication, artwork and code workspaces. */
 .publication-style-editor,
-.image-editor-dialog {
+.image-editor-dialog,
+.omi-code-editor {
   --omi-workspace-rail: 3.5rem;
   --omi-workspace-rule: #cbd5e1;
   --omi-workspace-toolbar: rgba(248, 250, 252, .97);
