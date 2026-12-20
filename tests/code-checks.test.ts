@@ -6,7 +6,7 @@ import { choices, emptyTrail, lineOffset, mapTrail, readOutline, remember } from
 import { ChangeSet, Text } from '@codemirror/state';
 import { newSession, forgetFile, remapLines, toggleLine } from '../src/components/code/checks/breakpoints.ts';
 import { pythonSymbols } from '../src/components/code/checks/pythonSymbols.ts';
-import { readCases, matchesOutput } from '../src/components/code/checks/projectCases.ts';
+import { affectedTests, firstDifference, readCases, matchesOutput, testLocation } from '../src/components/code/checks/projectCases.ts';
 import { dependencyImpact } from '../src/components/code/checks/dependencyImpact.ts';
 import { cyclePath } from '../src/components/code/checks/cyclePath.ts';
 import { repairOptions } from '../src/components/code/checks/referenceEdit.ts';
@@ -854,4 +854,46 @@ test('extract and move preserve local scope and reject collisions, short circuit
     const conditional = project([name, source.replace('n + 1', 'n and n + 1')]).files;
     assert.deepEqual(codeActions({ ...req, files: conditional, action: 'variable', from: from + 6, to: from + 11 }), []);
   }
+});
+
+test('affected tests follow transitive imports and respect JSON fixture isolation and the open test file', () => {
+  const full = { name: 'live', entry: 'index.js', expected: 'ok' };
+  const cases = [full, { ...full, name: 'override', fixtures: { 'data.json': '{}' } },
+    { ...full, name: 'unrelated', entry: 'misc.js' }];
+  const input = project(['data.json', '{}'], ['helper.js', 'import data from "./data.json"; export const result=data;'],
+    ['index.js', 'import {result} from "./helper.js";'], ['misc.js', 'console.log("ok")'],
+    ['check.test.json', JSON.stringify(cases)]);
+  function selected() {
+    const { tests, incomplete } = affectedTests(readCases(input.files).cases, analyzeProject(input));
+    return { names: tests.map(row => row.name.split(' · ')[1]), incomplete };
+  }
+  assert.deepEqual(selected(), { names: ['live'], incomplete: false });
+  input.files.push({ name: 'broken.js', language: 'javascript', source: 'import "./missing.js";' });
+  assert.equal(selected().incomplete, true);
+  input.files.push(input.files.shift()!);
+  assert.deepEqual(selected().names, ['live', 'override']);
+  input.files.unshift(input.files.splice(3, 1)[0]!);
+  assert.deepEqual(selected().names, ['live', 'override', 'unrelated']);
+});
+
+test('test identities survive tab reordering and expectation edits and select the correct duplicate case', () => {
+  const sample = { name: 'same', entry: 'index.js', expected: '41' };
+  const suite = [sample, { ...sample, fixtures: { 'data.json': '{"text":"}"}' }, expected: '42' }];
+  const source = JSON.stringify(suite, null, 2);
+  const input = project(['index.js', ''], ['data.json', '{}'], ['spec.test.json', source]);
+  const { cases } = readCases(input.files);
+  assert.equal(cases.length, 2);
+  assert.notEqual(cases[0]!.key, cases[1]!.key);
+  const range = testLocation(source, cases[1]!.position);
+  assert.deepEqual(JSON.parse(source.slice(range.from, range.to)), suite[1]);
+  input.files[2]!.source = source.replace('42', '43');
+  assert.deepEqual(readCases(input.files.reverse()).cases.map(c => c.key), cases.map(c => c.key));
+});
+
+test('output comparison locates spaces, missing characters, Unicode and normalized line endings', () => {
+  assert.equal(firstDifference('x\r\ny\r', 'x\ny'), undefined);
+  assert.deepEqual(firstDifference('x\r\n😀😀', 'x\n😀😁'), { line: 2, column: 2, expected: '"😀"', actual: '"😁"' });
+  assert.deepEqual(firstDifference('x', 'x '), { line: 1, column: 2, expected: '∅', actual: '␠' });
+  assert.deepEqual(firstDifference('x\n\n', 'x'), { line: 1, column: 2, expected: '"\\n"', actual: '∅' });
+  assert.equal(firstDifference('a'.repeat(65535), 'a'.repeat(65535) + 'b')?.column, 65536);
 });

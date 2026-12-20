@@ -1881,3 +1881,108 @@ test('standalone Python fixes a literal and restores a draft after page reload w
   await dialog.getByLabel('Local autosave').uncheck();
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('omi.code.recovery.v1.')))).toEqual([]);
 });
+
+test('test explorer selects affected cases, skips overridden inputs and reruns failures on edited drafts', async ({ page }) => {
+  await createProject(page, [
+    ['data.json', '{"n":1}'],
+    ['reader.js', 'import data from "./data.json"; export const n = data.n;'],
+    ['main.js', 'import {n} from "./reader.js"; console.log("Total"); console.log(n);'],
+    ['checks.test.json', JSON.stringify([
+      { name: 'fixed', entry: 'main.js', fixtures: { 'data.json': '{"n":42}' }, expected: 'Total\n42' },
+      { name: 'live', entry: 'main.js', expected: 'Total\n2' },
+    ])],
+  ]);
+  const { panel, dialog, replace } = controls(page);
+  const suite = panel.locator('.code-tests');
+  const results = suite.locator('article');
+  const run = suite.getByRole('button', { name: 'Run tests', exact: true });
+  await suite.locator('summary').click();
+  await suite.getByRole('button', { name: 'Clear selection' }).click();
+  await expect(run).toBeDisabled();
+  await suite.getByRole('button', { name: /Select affected tests \(1\) · data.json/ }).click();
+  await expect(suite.getByLabel(/· fixed/)).not.toBeChecked();
+  await expect(suite.getByLabel(/· live/)).toBeChecked();
+  await expect(results).toHaveCount(0);
+  await run.click();
+  await expect(results).toHaveCount(1, { timeout: 15000 });
+  await expect(results).toContainText('live · Failed');
+  await expect(results).toContainText('First difference (line, column) · 2, 1');
+  await expect(results.locator('mark')).toHaveText(['"2"', '"1"']);
+  await expect(suite.getByRole('status')).toContainText('1 / 1 · Passed 0 · Failed 1');
+  await replace('{"n":2}');
+  await expect(suite).toHaveCount(0);
+  await suite.locator('summary').click();
+  await expect(results).toHaveCount(0);
+  await suite.getByRole('button', { name: 'Select previously failed tests (1)' }).click();
+  await expect(suite.getByLabel(/· fixed/)).not.toBeChecked();
+  await run.click();
+  await expect(results).toContainText('live · Passed', { timeout: 15000 });
+  await expect(suite.getByRole('button', { name: /Select previously failed/ })).toBeDisabled();
+  await suite.locator('.code-test-case').first().getByRole('button', { name: 'Run this test' }).click();
+  await expect(results).toContainText('fixed · Passed');
+  await expect(results).toHaveCount(1);
+  await expect(dialog.locator('.cm-content')).toHaveText('{"n":2}');
+});
+
+test('test explorer opens the exact JSON case and the entry without losing the source draft', async ({ page }) => {
+  const cases = [
+    { name: 'first', entry: 'main.js', expected: '42' },
+    { name: 'second', entry: 'main.js', expected: '43' },
+  ];
+  await createProject(page, [['main.js', 'console.log(41)'], ['checks.test.json', JSON.stringify(cases, null, 2)]]);
+  const { panel, dialog, replace, code } = controls(page);
+  await replace('console.log(42)');
+  const suite = panel.locator('.code-tests');
+  await suite.locator('summary').click();
+  await suite.getByRole('button', { name: 'Run tests' }).click();
+  const failure = suite.locator('article').filter({ hasText: 'second · Failed' });
+  await failure.getByRole('button', { name: 'Open test definition' }).click({ timeout: 15000 });
+  await expect(dialog.getByLabel('File name')).toHaveValue('checks.test.json');
+  await code.focus();
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toContain('"second"');
+  await suite.locator('summary').click();
+  await suite.getByRole('button', { name: 'Select previously failed tests (1)' }).click();
+  await expect(suite.getByLabel(/· second/)).toBeChecked();
+  await expect(suite.getByLabel(/· first/)).not.toBeChecked();
+  await suite.locator('.code-test-case').last().getByRole('button', { name: /Open entry file/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.js');
+  await expect(code).toHaveText('console.log(42)');
+});
+
+test('stopping a test batch keeps only completed results and never counts a cancellation as a failure', async ({ page }) => {
+  await createProject(page, [
+    ['ok.js', 'console.log(1)'],
+    ['slow.js', 'while (true) {}'],
+    ['checks.test.json', JSON.stringify([
+      { name: 'short', entry: 'ok.js', expected: '1' },
+      { name: 'long', entry: 'slow.js', expected: '' },
+      { name: 'skipped', entry: 'ok.js', expected: '3' },
+    ])],
+  ]);
+  const suite = controls(page).panel.locator('.code-tests');
+  await suite.locator('summary').click();
+  await suite.getByRole('button', { name: 'Run tests' }).click();
+  await expect(suite.getByRole('status')).toContainText('· long · 1 / 3', { timeout: 15000 });
+  await suite.getByRole('button', { name: 'Stop' }).click();
+  await expect(suite.getByRole('status')).toContainText('Stopped · 1 / 3 · Passed 1 · Failed 0');
+  await expect(suite.locator('article')).toHaveCount(1);
+  await expect(suite.getByRole('button', { name: /Select previously failed/ })).toBeDisabled();
+});
+
+test('invalid suites block individual and bulk execution and link to the source on narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await createProject(page, [
+    ['main.js', 'console.log(42)'],
+    ['working.test.json', JSON.stringify([{ name: 'long'.repeat(30), entry: 'main.js', expected: '42' }])],
+    ['broken.test.json', '[{"name":"incomplete"}]'],
+  ]);
+  const { panel, dialog } = controls(page);
+  const suite = panel.locator('.code-tests');
+  await suite.locator('summary').click();
+  await expect(suite.getByRole('button', { name: 'Run this test' })).toBeDisabled();
+  await expect(suite.getByRole('button', { name: 'Run tests' })).toBeDisabled();
+  await expect(suite.getByRole('alert')).toContainText('broken.test.json');
+  expect(await suite.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await suite.getByRole('alert').getByRole('button', { name: 'Open test definition' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('broken.test.json');
+});
