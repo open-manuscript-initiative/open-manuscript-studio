@@ -1,0 +1,74 @@
+name: OMI-SPEC change review
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Read canonical registry and review rules
+        uses: actions/checkout@v5
+        with:
+          repository: open-manuscript-initiative/omi
+          ref: main
+          persist-credentials: false
+      - name: Use the initial reviewer while the OMI rollout is pending
+        if: hashFiles('scripts/studio-spec-impact.mjs') == ''
+        run: |
+          git fetch --no-tags --depth=1 origin 27f382a3c00722aab969b364277d26ee3ccb3a72
+          git checkout --detach 27f382a3c00722aab969b364277d26ee3ccb3a72
+          echo "Using the initial reviewer from OMI PR 399" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Compare Studio changes without executing contributor code
+        env:
+          HEAD_ID: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_ID: ${{ github.event.pull_request.base.sha || github.event.before || '0000000000000000000000000000000000000000' }}
+          MODE: ${{ github.event_name == 'pull_request' && 'pr' || 'push' }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_ID" =~ ^[0-9a-f]{40}$ && "$BASE_ID" =~ ^[0-9a-f]{40}$ ]]
+          dir="$RUNNER_TEMP/studio"
+          git clone --quiet --filter=blob:none --single-branch --branch main --no-checkout \
+            "https://github.com/$GITHUB_REPOSITORY.git" "$dir"
+          for id in "$HEAD_ID" "$BASE_ID"; do
+            if [[ ! "$id" =~ ^0+$ ]] && ! git -C "$dir" cat-file -e "$id^{commit}" 2>/dev/null; then
+              git -C "$dir" fetch --no-tags --filter=blob:none origin "$id"
+            fi
+          done
+          echo "OMI revision $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/studio-spec-impact.mjs --studio "$dir" --base "$BASE_ID" \
+            --head "$HEAD_ID" --mode "$MODE" --output "$RUNNER_TEMP/omi-spec-impact.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omi-spec-impact
+          path: ${{ runner.temp }}/omi-spec-impact.json
+          if-no-files-found: error
+          retention-days: 30
+
+  notify:
+    needs: review
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'open-manuscript-initiative/open-manuscript-studio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Request immediate sync when configured
+        env:
+          GH_TOKEN: ${{ secrets.OMI_SPEC_DISPATCH_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "OMI will pick up Studio main on its scheduled run." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api --method POST repos/open-manuscript-initiative/omi/actions/workflows/studio-spec-sync.yml/dispatches -f ref=main
