@@ -93,6 +93,7 @@ export function useLocalRun(
     ? (entry ? copy.projectRun + ' · ' + entry.name : action) + ' (Ctrl/⌘ + Enter)' : copy.supported;
   return {
     run,
+    runLabel: ready && !running ? action + (entry ? ' · ' + entry.name : '') : undefined,
     entryId,
     selectEntry: !stale && !running ? (id: string) => {
       if (!workspace?.current()) return;

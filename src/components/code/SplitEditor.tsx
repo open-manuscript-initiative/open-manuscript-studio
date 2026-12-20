@@ -1,8 +1,9 @@
+import { editorCommands } from '../../i18n/editorCommands';
 import { projectTools } from '../../i18n/projectTools';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ArrowLeftRight, Save, X } from 'lucide-react';
 import { Compartment, EditorState, type Text, type ChangeDesc } from '@codemirror/state';
-import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
+import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
@@ -30,6 +31,7 @@ export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, si
   const host = useRef<HTMLDivElement>(null);
   const [settings] = useState(() => new Compartment());
   const [seed] = useState(tab);
+  const [count, setCount] = useState(1);
   const { id, name, language } = seed.unit;
   // Editing this pane also refreshes the parent's project snapshot. Keep the
   // language extension stable and read sibling drafts when a lookup starts.
@@ -39,15 +41,20 @@ export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, si
     [id, name, language, automatic]);
   useLayoutEffect(() => {
     const extensions = [
+      EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(),
       lineNumbers(), highlightActiveLineGutter(), drawSelection(), highlightActiveLine(), history(), foldGutter(),
       indentOnInput(), bracketMatching(), closeBrackets(), syntaxHighlighting(defaultHighlightStyle),
       search({ top: true }), settings.of([]),
       keymap.of([...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
-      EditorView.updateListener.of(({ docChanged, state, changes }) => { if (docChanged) change(id, state.doc, changes); }),
+      EditorView.updateListener.of(({ docChanged, selectionSet, state, changes }) => {
+        if (docChanged) change(id, state.doc, changes);
+        if (selectionSet || docChanged) setCount(state.selection.ranges.length);
+      }),
     ];
     const state = EditorState.fromJSON(seed.snapshot, { extensions }, { history: historyField });
     const editor = new EditorView({ parent: host.current!, state });
     side.current = editor;
+    setCount(state.selection.ranges.length);
     editor.scrollDOM.scrollTop = seed.scroll;
     editor.scrollDOM.scrollLeft = seed.left;
     return () => { side.current = null; editor.destroy(); };
@@ -64,6 +71,7 @@ export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, si
   }, [settings, side, lang, language, seed, id, debug, busy, copy, suggests]);
   return <section className="code-pane" aria-label={copy.secondPane}>
     <div className="code-pane-title">
+      {count > 1 && <span>{editorCommands(lang).cursors} {count}</span>}
       <select aria-label={copy.second} value={id} disabled={busy} onChange={event => open(event.target.value)}>
         {files.slice(1).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>

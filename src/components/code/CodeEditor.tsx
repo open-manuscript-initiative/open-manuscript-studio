@@ -1,3 +1,6 @@
+import { CommandPalette, editingCommands, type Palette, type PaletteItem } from './CommandPalette';
+import { editorCommands } from '../../i18n/editorCommands';
+import { navigationCopy } from '../../i18n/codeNavigation';
 import { SnippetPanel } from './SnippetPanel';
 import { builtins, expansion, loadTemplates } from './snippets';
 import { FileHistory } from './FileHistory';
@@ -24,9 +27,9 @@ import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
-import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
+import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { snippet, closeCompletion, closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
@@ -101,11 +104,14 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const [, setMarkers] = debug;
   const bufferId = target?.sourceId;
   const [restored] = useState(() => target?.sourceId ? tabs.parked.get(target.sourceId) : undefined);
+  const [palette, showPalette] = useState<Palette>();
+  const lastPane = useRef<EditorView | null>(null);
   const [quick, showQuick] = useState<Mode>();
   const [expanded, expand] = useState(false);
   const lang = locale.toLowerCase().split('-')[0] ?? 'en';
   const copy = codeEditorCopy(lang);
   const tools = editorTools(lang);
+  const commands = editorCommands(lang);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -119,7 +125,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const [indent, setIndent] = useState(restored?.indent ?? '  ');
   const [autoFormat, setAutoFormat] = useState(restored?.autoFormat ?? false);
   const [wrap, setWrap] = useState(restored?.wrap ?? false);
-  const [cursor, setCursor] = useState({ line: 1, column: 1 });
+  const [cursor, setCursor] = useState({ line: 1, column: 1, count: 1 });
   const [doc, setDoc] = useState(restored?.doc ?? file.doc);
   const [saved, setSaved] = useState(restored?.saved ?? file.doc);
   const [busy, setBusy] = useState(false);
@@ -233,7 +239,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   useLayoutEffect(() => {
     const extensions = [
         lineNumbers(), highlightActiveLineGutter(), drawSelection(), highlightActiveLine(),
-        EditorState.allowMultipleSelections.of(true), history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
+        EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(), history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
         syntaxHighlighting(defaultHighlightStyle), search({ top: true }), settings.of([]),
         keymap.of([{ key: 'F8', run: nextDiagnostic, shift: previousDiagnostic }, ...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
         EditorView.updateListener.of(({ state, docChanged, selectionSet, changes }) => {
@@ -242,7 +248,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
           if (selectionSet || docChanged) {
             const head = state.selection.main.head;
             const line = state.doc.lineAt(head);
-            setCursor({ line: line.number, column: head - line.from + 1 });
+            setCursor({ line: line.number, column: head - line.from + 1, count: state.selection.ranges.length });
           }
         }),
     ];
@@ -256,7 +262,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       setDoc(state.doc);
       const head = state.selection.main.head;
       const line = state.doc.lineAt(head);
-      setCursor({ line: line.number, column: head - line.from + 1 });
+      setCursor({ line: line.number, column: head - line.from + 1, count: state.selection.ranges.length });
       editor.scrollDOM.scrollTop = tab.scroll;
       editor.scrollDOM.scrollLeft = tab.left;
     }
@@ -546,7 +552,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     setSaved(next.doc);
     setName(next.name);
     setLanguage(languageForFile(next.name));
-    setCursor({ line: 1, column: 1 });
+    setCursor({ line: 1, column: 1, count: 1 });
     setError('');
     setExported(false);
   };
@@ -685,16 +691,21 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     else setError(copy.stale);
   }
 
-  function insertSnippet(body?: string) {
-    const editor = view.current;
-    if (!editor || !snippetKey || busy || !current || editor.state.doc !== doc) return;
+  function templatesFor(editor: EditorView) {
+    const id = editor === side.current && secondary ? secondary.unit.language : language;
+    const storage = store?.snippetKey(id);
+    const custom = storage ? loadTemplates(storage, id)?.entries : undefined;
+    return [...builtins(id), ...custom ?? []];
+  }
+
+  function insertSnippet(editor: EditorView | null, body?: string) {
+    if (!editor || !snippetKey || busy || !current || (editor !== view.current && editor !== side.current)) return;
+    if (editor.state.selection.ranges.length !== 1) return setNotice(commands.single + ' · Esc');
     let { from } = editor.state.selection.main;
     const { to } = editor.state.selection.main;
     if (body === undefined) {
-      const entries = loadTemplates(snippetKey, language)?.entries ?? [];
-      const match = from === to && expansion(doc.sliceString(Math.max(0, from - 68), from),
-        [...builtins(language), ...entries]);
-      if (!match) return chooseTool('snippets');
+      const match = from === to && expansion(editor.state.sliceDoc(Math.max(0, from - 68), from), templatesFor(editor));
+      if (!match) return editor === side.current ? openPalette(editor) : chooseTool('snippets');
       from -= match.command.length;
       body = match.body;
     }
@@ -705,16 +716,81 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     editor.focus();
   }
 
+  function openPalette(editor = lastPane.current && lastPane.current === side.current ? side.current : view.current) {
+    if (!editor || busy || !current) return;
+    closeCompletion(editor);
+    expand(false);
+    const second = editor === side.current ? secondary : undefined;
+    const fileName = second ? second.unit.name : name;
+    const fileLanguage = second ? second.unit.language : language;
+    const items = editingCommands(editor, lang, setNotice);
+    function add(label: string, run: () => void, key?: string) { items.push({ label, run, key }); }
+    if (canFormat(fileLanguage) && editor.state.doc.length) {
+      add(tools.format, () => void (second ? editSide(false) : formatCurrent()), 'Alt+Shift+F');
+    }
+    add(labels.complete, () => startCompletion(editor), 'Ctrl+Space');
+    if (second) {
+      add(tools.primary, () => switchTab(second.unit.id));
+    } else {
+      if (canAct) add(actionCopy(lang).title, actions, 'Ctrl+.');
+      if (execution.runLabel) add(execution.runLabel, () => void execution.run(), 'Ctrl+Enter');
+      if (searchEnabled) {
+        const nav = navigationCopy(lang);
+        add(nav.files, () => showQuick('files'), 'Ctrl+P');
+        add(nav.local, () => showQuick('local'), 'Ctrl+Shift+O');
+        add(nav.project, () => showQuick('project'), 'Ctrl+Alt+O');
+        add(labels.search, () => inspect('find'), 'Ctrl+Shift+F');
+        if (symbolsEnabled) {
+          add(labels.definition, () => inspect('definition'), 'F12');
+          add(labels.references, () => inspect('references'), 'Shift+F12');
+          add(tools.rename, () => inspect('rename'), 'F2');
+        }
+        if (!secondary && project.length > 1) add(tools.split, () => split(project[1]!.id));
+      }
+      if (versionKey) add(local.history, () => chooseTool('versions'));
+      if (consoleEnabled) add(local.profiles, () => chooseTool('console'));
+      if (snippetKey) add(projectTools(lang).snippets, () => chooseTool('snippets'));
+    }
+    if (secondary) add(tools.unsplit, () => { split(); view.current?.focus(); });
+    if (snippetKey && editor.state.selection.ranges.length === 1) {
+      for (const t of templatesFor(editor)) add(commands.snippet + ' · ' + t.command, () => insertSnippet(editor, t.body));
+    }
+    showPalette({ editor, name: fileName, commands: items });
+  }
+
+  function closePalette(item?: PaletteItem) {
+    showPalette(undefined);
+    const editor = palette?.editor;
+    if (!editor || (editor !== view.current && editor !== side.current)) return;
+    editor.focus();
+    if (!item || busy) return;
+    if (!current || (workspace && !workspace.current())) return setError(copy.stale);
+    setNotice('');
+    item.run();
+  }
+
   return createPortal(
     <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
       onCancel={event => { event.preventDefault(); close(); }}
+      onFocusCapture={event => {
+        if (side.current?.dom.contains(event.target as Node)) lastPane.current = side.current;
+        else if (host.current?.contains(event.target as Node)) lastPane.current = view.current;
+      }}
       onKeyDownCapture={event => {
-        if (quick) return;
-        if (snippetKey && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.altKey &&
-            !event.shiftKey && event.code === 'Space' && host.current?.contains(event.target as Node)) {
+        if (quick || palette) return;
+        if (!event.nativeEvent.isComposing && !event.altKey && (event.ctrlKey || event.metaKey) &&
+            event.shiftKey && event.key.toLowerCase() === 'p') {
           event.preventDefault();
           event.stopPropagation();
-          if (!event.repeat) insertSnippet();
+          if (!event.repeat) openPalette();
+          return;
+        }
+        if (snippetKey && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.altKey &&
+            !event.shiftKey && event.code === 'Space' && (host.current?.contains(event.target as Node) ||
+            side.current?.contentDOM.contains(event.target as Node))) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) insertSnippet(host.current?.contains(event.target as Node) ? view.current : side.current);
           return;
         }
         if (canAct && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey) && event.key === '.' &&
@@ -794,8 +870,12 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       <div className="code-title">
         <CodeXml aria-hidden="true" /><strong>{copy.title}</strong>
         <span>{project && project.length > 1 && (execution.preview || canRun(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
+        <button type="button" className="code-palette-button" disabled={busy || !current} aria-label={commands.title}
+          title={commands.title + ' (Ctrl+Shift+P)'}
+          onClick={() => openPalette()}><ListFilter /></button>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
       </div>
+      {palette && <CommandPalette palette={palette} lang={lang} close={closePalette} />}
       {searchEnabled && quick && <QuickNavigation lang={lang} initial={quick} files={project} open={jump}
         close={() => { showQuick(undefined); view.current?.focus(); }} />}
       {searchEnabled && <SourceTabs lang={lang} trail={trail} revisit={revisit} quick={() => { expand(false); showQuick('files'); }} files={project} active={sourceId} changed={changed}
@@ -885,7 +965,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         {execution.control}
       </div>
       {tool === 'snippets' && snippetKey && <SnippetPanel key={snippetKey} storage={snippetKey} language={language}
-        lang={lang} busy={busy || !current} insert={insertSnippet} />}
+        lang={lang} busy={busy || !current} insert={body => insertSnippet(view.current, body)} />}
       {tool === 'versions' && versionKey && <FileHistory key={versionKey} storage={versionKey} name={name}
         lang={lang} source={doc.toString()} busy={busy || !current} restore={value => {
           const editor = view.current;
@@ -939,7 +1019,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       {error && <div className="code-error" role="alert">{error}</div>}
       {otherDrafts && <div className="code-outdated">{tools.pending}</div>}
       <div className="code-status">
-        <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}</span>
+        <span>{copy.line} {cursor.line} · {copy.column} {cursor.column}{cursor.count > 1 && ' · ' + commands.cursors + ' ' + cursor.count}</span>
         <span>UTF-8 · {file.eol === '\r\n' ? 'CRLF' : file.eol === '\r' ? 'CR' : 'LF'}</span>
         <span role="status">{dirty || updatedMetadata ? copy.unsaved : exported ? copy.saved : ''}</span>
         {otherDrafts ? <button className="code-apply" type="button" disabled={busy}
