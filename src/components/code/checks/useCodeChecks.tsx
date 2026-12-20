@@ -15,7 +15,7 @@ import { ResultImpact } from './ResultImpact';
 import { TrialRun } from './TrialRun';
 import { TracePanel } from './TracePanel';
 import { PackageList } from './PackageList';
-import { ProjectTests } from './ProjectTests';
+import { ProjectTests, type TestHistory } from './ProjectTests';
 import { CheckSession } from './workerSession';
 import { inspectProject, message, ProjectReview, siblings, type Review } from './projectReview';
 import { withinBudget, type ProjectReport } from './project';
@@ -30,7 +30,7 @@ const subscribeNone = () => () => {};
 const current = () => true;
 const delay = 450;
 
-export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, language: CodeLanguage, lang: string, debug: DebugSession, review: Review) {
+export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, language: CodeLanguage, lang: string, debug: DebugSession, testHistory: TestHistory, review: Review) {
   const copy = checkCopy(lang);
   const { workspace, sourceId, name, focus } = review;
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
@@ -171,7 +171,12 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
       {project && <TrialRun {...project} review={review} lang={lang} />}
       {project && <TracePanel debug={debug} view={view} {...project} lang={lang} busy={review.busy} jump={jump} />}
       {project && <PackageList files={project.files} lang={lang} />}
-      {project && <ProjectTests files={project.files} lang={lang} busy={review.busy} />}
+      {project && <ProjectTests {...project} lang={lang} busy={review.busy} history={testHistory}
+        go={(index, pos) => {
+          if (review.busy || !workspace?.current()) return;
+          if (!index) jump(pos);
+          else review.navigate(project.files[index]!.id, { ...pos, auto, typed, js, pythonTypes, open: true });
+        }} />}
       <ResultImpact files={project?.files} review={review} lang={lang} />
       {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} repair={repair} settings={{ auto, typed, js, pythonTypes }} />
         : issues.length > 0 && <ol>{issues.map((item, index) => {

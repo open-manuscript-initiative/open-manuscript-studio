@@ -212,3 +212,10 @@
 .omi-code-editor .code-break-dot.is-stop { background: #b42338; }
 .omi-code-editor .code-break-dot.is-rule { border: 2px solid #b42338; transform: rotate(45deg); border-radius: 2px; }
 .omi-code-editor .cm-line.code-paused-line { background-color: #fff0bc; box-shadow: inset 3px 0 #b87500; }
+
+.omi-code-editor .code-test-case { display: flex; flex-wrap: wrap; align-items: center; padding-block: .2rem; }
+.omi-code-editor .code-test-case + .code-test-case { border-top: 1px solid #e4e8ea; }
+.omi-code-editor .code-test-case label { flex: 1 1 18rem; min-width: 0; cursor: pointer; }
+.omi-code-editor .code-tests button { max-width: 100%; text-align: start; }
+.omi-code-editor .code-tests mark { font-family: monospace; background: #ffefbf; color: #442d00; padding-inline: .2em; }
+.omi-code-editor .code-tests fieldset { max-height: 16dvh; overflow-y: auto; }

@@ -27,6 +27,7 @@ import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentO
 import { closeBrackets, closeBracketsKeymap, startCompletion } from '@codemirror/autocomplete';
 import { lintGutter, nextDiagnostic, previousDiagnostic } from '@codemirror/lint';
 import { RenameReview } from './checks/RenameReview';
+import type { TestHistory } from './checks/ProjectTests';
 import { useCodeChecks } from './checks/useCodeChecks';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { linkedSource, compareResult, entryFirst, matchesRunSources, type SourceUnit, projectFiles, runDigest, sourceDigest, sourceLanguage, codeFileName, codeLanguages, codeLimit, languageForFile, languages, readCodeFile, type CodeLanguage, type CodeOutput } from '../../editor/codeDocument';
@@ -74,15 +75,17 @@ export default function CodeEditor(props: Props) {
   const [trail, setTrail] = useState(emptyTrail);
   const [automatic, setAutomatic] = useState(true);
   const [markers, setMarkers] = useState(newSession);
+  const testHistory = useState(() => new Set<string>());
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
   return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
     store={store} onClose={() => { store?.close(); props.onClose(); }}
-    automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
+    testHistory={testHistory} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, store, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug, automatic, setAutomatic }:
+function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug, automatic, setAutomatic }:
   Props & {
     store: ReturnType<typeof useRecoveryStore>;
+    testHistory: TestHistory;
     trail: Trail; setTrail: React.Dispatch<React.SetStateAction<Trail>>;
     automatic: boolean; setAutomatic: (value: boolean) => void; debug: DebugSession;
     tabs: Tabs; setTabs: React.Dispatch<React.SetStateAction<Tabs>>;
@@ -271,7 +274,7 @@ function EditorBuffer({ target, store, locale, onClose, checksFocus, onNavigate:
       effects: EditorView.scrollIntoView(checksFocus.from, { y: 'center' }) });
   }, [checksFocus, file, initial, restored]);
 
-  const checks = useCodeChecks(view, doc, language, lang, debug, {
+  const checks = useCodeChecks(view, doc, language, lang, debug, testHistory, {
     workspace: destination?.workspace, sourceId: destination?.sourceId, name: sourceName,
     openFiles, draft: draft || otherDrafts, focus: checksFocus, busy, targets: workspace?.results,
     entryId: execution.entryId, selectEntry: execution.selectEntry,

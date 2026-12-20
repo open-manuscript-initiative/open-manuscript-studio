@@ -1,8 +1,10 @@
+import { parser as json } from '@lezer/json';
+import { dependencyImpact } from './dependencyImpact';
 import { fileIndex } from '../../../model/codeFiles';
 import { canRun, maxOutput } from '../runtime/protocol';
-import type { ProjectFile } from './project';
+import type { ProjectFile, ProjectReport } from './project';
 
-export type ProjectCase = { name: string; entry: number; expected: string; fixtures: Map<number, string> };
+export type ProjectCase = { key: string; suite: number; position: number; name: string; entry: number; expected: string; fixtures: Map<number, string> };
 
 // Test data is part of the project, never a request to execute on load.
 // Fixtures replace text only inside the snapshot for a single test.
@@ -10,14 +12,15 @@ export function readCases(files: ProjectFile[]) {
   const index = fileIndex(files);
   const cases: ProjectCase[] = [];
   const invalid: string[] = [];
-  for (const file of files) {
+  for (const [suiteIndex, file] of files.entries()) {
     if (file.language !== 'json' || !file.name.endsWith('.test.json')) continue;
     const start = cases.length;
     try {
       const suite: unknown = JSON.parse(file.source);
       if (!Array.isArray(suite) || !suite.length || cases.length + suite.length > 64 ||
           index.lookup(file.name).length !== 1) throw new RangeError();
-      for (const { name, entry, expected, fixtures = {} } of suite) {
+      const occurrences = new Map<string, number>();
+      for (const [position, { name, entry, expected, fixtures = {} }] of suite.entries()) {
         const ids = typeof entry === 'string' ? index.lookup(entry) : [];
         if (typeof name !== 'string' || !name.trim() || name.length > 128 ||
             ids.length !== 1 || !canRun(files[ids[0]!]!.language) ||
@@ -32,7 +35,14 @@ export function readCases(files: ProjectFile[]) {
           JSON.parse(text);
           replacements.set(id, text);
         }
-        cases.push({ name: file.name + ' · ' + name, entry: ids[0]!, expected, fixtures: replacements });
+        // File indexes change on tab switches. Only keep identities across edits,
+        // never reuse old outputs or a previous pass as a current result.
+        const identity = JSON.stringify([file.name, name, entry]);
+        const ordinal = (occurrences.get(identity) ?? 0) + 1;
+        occurrences.set(identity, ordinal);
+        cases.push({ key: identity + ordinal, suite: suiteIndex, position,
+          name: file.name + ' · ' + name + (ordinal > 1 ? ' #' + ordinal : ''),
+          entry: ids[0]!, expected, fixtures: replacements });
       }
     } catch { cases.length = start; invalid.push(file.name); }
   }
@@ -44,7 +54,37 @@ export function caseFiles(files: ProjectFile[], test: ProjectCase) {
   return [snapshot[test.entry]!, ...snapshot.filter((_, i) => i !== test.entry)];
 }
 
+export function affectedTests(cases: ProjectCase[], reports: ProjectReport) {
+  const graph = dependencyImpact(reports);
+  // A fixture shadows the active JSON file for this case only.
+  const tests = cases.filter(test => test.suite === 0 || test.entry === 0 ||
+    (!test.fixtures.has(0) && graph.dependsOnDraft(test.entry)));
+  return { tests, incomplete: graph.incomplete };
+}
+
+export function testLocation(source: string, position: number) {
+  const node = json.parse(source).topNode.getChild('Array')?.getChildren('Object')[position];
+  return node ? { from: node.from, to: node.to } : { from: 0, to: 0 };
+}
+
+const normalize = (s: string) => s.replace(/\r\n?/g, '\n').replace(/\n$/, '');
 export function matchesOutput(actual: string, expected: string) {
-  const normalize = (s: string) => s.replace(/\r\n?/g, '\n').replace(/\n$/, '');
-  return normalize(actual) === normalize(expected);
+  return !firstDifference(expected, actual);
+}
+
+// Count Unicode code points, even when two characters share a high surrogate.
+// Stop at the first difference so long or repetitive output stays linear.
+export function firstDifference(expected: string, actual: string) {
+  const left = normalize(expected), right = normalize(actual);
+  let line = 1, column = 1;
+  for (let i = 0; i < Math.max(left.length, right.length);) {
+    const a = left.codePointAt(i), b = right.codePointAt(i);
+    if (a !== b) {
+      const symbol = (point: number | undefined) => point === undefined ? '∅' :
+        point === 32 ? '␠' : JSON.stringify(String.fromCodePoint(point));
+      return { line, column, expected: symbol(a), actual: symbol(b) };
+    }
+    if (a === 10) { line++; column = 1; } else column++;
+    i += a! > 0xffff ? 2 : 1;
+  }
 }
