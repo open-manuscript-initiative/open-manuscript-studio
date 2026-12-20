@@ -5,6 +5,7 @@ import validateImageAuthoring from '../schemas/generated/imageAuthoring.js';
 import { normalizeImageEditingState } from '../model/imageEditing';
 import { inspectEditableSvg } from './svgImageEditing';
 import { readSvgImageDataUrl } from './svgImageExport';
+import { invalidCodeAuthoringFields } from '../model/codeAuthoringProfile';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { WORD_TEXT_BOX_LINK_EXTENSION, normalizeWordTextBoxLink } from '../model/wordTextBoxLink';
 import { normalizeWordBookmarkRange } from '../model/namedAnchors';
@@ -338,6 +339,7 @@ export function assertPortableOmiManuscript(
 
   validateTombstones(value.tombstones, indexes.all);
   validateImageEditingProfiles(value);
+  validateCodeAuthoringProfile(value);
   validateReferences(value, indexes);
   validateStudioExtensions(value);
   validateHistory(value, indexes);
@@ -613,6 +615,7 @@ function validateHistory(
     if (isRecord(record.snapshot) && isRecord(record.snapshot.state)) {
       validateStudioExtensions(record.snapshot.state);
       validateImageEditingProfiles(record.snapshot.state);
+      validateCodeAuthoringProfile(record.snapshot.state);
     }
   });
 
@@ -622,6 +625,13 @@ function validateHistory(
   ) {
     invalid('Shallow history requires revisionHistory.omissionNotice.');
   }
+}
+
+/** Validate current and retained code metadata without executing source or regenerating results. */
+function validateCodeAuthoringProfile(document: Record<string, unknown>): void {
+  if (!Array.isArray(document.sections)) return;
+  const issues = invalidCodeAuthoringFields(document as unknown as OmiManuscriptState);
+  if (issues.length) invalid('Invalid code-authoring profile fields: ' + issues.join(', ') + '.');
 }
 
 /** Image recipes are an additive Studio profile, not a change to OMI-SPEC-320. */

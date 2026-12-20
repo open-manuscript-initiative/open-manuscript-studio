@@ -12,6 +12,7 @@ const unavailable = { status: 'unavailable' } as const;
 export async function liveRun(files: ProjectFile[], settings: Settings, signal: AbortSignal,
   onPause: (frame: LiveFrame) => void, config?: RunInput, onInput?: (question: Question) => void,
   onLog?: (message: string) => void): Promise<LocalOutcome> {
+  if (!files.length || signal.aborted) return unavailable;
   const { source, language } = files[0]!;
   if (!canRun(language) || language === 'sql' || language === 'r') return unavailable;
   if (config && (!validInput(config) || (config.interactive && (!canAsk(language) || !onInput)))) return unavailable;
@@ -34,16 +35,21 @@ export async function liveRun(files: ProjectFile[], settings: Settings, signal: 
     let paused = false;
     const timeout = () => finish({ status: 'timeout' });
     let timer = setTimeout(timeout, remaining);
+    // Suspension is user think time, but may not retain a guest indefinitely.
+    const lifetime = setTimeout(timeout, 30 * 60_000);
+    const pauseLimit = 5 * 60_000;
     function finish(outcome: LocalOutcome) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      clearTimeout(lifetime);
       worker.terminate();
       signal.removeEventListener('abort', abort);
       resolve(outcome);
     }
     const abort = () => finish(unavailable);
     signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) { abort(); return; }
     worker.onerror = worker.onmessageerror = abort;
     worker.onmessage = ({ data }) => {
       if (finished || paused) return;
@@ -58,10 +64,12 @@ export async function liveRun(files: ProjectFile[], settings: Settings, signal: 
             typeof data.output !== 'string' || data.output.length > maxOutput || data.sequence !== ++sequence ||
             sequence > 128) return abort();
         paused = true;
+        timer = setTimeout(timeout, pauseLimit);
         onInput({ output: data.output, prompt: data.prompt, answer(answer) {
           if (finished || !paused || sequence !== data.sequence) return;
           if (answer !== null && (answer.length > maxLine || /[\r\n\0]/.test(answer) ||
               (inputLength += answer.length + 1) > maxInput)) return finish({ status: 'tooLarge' });
+          clearTimeout(timer);
           paused = false;
           started = performance.now();
           timer = setTimeout(timeout, remaining);
@@ -72,8 +80,10 @@ export async function liveRun(files: ProjectFile[], settings: Settings, signal: 
       const point = readPoint(data?.point, limits);
       if (!point || data.sequence !== ++sequence) return abort();
       paused = true;
+      timer = setTimeout(timeout, pauseLimit);
       onPause({ ...point, resume(step, stops) {
         if (finished || !paused || sequence !== data.sequence) return;
+        clearTimeout(timer);
         paused = false;
         started = performance.now();
         timer = setTimeout(timeout, remaining);

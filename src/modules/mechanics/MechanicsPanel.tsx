@@ -5,6 +5,7 @@ import {
   newWorkspaceId,
   safeWorkspaceFileName,
 } from '../disciplineWorkspace';
+import { createMechanicsProject, loadMechanicsProject, parseMechanicsProject, projectWorkspace, saveMechanicsProject, updateMechanicsProject } from './project';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { mechanicsCopy, type Copy } from './copy';
 import { AnalysisEditor, ElasticPlot, NodalResults } from './ElasticPanel';
@@ -16,7 +17,6 @@ import {
   example,
   groups,
   isStudy,
-  isWorkspace,
   limit,
   options,
   presets,
@@ -172,18 +172,18 @@ function Results({ study, t, file }: { study: Study; t: Copy; file: string }) {
   );
 }
 
-function load(key: string, t: Copy) {
+function freshProject(t: Copy) {
   const first = example('beam', newWorkspaceId(), t.beam + ' 1');
-  const workspace: Workspace = { selected: first.id, cases: [first] };
+  return createMechanicsProject({ selected: first.id, cases: [first] }, newWorkspaceId(), t.projectTitle);
+}
+function load(key: string, t: Copy) {
+  const fallback = freshProject(t);
   try {
-    const raw = window.localStorage.getItem(key);
-    if (raw === null) return { workspace, blocked: false };
-    const saved: unknown = JSON.parse(raw);
-    if (isWorkspace(saved)) return { workspace: saved, blocked: false };
+    return { project: loadMechanicsProject(window.localStorage, key, fallback), blocked: false };
   } catch {
-    /* Preserve unreadable workspace data. */
+    // Preserve unreadable cache/legacy data. Full project export is still available.
+    return { project: fallback, blocked: true };
   }
-  return { workspace, blocked: true };
 }
 
 export function MechanicsPanel({ locale, storageKey }: { locale: string; storageKey: string }) {
@@ -194,23 +194,29 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
     if (expanded) dialog.current?.showModal();
   }, [expanded]);
   const [initial] = useState(() => load(storageKey, t));
-  const [w, set] = useState(initial.workspace);
+  const [project, setProject] = useState(initial.project);
+  const w = projectWorkspace(project);
+  function set(next: Workspace | ((previous: Workspace) => Workspace)) {
+    setProject(old => updateMechanicsProject(old, typeof next === 'function' ? next(projectWorkspace(old)) : next));
+  }
   const [preset, choose] = useState<Preset>('beam');
   const [error, warn] = useState(false);
   const [failed, setFailed] = useState(initial.blocked);
   const input = useRef<HTMLInputElement>(null);
+  const projectInput = useRef<HTMLInputElement>(null);
+  const [blocked, setBlocked] = useState(initial.blocked);
   const study = w.cases.find((s) => s.id === w.selected)!;
   const file = safeWorkspaceFileName(study.title, 'mechanics');
   const full = w.cases.length >= 30;
   useEffect(() => {
-    if (initial.blocked) return;
+    if (blocked) return;
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(w));
+      saveMechanicsProject(window.localStorage, storageKey, project);
       setFailed(false);
     } catch {
       setFailed(true);
     }
-  }, [w, storageKey, initial]);
+  }, [project, storageKey, blocked]);
   function change(s: Study) {
     set({ ...w, cases: w.cases.map((item) => (item.id === s.id ? s : item)) });
   }
@@ -237,6 +243,14 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
       warn(true);
     }
   }
+  async function openProject(f: File) {
+    try {
+      if (f.size > 2 * 1024 * 1024) throw Error();
+      const next = parseMechanicsProject(await f.text());
+      if (!window.confirm(t.switchProject)) return;
+      setProject(next); setBlocked(false); warn(false);
+    } catch { warn(true); }
+  }
   const content = (
     <div className="discipline-workspace mechanics">
       <div className="mechanics-heading">
@@ -244,6 +258,18 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
         <button type="button" onClick={() => (expanded ? dialog.current?.close() : setExpanded(true))}>
           {expanded ? '× ' + t.close : '⤢ ' + t.expand}
         </button>
+      </div>
+      <div className="mechanics-actions">
+        <label>{t.projectTitle}<input maxLength={1000} value={project.title}
+          onChange={e => setProject(old => ({ ...old, title: e.target.value, updatedAt: new Date(Math.max(Date.now(), Date.parse(old.updatedAt))).toISOString() }))} /></label>
+        <button type="button" onClick={() => {
+          if (window.confirm(t.switchProject)) { setProject(freshProject(t)); setBlocked(false); warn(false); }
+        }}>{t.newProject}</button>
+        <button type="button" onClick={() => projectInput.current?.click()}>{t.openProject}</button>
+        <button type="button" onClick={() => downloadWorkspaceJson(safeWorkspaceFileName(project.title, 'mechanics-project') + '.json', project)}>{t.saveProject}</button>
+        <input hidden ref={projectInput} type="file" accept=".json,application/json" onChange={e => {
+          const f = e.target.files?.[0]; if (f) void openProject(f); e.target.value = '';
+        }} />
       </div>
       <div className="mechanics-actions">
         <label>

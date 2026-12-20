@@ -1,0 +1,369 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmanuscript.org/schemas/studio-code-authoring-1.schema.json",
+  "title": "Experimental Studio code authoring compatibility profile 1",
+  "description": "Validation subject wrapping the persisted field object without changing OMI-SPEC-320. Apply to current and retained states. Additional domain checks are specified separately.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "document"
+        },
+        "value": {
+          "$ref": "#/$defs/documentStructure"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "source"
+        },
+        "value": {
+          "$ref": "#/$defs/sourceAttributes"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "result"
+        },
+        "value": {
+          "$ref": "#/$defs/resultFields"
+        }
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "documentStructure": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "project"
+        },
+        "modelVersion": {
+          "const": "0.1.0-alpha.1"
+        },
+        "volumeKind": false,
+        "noteNumberingScope": {
+          "const": "continuous"
+        },
+        "referencesPlacement": {
+          "const": "volume-end"
+        },
+        "listsPlacement": {
+          "const": "volume-end"
+        }
+      },
+      "required": [
+        "kind",
+        "modelVersion",
+        "noteNumberingScope",
+        "referencesPlacement",
+        "listsPlacement"
+      ],
+      "additionalProperties": true
+    },
+    "sourceAttributes": {
+      "type": "object",
+      "properties": {
+        "omiSourceName": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1,
+              "pattern": "^[^\\u0000]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "omiHideFromPublication": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 512,
+        "minLength": 1,
+        "pattern": "^[^\\u0000]+$"
+      },
+      "maxItems": 512
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "entry": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "runtime": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "digest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "path",
+              "digest"
+            ],
+            "additionalProperties": true
+          },
+          "maxItems": 256
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "maxItems": 256
+        },
+        "parameters": {
+          "type": "string",
+          "maxLength": 16384
+        }
+      },
+      "required": [
+        "at",
+        "entry",
+        "language",
+        "runtime",
+        "digest",
+        "inputs",
+        "packages"
+      ],
+      "additionalProperties": true
+    },
+    "plot": {
+      "type": "object",
+      "properties": {
+        "expressions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "maxItems": 4,
+          "minItems": 1
+        },
+        "xMin": {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        "xMax": {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        "yMin": {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        "yMax": {
+          "type": "number",
+          "minimum": -1000000000,
+          "maximum": 1000000000
+        },
+        "xLabel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 40
+        },
+        "yLabel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "expressions",
+        "xMin",
+        "xMax"
+      ],
+      "additionalProperties": true
+    },
+    "change": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "at": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 24
+        },
+        "action": {
+          "enum": [
+            "created",
+            "updated",
+            "restored"
+          ]
+        }
+      },
+      "required": [
+        "actor",
+        "at",
+        "action"
+      ],
+      "additionalProperties": true
+    },
+    "resultVersion": {
+      "type": "object",
+      "properties": {
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 524288
+            },
+            "maxItems": 10000,
+            "minItems": 1
+          },
+          "maxItems": 10000,
+          "minItems": 1
+        },
+        "sourceCodeDigest": {
+          "type": "string",
+          "pattern": "^(linked:)?[a-f0-9]{64}$"
+        },
+        "sourceCodeInputs": {
+          "$ref": "#/$defs/inputs"
+        },
+        "sourceCodeRun": {
+          "$ref": "#/$defs/run"
+        },
+        "functionPlot": {
+          "$ref": "#/$defs/plot"
+        },
+        "change": {
+          "$ref": "#/$defs/change"
+        }
+      },
+      "required": [
+        "cells"
+      ],
+      "additionalProperties": true
+    },
+    "resultHistory": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/change"
+        },
+        "previous": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resultVersion"
+          },
+          "maxItems": 10
+        }
+      },
+      "required": [
+        "previous"
+      ],
+      "additionalProperties": true
+    },
+    "resultFields": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "table",
+            "chart"
+          ]
+        },
+        "sourceCodeBlockId": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1,
+          "pattern": "^[^\\u0000]+$"
+        },
+        "sourceCodeDigest": {
+          "type": "string",
+          "pattern": "^(linked:)?[a-f0-9]{64}$"
+        },
+        "sourceCodeInputs": {
+          "$ref": "#/$defs/inputs"
+        },
+        "sourceCodeRun": {
+          "$ref": "#/$defs/run"
+        },
+        "resultHistory": {
+          "$ref": "#/$defs/resultHistory"
+        },
+        "functionPlot": {
+          "$ref": "#/$defs/plot"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": true
+    }
+  }
+}

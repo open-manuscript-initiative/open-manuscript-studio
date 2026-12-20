@@ -14,9 +14,9 @@ import { newWorkspaceId } from './disciplineWorkspace';
 import { readResearchExcerpts, type ResearchExcerpt } from './researchModuleProjection';
 import { buildResearchExcerptContribution, MAX_RESEARCH_EXCERPT_LENGTH } from './researchExcerptContribution';
 
-const WORKSPACE_ID = 'default';
 interface ResearchModuleInsertPanelProps {
   locale: string;
+  workspaceId?: string;
   sectionId: string;
   gapIndex: number;
   onInserted?: () => void;
@@ -24,6 +24,7 @@ interface ResearchModuleInsertPanelProps {
 
 export function ResearchModuleInsertPanel({
   locale,
+  workspaceId = 'default',
   sectionId,
   gapIndex,
   onInserted,
@@ -31,8 +32,8 @@ export function ResearchModuleInsertPanel({
   const user = useAuthStore(getCurrentUser);
   const userId = String(user?.id ?? 'anonymous');
   const preferences = useMemo(
-    () => readStudioModulePreferences(userId, WORKSPACE_ID),
-    [userId],
+    () => readStudioModulePreferences(userId, workspaceId),
+    [userId, workspaceId],
   );
   const copy = getModuleShellCopy(locale);
   const language = normalizeModuleLocale(locale);
@@ -65,7 +66,7 @@ export function ResearchModuleInsertPanel({
   }
 
   function chooseModule(moduleId: string): void {
-    setCandidates(readResearchExcerpts(moduleId, userId, locale));
+    setCandidates(readResearchExcerpts(moduleId, userId, locale, workspaceId));
     setActiveModuleId(moduleId);
     setSelectedId('');
     setSource('');
@@ -86,7 +87,7 @@ export function ResearchModuleInsertPanel({
       setError(actionCopy.missing);
       return;
     }
-    const current = readResearchExcerpts(activeModuleId, userId, locale)
+    const current = readResearchExcerpts(activeModuleId, userId, locale, workspaceId)
       .find((item) => item.id === selected.id);
     if (!current || current.text !== selected.text || current.label !== selected.label || current.source !== selected.source) {
       setApproved(false);

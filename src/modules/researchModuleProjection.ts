@@ -1,3 +1,4 @@
+import { readMechanicsProject, projectWorkspace } from './mechanics/project';
 import { calculate, isWorkspace, report } from './mechanics/model';
 import { mechanicsCopy } from './mechanics/copy';
 import { normalizeModuleLocale } from './moduleLocale';
@@ -44,18 +45,30 @@ function items(value: unknown): unknown[] {
 }
 
 /** Project data is read only after the researcher opens the selection UI. */
-export function readResearchExcerpts(moduleId: string, userId: string, locale = 'en'): ResearchExcerpt[] {
+export function readResearchExcerpts(moduleId: string, userId: string, locale = 'en', workspaceId = 'default'): ResearchExcerpt[] {
   const prefix = storagePrefixes[moduleId];
   if (prefix === undefined || typeof window === 'undefined') return [];
-  const key = prefix + getDisciplineWorkspaceStorageKey(userId, 'default', moduleId);
+  const key = prefix + getDisciplineWorkspaceStorageKey(userId, workspaceId, moduleId);
   let project: Record<string, unknown> | null;
+  let mechanicsProjectId = 'legacy';
   try {
-    const json = window.localStorage.getItem(key);
-    if (json && moduleId === 'org.omi.palaeography') {
-      const data = parseProject(json);
-      return [...reviewedExcerpts(data), ...transcriptExcerpts(data)].map(item => ({ ...item, moduleId }));
+    if (moduleId === 'org.omi.mechanics') {
+      const active = readMechanicsProject(window.localStorage, key);
+      if (active) {
+        mechanicsProjectId = active.projectId;
+        project = record(projectWorkspace(active));
+      } else {
+        const legacy = window.localStorage.getItem(key);
+        project = legacy ? record(JSON.parse(legacy) as unknown) : null;
+      }
+    } else {
+      const json = window.localStorage.getItem(key);
+      if (json && moduleId === 'org.omi.palaeography') {
+        const data = parseProject(json);
+        return [...reviewedExcerpts(data), ...transcriptExcerpts(data)].map(item => ({ ...item, moduleId }));
+      }
+      project = json ? record(JSON.parse(json) as unknown) : null;
     }
-    project = json ? record(JSON.parse(json) as unknown) : null;
   } catch {
     return [];
   }
@@ -70,7 +83,7 @@ export function readResearchExcerpts(moduleId: string, userId: string, locale = 
       try {
         // Recompute each case from its inputs. Never trust imported output.
         const result = calculate(study);
-        add(study.id, study.title.trim() || t[study.kind], report(result, t).join('\n'), study.source);
+        add(JSON.stringify([mechanicsProjectId, study.id]), study.title.trim() || t[study.kind], report(result, t).join('\n'), study.source);
       } catch { /* An incomplete case does not hide other valid cases. */ }
     }
   } else if (moduleId === 'org.omi.psychology' || moduleId === 'org.omi.medical-sciences') {

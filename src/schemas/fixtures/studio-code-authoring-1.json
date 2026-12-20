@@ -1,0 +1,41 @@
+{
+  "kind": "result",
+  "value": {
+    "kind": "chart",
+    "sourceCodeBlockId": "code-1",
+    "sourceCodeDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceCodeInputs": [
+      "./data.json"
+    ],
+    "sourceCodeRun": {
+      "at": "2026-12-20T00:00:00.000Z",
+      "entry": "main.py",
+      "language": "python",
+      "runtime": "python-wasi 3.12.0",
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "inputs": [
+        {
+          "path": "data.json",
+          "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "packages": []
+    },
+    "resultHistory": {
+      "previous": [
+        {
+          "cells": [
+            [
+              "x",
+              "y"
+            ],
+            [
+              "1",
+              "2"
+            ]
+          ]
+        }
+      ]
+    }
+  }
+}

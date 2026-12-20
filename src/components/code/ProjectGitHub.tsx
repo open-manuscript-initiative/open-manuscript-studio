@@ -13,7 +13,7 @@ import { changedRange, stagedSource, pullSources, resolveSources, reviewSources,
 import { destinationFor } from '../../integrations/github/destination';
 import { inspectProject, packageProject } from '../../integrations/github/projectPackage';
 import { saveExportBlob } from '../../services/exportFileDelivery';
-import { activeSharedResults } from './beforePublication';
+import { activeSharedResults, hasLocalResultsOwner } from './beforePublication';
 import { sharedWritable } from './sharedResults';
 import './ProjectGitHub.css';
 
@@ -67,7 +67,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const api = connection?.api;
   const changes = reviews?.filter(item => !item.same) ?? [];
   const canPull = !omitted.size && changes.length > 0 && changes.every(item => item.remote);
-  const canPush = !edits.size && api?.authenticated && (backup || (changes.some(item => staged.get(item.name)?.bytes) && changes.every(item => item.local && !item.remote?.executable)));
+  const canPush = hasLocalResultsOwner(id) && !edits.size && api?.authenticated && (backup || (changes.some(item => staged.get(item.name)?.bytes) && changes.every(item => item.local && !item.remote?.executable)));
   const existing = target?.files.find(item => item.name === name);
 
   useLayoutEffect(() => {
@@ -188,6 +188,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
   async function prepareBackup() {
     if (!api?.authenticated || !snapshot) return;
     snapshot.check();
+    if (!snapshot.target.repo.private || !hasLocalResultsOwner(id)) throw new GitHubError('denied');
     if (!safePart(name) || !/\.omi$/i.test(name) || existing?.executable ||
       snapshot.target.blocked.some(item => item.toLowerCase() === name.toLowerCase()) ||
       snapshot.target.files.some(item => item.name !== name && item.name.toLowerCase() === name.toLowerCase())) {
@@ -200,7 +201,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
     const bytes = await packageProject(manuscript);
     function check() {
       snapshot!.check();
-      if (useStudioStore.getState().manuscript !== manuscript) throw new GitHubError('stale');
+      if (!hasLocalResultsOwner(id) || useStudioStore.getState().manuscript !== manuscript) throw new GitHubError('stale');
     }
     check();
     prepare({ name, bytes, check });
@@ -215,7 +216,10 @@ export default function ProjectGitHub({ editor, locale, close }: {
   }
   async function push() {
     if (!api || !snapshot || !canPush || !approved) return;
-    const check = backup?.check ?? snapshot.check;
+    const check = () => {
+      (backup?.check ?? snapshot.check)();
+      if (!hasLocalResultsOwner(id)) throw new GitHubError('denied');
+    };
     check();
     const files = backup ? [backup] : changes.flatMap(item => {
       const bytes = staged.get(item.name)?.bytes;
@@ -314,17 +318,19 @@ export default function ProjectGitHub({ editor, locale, close }: {
         {target.newFolder && <p>{copy.newFolder}</p>}
         {full ? <>
           <p className="notice">{copy.warning}</p>
+          {(!target.repo.private || !hasLocalResultsOwner(id)) && <p role="alert">{copy.backupRestricted}</p>}
           <label>{copy.backupName}<input list="omi-gh-backups" value={name} disabled={!!backup} autoCapitalize="none"
             onChange={e => { rename(e.target.value); fail(undefined); }} /></label>
           <datalist id="omi-gh-backups">{target.files.filter(file => /\.omi$/i.test(file.name)).map(file =>
             <option key={file.name} value={file.name} />)}</datalist>
           {backup ? <strong>{backup.name} · {backup.bytes.length.toLocaleString(locale)} B</strong> :
             <div className="row">
-              <button disabled={!api?.authenticated} onClick={() => void run(prepareBackup)}>{copy.prepare}</button>
+              <button disabled={!api?.authenticated || !target.repo.private || !hasLocalResultsOwner(id)} onClick={() => void run(prepareBackup)}>{copy.prepare}</button>
               <button disabled={!existing || !/\.omi$/i.test(name)} onClick={() => void run(download)}>{copy.download}</button>
             </div>}
         </> : <>
           <p>{copy.hint}</p>
+          {!hasLocalResultsOwner(id) && <p role="alert">{copy.sharedUploadRestricted}</p>}
           {!reviews ? <>
             {snapshot.sources.skipped.length > 0 && <p className="notice">{copy.skipped} · {snapshot.sources.skipped.join(', ')}</p>}
             {!snapshot.sources.pairs.length && <p>{copy.empty}</p>}

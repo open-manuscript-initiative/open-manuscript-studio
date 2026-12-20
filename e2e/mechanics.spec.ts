@@ -48,7 +48,11 @@ test('mechanics recalculates loads, isolates cases and inserts only reviewed res
   const caseDownload = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Case JSON' }).click();
   const imported = await (await caseDownload).path();
-  await dialog.locator('input[type=file]').setInputFiles(imported);
+  // A project and an individual case have separate file pickers. Exercise the
+  // case import control rather than selecting either hidden input by position.
+  const casePicker = page.waitForEvent('filechooser');
+  await dialog.getByRole('button', { name: 'Import JSON', exact: true }).click();
+  await (await casePicker).setFiles(imported);
   await expect(dialog.getByRole('combobox', { name: 'Case name' }).locator('option')).toHaveCount(2);
   await expect(analysis).toHaveValue('dynamic');
   await expect(dialog.locator('output')).toContainText('13.0296');

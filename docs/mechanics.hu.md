@@ -73,3 +73,8 @@ Dr. Movahedi Rad Majid, Széchenyi István Egyetem, [Tartószerkezetek mechanik�
 
 
 A gerendaelem elméletéhez lásd a University of Colorado Boulder [CVEN 4511/5511 jegyzetének 3. fejezetét](https://ceae.colorado.edu/~regueiro/courses/CVEN4511_5511_notes.pdf#page=77). A képletek és a numerikus eredmények összevetése a [modul tesztjeiben](../tests/mechanics.test.ts) követhető.
+
+
+## Mechanikai projektek mentése és megnyitása
+
+A **Projekt JSON mentése** a teljes esetlistát és a kijelölt esetet egy azonosított OMI kutatási projektben tárolja. A **Projekt JSON megnyitása** az adott projektet választja ki, az **Új projekt** külön projektet hoz létre. Váltás előtt mentsd el az aktuális projektet. A **Tehereset JSON-ban** továbbra is csak a kiválasztott esetet menti, az **Import JSON** pedig új esetet ad az aktuális projekthez. A korábbi helyi esetlistát a Studio külön projektbe olvassa be, az eredeti helyi mentést megőrzi. Az eredménybeillesztés az éppen kiválasztott projektből számolja újra az esetet, a forrás jóváhagyása továbbra is kötelező. A mentés helyi; a felhőszinkronizálást ez a funkció nem biztosítja.

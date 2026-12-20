@@ -27,6 +27,11 @@ export function activeSharedResults(id: string) {
   return owner?.id === id ? owner.shared : undefined;
 }
 
+/** No owner is not evidence that a replica is local. */
+export function hasLocalResultsOwner(id: string): boolean {
+  return owner?.id === id && !owner.shared;
+}
+
 export async function restoreSharedResult(id: string, data: DataVisual, index: number,
   canEdit: () => boolean): Promise<ApplyOutcome> {
   const { manuscript } = useStudioStore.getState();

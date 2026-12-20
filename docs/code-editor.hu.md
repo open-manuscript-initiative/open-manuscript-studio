@@ -943,3 +943,8 @@ A **Teljes projekt (.omi)** külön művelet. Add meg a fájlnevet, válaszd a *
 A **Projekt letöltése** az ellenőrzött fájlt a készülékre menti. Külön nyisd meg a Stúdióban. A megnyitott projektet a letöltés érintetlenül hagyja.
 
 Egyszerre legfeljebb 20 UTF-8 forrásfájl választható, egyenként 2 MiB méretig. A teljes művelet vagy az önálló projektcsomag legfeljebb 8 MiB lehet. A mappa legfeljebb nyolc szint mély lehet. A ponttal kezdődő útvonalak, szimbolikus hivatkozások, almodulok és csonka fájllisták nem használhatók. A végrehajthatóként tárolt források csak olvashatók.
+
+
+### Projektadatok és helyi futtatás biztonsága
+
+A teljes `.omi` csomag feltöltése GitHubra csak privát repository és helyi, nem megosztott projekt esetén lehetséges. A kiválasztott forrásfájlok külön jóváhagyással továbbra is küldhetők nyilvános repositoryba; megosztott kéziratból külső feltöltéshez külön, szerver által igazolt jogosultság szükséges. A privát repository jogosult olvasói is hozzáférhetnek a feltöltött adatokhoz. A helyi hibakeresés és interaktív konzol öt perc szünet után, illetve legkésőbb harminc perc után megszakítja a futtatást. A projekt és a források továbbra is szerkeszthetők. A helyi futtatás kísérleti képesség, a mentett futtatási adatok nem hitelesített bizonyítékok.
