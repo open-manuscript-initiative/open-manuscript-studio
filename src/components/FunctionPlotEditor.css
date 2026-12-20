@@ -1,0 +1,23 @@
+.omi-plot-editor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  padding: 10px;
+  gap: 12px;
+  background: #f5f8fa;
+  color: #233949;
+  font: 14px/1.4 system-ui, sans-serif;
+  text-align: left;
+  min-width: 0;
+  white-space: normal;
+}
+.omi-code-editor .omi-plot-editor { flex: 0 1 auto; min-height: 0; max-height: 50dvh; overflow: auto; }
+.omi-plot-editor > div, .omi-plot-editor label { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.omi-plot-editor :is(input, textarea) { box-sizing: border-box; width: 100%; min-width: 0; padding: 5px; border: 1px solid #aebec9; border-radius: 4px; background: white; color: inherit; }
+.omi-plot-editor textarea { font: 14px/1.4 monospace; resize: vertical; }
+.omi-plot-editor .omi-chart-svg { display: block; width: 100%; height: auto; max-height: 32vh; }
+.omi-plot-editor .omi-plot-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.omi-plot-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.omi-plot-editor button { cursor: pointer; border: 1px solid #aebec9; background: white; color: #164363; padding: 6px 10px; border-radius: 5px; }
+.omi-plot-editor > div:last-child > button { background: #164e6b; color: white; }
+.omi-plot-editor button:disabled { opacity: .6; cursor: default; }
+.omi-plot-editor [role="alert"] { color: #922626; }

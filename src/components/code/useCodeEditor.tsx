@@ -1,3 +1,4 @@
+import type { FindOptions } from '../../model/projectSearch';
 import { activeSharedResults } from './beforePublication';
 import { sharedWritable } from './sharedResults';
 import { createContext, lazy, Suspense, useState } from 'react';
@@ -11,7 +12,7 @@ export const ReviewCodeContext = createContext<((resultId: string) => void) | nu
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
-export type CheckFocus = { open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
+export type CheckFocus = { pythonTypes?: boolean; tab?: boolean; find?: FindOptions; open?: boolean; from: number; to: number; auto: boolean; typed: boolean; js: boolean };
 export type CodeTarget = null | {
   block: ReturnType<typeof codeAtSelection>;
   canInsertVisual: boolean;
@@ -27,6 +28,7 @@ export type CodeTarget = null | {
     results?: ReturnType<typeof refreshTargets>;
     subscribe: (notify: () => void) => () => void;
     current: () => boolean;
+    canRecover: () => boolean;
     select: (id: string) => CodeTarget;
     addDependency: (name: string, entryId: string) => CodeTarget;
   };
@@ -69,6 +71,7 @@ function captureTarget(append = false): CodeTarget {
         editor.on('destroy', notify);
         return () => { editor.off('transaction', notify); editor.off('destroy', notify); };
       },
+      canRecover: () => available() === true,
       current: () => !editor.isDestroyed && snapshot.doc.eq(editor.state.doc),
       addDependency(name, entryId) {
         if (append || !available() || !snapshot.doc.eq(editor.state.doc) || !linkedSource(snapshot.doc, entryId)) return null;
@@ -89,11 +92,12 @@ function captureTarget(append = false): CodeTarget {
       if (!available() || !snapshot.doc.eq(editor.state.doc)) return false;
       const visual = insertion.kind === 'link' || ('output' in insertion && typeof insertion.output !== 'string');
       if (visual && !canInsertVisual()) return false;
-      if (insertion.kind === 'rename' && !project) return false;
-      if ((visual || insertion.kind === 'rename') && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
+      const batch = insertion.kind === 'rename' || insertion.kind === 'replaceSources' || insertion.kind === 'tabs';
+      if (batch && !project) return false;
+      if ((visual || batch) && (shared !== activeSharedResults(id) || (shared && !sharedWritable(shared)))) return false;
       const tr = codeTransaction(snapshot, insertion, shared?.actor, append);
       if (!tr) return false;
-      if (insertion.kind === 'link' || insertion.kind === 'visibility' || insertion.kind === 'rename') {
+      if (insertion.kind === 'link' || insertion.kind === 'visibility' || batch) {
         editor.view.dispatch(tr);
         return tr.doc.eq(editor.state.doc);
       }
@@ -139,7 +143,7 @@ export function useCodeEditor(locale: string) {
     },
     dialog: session && (
       <Suspense fallback={<span role="status">{label}…</span>}>
-        <CodeEditor key={session.target?.sourceId} target={session.target} locale={locale} checksFocus={session.checks}
+        <CodeEditor target={session.target} locale={locale} checksFocus={session.checks}
           onNavigate={(target, checks) => setSession({ target, checks })} onClose={() => {
           setSession(undefined);
           requestAnimationFrame(() => session.target?.focus());

@@ -1,13 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { useAuthStore } from '../../store/authStore';
-import { linkedSource } from '../../editor/codeDocument';
+import { linkedSource, projectFiles } from '../../editor/codeDocument';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
+import { development } from '../../i18n/development';
 import { githubCopy } from '../../i18n/projectGitHub';
-import { fileCountLimit, github, GitHubError, safePart, type Failure, type Listing, type Repository } from '../../integrations/github/client';
-import { changedRange, pullSources, reviewSources, sourcePairs, type Review } from '../../integrations/github/sources';
+import { BranchMerge } from './BranchMerge';
+import { fileCountLimit, type BranchPlan, github, GitHubError, safePart, type Failure, type Listing, type Repository } from '../../integrations/github/client';
+import { changedRange, stagedSource, pullSources, resolveSources, reviewSources, sourcePairs, type Review } from '../../integrations/github/sources';
 import { destinationFor } from '../../integrations/github/destination';
 import { inspectProject, packageProject } from '../../integrations/github/projectPackage';
 import { saveExportBlob } from '../../services/exportFileDelivery';
@@ -23,6 +25,9 @@ export default function ProjectGitHub({ editor, locale, close }: {
   editor: Editor; locale: string; close: () => void;
 }) {
   const copy = githubCopy(locale);
+  const dev = development(locale);
+  const [omitted, exclude] = useState(new Map<string, Set<number>>());
+  const [logs, setLogs] = useState(new Map<string, Awaited<ReturnType<Connection['api']['history']>>>());
   const dialog = useRef<HTMLDialogElement>(null);
   const token = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -40,19 +45,29 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const [connection, connect] = useState<Connection>();
   const [branch, setBranch] = useState('');
   const [folder, setFolder] = useState('');
+  const [localFolder, chooseFolder] = useState('');
+  const [folders] = useState(() => [...new Set(projectFiles(editor.state.doc)
+    .filter(file => file.name.includes('/')).map(file => file.name.slice(0, file.name.lastIndexOf('/'))))]);
   const [snapshot, show] = useState<Snapshot>();
   const [selected, select] = useState<string[]>([]);
   const [reviews, review] = useState<Review[]>();
+  const staged = useMemo(() => new Map(reviews?.filter(row => !row.same && row.local).map(row =>
+    [row.name, stagedSource(row, omitted.get(row.name))])), [reviews, omitted]);
   const [full, setFull] = useState(false);
   const [name, rename] = useState('project.omi');
   const [backup, prepare] = useState<Backup>();
   const [approved, approve] = useState(false);
   const [message, describe] = useState('');
+  const [plan, setPlan] = useState<BranchPlan>();
+  const [workBranch, setWorkBranch] = useState('');
+  const [base, setBase] = useState('');
+  const [title, setTitle] = useState('');
+  const [edits, setEdits] = useState(new Map<string, string>());
   const target = snapshot?.target;
   const api = connection?.api;
   const changes = reviews?.filter(item => !item.same) ?? [];
-  const canPull = changes.length > 0 && changes.every(item => item.remote);
-  const canPush = api?.authenticated && (backup || (changes.length > 0 && changes.every(item => item.local && !item.remote?.executable)));
+  const canPull = !omitted.size && changes.length > 0 && changes.every(item => item.remote);
+  const canPush = !edits.size && api?.authenticated && (backup || (changes.some(item => staged.get(item.name)?.bytes) && changes.every(item => item.local && !item.remote?.executable)));
   const existing = target?.files.find(item => item.name === name);
 
   useLayoutEffect(() => {
@@ -65,9 +80,12 @@ export default function ProjectGitHub({ editor, locale, close }: {
   }, [owner, editor, id, user, close]);
 
   function resetReview() {
+    setPlan(undefined); setEdits(new Map());
+    exclude(new Map()); setLogs(new Map());
     review(undefined); prepare(undefined); approve(false); describe(''); fail(undefined);
   }
   function resetFiles() {
+    setWorkBranch(''); setTitle(''); setBase('');
     resetReview(); select([]); show(undefined); report(''); link(''); setFull(false);
   }
   function disconnect() {
@@ -114,7 +132,32 @@ export default function ProjectGitHub({ editor, locale, close }: {
       }
     }
     check();
-    show({ target, check, sources: sourcePairs(doc, target) });
+    setBase(target.repo.branch === branch ? '' : target.repo.branch);
+    show({ target, check, sources: sourcePairs(doc, target, localFolder) });
+  }
+  async function createBranch() {
+    if (!snapshot || !connection) return;
+    setSending(true);
+    await connection.api.createBranch(snapshot.target, workBranch, snapshot.check);
+    connect({ ...connection, repo: { ...connection.repo, branches: [...connection.repo.branches, workBranch] } });
+    resetFiles();
+    setBranch(workBranch);
+    report(copy.created + ' · ' + workBranch);
+  }
+  async function openPull() {
+    if (!snapshot || !api) return;
+    setSending(true);
+    const url = await api.openPull(snapshot.target, base, title, snapshot.check);
+    resetFiles();
+    report(copy.opened);
+    link(url);
+  }
+  function edit(name: string, text?: string) {
+    const next = new Map(edits);
+    if (text === undefined) next.delete(name);
+    else next.set(name, text);
+    setEdits(next);
+    approve(false);
   }
   async function compare() {
     if (!snapshot || !api) return;
@@ -128,12 +171,13 @@ export default function ProjectGitHub({ editor, locale, close }: {
     if (!snapshot || !api || !canPull || !approved) return;
     await api.ensureCurrent(snapshot.target);
     snapshot.check();
-    const tr = pullSources(editor.state, changes);
+    const resolved = resolveSources(changes, edits);
+    const tr = pullSources(editor.state, resolved, localFolder);
     editor.view.dispatch(tr);
     // The structure plugin can append normalizing transactions. Verify
     // the imported sources instead of comparing unrelated paragraph attrs.
-    const expected = sourcePairs(tr.doc, snapshot.target).pairs;
-    for (const change of changes) {
+    const expected = sourcePairs(tr.doc, snapshot.target, localFolder).pairs;
+    for (const change of resolved) {
       const node = expected.find(pair => pair.name === change.name)?.local?.node;
       const actual = node && linkedSource(editor.state.doc, node.attrs.omiBlockId)?.node;
       if (!actual || actual.textContent !== change.text ||
@@ -173,7 +217,10 @@ export default function ProjectGitHub({ editor, locale, close }: {
     if (!api || !snapshot || !canPush || !approved) return;
     const check = backup?.check ?? snapshot.check;
     check();
-    const files = backup ? [backup] : changes.map(item => ({ name: item.name, bytes: item.bytes! }));
+    const files = backup ? [backup] : changes.flatMap(item => {
+      const bytes = staged.get(item.name)?.bytes;
+      return bytes ? [{ name: item.name, bytes }] : [];
+    });
     setSending(true);
     const oid = await api.commit(snapshot.target, files, message, check);
     resetFiles();
@@ -199,18 +246,59 @@ export default function ProjectGitHub({ editor, locale, close }: {
           <label>{copy.branch}<input list="omi-gh-branches" value={branch} autoCapitalize="none"
             onChange={e => { resetFiles(); setBranch(e.target.value); }} /></label>
           <datalist id="omi-gh-branches">{connection.repo.branches.map(b => <option value={b} key={b} />)}</datalist>
+          {!!folders.length && <label>{copy.localFolder}<select value={localFolder}
+            onChange={event => { resetFiles(); chooseFolder(event.target.value); }}>
+            <option value="">/</option>
+            {folders.map(path => <option key={path} value={path}>{path}</option>)}
+          </select></label>}
           <label>{copy.folder}<input value={folder} placeholder="/" autoCapitalize="none"
             onChange={e => { resetFiles(); setFolder(e.target.value); }} /></label>
           <button disabled={!branch} onClick={() => void run(browse)}>{copy.browse}</button>
         </div>
       </>}
-      {snapshot && target && <>
+      {snapshot && plan && api && <BranchMerge plan={plan} locale={locale} cancel={() => setPlan(undefined)}
+        save={(answers, message) => void run(async () => {
+          snapshot.check();
+          setSending(true);
+          const oid = await api.mergeBranches(plan, answers, message, snapshot.check);
+          resetFiles();
+          report(copy.committed + ' · ' + oid.slice(0, 10));
+          link('https://github.com/' + plan.listing.repo.name + '/commit/' + oid);
+        })} />}
+      {snapshot && target && !plan && <>
         <label className="choice"><input type="checkbox"
           checked={saved?.name === target.repo.name && saved?.branch === branch && saved?.folder === folder}
           onChange={event => {
             if (preference.save(event.target.checked ? target : undefined)) remember(preference.read());
             else report(copy.storage);
           }} />{copy.remember}</label>
+        {api?.authenticated && !reviews && !backup && !full && <details className="github-branches">
+          <summary>{copy.branches}</summary>
+          <div className="row">
+            <label>{copy.newBranch}<input value={workBranch} autoCapitalize="none" maxLength={255}
+              onChange={event => setWorkBranch(event.target.value)} /></label>
+            <button disabled={!workBranch || workBranch === branch} onClick={() => void run(createBranch)}>{copy.createBranch}</button>
+          </div>
+          <p>{branch} · {target.head.slice(0, 10)} → {workBranch}</p>
+          <p>{copy.pullHint}</p>
+          <div className="row">
+            <label>{copy.base}<input list="omi-gh-branches" value={base} autoCapitalize="none"
+              onChange={event => setBase(event.target.value)} /></label>
+            <label>{copy.pullTitle}<input value={title} maxLength={200} onChange={event => setTitle(event.target.value)} /></label>
+          </div>
+          <p>{branch} → {base}</p>
+          <button disabled={!title.trim() || !base || base === branch} onClick={() => void run(openPull)}>{copy.openPull}</button>
+          {branch !== target.repo.branch && <>
+            <p>{copy.mergeHint}</p>
+            {folder ? <p>{copy.rootOnly}</p> : <button disabled={!base || base === branch}
+              onClick={() => void run(async () => {
+                snapshot.check();
+                const comparison = await api.compareBranches(target, base);
+                snapshot.check();
+                setPlan(comparison);
+              })}>{copy.checkMerge} · {base} → {branch}</button>}
+          </>}
+        </details>}
         {target.folders.length > 0 && <div className="row">
           <label><select aria-label={copy.folder + " /"} value="" onChange={e => {
             resetFiles(); setFolder([folder, e.target.value].filter(Boolean).join('/'));
@@ -261,10 +349,47 @@ export default function ProjectGitHub({ editor, locale, close }: {
                 return <div key={i}><small>{i ? copy.remote : copy.local}</small>
                   <pre>{before}<mark>{diff}</mark>{after}</pre></div>;
               })}</div>}
+              {api && item.remote && <>
+                <button onClick={() => void run(async () => {
+                  const rows = await api.history(target, item.remote!);
+                  snapshot.check();
+                  setLogs(new Map(logs).set(item.name, rows));
+                })}>{dev.history} · {item.name}</button>
+                {logs.has(item.name) && <ol>{logs.get(item.name)!.length ? logs.get(item.name)!.map(row =>
+                  <li key={row.sha}><a href={row.url} target="_blank" rel="noopener noreferrer">{row.sha.slice(0, 7)} · {row.title}</a>
+                    {' · '}{row.author} · {new Date(row.date).toLocaleDateString(locale)}</li>) : <li>{dev.empty}</li>}</ol>}
+              </>}
+              {!item.same && local !== undefined && remote !== undefined && !edits.size && (item.changes ?
+                <details className="github-lines"><summary>{dev.lines} · {item.changes.length}</summary>
+                  {item.changes.map((row, i) => <label className="choice" key={i}>
+                    {api?.authenticated && !item.remote?.executable && <input type="checkbox"
+                      checked={!omitted.get(item.name)?.has(i)} onChange={event => {
+                        const next = new Map(omitted), skip = new Set(next.get(item.name));
+                        if (event.target.checked) skip.delete(i); else skip.add(i);
+                        if (skip.size) next.set(item.name, skip); else next.delete(item.name);
+                        exclude(next); approve(false);
+                      }} />}
+                    <code>{row.before !== undefined && <del>− {row.at + 1} · {row.before}</del>}
+                      {row.after !== undefined && <ins>+ {row.next + 1} · {row.after}</ins>}</code>
+                  </label>)}
+                </details> : <p>{dev.limited}</p>)}
+              {omitted.has(item.name) && <><strong>{dev.staged} · {item.name}</strong><pre>{staged.get(item.name)?.text}</pre></>}
+              {canPull && !item.same && local !== undefined && remote !== undefined &&
+                (edits.has(item.name) ? <>
+                  <label>{copy.resolution} · {item.name}
+                    <textarea rows={7} spellCheck={false} value={edits.get(item.name)}
+                      onChange={event => edit(item.name, event.target.value)} />
+                  </label>
+                  <button onClick={() => edit(item.name, local)}>{copy.local}</button>
+                  <button onClick={() => edit(item.name, remote)}>{copy.remote}</button>
+                  <button onClick={() => edit(item.name)}>{copy.cancelEdit}</button>
+                  <p>{copy.editHint}</p>
+                </> : <button onClick={() => edit(item.name, local)}>{copy.resolve}</button>)}
             </section>;
           })}
         </>}
         {(reviews || backup) && <>
+          {!!omitted.size && <p className="notice">{dev.partial}</p>}
           <button onClick={resetReview}>{copy.back}</button>
           {(canPush || canPull) && <label className="choice"><input type="checkbox" checked={approved}
             onChange={e => approve(e.target.checked)} />{backup ? copy.approve : copy.confirm}</label>}

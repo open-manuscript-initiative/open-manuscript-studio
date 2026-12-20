@@ -1,23 +1,34 @@
+import { validMeasurements, type Measurements } from './measurements';
 import { validInputs } from '../../../model/codeFiles';
 import type { ProjectFile } from '../checks/project';
 import type { CodeLanguage } from '../../../editor/codeDocument';
 
-export const runnable = ['javascript', 'typescript', 'python', 'lua', 'sql'] as const satisfies readonly CodeLanguage[];
+export const runnable = ['javascript', 'typescript', 'python', 'lua', 'sql', 'r'] as const satisfies readonly CodeLanguage[];
 export type Runnable = typeof runnable[number];
 export const canRun = (language: CodeLanguage): language is Runnable => runnable.some(id => id === language);
 
 export const maxSource = 256 * 1024;
 export const maxOutput = 64 * 1024;
 export const timeLimit = 5000;
-export type Job = { project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
-export type Result = { status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
+export const coverageLimit = 12000;
+export type LineReport = { name: string; lines: number[] };
+export type Job = { measure?: boolean; exceptions?: boolean; cellStart?: number; coverage?: boolean; config?: import('./consoleInput').RunInput; priority?: string[]; trace?: boolean; project?: ProjectFile[]; language: Runnable; source: string; module: WebAssembly.Module };
+export type Result = { measurements?: Measurements; coverage?: LineReport[]; status: 'done' | 'failed' | 'overflow'; output: string; inputs?: string[] };
 
 export function decodeResult(data: unknown): Result | undefined {
   if (!data || typeof data !== 'object') return;
-  const { status, output, inputs } = data as Partial<Result>;
+  const { status, output, inputs, coverage, measurements } = data as Partial<Result>;
+  if (measurements !== undefined && !validMeasurements(measurements)) return;
+  if (coverage !== undefined) {
+    let count = 0;
+    if (!Array.isArray(coverage) || coverage.length > 256 || !coverage.every(row => row &&
+        typeof row.name === 'string' && row.name.length <= 512 && Array.isArray(row.lines) &&
+        (count += row.lines.length) <= coverageLimit &&
+        row.lines.every((n: number) => Number.isSafeInteger(n) && !!n && Math.abs(n) <= maxSource + 1))) return;
+  }
   if ((status === 'done' || status === 'failed' || status === 'overflow') &&
       typeof output === 'string' && output.length <= maxOutput &&
-    (inputs === undefined || (status === 'done' && validInputs(inputs)))) return { status, output, ...(inputs ? { inputs } : {}) };
+    (inputs === undefined || (status === 'done' && validInputs(inputs)))) return { status, output, ...(measurements && { measurements }), ...(coverage ? { coverage } : {}), ...(inputs ? { inputs } : {}) };
 }
 
 // These pinned command-line WASM binaries each declare one private, growable

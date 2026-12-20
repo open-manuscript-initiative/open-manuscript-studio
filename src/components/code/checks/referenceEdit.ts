@@ -5,6 +5,7 @@ import { localReferenceName, simpleSourceName, type ProjectFile, type ProjectRep
 import type { Issue } from './protocol';
 
 export function replacement(file: ProjectFile, ref: Reference, name: string, next: ReturnType<typeof fileIndex>, target: number) {
+  if (file.name.includes('/')) return;
   const literal = file.source.slice(ref.from, ref.to);
   const stem = name.slice(0, name.lastIndexOf('.'));
   if (file.language === 'python') {

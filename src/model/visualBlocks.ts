@@ -3,6 +3,7 @@ import type {
   OmiTextBox,
   OmiChartType,
   OmiChartStyle,
+  OmiFunctionPlot,
   OmiEquationBlockData,
   OmiImageBlockData,
   OmiMusicScoreBlockData,
@@ -71,6 +72,7 @@ export function createChartBlock(
   cells: string[][] = [['Category', 'Value'], ['', '']],
   options: {
     chartType?: OmiChartType;
+    functionPlot?: OmiFunctionPlot;
     stylePreset?: OmiChartStyle;
     showGrid?: boolean;
     showValues?: boolean;
@@ -87,7 +89,8 @@ export function createChartBlock(
     content: '',
     visual: {
       kind: 'chart',
-      chartType: options.chartType ?? 'bar',
+      chartType: options.functionPlot ? 'line' : options.chartType ?? 'bar',
+      ...(options.functionPlot ? { functionPlot: options.functionPlot } : {}),
       stylePreset: options.stylePreset,
       showGrid: options.showGrid,
       showValues: options.showValues,

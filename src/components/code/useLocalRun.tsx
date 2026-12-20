@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowRight, Play, Square, X } from 'lucide-react';
+import { development } from '../../i18n/development';
+import { Timer, ArrowRight, Play, Square, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
 import type { CodeTarget } from './useCodeEditor';
 import { OutputView } from './OutputView';
@@ -13,6 +14,7 @@ type Status = Result['status'] | 'preparing' | 'running' | 'unavailable' | 'stop
 const subscribeNone = () => () => {};
 const current = () => true;
 interface Run {
+  measurements?: Result['measurements'];
   project?: Job['project'];
   inputs?: string[];
   doc: Text;
@@ -52,14 +54,16 @@ export function useLocalRun(
     active.current = null;
   }, [doc, language, project, stale]);
 
-  const publish = (status: Status, output = '', inputs?: string[]) => setLast({ doc, language, status, output, project, inputs });
+  const dev = development(locale);
+  const stats = result?.measurements;
+  const publish = (status: Status, output = '', inputs?: string[], measurements?: Result['measurements']) => setLast({ measurements, doc, language, status, output, project, inputs });
   function stop() {
     active.current?.abort();
     active.current = null;
     publish('stopped');
   }
 
-  async function run() {
+  async function run(measure = false) {
     if (!ready || active.current) return;
     if (length > maxSource) return publish('tooLarge');
     const controller = new AbortController();
@@ -67,8 +71,9 @@ export function useLocalRun(
     active.current = controller;
     publish('preparing');
     try {
-      const result = await runLocalSource(language, entry?.source ?? doc.toString(), signal, compiled, () => publish('running'), project);
-      if (!signal.aborted) publish(result.status, 'output' in result ? result.output : '', 'inputs' in result ? result.inputs : undefined);
+      const result = await runLocalSource(language, entry?.source ?? doc.toString(), signal, compiled, () => publish('running'), project, false, false, 0, measure);
+      if (!signal.aborted) publish(result.status, 'output' in result ? result.output : '', 'inputs' in result ? result.inputs : undefined,
+        'measurements' in result ? result.measurements : undefined);
     } catch {
       if (!signal.aborted) publish('unavailable');
     } finally {
@@ -80,7 +85,7 @@ export function useLocalRun(
   const usesDraft = useMemo(() => {
     if (!preview || !project || !files || !result?.inputs) return false;
     const index = fileIndex(project);
-    const resolve = language === 'javascript' || language === 'typescript' ? index.script : index.lookup;
+    const resolve = language === 'javascript' || language === 'typescript' ? index.script : language === 'python' ? index.python : index.lookup;
     return result.inputs.some(key => {
       const match = resolve(key);
       return match.length === 1 && project[match[0]!] === files[0];
@@ -93,6 +98,7 @@ export function useLocalRun(
     ? (entry ? copy.projectRun + ' · ' + entry.name : action) + ' (Ctrl/⌘ + Enter)' : copy.supported;
   return {
     run,
+    runLabel: ready && !running ? action + (entry ? ' · ' + entry.name : '') : undefined,
     entryId,
     selectEntry: !stale && !running ? (id: string) => {
       if (!workspace?.current()) return;
@@ -115,7 +121,9 @@ export function useLocalRun(
         <Square aria-hidden="true" size={16} />{copy.stop}
       </button>
     ) : (
-      <div className="code-run-action" title={title}>
+      <div className="code-run-action" title={language === 'r' ? dev.r : title}>
+        {canRun(language) && <button type="button" aria-label={dev.profile} title={dev.profile}
+          disabled={!ready} onClick={() => void run(true)}><Timer size={16} aria-hidden="true" /></button>}
         <button type="button" className="code-run" aria-label={action} disabled={!ready}
           onClick={() => void run()}><Play aria-hidden="true" size={16} />{action}</button>
       </div>
@@ -128,6 +136,15 @@ export function useLocalRun(
           {!running && <button type="button" aria-label={copy.clearOutput} title={copy.clearOutput}
             onClick={() => setLast(undefined)}><X size={16} /></button>}
         </div>
+        {language === 'r' && <small className="code-run-inputs">{dev.r}</small>}
+        {stats && <details className="code-metrics" open>
+          <summary>{dev.duration} · {stats.ms.toFixed(2)} ms · {dev.memory} · {(stats.bytes / 1048576).toFixed(2)} MiB</summary>
+          <small>{dev.timing}</small>
+          {!!stats.functions.length && <table><thead><tr><th>{dev.hot}</th><th>{dev.calls}</th><th>ms</th></tr></thead>
+            <tbody>{stats.functions.map((row, i) => <tr key={i}><td>{row.name} · {row.file}:{row.line}</td>
+              <td>{row.calls}</td><td>{row.ms.toFixed(2)}</td></tr>)}</tbody></table>}
+          {stats.truncated && <small>…</small>}
+        </details>}
         {preview && result.status === 'done' && <small className="code-run-preview">
           <span>{usesDraft ? copy.included : copy.unused} {transfer ? copy.reviewHint : copy.previewRun}</span>
           {transfer && <button type="button" disabled={!insertOutput} onClick={() =>

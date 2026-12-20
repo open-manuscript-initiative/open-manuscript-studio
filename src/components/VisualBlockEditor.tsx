@@ -15,6 +15,8 @@ import { NoteEditorCard } from './NoteEditorCard';
 import { getRichTextCopy } from '../i18n/richText';
 import { useFormattingEditor } from '../editor/useFormattingEditor';
 import type { NoteJsonNode } from '../model/noteRichText';
+import { FunctionPlotEditor } from './FunctionPlotEditor';
+import { plotCopy } from '../i18n/functionPlot';
 import { ChartPreview } from './ChartPreview';
 import { TextBoxCanvas } from './TextBoxCanvas';
 import { createTextBox } from '../model/textBoxes';
@@ -97,6 +99,7 @@ export function VisualBlockEditor({
   const graphicsMode = useContext(PublicationGraphicsContext);
   const manuscriptId = useStudioStore(state => state.manuscript.id);
   const imageMutationBlocked = useExplicitAcceptanceMutationBlocked(manuscriptId);
+  const [plotOpen, setPlotOpen] = useState(false);
   const [imageEditorOpen, setImageEditorOpen] = useState(false);
   const [tableTextDelimiter, setTableTextDelimiter] = useState('\t');
   const [customTableTextDelimiter, setCustomTableTextDelimiter] = useState('');
@@ -241,6 +244,7 @@ export function VisualBlockEditor({
             <label>
               <span>{copy.chartType}</span>
               <select
+                disabled={!!visual.functionPlot}
                 value={visual.chartType}
                 onChange={(event) =>
                   update({ ...visual, chartType: event.target.value as OmiChartType })
@@ -289,10 +293,20 @@ export function VisualBlockEditor({
           {visual.title ? <h4>{visual.title}</h4> : null}
           <ChartPreview data={visual} emptyLabel={copy.emptyChart} />
 
-          <details className="omi-chart-source">
+          {!previewOnly && (visual.functionPlot ? <>
+            {visual.sourceCodeBlockId ? <small>{plotCopy(locale).linked}</small> : <>
+              <button type="button" aria-expanded={plotOpen} onClick={() => setPlotOpen(!plotOpen)}>{plotCopy(locale).plot}</button>
+              {plotOpen && <FunctionPlotEditor key={JSON.stringify(visual.functionPlot)} initial={visual} locale={locale}
+                onApply={next => { if (update(next)) setPlotOpen(false); }} />}
+            </>}
+            <details className="omi-chart-source">
+              <summary>{copy.source}</summary>
+              <textarea readOnly aria-label={copy.source} rows={8} value={visual.cells.map(row => row.join('\t')).join('\n')} />
+            </details>
+          </> : <details className="omi-chart-source">
             <summary>{copy.source}</summary>
             <EditableGrid data={visual} onChange={(next) => update(next)} copy={copy} />
-          </details>
+          </details>)}
         </div>
       ) : null}
 

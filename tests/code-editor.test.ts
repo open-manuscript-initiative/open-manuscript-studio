@@ -1,3 +1,6 @@
+import { samplePlot, validPlotCells } from '../src/model/functionPlot.ts';
+import { findSources, hitLimit, previewChanges } from '../src/model/projectSearch.ts';
+import { assembled, reconcile, type Conflict } from '../src/integrations/github/threeWay.ts';
 import { github, GitHubError, parseRepo, sourceFile, type Listing } from '../src/integrations/github/client.ts';
 import { pullSources, reviewSources, sourcePairs } from '../src/integrations/github/sources.ts';
 import { inspectProject } from '../src/integrations/github/projectPackage.ts';
@@ -9,7 +12,7 @@ import { readResultHistory, recordResult } from '../src/model/resultHistory.ts';
 import { approvedResults, restoredResult, checkResults, eligible, previewResults, updatedSections } from '../src/components/code/publicationResults.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EditorState as CodeState } from '@codemirror/state';
+import { EditorSelection, EditorState as CodeState } from '@codemirror/state';
 import { chartResult, readDataOutput, tableResult, chartLabels } from '../src/components/code/visualOutput.ts';
 import { syntax } from '../src/components/code/codeLanguages.ts';
 import { Schema } from '@tiptap/pm/model';
@@ -999,8 +1002,9 @@ test('project batch refresh fingerprints only the imported files and guards newe
   const loaded = await inspectOmiContainer(archive.bytes);
   assert.ok(loaded.validForImport, JSON.stringify(loaded.diagnostics));
   const saved = loaded.manuscript!;
-  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(saved).sections), /sourceCodeInputs|data\.sql|sourceCodeDigest/);
+  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(saved).sections), /sourceCodeInputs|data\.sql|sourceCodeDigest|sourceCodeRun/);
   for (const item of checkResults(saved.sections, true)) {
+    assert.equal(item.data.sourceCodeRun?.inputs[0]?.path, 'data.sql');
     assert.equal(item.status, 'current');
     assert.deepEqual(item.data.sourceCodeInputs, ['data.sql']);
     const old = restoredResult(item.data, 0, 'Third')!;
@@ -1163,4 +1167,281 @@ test('preview and publication agree when an import disappears, is shadowed or be
     sections[0]!.blocks.push({ id: 'chart', type: 'chart', content: '', visual: data });
     assert.equal(checkResults(sections, true)[0]!.status, row!.after);
   }
+});
+
+test('branch reconciliation keeps unrelated edits and refuses unanswered overlaps', () => {
+  const ours = 'top\r\nours\r\nmiddle\r\nend';
+  const ancestor = 'top\r\nbase\r\nmiddle\r\nend';
+  const theirs = 'top\r\ntheirs\r\nmiddle\r\nnew';
+  const file = { path: 'a.js', ours, ancestor, theirs, parts: reconcile(ours, ancestor, theirs) };
+  const conflict = file.parts.find((part): part is Conflict => typeof part !== 'string')!;
+  assert.equal(assembled(file, new Map()), undefined);
+  assert.equal(assembled(file, new Map([[conflict, conflict.ours]])), 'top\r\nours\r\nmiddle\r\nnew');
+  assert.equal(assembled(file, new Map([[conflict, null]])), undefined);
+  assert.equal(assembled(file, new Map([[conflict, 'new line']])), 'top\r\nnew line\r\nmiddle\r\nnew');
+  assert.equal(reconcile(ours, ancestor, 'top\r\nbase\r\nmiddle\r\nnew').join(''), 'top\r\nours\r\nmiddle\r\nnew');
+});
+
+test('add/add, edit/delete, empty files and oversized diff regions are explicit', () => {
+  for (const [ours, ancestor, theirs] of [['one', null, 'two'], ['new', 'old', null], [null, 'old', ''],
+    ['a\n'.repeat(1000), 'b\n'.repeat(1000), 'c\n'.repeat(1000)]] as const) {
+    const file = { path: 'a.ts', ours, ancestor, theirs, parts: reconcile(ours, ancestor, theirs) };
+    const part = file.parts[0] as Conflict;
+    assert.equal(assembled(file, new Map()), undefined);
+    assert.equal(assembled(file, new Map([[part, theirs]])), theirs);
+    assert.equal(assembled(file, new Map([[part, ours]])), ours);
+  }
+  assert.deepEqual(reconcile('before', 'before', null), []);
+  assert.deepEqual(reconcile('before', 'before', ''), ['']);
+});
+
+test('source search preserves Unicode offsets and literal syntax and refuses unsafe replacement ranges', () => {
+  const files = [{ id: 'a', source: '😀Őrs Őrség őrs _őrs $őrs a.b a+b' }];
+  const find = (query: string, word = false) => findSources(files, { query, word, exact: false }).hits;
+  assert.deepEqual(find('Őrs', true), [{ index: 0, from: 2, to: 5 }, { index: 0, from: 12, to: 15 }]);
+  assert.equal(find('a.b').length, 1);
+  assert.equal(find('a+b').length, 1);
+  assert.equal(previewChanges(files, find('a.b'), '$&')![0]!.after, '😀Őrs Őrség őrs _őrs $őrs $& a+b');
+  assert.equal(previewChanges(files, find('Őrs', true).reverse(), ''), undefined);
+  const hits = findSources([{ id: 'b', source: 'x'.repeat(hitLimit + 1) }], { query: 'x', word: false, exact: true });
+  assert.equal(hits.truncated, true);
+  assert.equal(hits.hits.length, hitLimit);
+});
+
+test('batch replacement validates every source before dispatch and keeps output and hidden metadata intact', () => {
+  const block = (id: string, language: string) => schema.node('codeBlock',
+    { omiBlockId: id, language, omiHideFromPublication: true, omiSourceName: id + '.py' }, schema.text('old'));
+  const doc = schema.node('doc', null, [block('a', 'python'), block('out', 'output'), block('b', 'python')]);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1), plugins: [history()] });
+  const a = { id: 'a', before: 'old', after: 'updated' }, b = { id: 'b', before: 'old', after: '' };
+  for (const invalid of [a, { ...b, before: 'stale' }, { ...b, id: 'out' }, { ...b, after: '\0' }]) {
+    assert.equal(codeTransaction(state, { kind: 'replaceSources', changes: [a, invalid] }), null);
+  }
+  const next = state.apply(codeTransaction(state, { kind: 'replaceSources', changes: [a, b] })!);
+  assert.equal(next.doc.child(0).textContent, 'updated');
+  assert.equal(next.doc.child(0).attrs.omiHideFromPublication, true);
+  assert.equal(next.doc.child(1).eq(doc.child(1)), true);
+  assert.equal(next.doc.child(2).textContent, '');
+  assert.equal(next.doc.child(2).attrs.omiSourceName, 'b.py');
+  assert.equal(undo(next, tr => assert.ok(next.apply(tr).doc.eq(doc))), true);
+});
+
+test('tab transactions preserve source identities, reject duplicate paths and cannot replace output blocks', () => {
+  const block = (id: string, language = 'javascript') => schema.node('codeBlock',
+    { omiBlockId: id, language, omiHideFromPublication: true, omiSourceName: id + '.js' }, schema.text('old'));
+  const doc = schema.node('doc', null, [block('one'), block('out', 'output'), block('two')]);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1), plugins: [history()] });
+  const a = { id: 'one', name: 'lib/one.ts', source: 'export const x = 1;', language: 'typescript' as const };
+  const b = { id: 'two', name: 'main.ts', source: 'import "./lib/one";', language: 'typescript' as const };
+  for (const invalid of [a, { ...b, name: a.name }, { ...b, name: '../x.ts' }, { ...b, id: 'out' }, { ...b, source: '\0' }]) {
+    assert.equal(codeTransaction(state, { kind: 'tabs', files: [a, invalid] }), null);
+  }
+  const next = state.apply(codeTransaction(state, { kind: 'tabs', files: [b, a] })!);
+  assert.equal(next.doc.child(0).attrs.omiBlockId, 'one');
+  assert.equal(next.doc.child(0).attrs.omiSourceName, a.name);
+  assert.equal(next.doc.child(0).attrs.language, 'typescript');
+  assert.equal(next.doc.child(0).attrs.omiHideFromPublication, true);
+  assert.equal(next.doc.child(1).eq(doc.child(1)), true);
+  assert.equal(next.doc.child(2).textContent, b.source);
+  assert.equal(undo(next, tr => assert.ok(next.apply(tr).doc.eq(doc))), true);
+});
+
+test('project regex preserves Unicode offsets, captures, optional groups and zero-width insertions', async () => {
+  const { matchPattern, readPattern, substitution } = await import('../src/model/projectRegex.ts');
+  const sources = ['😀Őrs_42\nŐrs', 'őrs_2'];
+  const files = sources.map((source, i) => ({ id: String(i), source }));
+  const search = (query: string) => matchPattern({ sources, options: { query, exact: false, word: false } });
+  assert.equal(search('['), 'invalid');
+  assert.equal(search('()'.repeat(33)), 'invalid');
+  const report = search('(?<k>őrs)(?:_(\\d+))?');
+  assert.ok(typeof report !== 'string');
+  assert.deepEqual(readPattern(structuredClone(report), sources), report);
+  assert.deepEqual(report.hits.map(h => h.from), [2, 9, 0]);
+  const first = report.hits[0]!;
+  assert.equal(substitution(sources[0]!, first, '$$:$&:$1:$<k>:$2'), '$:Őrs_42:Őrs:Őrs:42');
+  assert.equal(substitution(sources[0]!, first, '$<unknown>'), undefined);
+  assert.equal(substitution(sources[0]!, first, '$1'.repeat(400)), undefined);
+  assert.equal(substitution(sources[0]!, report.hits[1]!, '$2!'), '!');
+  assert.equal(readPattern({ ...report, hits: [{ ...first, to: 42 }] }, sources), undefined);
+  const lines = search('^');
+  assert.ok(typeof lines !== 'string');
+  assert.deepEqual(previewChanges(files, lines.hits, '# ')?.map(c => c.after), ['# 😀Őrs_42\n# Őrs', '# őrs_2']);
+  const many = matchPattern({ sources: ['a'.repeat(400)], options: { query: '(?=a)', word: false, exact: true } });
+  assert.ok(typeof many !== 'string' && many.truncated && many.hits.length === hitLimit);
+});
+
+test('quick commands use complete identifiers and reject duplicate or oversized templates', async () => {
+  const { expansion, validTemplates, builtins } = await import('../src/components/code/snippets.ts');
+  const t = { command: 'ár', body: 'print(#{1:érték})' };
+  const valid = (values: unknown) => validTemplates(values, 'python');
+  assert.ok(valid([t]));
+  assert.equal(expansion('  ár', [t]), t);
+  assert.equal(expansion('vár', [t]), undefined);
+  assert.equal(expansion('fn', builtins('python'))?.command, 'fn');
+  for (const bad of [[t, t], [{ ...t, command: 'fn' }], [{ ...t, command: 'not valid' }], [null],
+    [{ ...t, body: '#{1}'.repeat(33) }], [{ ...t, body: 'x'.repeat(4097) }]]) assert.equal(valid(bad), false);
+});
+
+test('linked Python outputs depend on the lock and active package, not the unused version', () => {
+  const entry: SourceUnit = { id: 'm', name: 'main.py', language: 'python', source: 'from stats import n\nprint(n)' };
+  const lock: SourceUnit = { id: 'l', name: 'omi.lock.json', language: 'json', source: '{"python":{"stats":"1.0.0"}}' };
+  const active: SourceUnit = { id: 'a', name: 'vendor/python/stats/1.0.0/stats.py', language: 'python', source: 'n=1' };
+  const other: SourceUnit = { ...active, id: 'b', name: 'vendor/python/stats/2.0.0/stats.py', source: 'n=2' };
+  const saved = [entry, lock, active, other];
+  const inputs = ['omi.lock.json', 'stats.py'];
+  const data: OmiChartBlockData = { kind: 'chart', chartType: 'line', showGrid: false, cells: [['X', 'N'], ['A', '1']],
+    sourceCodeBlockId: entry.id, sourceCodeInputs: inputs,
+    sourceCodeDigest: runDigest(sourceDigest(entry.language, entry.source), inputs, saved) };
+  const status = (files: SourceUnit[]) => previewResultStatus(saved, files, [{ id: 'chart', data, pos: 0, linked: false }])[0]!.after;
+  assert.equal(status([entry, lock, active, { ...other, source: 'n=3' }]), 'current');
+  assert.equal(status([entry, lock, { ...active, source: 'n=3' }, other]), 'outdated');
+  assert.equal(status([entry, { ...lock, source: lock.source.replace('1.0.0', '2.0.0') }, active, other]), 'outdated');
+  assert.equal(status([entry, lock, other]), 'outdated');
+});
+
+test('editor module paths remain distinct on case-insensitive TypeScript builds', async () => {
+  const { readdirSync } = await import('node:fs');
+  const files = readdirSync(new URL('../src/components/code/', import.meta.url), { recursive: true });
+  const paths = new Map<string, string>();
+  for (const file of files.filter(name => /\.tsx?$/.test(name))) {
+    const key = file.replace(/\.tsx?$/, '').normalize().toLowerCase();
+    assert.equal(paths.get(key), undefined, file + ' conflicts with ' + paths.get(key));
+    paths.set(key, file);
+  }
+});
+
+test('palette matches unordered words, Hungarian accents and shortcut text', async () => {
+  const { filterCommands } = await import('../src/components/code/selectionEdits.ts');
+  const commands = [{ label: 'Kijelölt sorok növekvő rendezése' }, { label: 'Ugrás a sorra', key: 'Ctrl+Alt+G' }];
+  assert.deepEqual(filterCommands(commands, 'RENDEZES kijelolt'), [commands[0]]);
+  assert.deepEqual(filterCommands(commands, 'ugrás ALT+g'), [commands[1]]);
+  assert.deepEqual(filterCommands(commands, 'missing'), []);
+});
+
+test('selection transforms keep boundaries, direction, numeric order and exact duplicate semantics', async () => {
+  const { selectionEdit } = await import('../src/components/code/selectionEdits.ts');
+  const doc = 'before\nx10\nx2\nx2\nX2\nend';
+  const state = CodeState.create({ doc, selection: { anchor: doc.indexOf('end'), head: doc.indexOf('10') } });
+  for (const [command, expected] of [['sort', 'x2\nx2\nX2\nx10'], ['reverse', 'x10\nX2\nx2\nx2'], ['unique', 'x10\nx2\nX2']] as const) {
+    const change = selectionEdit(state, command, 'en');
+    assert.ok(change && change !== 'limit');
+    const next = state.update(change).state;
+    assert.equal(next.doc.toString(), 'before\n' + expected + '\nend');
+    assert.equal(next.selection.main.head, 7);
+    assert.equal(next.selection.main.anchor, 7 + expected.length);
+  }
+  for (const source of ['ő'.repeat(131073), 'a\n'.repeat(10001)]) {
+    const selected = CodeState.create({ doc: source, selection: { anchor: 0, head: source.length } });
+    assert.equal(selectionEdit(selected, 'sort', 'hu'), 'limit');
+  }
+  assert.equal(selectionEdit(CodeState.create({ doc }), 'unique', 'hu'), undefined);
+});
+
+test('multi-range case editing preserves each selection across Unicode length changes', async () => {
+  const { selectionEdit } = await import('../src/components/code/selectionEdits.ts');
+  const state = CodeState.create({ doc: 'ß őz', extensions: [CodeState.allowMultipleSelections.of(true)],
+    selection: EditorSelection.create([EditorSelection.range(0, 1), EditorSelection.range(4, 2)], 1) });
+  const change = selectionEdit(state, 'upper', 'hu');
+  assert.ok(change && change !== 'limit');
+  const next = state.update(change).state;
+  assert.equal(next.doc.toString(), 'SS ŐZ');
+  assert.deepEqual(next.selection.ranges.map(r => [r.anchor, r.head]), [[0, 2], [5, 3]]);
+  assert.equal(next.selection.mainIndex, 1);
+  assert.equal(selectionEdit(state, 'sort', 'hu'), undefined);
+});
+
+test('dataset conversion keeps quoted cells, validates JSON and rejects invalid paths', async () => {
+  const { projectData } = await import('../src/components/code/projectData.ts');
+  assert.deepEqual(projectData('stats.csv', 'x;y\n"a;b";042', ';'), { name: 'data/stats.csv.json', source: '[["x","y"],["a;b","042"]]' });
+  assert.equal(projectData('omi.params.json', '{"n":42}').name, 'omi.params.json');
+  assert.throws(() => projectData('file.json', '{'));
+  assert.throws(() => projectData('../file.json', '{}'));
+  assert.throws(() => projectData('huge.csv', 'x\n'.repeat(10001)));
+});
+
+test('notebook markers ignore quoted code, preserve line offsets and bound the cell count', async () => {
+  const { cells } = await import('../src/components/code/cells.ts');
+  assert.deepEqual(cells('# %% A\nx="""\n# %% ignored\n"""\n# %% B\npass', 'python')?.map(c => [c.label, c.line]), [['A', 1], ['B', 5]]);
+  assert.equal(cells('const x = `\n// %%\n`;\n// %% B', 'typescript')?.length, 2);
+  assert.equal(cells('-- %%\nselect 1;\n'.repeat(51), 'sql'), undefined);
+});
+
+test('result metadata resolves locked packages and captures only used project parameters', async () => {
+  const { runRecord, validRun } = await import('../src/model/runRecord.ts');
+  const params = '{"inc":2}';
+  const record = runRecord('python', 'main.py', '1'.repeat(64), ['stats/calc.py', 'omi.params.json'], [
+    { name: 'omi.lock.json', language: 'json', source: '{"python":{"stats":"1.0.0"}}' },
+    { name: 'vendor/python/stats/1.0.0/stats/calc.py', language: 'python', source: 'n=40' },
+    { name: 'omi.params.json', language: 'json', source: params },
+    { name: 'other.json', language: 'json', source: '{}' },
+  ]);
+  assert.equal(validRun(record), true);
+  assert.deepEqual(record.packages, ['stats@1.0.0']);
+  assert.equal(record.parameters, params);
+  assert.equal(record.inputs.length, 2);
+  assert.equal(validRun({ ...record, digest: 'bad' }), false);
+});
+
+test('partial commits preserve individual additions, replacements, deletions and trailing newlines', async () => {
+  const { lineChanges, stagedText } = await import('../src/integrations/github/lineChanges.ts');
+  for (const [remote, local] of [['a\nb\nc\n', 'A\nb\nC'], ['x\ny', 'x\nz\nw\ny'], ['a\nb\nc', 'c'], ['', 'a\nb\n'], ['a', '']] as const) {
+    const changes = lineChanges(remote, local)!;
+    assert.equal(stagedText(remote, changes, new Set()), local);
+    assert.equal(stagedText(remote, changes, new Set(changes.keys())), remote);
+  }
+  assert.equal(stagedText('a\nb\nc', lineChanges('a\nb\nc', 'a\nv\nw\nb\nc')!, new Set([0])), 'a\nw\nb\nc');
+  assert.equal(lineChanges('x\n'.repeat(1000), 'y\n'.repeat(1000)), undefined);
+});
+
+test('function plots use mathematical precedence, real domains and gaps for poles between samples', () => {
+  const plot = (...expressions: string[]) => samplePlot({ expressions, xMin: -2, xMax: 2 })!.cells;
+  const cells = plot('-x^2', '2^-2', '2**3^2', 'sin(pi/2)+log10(1e2)');
+  assert.deepEqual(cells[1], ['-2', '-4', '0.25', '512', '3']);
+  assert.deepEqual(cells[401], ['2', '-4', '0.25', '512', '3']);
+  const gaps = plot('sqrt(x)', '1/x', '1/(x-0.123)', '100*x');
+  assert.equal(gaps[1]![1], '');
+  assert.equal(gaps[201]![1], '0');
+  assert.equal(gaps[201]![2], '');
+  assert.equal(gaps[214]![3], '');
+  assert.equal(gaps.filter(row => row[4] === '').length, 0);
+  assert.equal(plot('1/(1/x)')[201]![1], '');
+  assert.ok(plot('tan(x)').some(row => row[1] === ''));
+});
+
+test('function plots reject untrusted code, out-of-range specifications and inconsistent samples', () => {
+  const base = { expressions: ['x'], xMin: -5, xMax: 5 };
+  for (const expression of ['x;alert(1)', 'x.constructor', 'sin(x', 'sin', '1 2', 'x+', 'x[1]', '1/0',
+    'sqrt(-1)', '1e999', 'unknown(x)', 'Math.sin(x)', '-'.repeat(100) + 'x', 'x'.repeat(129)]) {
+    assert.equal(samplePlot({ ...base, expressions: [expression] }), undefined, expression);
+  }
+  for (const overrides of [{ xMax: -5 }, { xMin: -Infinity }, { yMin: 6, yMax: 7 }, { xMin: '1' }, { yMin: -1 }, { yMin: 1, yMax: 1 },
+    { expressions: [] }, { expressions: Array(5).fill('x') }, { xLabel: {} }]) assert.equal(samplePlot({ ...base, ...overrides }), undefined);
+  const { cells, functionPlot } = samplePlot({ ...base, sourceCodeBlockId: 'forged' })!;
+  assert.deepEqual(functionPlot, base);
+  assert.ok(validPlotCells(base, cells));
+  assert.equal(validPlotCells(base, cells.slice(0, -1)), false);
+  cells[20]![0] = 'NaN';
+  assert.equal(validPlotCells(base, cells), false);
+});
+
+test('linked plots refresh and restore ranges and equations together with samples while keeping manuscript style', () => {
+  function chart(expression: string, limit: number) {
+    const data = readDataOutput(JSON.stringify({ kind: 'plot', expressions: [expression], xMin: -limit, xMax: limit,
+      sourceCodeBlockId: 'forged', stylePreset: 'color' }), 'python')!;
+    assert.equal(chartResult(data, true, 'bar'), undefined);
+    return chartResult(data, true, 'line')!;
+  }
+  const first = { ...chart('1/x', 2), sourceCodeBlockId: 'real', stylePreset: 'monochrome' as const, caption: 'Original' };
+  const incoming = chart('x^2', 4);
+  assert.equal(incoming.sourceCodeBlockId, undefined);
+  assert.equal(refreshVisualData(first, { ...incoming, functionPlot: undefined }), undefined);
+  const next = recordResult(first, refreshVisualData(first, incoming)!, 'Editor');
+  assert.equal(next.kind, 'chart');
+  assert.deepEqual(next.functionPlot, incoming.functionPlot);
+  assert.equal(next.stylePreset, 'monochrome');
+  const restored = restoredResult(next, 0, 'Editor')!;
+  assert.equal(restored.kind, 'chart');
+  assert.deepEqual(restored.functionPlot, first.functionPlot);
+  assert.deepEqual(restored.cells, first.cells);
+  assert.equal(restored.caption, 'Original');
 });

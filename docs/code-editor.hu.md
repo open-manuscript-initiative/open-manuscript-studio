@@ -10,6 +10,189 @@ A szerkesztő legfeljebb 2 MiB méretű UTF-8 szövegfájlt nyit meg. Megőrzi a
 
 A kód szerkesztése helyben történik. Megnyitáskor a kód nem indul el. Az önálló fájlt bezárás előtt mentsd el.
 
+## A szerkesztőfelület
+
+- A fejlécből indíthatod a kód ellenőrzését és helyi futtatását, ha a kiválasztott nyelv támogatja. A **Ctrl+Shift+P** megnyitja a parancspalettát.
+- Ha több hely kell a kódnak, válaszd a fejlécben a **Szerkesztőeszközök elrejtése** gombot. A fájlműveletek és a megnyitott fájlok fülei továbbra is elérhetők.
+- A bal oldali eszközsávból nyithatod meg például az **Ábra**, a **Munkafüzet** vagy a **Konzol** panelt. Az elérhető eszközök a fájltól és a projekttől függnek. A panelen belül az **Esc** bezárja a panelt, és visszavisz a megnyitó gombra.
+- Keskeny képernyőn az eszközsáv és a megnyitott panel a kód fölé kerül. A **Szerkesztési beállítások** alatt találod a behúzást, az automatikus kiegészítési javaslatokat és a mentési beállításokat.
+- Az alsó állapotsor **−** és **+** gombjával 12 és 28 képpont között állíthatod a kód betűméretét. A méretre kattintva visszaáll a 15 képpontos alapérték. A beállítás osztott nézetben mindkét fájlra érvényes, és fájlváltáskor is megmarad a szerkesztő bezárásáig.
+
+## Helyi mentés és helyreállítás
+
+A **Helyi automatikus mentés** alapértelmezés szerint be van kapcsolva. A Stúdió 650 ezredmásodperces gépelési szünet után, valamint a lap elrejtésekor megpróbálja elmenteni az aktuális piszkozatokat. A **Helyben mentve** jelzés az eszközön lévő ideiglenes másolatra vonatkozik. A projektfájl, a kézirat és a GitHub tartalma ettől változatlan marad.
+
+1. Váratlan bezárás után ugyanazzal a felhasználóval, ugyanabban a böngészőprofilban nyisd meg ismét a kódszerkesztőt. Projekt esetén nyisd meg ugyanazt a projektet, kéziratba ágyazott kódnál ugyanazt a blokkot.
+2. Nyisd le a **Helyi piszkozatok** sort. A dátum és a fájlnevek alapján ellenőrizd a mentést. Az önálló szerkesztőben különösen figyelj a fájlnévre, mert ott az alkalmazás nem ismeri az eredeti lemezútvonalat.
+3. A **Piszkozatok helyreállítása** a szöveget, a fájlnevet és a nyelvet hozza vissza. A többi érintett projektfájl külön fülön érhető el. Ellenőrzés után alkalmazd a módosításokat vagy mentsd külön a fájlokat.
+4. Ha az eredeti fájlok valamelyike megváltozott, a közös visszaállítás le van tiltva. A mentett szöveget kimásolhatod és kézzel összevetheted a frissebb forrással. A **Másolat törlése** gombbal eltávolíthatod a felajánlott mentést.
+
+A mentés a böngésző vagy az alkalmazás helyi tárhelyén, olvasható szövegként marad meg. A Stúdió felhasználónként és dokumentumonként különíti el a másolatokat. Közös eszközön vagy érzékeny forrásoknál kapcsold ki a helyi mentést. A kikapcsolás az aktuális munkamenet másolatát törli, a korábban felajánlott példányokat külön törölheted. Szabályos bezáráskor, illetve a változtatások elvetésekor az aktuális ideiglenes példány törlődik. A hét napnál régebbi mentések a következő ellenőrzéskor törlődnek. Ha a tárhely megtelt vagy nem elérhető, a szerkesztő figyelmeztet. A legutolsó gépelés, a visszavonási előzmények, a töréspontok és az eredeti fájl bájtszintű formázása elveszhetnek. A tartós mentéshez továbbra is mentsd el a fájlt vagy a projektet.
+
+## Helyi fájlelőzmények
+
+1. A szerkesztett fájlban nyisd meg a **Helyi fájlelőzmények** panelt az óra ikonnal. A **Verzió mentése** gombbal rögzítheted a pillanatnyi szöveget. A kézi mentési pont szabályos bezárás után is megmarad.
+2. Szerkeszd tovább a kódot, majd válassz egy mentést a listából. A legújabb áll legfelül. A mínuszjel a mentett példányból elhagyott sort jelöli, a pluszjel a jelenlegi piszkozatba bekerült sort. A szám az adott változat sorszáma. A lenyitható részben a két teljes szöveget is összevetheted. Nagy eltérésnél a Stúdió rövidíti vagy kihagyja a soronkénti listát.
+3. A **Visszaállítás piszkozatként** csak az aktív szerkesztő szövegét cseréli ki. A műveletet a **Ctrl+Z** visszavonja. Az eredeti fájl vagy kézirat módosításához mentsd vagy alkalmazd a piszkozatot. A **Verzió törlése** a kijelölt helyi másolatot törli.
+
+Fájlonként legfeljebb 10 különböző szövegváltozat marad meg, egyenként 512 KiB, együtt 1,5 MiB UTF-8 szövegig. A keret beteltekor a legrégebbiek kiesnek. A kézi mentésekre nem vonatkozik a helyreállítási másolatok hétnapos lejárata. A böngésző adatainak törlése a helyi változatokat is eltávolítja.
+
+A verziók és a futtatási profilok az adott felhasználó böngészőprofiljában, olvasható formában maradnak. A projektfájlokat a Stúdió belső azonosítójuk alapján különíti el. Önálló fájlban a fájlnév és a nyelv azonosítja az előzményeket. Két külön mappából megnyitott azonos nevű, azonos nyelvű fájl emiatt közös előzményt használhat. Visszaállítás előtt nézd át a szöveget. Közös eszközön érzékeny adatokról ne készíts helyi másolatot.
+
+## Projektfájlok és szerkesztőfülek
+
+Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Projektfájlok** gombbal nyithatod meg a mappafát. Válassz egy forrást az új fül megnyitásához. A fülek az útvonalat mutatják. Keskeny kijelzőn oldalra görgetheted a fülsort.
+
+- A ponttal jelölt füleken még nem alkalmazott módosítás van. Fájlváltáskor megmarad a szöveg, a kijelölés, a behúzás és a saját visszavonási előzmény. A fájlváltás megszakítja az aktív futtatást és a hibakeresést.
+- A helyi futtatás, a projektellenőrzés és a keresés a megnyitott fülek piszkozatait használja. Ha például megváltoztatod a `lib/count.ts` fájlt, a `main.ts` fülön indított program már az új változatot tölti be.
+- Ha egy másik fülön is maradt módosítás, válaszd az **Összes piszkozat alkalmazása** gombot. A frissítés a projekt összes érintett kódblokkját együtt módosítja. A kéziratszerkesztőben egy visszavonással helyreállíthatod a korábbi állapotot. Eredmények beillesztéséhez, projektszintű cseréhez vagy átnevezéshez előbb alkalmazd a piszkozatokat.
+- A **Fájl mentése** csak az aktív fájlt menti külön az eszközödre. Szabályos bezárás előtt alkalmazd a megőrzendő piszkozatokat. Ha közben társszerző módosította a kéziratot, a Stúdió letiltja az elavult módosítások alkalmazását. A nyitott fülekről kimásolhatod a saját szövegedet, majd a szerkesztő újbóli megnyitásával ellenőrizheted a friss változatot.
+
+### Két fájl szerkesztése egyszerre
+
+1. Nyiss meg egy olyan projektforrást, amely mellett legalább egy másik fájl is van. Válaszd a **Szerkesztő felosztása** gombot. Széles képernyőn egymás mellett, keskeny képernyőn egymás alatt jelenik meg a két fájl.
+2. A **Második fájl** listából válaszd ki például a főprogram által importált modult. Mindkét oldalon szerkeszthetsz. A keresés, a **Ctrl+Z**, a **Ctrl+S** és az **Alt+Shift+F** arra az oldalra vonatkozik, ahol éppen gépelsz. A két oldalnak külön visszavonási előzménye van.
+3. A felső eszköztár az elsődleges fájlt kezeli. A címsori parancspaletta az utoljára használt panelt követi. Az indítófájlt továbbra is a futtatás melletti listában választhatod ki. Ha a második oldalon szeretnél átnevezni vagy hibát keresni, a **Legyen elsődleges** gombbal cseréld fel a két oldalt.
+4. Az **Osztott nézet bezárása** után a második fájl szerkesztőfüle és a piszkozat megmarad. A fájl külön mentése az eszközödre exportál. A kéziratban az **Összes piszkozat alkalmazása** gombbal frissítheted együtt a módosított fájlokat.
+
+A helyi futtatás, az ellenőrzés és a kódkiegészítés a két fájl aktuális tartalmát látja. Például a második oldalon létrehozott Python-függvényt már a projekt módosításainak alkalmazása előtt meghívhatod az első oldalon.
+
+### Gyors navigáció a projektben
+
+A fülsor **Gyors navigáció** gombja háromféle keresést kínál. A találatokat a nyílbillentyűkkel járhatod be. Az **Enter** a kiválasztott helyre ugrik, az **Esc** bezárja a keresőt.
+
+| Nézet | Gyorsbillentyű | Példa |
+| --- | --- | --- |
+| Ugrás fájlra | Ctrl+P | A `lib calc.py` a két részletet tartalmazó útvonalakat szűri. A `calc.py:12:3` a 12. sor 3. oszlopára ugrik. A `:12` az elsődleges fájl 12. sorát nyitja meg. |
+| Fájl szerkezete | Ctrl+Shift+O | Az elsődleges fájl névvel ellátott függvényei, osztályai, metódusai és típusai közül választhatsz. |
+| Projekt azonosítói | Ctrl+Alt+O | A `Report.total lib/` az osztály neve és a mappa alapján szűkíti a találatokat. A név melletti útvonal és sorszám segít megkülönböztetni az azonos nevű metódusokat. |
+
+A fájlkereső minden projektforrást lát. A szerkezeti lista a Python-, JavaScript-, TypeScript-, JSX- és TSX-forrásokat dolgozza fel, a két panel és a többi nyitott fül piszkozataival együtt. A kiválasztott név kijelölve jelenik meg az elsődleges szerkesztőben. Ha a második panelen lévő fájlt választod, a két panel helyet cserél.
+
+A **Visszalépés** és az **Előrelépés** gombbal visszajuthatsz egy korábbi ugrás helyére. Ez például az F12-vel megkeresett definíció és a hívás közötti váltáshoz hasznos. A szerkesztő munkamenetenként legfeljebb 60 helyet tart meg. A pozíciók követik a szerkesztéseket. Egy fül bezárásakor a hozzá tartozó helyek törlődnek.
+
+Az elemzés helyben fut, a forráskód végrehajtása nélkül. Legfeljebb 256 fájlt és összesen 4 MiB szöveget vizsgál. Egy 256 KiB-nál nagyobb fájl kimarad a szerkezeti listából. Hiányos kódnál vagy a 4096 azonosítós határ elérésekor figyelmeztetés jelenik meg. A kereső egyszerre az első 100 találatot mutatja, további névrészletekkel szűkítheted a listát.
+
+## Parancspaletta
+
+A **Ctrl+Shift+P** megnyitja a **Parancspalettát**. A kódszerkesztő címsorában lévő gombbal is eléred. Osztott nézetben a fejlécben ellenőrizd a fájl nevét. A parancs az utoljára használt szerkesztőpanelre vonatkozik. A futtatási parancs mellett külön megjelenik a projekt kiválasztott indítófájlja.
+
+1. Írj be névrészleteket vagy egy gyorsbillentyűt. A `rendezes kijelolt` keresés ékezetek nélkül is megtalálja a rendezési műveleteket, ha több sort jelöltél ki.
+2. A fel- és lefelé nyíllal válassz a találatok közül. Az **Enter** végrehajtja a kiválasztott parancsot. Érintőképernyőn koppints a találatra.
+3. Az **Esc** változtatás nélkül visszavisz a szerkesztőbe. Egy parancs megkeresése önmagában nem futtatja a forrást.
+
+A választék a fájltól, a kijelöléstől és a paneltől függ. A keresés, a megjegyzéssé alakítás, a sorok mozgatása és másolása, valamint a kódsablonok közvetlenül elérhetők az őket támogató panelen. Projektművelethez vagy a másik fájl külön futtatásához használd a **Legyen elsődleges** parancsot.
+
+### Többkurzoros szerkesztés és oszlopkijelölés
+
+- Állj egy szóra, és nyomd meg a **Ctrl+D** billentyűket. Újabb lenyomással hozzáadhatod a következő előfordulást. Egyetlen kijelölésből a **Ctrl+Shift+L** az összes azonos szövegrészt kijelöli az adott fájlban. A szöveges egyezések megjegyzéseket és idézőjeles szövegeket is érinthetnek. Egy programozási azonosító átnevezéséhez használd az **F2** műveletet.
+- A **Ctrl+Alt+↑** vagy **Ctrl+Alt+↓** új kurzort helyez el a szomszédos sorban. Az **Alt** billentyűt lenyomva tartva, az egér bal gombjával húzva téglalap alakban jelölhetsz ki szöveget.
+- A gépelés minden kijelölést érint. A palettán kis- vagy nagybetűssé alakíthatod a kijelölt részleteket. Az **Esc** több kurzor esetén csak a fő kijelölést tartja meg. Kódsablont egy kurzorral szúrhatsz be.
+
+### Sorok rendezése
+
+Jelölj ki egyetlen összefüggő, többsoros részletet. A palettán növekvő vagy csökkenő sorrendet választhatsz. A rendezés a felület nyelvét követi, és a számokat érték szerint rendezi, így az `adat2` megelőzi az `adat10` sort. Az **Ismétlődő kijelölt sorok törlése** az első előfordulást tartja meg. Az eltérő szóközök és a kis- és nagybetűk számítanak.
+
+A műveletek egész sorokon dolgoznak. Ha a kijelölés a következő sor legelején ér véget, az a sor kimarad. Rendezéshez, az ismétlődő sorok eltávolításához és a kis- vagy nagybetűs átalakításhoz legfeljebb 10 000 sort és 256 KiB szöveget válassz. A **Ctrl+Z** egy lépésben visszavonja a módosítást. Programkód rendezése megváltoztathatja a végrehajtás sorrendjét.
+
+## Kódformázás
+
+Az **Alt+Shift+F** vagy a **Kód formázása** gomb az aktív fájlt formázza. A módosítást egyetlen **Ctrl+Z** visszavonja. A **Formázás mentéskor** alapértelmezés szerint ki van kapcsolva. Fülenként bekapcsolhatod az adott szerkesztési munkamenetre. Ez a külön fájl mentésekor és a kódblokk közvetlen alkalmazásakor is működik. Közös alkalmazáskor minden piszkozat a saját beállítását használja.
+
+A formázás a saját eszközödön, elkülönített munkaszálon fut. Pythonhoz a Ruff, JavaScript-, TypeScript-, JSX-, TSX-, JSON-, CSS-, HTML-, Markdown- és YAML-fájlokhoz a Prettier végzi a munkát. A formázó a beállított behúzást használja, a YAML behúzása mindig szóközös. A művelet nem indítja el a forráskódot és nem tölt be projektbővítményeket.
+
+A formázott fájl és a bemenet legfeljebb 256 KiB lehet. Sikertelen formázáskor a piszkozat megmarad, és a csoportos mentés is megáll. A félkész forrást a mentéskori formázás kikapcsolásával mentheted el.
+
+## Kódkiegészítés és navigáció
+
+Az **Automatikus javaslatok** alapértelmezés szerint be van kapcsolva. A Stúdió rövid gépelési szünet után felajánlja az illeszkedő neveket. A projektből származó javaslatokat a név első két karaktere vagy a tagelérő pont után keresi. A nyílbillentyűkkel választhatsz, az **Enter** beilleszti a javaslatot, az **Esc** bezárja a listát. A beállítás mindkét szerkesztőoldalra érvényes az aktuális munkamenetben.
+
+A kapcsoló kikapcsolása után is kérhetsz kézi kiegészítést. A **Kódkiegészítés** gombbal vagy a **Ctrl+Space** billentyűkkel kérhetsz javaslatot a kurzornál. A javaslatokat a szerkesztő a saját eszközödön állítja össze. A nyelvtől függően a fájlban szereplő szavak, nyelvi elemek és kódrészletek közül választhatsz. JavaScript, TypeScript, JSX és TSX esetén a típusok és a projektből importált elemek is segítik a kiegészítést.
+
+Ha például a `math.ts` egy számot visszaadó `sum` függvényt exportál, a `main.ts` fájlban az import után a `sum(2).toF` végén kérj kiegészítést. A listából kiválaszthatod a `toFixed` metódust.
+
+Pythonban az elemző a projektben megadott importokat és álneveket, a függvények helyi neveit, az egyszerű típusjelöléseket és az osztályok közvetlenül megadott tagjait követi. Ha például a `lib.py` fájlban a `Report` osztálynak van egy `amount` metódusa, a `from lib import Report as R` és az `r = R()` sorok után az `r.am` végén a **Ctrl+Space** felajánlja az `amount` nevet. Az elemző a füleken lévő piszkozatokat is figyelembe veszi. A kódot nem futtatja. Külső csomagok, öröklés, dinamikus mezők és összetett típusok esetén hiányozhatnak találatok.
+
+Projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Ezek a műveletek Python-, JavaScript-, TypeScript-, JSX- és TSX-fájlokban érhetők el. A fájlváltás megőrzi a piszkozatot. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
+
+### Függvényparaméterek és dokumentáció
+
+Python, JavaScript, TypeScript, JSX és TSX esetén a függvényhívás nyitó zárójele után megjelenhet a paraméterlista. A kiemelés követi az aktuális argumentumot. Ha a függvényhez Python-dokumentációs szöveg vagy JSDoc-leírás tartozik, azt is elolvashatod. A súgó a helyi elemzővel azonosítható függvényekhez érhető el.
+
+Próbáld ki az alábbi függvényt egy `calc.py` fájlban.
+
+```python
+def combine(first: int, second: int = 0) -> int:
+    """Visszaadja a két szám összegét."""
+    return first + second
+```
+
+A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép. Az azonosító fölé vitt egérrel is kérhetsz információt. A **Ctrl+Shift+Space** kézzel nyitja meg a súgót, az **Esc** bezárja.
+
+### Automatikus import és gyorsjavítások
+
+Python-, JavaScript-, TypeScript-, JSX- és TSX-projektforrásoknál a kiegészítő a többi fájlban elérhető, egyértelműen azonosítható neveket is felajánlja. Például írd be az `incr` betűket, majd válaszd ki az `increase` javaslatot, amely mellett megjelenik a `from calc import increase` sor. A szerkesztő együtt szúrja be az importot és a nevet. A **Ctrl+Z** mindkettőt visszavonja. Az elemző a projektben lévő forrásokból dolgozik, külső csomagot nem telepít. Ha több modul is kínálja ugyanazt a nevet, válaszd ki kézzel a megfelelő importot.
+
+A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például egy hiányzó helyi importot vagy egy Python-blokk hiányzó kettőspontját tudja beilleszteni, illetve a `true` alakot `True` értékre javíthatja. A módosítás a piszkozatba kerül.
+
+### Paraméterek átrendezése, importok és nem használt nevek
+
+Pythonban és a JavaScript nyelvcsaládban a **Ctrl+.** megnyitja a **Gyorsjavítás és refaktorálás** panelt.
+
+- **Paraméterek átrendezése** – Állj egy modulszintű függvény nevére. Írd be a neveket a kívánt sorrendben, vesszővel elválasztva. Ha a `def kulonbseg(x, y)` fejlécben `y, x` sorrendet kérsz, a `kulonbseg(45, 3)` hívásból `kulonbseg(3, 45)` lesz. A függvény törzsében a nevek megmaradnak.
+- **Paraméter hozzáadása vagy törlése** – Az új sorrend végére írt `szorzo=1` új paramétert ad a fejléchez, a felismert hívásokhoz pedig hozzáadja az `1` értéket. A függvény törzsében nem használt paraméter törlését a neve elé írt mínuszjellel kérheted, például `x, -y`. Minden régi nevet pontosan egyszer adj meg.
+- **Importok rendezése** – A szerkesztő csoportonként rendezi az egymás melletti, egysoros importokat. Az üres és a megjegyzéses sorok elválasztják a csoportokat. A sorrend módosítása megváltoztathatja a modulok betöltésének hatását, ezért nézd át az előnézetet.
+- **Nem használt kód keresése** – A szerkesztő felsorolja az aktív fájlban azokat a deklarációkat, amelyek nevét csak egyszer találta a projekt forrásaiban. A találatra kattintva a névhez ugorhatsz. A keresés szöveges előfordulásokat számol, így megjegyzések és más, azonos nevű változók is elfedhetnek találatot. Automatikus törlés nincs.
+
+A paramétermódosítás az egyszerű paraméterlistákat és a közvetlen, pozíció szerinti hívásokat kezeli. Összetett argumentum, név szerinti hívás vagy bizonytalan használat esetén elmaradhat a javaslat. A többfájlos módosítás előtt alkalmazd a piszkozatokat. Ellenőrizd a felsorolt fájlokat, a megváltozó hívásokat és az elavuló eredményeket, majd válaszd a **Refaktorálás alkalmazása** gombot. A projekten kívüli és a dinamikusan felépített hívásokat külön ellenőrizd.
+
+### Kifejezés kiemelése és függvény áthelyezése
+
+1. Jelöld ki például a `return n + 1` sorban az `n + 1` kifejezést. Egyetlen sorban megadott, teljes visszatérési kifejezést vagy egyszerű értékadás jobb oldalát válaszd ki.
+2. Nyomd meg a **Ctrl+.** billentyűket, majd válaszd a **Változó kiemelése** vagy a **Függvény kiemelése** gombot. Adj meg egy még nem használt nevet. A helyi függvény a környező hatókör változóit használja.
+3. Nézd át a beszúrást és a cserét, majd válaszd a **Refaktorálás alkalmazása** gombot. A módosítást egyetlen visszavonással törölheted.
+
+A **Függvény áthelyezése** művelethez előbb alkalmazd a nyitott piszkozatokat. Vidd a kurzort egy önálló, modulszintű függvénybe, és válassz egy azonos nyelvű, import nélküli projektfájlt. Az előnézet megmutatja a forrás- és célfájl változásait, valamint az érintett eredmények számát. Az eredeti modul importálja a függvényt, a névvel exportált JavaScript- és TypeScript-függvényt újra exportálja. A két fájl módosítása együtt vonható vissza a kéziratban.
+
+Az eszköz bizonytalan hatókör, külső változó, névütközés vagy nem támogatott szerkezet esetén kihagyhatja a javaslatot. Ellenőrizd a modulok betöltési sorrendjét és mellékhatásait, majd futtasd a projektteszteket. Az előnézet nem indítja el a kódot.
+
+### Azonosító szemantikus átnevezése
+
+1. A mentett Python-, JavaScript-, TypeScript-, JSX- vagy TSX-forrásban állj egy változó, függvény vagy más azonosító nevére. Nyomd meg az **F2** billentyűt, vagy válaszd az **Azonosító átnevezése** gombot.
+2. Írd be az új azonosítót, majd válaszd az **Átnevezés előnézete** lehetőséget. Ellenőrizd az érintett sorokat, fájlokat és az elavuló eredmények számát.
+3. Az **Azonosító átnevezésének alkalmazása** gomb egyben frissíti az összetartozó előfordulásokat. A teljes módosítás egy lépésben visszavonható a kéziratban.
+
+A típusellenőrző megkülönbözteti az eltérő hatókörű, azonos nevű változókat, követi az importokat és megőrzi az átnevezett exporthoz tartozó helyi álnevet. Például a `count` export átnevezésekor az `import {count as size}` alakból `import {total as size}` lesz. A megjegyzések és a szövegben szereplő példák kimaradnak. Dinamikusan összeállított neveket külön ellenőrizz.
+
+Pythonban az eredeti név és a helyi álnév külön átnevezhető. Ha a `from calc import combine as add` sorban a `combine` nevet módosítod, a definíció és a hozzá tartozó importok, illetve a `calc.combine` alakú hivatkozások is frissülnek. Az `add` álnév és annak hívásai változatlanok maradnak. Ha az `add` néven nyomsz **F2**-t, az álnév és az ahhoz kötött használatok változnak. Egy paraméter átnevezésekor a felismert név szerinti argumentumok is követik a módosítást.
+
+A Python-elemzés statikus. Szintaktikai hiba, csillagos import, nem egyértelmű névfeloldás vagy nem támogatott hatókör esetén az előnézet leállhat. Ilyen például a `global`, a `nonlocal`, a lambda vagy a listakifejezés saját hatóköre. A szöveges kulcsok, a futás közben létrehozott attribútumok és a projekten kívüli használatok ellenőrzése a szerző feladata.
+
+A Stúdió visszaellenőrzi a javasolt változatban a hivatkozásokat. Névütközés, érvénytelen név, hiányos vizsgálat vagy 300-nál több érintett hely esetén nem kínál részleges átnevezést.
+
+## Kódsablonok és saját gyorsparancsok
+
+A **Kódsablonok** panelen a fájl nyelvéhez tartozó sablonok közül választhatsz. A **Sablon beszúrása** az elsődleges szerkesztőben a kijelölést cseréli le, üres kijelölésnél a kurzorhoz ír. Pythonban például írd be az `fn` parancsot, majd nyomd meg a **Ctrl+Alt+Szóköz** billentyűket. A függvény nevének megadása után a **Tab** visz a paraméterhez, majd a törzshöz. A beszúrás visszavonható, és önmagában nem futtatja a kódot.
+
+1. Válaszd az **Új kódsablon** lehetőséget. A **Gyorsparancs** mezőbe írj egyedi azonosítót, például `osszeg`.
+2. A **Sablonszöveg** mezőbe írd be a `print(#{1:x} + #{2:y})` sort. A számok a mezők sorrendjét, az `x` és az `y` a kezdőértékeket jelölik.
+3. Kattints a **Sablon mentése** gombra. A szerkesztőben írd be az `osszeg` parancsot, majd használd a fenti billentyűkombinációt. A panelen a mentett sablont később módosíthatod vagy törölheted.
+
+Osztott nézetben mindkét panelen használhatod a **Ctrl+Alt+Szóköz** billentyűket. A parancspalettán a **Sablon beszúrása** kifejezéssel vagy a gyorsparancs nevével megkeresheted az adott fájl nyelvéhez tartozó sablonokat. Saját sablont az elsődleges panelen kezelhetsz.
+
+A parancs legfeljebb 32 karakteres azonosító. Egy sablon legfeljebb 4096 karaktert és 32 mezőt tartalmazhat. A Stúdió felhasználónként és programnyelvenként legfeljebb 32 saját sablont tárol az eszközön, olvasható formában. A sablonokat más projektben is eléred ugyanazon a böngészőprofilon belül. Ne ments beléjük jelszót vagy hozzáférési kulcsot.
+
+## Keresés és csere a projektben
+
+1. Nyiss meg egy már felvett projektforrást. A **Keresés a projektben** gomb vagy a **Ctrl+Shift+F** megnyitja a keresőt. Az egysoros kijelölést átveszi keresett szövegként. A **Ctrl+F** továbbra is az aktuális fájlban keres.
+2. Szükség szerint kapcsold be a **Teljes szó** vagy a **Kis- és nagybetűk megkülönböztetése** beállítást. A találatok megadják az útvonalat, a sort és az oszlopot. A találatra kattintva folytathatod a keresést a másik fájlban. Az összes piszkozat szövege kereshető. Másik fájlban lévő találatra mentés nélkül is ugorhatsz. Csere előtt alkalmazd az összes piszkozatot.
+3. Válaszd a **Csere előnézete** lehetőséget. Írd be a csere szövegét. Az üres mező a kijelölt szövegrészek törlését jelenti. Ellenőrizd a találatonkénti előnézetet és az elavuló eredmények számát. A **Minden találat kijelölése** kapcsolóval egyszerre törölheted a kijelöléseket, majd egyenként kiválaszthatod a módosítandó helyeket.
+4. A **Kijelölt cserék alkalmazása** egy műveletben frissíti a projekt forrásait. A kéziratszerkesztőben egyetlen visszavonással helyreállíthatod a korábbi állapotot. Ha közben a dokumentum megváltozott, nyisd meg újra a szerkesztőt. A csere nem futtatja a kódot, és nem ír a GitHubra.
+
+A **Reguláris kifejezés** kapcsolóval névvel vagy számmal hivatkozhatsz a találat részeire. Például a `(?<nev>adat)_(\d+)` minta és a `$<nev>[$2]` csere az `adat_42` szövegből `adat[42]` alakot készít. A `$&` a teljes egyezést, a `$$` egy dollárjelet ír be. A `^` mintával minden sor elejére szúrhatsz szöveget. A mintát határoló perjelek nélkül add meg. Legfeljebb 256 karakteres mintát, 32 rögzítőcsoportot és találatonként 1024 karakteres cserét használhatsz. A keresés külön munkaszálon fut. Ha 1,5 másodperc alatt nem készül el, szűkítsd a mintát.
+
+Alapértelmezésben a keresés szó szerinti. Mindkét módban a megjegyzések és a szövegliterálok is számítanak. A rejtett források részt vesznek a keresésben, a futtatási kimenetek és a kézirat folyószövege kimaradnak. A teljes projekt határa 256 forrás és 4 MiB. A lista legfeljebb 300 találatot mutat. Ennél több találat esetén csere előtt szűkítsd a keresést.
+
 ## Automatikus kódellenőrzés
 
 Válassz programnyelvet, vagy nyiss meg egy ismert kiterjesztésű fájlt. Az ellenőrzés alapértelmezés szerint be van kapcsolva az önálló szerkesztőben, a kéziratból megnyitott kódblokkban és a Projekt forrásainál is. A Stúdió 450 ezredmásodpercnyi gépelési szünet után a saját eszközödön elemzi a szöveget. A kódot nem futtatja, és nem küldi szerverre.
@@ -20,13 +203,19 @@ Válassz programnyelvet, vagy nyiss meg egy ismert kiterjesztésű fájlt. Az el
 
 Például a `SELECT FROM telepulesek` lekérdezésnél a Stúdió jelzi, hogy hiányzik a lekérdezett oszlop. Ha beírod a `SELECT nev FROM telepulesek` utasítást, a szintaktikai jelzés eltűnik. A tábla és az oszlop létezése csak futtatáskor derül ki.
 
-**Szintaktikai ellenőrzés** érhető el Python, JavaScript, TypeScript, JSX, TSX, SQL, Lua, JSON, XML, HTML, CSS, PHP, YAML, C, C++, Java, Go és Rust nyelven. A C és a C++ közös nyelvtant használ. Az SQL-elemző a SQLite szintaxisát vizsgálja, amely verziónként eltérhet. A Lua-ellenőrző 5.3-as nyelvtant használ, így az 5.4-es futtató által elfogadott attribútumokat hibának jelölheti.
+**Szintaktikai ellenőrzés** érhető el Python, JavaScript, TypeScript, JSX, TSX, SQL, Lua, JSON, XML, HTML, CSS, PHP, YAML, C, C++, Java, Go és Rust nyelven. Az R-ellenőrző a helyi statisztikai futtató által támogatott részhalmaz nyelvtanát vizsgálja. A C és a C++ közös nyelvtant használ. Az SQL-elemző a SQLite szintaxisát vizsgálja, amely verziónként eltérhet. A Lua-ellenőrző 5.3-as nyelvtant használ, így az 5.4-es futtató által elfogadott attribútumokat hibának jelölheti.
 
 **Alapellenőrzés** esetén a Stúdió az összefésülés után bent maradt ütközésjelölőkre és a rejtett írásirány-vezérlő karakterekre figyelmeztet. Ez a többi kódnyelvnél is működik. Egyszerű szövegnél csak a Projekt fájljai között fut alapellenőrzés.
 
 Az ellenőrzés fájlonként legfeljebb 256 KiB UTF-8 szöveget vizsgál, és fájlonként legfeljebb 50 találatot mutat. A szintaktikai és a típusellenőrzés külön-külön legfeljebb öt másodpercig futhat. Ha valamelyik elemző nem érhető el, lejár az idő vagy a fájl túl nagy, a panel ezt külön jelzi. A félkész kód is menthető és beilleszthető. A jelölések kizárólag a szerkesztőben láthatók, a forrásfájlba és a kéziratba nem kerülnek bele.
 
 ### Típusok és logikai hibák
+
+A **Típusellenőrzés · Python** alapértelmezés szerint aktív. Az ellenőrző az egyszerű beépített típusokat, a típusjelöléseket, a felismert visszatérési típusokat, valamint a helyi importokkal és álnevekkel elért függvények paramétereit vizsgálja. Jelzi az eltérő értékadást, visszatérési típust és argumentumtípust, továbbá az egyszerű hívások hiányzó, váratlan vagy ismételt argumentumait.
+
+Például az `ev: int = "1720"` sorban az ellenőrző `str → int` eltérést jelez. A hiba mellett felajánlott javításra kattintva az érték számmá alakítható. A kezdő nullás azonosítóknál, például a `"001"` szövegnél nem ajánl automatikus átalakítást.
+
+Az elemző az egyszerű uniókat (`int | None`, `Optional[int]`, `Union[int, str]`) és a típusjelölt paraméterek alapértékeit is ellenőrzi. A közvetlenül megadott listák, halmazok, szótárak és tuple értékek elemeit összeveti az egyszerű típusjelölésekkel. Például az `adat: dict[str, int] = {"év": "1700"}` sorban az idézőjeles évszámot jelzi. A többszörösen beágyazott típusokat, a futás közben bővülő gyűjteményeket, a dinamikusan létrejövő értékeket, a dekorátorok hatásait és a külső csomagokat nem ellenőrzi teljes körűen. A bizonytalan következtetéseket kihagyhatja.
 
 A **Kódellenőrzés** panelen a **Típusellenőrzés** TypeScript és TSX esetén alapból aktív. JavaScript és JSX esetén külön bekapcsolhatod, ilyenkor az ellenőrző a JSDoc típusjelöléseket is figyelembe veszi. A két nyelvpár beállítását a szerkesztő bezárásáig külön kezeli.
 
@@ -73,6 +262,124 @@ A lista az aktuális fájlnév és a felismert hivatkozások alapján készül. 
 
 Az előnézet a legutóbb elfogadott futáskor rögzített bemeneteket is ellenőrzi. Ezért akkor is jelezhet elavulást, ha egy átnevezés után az eredeti hivatkozás már nem oldható fel. A még nem ellenőrzött kapcsolatot és a hiányzó forrást külön jelzi. Az ellenőrzés közben a program nem fut le, a kézirat változatlan marad. Az állapot a források egyezéséről tájékoztat. Az új cellaértékeket csak a futtatás után láthatod.
 
+#### Csoportos próbafuttatás mentés előtt
+
+Tegyük fel, hogy két program ugyanabból a forrásból számítja a táblázat és a diagram adatait. A közös fájl módosítása után a **Projekt ellenőrzése** panelen nyisd le a **Csoportos próbafuttatás** részt.
+
+1. Nézd át a javasolt indítófájlokat. A Stúdió a felismert függőségek és az eredménykapcsolatok alapján jelöli ki őket. Hiányos vagy hibás import esetén egészítsd ki kézzel a kijelölést.
+2. Válaszd a **Kijelölt programok futtatása** gombot. A programok egymás után, külön helyi környezetben futnak. Egy indítófájl egyszer fut le, akkor is, ha több eredmény kapcsolódik hozzá.
+3. Ellenőrizd a kimenetet és a hibákat. Az **Összehasonlítás a kézirattal** gombbal a táblázatok és a diagramok régi és új adatait is áttekintheted. Azonosító oszlopokkal az átrendezett sorok is párosíthatók.
+
+A próba sem a forrást, sem a kézirat adatait nem menti. Szerkesztés után futtasd újra a próbát. A véglegesítéshez alkalmazd a vázlatot, majd frissítsd a kapcsolt eredményeket egyenként vagy a publikálás előtti ellenőrzésnél együtt.
+
+#### Saját ellenőrző példák
+
+Hozz létre egy `adat.json` fájlt a `{"n":1}` tartalommal és egy `main.js` fájlt az alábbi két sorral.
+
+```js
+import adat from "./adat.json"
+console.log(adat.n + 1)
+```
+
+Adj hozzá egy `pelda.test.json` nevű JSON-forrást.
+
+```json
+[
+  { "name": "Eredeti adat", "entry": "main.js", "expected": "2" },
+  { "name": "Másik adat", "entry": "main.js", "expected": "42",
+    "fixtures": { "adat.json": "{\"n\":41}" } }
+]
+```
+
+A **Projekttesztek** részen válaszd a **Tesztek futtatása** gombot. A második esetben a futtató csak erre a próbára helyettesíti a JSON-fájl szövegét. Mindkét tesztnek sikerülnie kell. Írd át például a második elvárt eredményt 43-ra, majd ellenőrizd a jelzett eltérést.
+
+Az `entry` és a `fixtures` útvonalai a Projekt gyökeréből indulnak. A Stúdió legfeljebb 64 tesztesetet fogad a `.test.json` végű fájlokból. Az összehasonlítás szöveges. A sorvégek különbsége és egy záró sortörés megengedett, a szóközök számítanak. A tesztfájlt a forrásokkal együtt mentheted. Bizalmas mintaadatoknál ellenőrizd a publikációs láthatóságot és a GitHubra küldendő fájlokat.
+
+#### Kijelölt és korábban sikertelen tesztek futtatása
+
+A **Kódellenőrzés** panelen nyisd le a **Projekttesztek** részt. A Stúdió kezdetben minden esetet kijelöl. A jelölőnégyzetekkel kiválaszthatod, melyek fussanak le. A **Tesztek futtatása** gomb a kijelölt eseteket indítja el. Egy sorban a **Csak ennek a tesztnek a futtatása** gombbal külön is kipróbálhatod az adott esetet.
+
+- Az **Érintett tesztek kijelölése** az aktív fájlból indul ki. Kijelöli azokat az eseteket, amelyek ezt a fájlt futtatják vagy közvetlenül, illetve más modulokon keresztül betöltik. Ha éppen egy tesztfájlt szerkesztesz, annak saját eseteit is kijelöli.
+- A fenti példában nyisd meg az `adat.json` fájlt, majd jelöld ki az érintett teszteket. Csak az **Eredeti adat** marad kijelölve, mert a **Másik adat** saját bemenetet használ. A `main.js` fájlból indulva mindkét eset érintett. Dinamikus importoknál vagy hiányos függőségi lista esetén futtasd le az összes tesztet.
+- A **Korábban sikertelen tesztek kijelölése** azokat az eseteket jelöli ki, amelyek a legutóbbi futtatásukkor hibát jeleztek. Így egy javítás után célzottan ellenőrizheted őket. A szerkesztő a bezárásig a tesztfájl, a tesztnév és az indítófájl alapján azonosítja őket. Az azonos nevű, azonos indítófájlt használó eseteket sorrendjük különbözteti meg. Érdemes egyedi neveket adni.
+- A kijelölés magától nem indít futást. Forrásmódosítás vagy fájlváltás után a megjelenített eredmények törlődnek, és ismét minden teszt ki van jelölve. A **Leállítás** után csak a már befejezett esetek számítanak bele az összesítésbe.
+
+Eltérő kimenetnél az **Első eltérés** sor megmutatja az eltérés helyét (az első sor és az első oszlop száma 1), majd az elvárt és a kapott karaktert. A `␠` szóközt, a `∅` a szöveg végét jelöli. A **Teszt megnyitása** az eset JSON-objektumát jelöli ki. Az **Indítófájl megnyitása** gombbal a programhoz ugorhatsz. A piszkozatok fájlváltás közben megmaradnak. Ha valamelyik tesztfájl hibás, a Stúdió a javításig az egyedi és a csoportos futtatást is letiltja.
+
+#### Tesztlefedettség
+
+A **Projekttesztek** részen kapcsold be a **Sorlefedettség mérése** lehetőséget, majd indíts el egy vagy több tesztet. Az összesítés a kiválasztott futásokban legalább egyszer végrehajtott sorokat számolja. A többször bejárt sor egyszer számít. Az aktív fájlban a zöld jelölés a végrehajtott, a piros a kihagyott sorokat mutatja. A fájlnevet lenyitva a **Végrehajtva** és **Kihagyva** listák sorszámaira kattintva a megfelelő forráshoz ugorhatsz.
+
+A mérést a Stúdió a kijelölt programokra és a felismert helyi függőségeikre végzi. A többi projektfájl kimarad a nevezőből. Szerkesztés és fájlváltás után a jelölések törlődnek. Megszakított vagy hiányos futásnál a panel külön figyelmeztet. Egy mérés legfeljebb 12 000 különböző sor adatait összesíti.
+
+A JavaScript és a TypeScript esetében az utasításlisták mérhető sorai számítanak. A Python az értelmező soradatait, a Lua a felismert utasítások kezdősorait és a futtató sorjelzéseit használja. Az SQL-hez nincs sormérés. Egy soron több elágazás is lehet, ezért 100%-os sorlefedettségnél is maradhat kipróbálatlan ág. A mérés többletmunkát igényel, és a program saját nyomkövetője befolyásolhatja. Ellenőrizd a teszteket kikapcsolt méréssel is.
+
+#### Lépésenkénti hibakeresés
+
+A **Kódellenőrzés** panelen nyisd ki a **Lépésenkénti hibakeresés** részt. A futás a megnyitott fájlból indul. A forrásfájlokban kétféleképpen jelölheted meg, hol álljon meg a program.
+
+- **Egyszerű töréspont** beállításához kattints a sor melletti üres margóra, vagy nyomd meg az **F9** billentyűt a kódmezőben. A piros pontot ugyanígy törölheted. A megnyitott fájl sorszámait vesszővel elválasztva is beírhatod.
+- **Feltételes töréspont** beállításához válaszd a **Töréspont hozzáadása** gombot. A listából válaszd ki az indítófájlt vagy az egyik függőségét, majd add meg a sorszámot és a feltételt. Legfeljebb 16 ilyen bejegyzést adhatsz meg. Ezeket a margón piros rombusz jelzi, a panelen a × gombbal törölheted.
+
+A fülek közötti váltáskor megmaradnak a töréspontok és a figyelt változók. Így először a modulban jelölheted meg a kívánt sort, majd a főprogram fülére visszatérve indíthatod a hibakeresést. Másik, független program megjelölt sorai nem befolyásolják a léptetést. Sorbeszúráskor a jelölés követi a kódot. Egy teljes sor törlésekor a hozzá tartozó töréspont is megszűnik. Teljes fájlcsere vagy újraformázás után ellenőrizd a jelöléseket.
+
+Az **Összes töréspont törlése** minden fülről eltávolítja a jelöléseket, a figyelt nevek megmaradnak. Egy fül bezárásával az adott fájl jelölései törlődnek. A hibakereső beállításai csak a szerkesztő bezárásáig élnek, a kéziratba és a GitHubra nem kerülnek át.
+
+JavaScriptben és TypeScriptben az utasításlisták elemeinél, Pythonban és Luában a végrehajtott soroknál állhatsz meg. Üres sorra vagy megjegyzésre tett töréspontot a futtató átugrik. SQL-hez nincs lépésenkénti hibakeresés.
+
+**Próba két Python-fájllal**
+
+A `calc.py` tartalma
+
+```python
+def inc(x):
+    n = x + 1
+    return n
+```
+
+A `main.py` tartalma
+
+```python
+from calc import inc
+for i in range(3):
+    print(inc(i))
+```
+
+1. Nyisd meg a `main.py` fájlt. Adj hozzá töréspontot a `calc.py` 3. sorára, az `n == 2` feltétellel. A **Figyelt változók** mezőbe írd be, hogy `x, n`.
+2. Válaszd az **Élő hibakeresés indítása** gombot. A második hívásnál a program a `return n` utasítás előtt megáll. Ekkor `x = 1` és `n = 2`. Töréspont nélkül az első lépésnél áll meg.
+3. A **Hívási verem** elején az `inc` függvény látható. Válaszd ki alatta a `main.py` 3. sorát a hívás helyének megtekintéséhez. A forrásrészlet változik, az értékek továbbra is a megállás helyére vonatkoznak. A lista legfeljebb 32 aktív projekthívást mutat.
+4. Írd át a feltételt `n > 2` alakra. A **Futtatás folytatása** a harmadik hívásnál áll meg. Az **Egy lépés végrehajtása** a következő végrehajtható utasításra lép, akár másik fájlban is. Az öt másodperces futási keretbe a szünetek nem számítanak bele. A leállítás vagy a forrás módosítása megszakítja a futást.
+
+**Léptetés szünet közben**
+
+A megnyitott fájlban sárga kiemelés jelzi a megállás helyét. Ha a program másik fájlban áll meg, a hívási verem alatti forrásrészletben látod az aktuális sort. A figyelt nevek mellett változáskor az előző megállás értéke áthúzva látható. Másik függvénybe lépve az azonos név különböző helyi változókat is jelölhet.
+
+| Parancs | Hol áll meg a futás? |
+| --- | --- |
+| Egy lépés végrehajtása | A következő utasításnál, akár a meghívott függvény belsejében. |
+| Hívás átlépése | A hívás után, a jelenlegi vagy egy külsőbb függvény következő lépésénél. |
+| Kilépés a hívóhoz | A jelenlegi függvény visszatérése után a hívó következő lépésénél. |
+| Futtatás a kurzorig | A megnyitott fájlban a kurzor sorának következő végrehajtásakor. Ez egyszeri megállás. |
+| Futtatás folytatása | A következő érvényes töréspontnál vagy a program végén. |
+
+Ha útközben teljesül egy töréspont feltétele, a program ott megáll. A kurzorig futtatáshoz ilyenkor újra válaszd a parancsot. Ha a kijelölt sorra nem jut el a vezérlés, a program a következő töréspontig vagy a végéig fut. A hívás átlépése és a kilépés a látható verem mélységét használja. A 32 bejegyzéses határnál ez a két parancs szünetel.
+
+Üres feltétellel és üres naplóüzenettel a töréspont minden alkalommal megállítja a programot. Feltételként egy nevet hasonlíthatsz össze számmal, idézőjeles szöveggel, logikai értékkel vagy `null`, `None`, illetve `nil` értékkel. Használhatod az `==` és `!=` jeleket, számoknál a `<`, `<=`, `>`, `>=` jeleket is. A feltétel nem hívhat függvényt. Ha ugyanarra a sorra feltétel nélküli töréspontot is beállítasz, a program mindig megáll ott.
+
+**Naplózási pontok.** Ha a töréspont sorában kitöltöd a **Naplóüzenet** mezőt, a hibakereső a feltétel teljesülésekor kiírja az üzenetet, és tovább fut. Például a `Sor={i}, összeg={adat.sorok[0] + n}` a sor végrehajtása előtti értékeket mutatja. Másik töréspont vagy léptetés ugyanott továbbra is megállíthatja a programot. Az első 100 üzenet marad meg a következő indításig.
+
+**Megállás kivételnél.** Indítás előtt kapcsold be ezt a lehetőséget. Pythonban a hibakereső a kivétel keletkezésénél áll meg, akkor is, ha a program később elkapja. JavaScriptben és TypeScriptben a követett utasításlistákban a `throw` végrehajtása előtt áll meg. Más kezeletlen hibánál az utolsó követett utasítás pillanatképét mutatja, ha van ilyen. Luában a kezeletlen hiba pillanatában látható a verem. A végső hibajelzést a **Futtatás folytatása** után kapod meg.
+
+**Figyelt kifejezések.** Legfeljebb 12, vesszővel elválasztott kifejezést adhatsz meg. Egy kifejezés legfeljebb 128 karakter lehet. Például `adat.sorok[0]`, `adat["összeg"]` vagy `(x + y) / 2`. A számoláshoz a `+`, `-`, `*`, `/` és `%` jeleket használhatod. A hibakereső csak a rögzített pillanatképet olvassa. Függvényt nem hívhatsz, értéket nem adhatsz át a futó programnak.
+
+A megfigyeléseket a **Figyelt változók** mezőben állíthatod be. Érdemes indulás előtt megadni őket, hogy a futtató előnyben részesítse a megfigyelt neveket. A pillanatkép legfeljebb 40 egyszerű értéket tartalmaz. A hosszú szövegek, túl nagy számok és az adott helyen nem látható változók kimaradhatnak. Ha a névhez nincs érték a pillanatképben, a rá vonatkozó feltétel nem állítja meg a programot.
+
+Megálláskor a **Figyelt változók** és az **Összetett változók** részben kattints az érték melletti nyílra. Pythonban többek között szótárakat, listákat, tuple értékeket és egyszerű példánymezőket, JavaScriptben és TypeScriptben objektumokat és tömböket, Luában táblákat bonthatsz ki. Például a `data = {"rows": [42]}` utáni soron megállva nyisd ki a `data`, majd a `rows` elemet. A 0. indexen a 42 látszik.
+
+A nézet a megálláskor készült másolatot mutatja. Legfeljebb 12 összetett változót és három szinten összesen 48 mezőt láthatsz, értékenként legfeljebb nyolcat. A három pont rövidítést jelez. A körkörös hivatkozás külön jelzést kap. A JavaScript olvasófüggvényeit a nézet kihagyja. A töréspont feltétele továbbra is csak egyszerű értékkel használható.
+
+Pythonhoz és Luához az élő megállítás WebAssembly JSPI-t támogató böngészőt igényel. A **Futás rögzítése** mind a négy nyelven elérhető. Ilyenkor a program végigfut, majd a megnyitott fájl legfeljebb 200 rögzített lépését nézheted át előre és hátra. A visszajátszás csak az egyszerű sorszámlistát használja.
+
 #### Körkörös függőség követése és javítása
 
 Ha a `main.js` betölti az `a.js` fájlt, az pedig a `b.js` fájlt, amely újra az `a.js` fájlra hivatkozik, a kör az `a.js → b.js → a.js` útvonalon zárul. A helyi futtató hibaüzenete megadja a kört bezáró hivatkozás fájlját és sorszámát is.
@@ -118,7 +425,8 @@ A fájlok közös névtérben vannak, a kis- és nagybetűk számítanak. A Stú
 | Python, Lua | A helyi modulok neve az `import`, `from`, illetve `require` utasításban. A Projektben nem szereplő csomagok tartalmát az ellenőrző nem ismeri. |
 | HTML, CSS, PHP | Helyi szkript és stíluslap, CSS-import, közvetlenül megadott `include` és `require`. |
 | C, C++, Rust | Idézőjeles `#include`, illetve külön fájlra mutató `mod`. |
-| R, Julia, Ruby, LaTeX, Shell, PowerShell | Egysoros, közvetlen fájlhivatkozások, például `source("adat.R")`, `include("szamitas.jl")`, `require_relative`, `\input`, `\include` és a ponttal betöltött szkriptek. |
+| R | A `source("adat.R")` forrást és az `omi.data("data/adat.json")` adatfájlt követi. |
+| Julia, Ruby, LaTeX, Shell, PowerShell | Egysoros, közvetlen fájlhivatkozások, például `include("szamitas.jl")`, `require_relative`, `\input`, `\include` és a ponttal betöltött szkriptek. |
 
 A többi nyelvnél a szokásos szintaktikai vagy alapellenőrzés fut. Az ellenőrző csak a kódban közvetlenül megadott fájlneveket követi. Az együttes ellenőrzés határa 256 fájl és a fájlnevekkel együtt 4 MiB. A kihagyott vagy csak részben vizsgált forrásokról a panel tájékoztat.
 
@@ -153,10 +461,84 @@ A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban
 | Python | Python 3.12, a csomagolt standard könyvtárral | `print(sum(range(10)))` |
 | JavaScript | QuickJS, konzolos programok | `console.log(6 * 7)` |
 | TypeScript | Sucrase és QuickJS, a szerkesztő típusellenőrzésétől függetlenül | `const n: number = 42; console.log(n)` |
+| R | Helyi statisztikai részhalmaz | `print(mean(c(40, 42, 44)))` |
 | Lua | Lua 5.4 | `print(6 * 7)` |
 | SQL | SQLite, futásonként új, üres adatbázissal | `SELECT 6 * 7 AS eredmeny;` |
 
 A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, a kód beszúrása és az exportálás sem indítja el a programot.
+
+### Teljesítménymérés
+
+Az eszköztár stopperóra gombja vagy a parancspaletta **Teljesítménymérés** parancsa a kiválasztott indítófájlt egyszer futtatja. A kimenet felett látható az eltelt idő és a WebAssembly-futtató által lefoglalt lineáris memória. Az időbe a munkaszálon belüli előkészítés és a mérés többletköltsége is beleszámít. A motor letöltését a Stúdió a mérés előtt végzi. A memóriaméret a vendég környezet teljes foglalása, így a program saját adatain kívül az értelmező és könyvtárai is benne vannak.
+
+A **Leglassabb függvények** táblázatban a név, fájl és sorszám mellett a hívások száma és az összesített idő látható. A mért idő magában foglalja a meghívott függvények idejét is, ezért a sorokat ne add össze. Legfeljebb 20 sor látható. A három pont jelzi a korlátozott vagy félbeszakadt mérést. Pythonban, Luában és R-ben a projektfüggvényekről kapsz adatokat. JavaScriptben és TypeScriptben a szinkron, nem generátorfüggvényeket méri a Stúdió. Az SQL esetében a teljes futás adatait látod. Pontosabb összehasonlításhoz azonos adatokkal ismételd meg a mérést, majd ellenőrizd a kimenetet rendes futtatással is.
+
+### R helyi statisztikai számításokhoz
+
+Az R támogatása egy korlátozott nyelvi részhalmaz. A Stúdió a kifejezéseket saját elemzővel olvassa be és az elkülönített Python/WASI környezetben értékeli ki. Nincs teljes GNU R környezet, csomagtelepítés, hálózati vagy helyi fájlrendszer-hozzáférés. A teljes R-ben érvényes, de itt nem támogatott szerkezetekre a szerkesztő hibát jelezhet. A számábrázolás, a kerekítés és a kiírás eltérhet a GNU R eredményétől.
+
+```r
+ertek <- c(40, 42, 44)
+atlag <- function(x) { return(mean(x)) }
+print(atlag(ertek))
+print(sd(ertek))
+```
+
+A példa átlaga 42, mintaszórása 2. A futtató kezeli a számtani műveleteket, az összehasonlításokat, az egytől induló pozitív és a logikai indexelést, valamint többek között a `seq`, `rep`, `sum`, `mean`, `median`, `sd`, `var`, `cor`, `cov`, `sort`, `unique` és `round` függvényeket. Egy vektor legfeljebb 100 000 elemet tartalmazhat. A munkafüzet celláit a `# %%` sor választja el.
+
+Projektben a `source("seged.R")` a hívó fájl mappájához viszonyítva tölti be a segédprogramot. Az `omi.data` idézőjelben megadott, a projekt gyökeréből induló útvonalat vár. CSV- vagy Excel-importnál az első sorban egyedi, nem üres oszlopneveket használj. A szöveges cellákat az `as.numeric` alakítja számmá. Az alábbi példa egy `nev` és egy `darab` oszlopot tartalmazó táblázatból készít a kéziratba illeszthető kimenetet.
+
+```r
+adat <- omi.data("data/adatok.csv.json")
+n <- as.numeric(adat$darab)
+tabla <- data.frame(nev=adat$nev, arany=n/sum(n))
+write.csv(tabla, row.names=FALSE)
+```
+
+A `write.csv` ebben a környezetben a kimenetre ír. Az eredményből a helyi kimenet panelen szerkeszthető táblázatot vagy grafikont készíthetsz.
+
+### Munkafüzet a kéziratban
+
+Nyiss meg egy futtatható kódblokkot, és válaszd a **Munkafüzet** gombot. A **Cella hozzáadása** a fájl végére illeszt egy elválasztó sort. Kézzel is írhatsz ilyet a sor elejére, utána címet adhatsz a cellának. Pythonban a jelölés `# %%`, JavaScriptben és TypeScriptben `// %%`, Luában és SQL-ben `-- %%`. Az elválasztókat a forráskóddal együtt menti a Stúdió. Egy fájl legfeljebb 50 cellából állhat, a mérethatár 256 KiB.
+
+```python
+# %% Beolvasás
+ertekek = [12, 14, 16]
+print(len(ertekek))
+# %% Összesítés
+print(sum(ertekek))
+```
+
+A **Cella futtatása** gombbal vagy a nyitott munkafüzetben a **Shift+Enter** billentyűkkel indítsd a második cellát. Az eredmény `42`. Pythonban alapértelmezés szerint a korábbi cellák minden alkalommal újra lefutnak, a korábbi szokásos kimenet rejtve marad. Így a második cellában használható az elsőben létrehozott lista. Véletlenszámok vagy időfüggő adatok újrafuttatáskor változhatnak. Ha kikapcsolod az újrafuttatást, minden cella külön indul, akárcsak a többi nyelvnél.
+
+Az **Összes cella futtatása** sorrendben halad, az első hibánál megáll. A kimenetek ideiglenesek, a forrás módosításakor törlődnek. A **Cellakimenet beszúrása szövegként** a forrást is menti a kéziratba. Kapcsolt, frissíthető táblázathoz vagy grafikonhoz a teljes programot futtasd.
+
+### Futtatási profilok és interaktív konzol
+
+Nyisd meg a terminál ikonnal a **Futtatási profilok és konzol** panelt. Válaszd ki az indítófájlt. A **Paraméterek** mezőbe soronként egy értéket írj. A soron belüli szóköz az érték része. A **Bemeneti sorok** mező a program által beolvasandó szöveg. A profil megnevezése után a **Profil mentése** a kiválasztott indítófájlt, a paramétereket, az előre megadott bemenetet és az interaktív kapcsoló állását tárolja. A mentés és a profil kiválasztása önmagában nem futtat kódot.
+
+Például egy Python-fájlba írd be az alábbi programot.
+
+```python
+import sys
+hely = input("Település? ")
+darab = int(input("Darabszám? "))
+print(sys.argv[1], hely, darab)
+```
+
+Adj meg paraméterként egy évszámot, például `1720`-at, a bemeneti sorokhoz pedig írd be, hogy `Kolozsvár`. Kapcsold be az **Interaktív adatbevitel** lehetőséget. A **Futtatás a konzolon** gombbal indítsd el a programot. Az első beolvasás felhasználja a mentett városnevet. A másodiknál a futás megáll. A **Konzolbemenet** mezőbe írj be egy számot, majd nyomj Entert. A futás közben beírt válaszok nem kerülnek a mentett profilba.
+
+| Nyelv | Első paraméter | Egy sor beolvasása |
+|---|---|---|
+| Python | `sys.argv[1]` | `input()` |
+| JavaScript, TypeScript | `scriptArgs[0]` | `readline()` vagy `prompt("Név?")` |
+| Lua | `arg[1]` | `io.read()` |
+
+A **Bemenet lezárása** fájlvéget jelez. Ilyenkor a Python `input()` függvénye `EOFError` kivételt ad, a JavaScript és a TypeScript `null`, a Lua `nil` értéket kap. A **Leállítás**, a panel bezárása vagy a forrás módosítása megszakítja a futást. A konzol a bemenetkéréseknél és a futás végén mutatja a kimenetet. A várakozás nem számít bele az öt másodperces futási keretbe.
+
+Python és Lua esetén az élő adatbevitel WebAssembly JSPI-t igényel. Enélkül a bemeneti sorokat előre megadhatod. Az SQL továbbra is a **Helyi futtatás** gombbal futtatható. A konzol külön előnézetet ad. A kézirat kapcsolt eredményeit változatlanul hagyja.
+
+Legfeljebb 16 profil menthető. A paraméterek száma legfeljebb 64, összesített JSON-hosszuk és az előre megadott bemenet hossza külön-külön legfeljebb 16 384 UTF-16 kódegység. Futás közben legfeljebb 128 kérés fogadható, válaszonként 4096, a sortörésekkel együtt összesen 16 384 kódegységig. A helyi profilokat a **Profil törlése** gombbal távolíthatod el. Jelszót, hozzáférési kulcsot vagy bizalmas kutatási adatot ne ments profilba.
 
 ### Több fájl futtatása a Projektben
 
@@ -205,11 +587,55 @@ Az átvitelhez a Projekt forrásainak egyezniük kell a futtatáskor használt v
 | Belépési pont | Helyi függőség |
 | --- | --- |
 | JavaScript, TypeScript | Az `import { osszeg } from "./szamitas"` a helyi modult keresi. A `.js` és `.ts` modulok együtt is használhatók. A `require("./szamitas")` és a JSON alapértelmezett importja is támogatott. Az `import type` önmagában nem futtatja a modult. |
-| Python | A `from szamitas import osszesit` és a `from .szamitas import osszesit` is a `szamitas.py` fájlt keresi. A csomagolt standard könyvtár és az `omi` segédfüggvények elérhetők. A saját fájlnak adj ezekétől eltérő nevet. |
+| Python | A projekt gyökerében a `from szamitas import osszesit` és a `from .szamitas import osszesit` is a `szamitas.py` fájlt keresi. A csomagolt standard könyvtár és az `omi` segédfüggvények elérhetők. A saját fájlnak adj ezekétől eltérő nevet. |
 | Lua | A `local adatok = require("adatok")` az `adatok.lua` által visszaadott értéket használja. |
 | SQLite | Írd a fájl elejére külön sorba a `-- omi:include alap.sql` megjegyzést. Több ilyen sor is lehet az első SQL-utasítás előtt. A Stúdió a függőségi sorrendet követve minden előkészítő fájlt egyszer futtat, majd ugyanabban az üresen indult adatbázisban végrehajtja a fő fájlt. A táblázatos kimenethez csak a végső lekérdezés adjon vissza sorokat. |
 
-A projektfájlokat a nevükkel hivatkozd. A futtató a közvetlenül megadott helyi függőségeket követi, alkönyvtárak, külső csomagtárak és menet közben előállított modulnevek feloldása nélkül. A körkörös vagy többértelmű helyi hivatkozás megszakítja a futtatást. Hiányzó függőség vagy futási hiba esetén a hibajelzés megmarad, és a részeredmény nem illeszthető be.
+A projektfájlokat a nevükkel hivatkozd. A futtató a közvetlenül megadott helyi függőségeket követi, külső csomagtárak és menet közben előállított modulnevek feloldása nélkül. A körkörös vagy többértelmű helyi hivatkozás megszakítja a futtatást. Hiányzó függőség vagy futási hiba esetén a hibajelzés megmarad, és a részeredmény nem illeszthető be.
+
+#### Adatfájlok használata a Projektben
+
+Új forrás hozzáadásakor válaszd az **Adatfájl importálása** gombot. CSV-nél ellenőrizd az elválasztójelet, XLSX-nél válaszd ki a munkalapot. A **Betöltés a piszkozatba** után nézd át a kapott JSON-t, majd illeszd be a kéziratba. A fájl alapból rejtett a kiadványban. A projekt és a teljes projektet tartalmazó mentés továbbra is tartalmazza az adatokat.
+
+A CSV és az Excel sorai szöveges cellákból álló tömbökként kerülnek a projektbe, a fejléc is az első sorban marad. Az Excelből a képlet legutóbb mentett értéke kerül át. Ha ez hiányzik, számoltasd újra és mentsd el a munkafüzetet. Az import egy másolatot készít. A külső fájl későbbi módosításai után a projektben lévő JSON-t is frissítened kell. A fájl legfeljebb 4 MiB, a táblázat 10 000 cella, a létrehozott JSON 256 KiB lehet.
+
+Például egy `adatok.csv` fájlban az első oszlop a kategória, a második a darabszám. Egy külön `omi.params.json` fájl tartalma legyen `{"szorzo": 2}`. A projekt gyökerében lévő indítófájlokból így használhatod őket.
+
+```python
+import omi
+sorok = omi.data("data/adatok.csv.json")
+szorzo = omi.data("omi.params.json")["szorzo"]
+print(sum(int(sor[1]) for sor in sorok[1:]) * szorzo)
+```
+
+```javascript
+import sorok from "./data/adatok.csv.json"
+import param from "./omi.params.json"
+console.log(sorok.slice(1).reduce((n, sor) => n + Number(sor[1]), 0) * param.szorzo)
+```
+
+Pythonban az `omi.data` argumentumaként idézőjelben add meg a projekt gyökeréhez viszonyított útvonalat. A JavaScript-példa TypeScriptben is használható. Az `adatok.xlsx` útvonala `data/adatok.xlsx.json`, az `adatok.json` útvonala `data/adatok.json`.
+
+#### Projektmappák és csomagverziók
+
+A fájlnév mezőben írd be például az `app/main.ts` és a `lib/osszeg.ts` nevet. A forrásválasztó mappák szerint csoportosítja a fájlokat. Az útvonalban legfeljebb nyolc mappát használhatsz. A mappák a Projektben élnek. Az önálló fájlmentés továbbra is egy fájlt ment.
+
+- JavaScript és TypeScript esetén az `app/main.ts` fájlból az `import { osszeg } from "../lib/osszeg"` hivatkozás éri el a közös modult.
+- Pythonban a `from lib.osszeg import osszeg` a `lib/osszeg.py` fájlt keresi. A `from .adat import n` az aktuális mappa `adat.py` fájljára hivatkozik.
+- Luában a `require("../lib/osszeg")`, SQL-ben a `-- omi:include ../db/alap.sql` útvonal a hivatkozó fájlhoz képest értendő.
+
+A gyökérből kilépő útvonalak nem használhatók. Mappaváltáskor az importokat kézzel igazítsd az új helyhez, majd ellenőrizd újra a Projektet.
+
+JavaScript- és TypeScript-könyvtárhoz másold be a használni kívánt kiadás forrását például `vendor/stats/1.0.0/index.js` néven. A gyökérben lévő `omi.lock.json` tartalma legyen `{"packages":{"stats":"1.0.0"}}`. Ezután a `stats` névvel importálhatod a könyvtárat. A **Helyi csomagok** részen ellenőrizheted a hozzárendelést. Másik verzió kipróbálásához adj hozzá új verziómappát és módosítsd a rögzített verziót. A futtató pontos, három számból álló verziót vár. A csomag forrását a felhasználó adja meg, a Stúdió nem tölt le csomagokat vagy futtat telepítőszkripteket.
+
+Pythonban egy tisztán Python-forrásból álló helyi modul két változatát így próbálhatod ki.
+
+1. A `vendor/python/stats/1.0.0/stats.py` fájlba írd az `n = 42`, a `vendor/python/stats/2.0.0/stats.py` fájlba az `n = 24` sort.
+2. A projekt gyökerében az `omi.lock.json` tartalma legyen `{"python":{"stats":"1.0.0"}}`. Ha már van `packages` szakasz, mellette vedd fel a `python` objektumot.
+3. A `main.py` fájl első sorába írd a `from stats import n`, a másodikba a `print(n)` utasítást. Futtatáskor az eredmény 42.
+4. A **Helyi csomagok · Python** részen válaszd az **omi.lock.json szerkesztése** gombot. A megnyitott fájlnál ugyanitt a **Csomagverzió** listából válaszd a `2.0.0` kiadást. Ellenőrizd a piszkozatot, majd alkalmazd a módosítást. Az új futtatás eredménye 24.
+
+Többmodulos névtércsomagnál például a `vendor/python/stats/1.0.0/stats/calc.py` fájlnak a `stats.calc` modulnév felel meg. Az elemző, a definícióra ugrás és a futtató a rögzített verziót követi. A zárolási fájl és a használt modulok változása befolyásolja a kapcsolt eredmények érvényességét. Hiányzó kiadás vagy azonos nevű helyi modul esetén ellenőrizd az útvonalakat. A Stúdió nem telepít PyPI-csomagokat vagy natív bővítményeket.
 
 ### Az eredmény beszúrása a kéziratba
 
@@ -230,6 +656,34 @@ A **Helyi kimenet** panel a szabályos adatsorokat előnézetben mutatja. A **Ki
 - A kéziratban közvetlenül átírhatod a táblázat celláit. A grafikon alatt nyisd le a forrásadatokat, és módosítsd a számokat vagy a feliratokat. A diagram az adatokat követi. A cím, a típus, a színezés és a jelmagyarázat később is változtatható.
 - A beillesztett táblázat és grafikon saját adatokat tárol a kéziratban. A kód újrafuttatása nem írja felül az előző eredményt. A beszúráshoz vizuális elemek szerkesztésére is jogosultnak kell lenned.
 
+#### Matematikai függvényábra a kiadványban
+
+Ha már ismered a képletet, a **Beszúrás → Kutatási modulok → Matematika → Függvényábra** útvonalon közvetlenül elkészítheted az ábrát. Ha a Matematika modul hiányzik a menüből, előbb aktiváld a munkaterületen. A már beszúrt ábra kikapcsolt modul mellett is szerkeszthető.
+
+1. Írj soronként egy kifejezést, például `sin(x)` és `cos(x)`. Az `y =` előtagot hagyd el. Legfeljebb négy görbe kerülhet egy ábrára.
+2. Add meg az x tengely alsó és felső határát. Az y tengelyt automatikusan skálázza a Stúdió, ha mindkét határ üres. Az `1/x` ábrázolásához próbáld ki mindkét tengelyen a −5 és 5 közötti tartományt.
+3. Adj címet az ábrának, írd be a tengelyfeliratokat és a képaláírást, majd ellenőrizd az előnézetet. A **Függvényábra beszúrása** a képletet és a mintapontokat is a kéziratba menti.
+4. A beszúrt ábra **Függvényábra** gombjával újra megnyithatod a képleteket. Az **Ábra frissítése** alkalmazza a változtatást. A mintapontokat a forrásadatoknál olvashatod. A diagram beállításainál a rács és a jelmagyarázat ki- és bekapcsolható. Fekete-fehér nyomtatásnál a monokróm stílus eltérő vonalmintákkal különbözteti meg a görbéket.
+
+**Kódból készített ábra.** A Python-, JavaScript- és TypeScript-szerkesztőben a **Függvényábra** eszköz vagy a parancspaletta megnyitja ugyanezt az előnézetet. Az **Ábrázoló kód beszúrása** az aktuális sor után helyezi el a hívást, az üres sort közvetlenül kitölti. A programot külön indítsd el. A futtatás kimenetében csak az ábra szerepeljen.
+
+```python
+import omi
+omi.plot(["sin(x)", "cos(x)"], -6.28, 6.28, x_label="Idő (s)", title="Harmonikus mozgás")
+```
+
+JavaScriptben és TypeScriptben ugyanazt a kifejezésnyelvet használhatod.
+
+```javascript
+console.plot("1/x", -5, 5, { yMin: -5, yMax: 5, title: "Reciprokfüggvény" });
+```
+
+Ha az ábrát összekapcsoltad a forrásával, a képleteket és a tengelyeket a kódban módosítsd. Futtasd újra, majd hagyd jóvá a grafikon frissítését. A kéziratban beállított cím, képaláírás és stílus megmarad. Az eredményelőzményekben a két görbesor a saját tengelyeivel jelenik meg. A korábbi változat visszaállításakor a mintapontokkal együtt a képlet és a tengelybeállítás is visszatér.
+
+**Jelölés és pontosság.** A változó `x`, az állandók `pi`, `π` és `e`. Használható a `+`, `-`, `*`, `/`, `^` vagy `**`, valamint a zárójel. A szorzásjelet írd ki, a képleten belül tizedespontot használj. A `sin`, `cos`, `tan`, `asin`, `acos`, `atan` radiánokkal dolgozik. További függvények a `sqrt`, `abs`, `exp`, a természetes logaritmus (`ln` vagy `log`) és a tízes alapú `log10`. A képlet legfeljebb 128 karakterből és 96 nyelvi elemből állhat.
+
+Görbénként 401 egyenletesen elosztott mintapont készül. A nem értelmezett értékek helye üres marad. A köztes ellenőrzés egyes pólusokat felismer, de egy keskeny csúcs, gyors rezgés vagy szakadás kimaradhat. Kiadás előtt ellenőrizd szűkebb tartományban is a kritikus szakaszokat. A HTML és a PDF nyomtatási nézete vektoros SVG-t kap. A JATS a többi diagramhoz hasonlóan a forrásadatokat és a beállításokat OMI JSON-médiaként tárolja. A végleges JATS-grafikát a kiadói feldolgozásnak kell elkészítenie.
+
 #### Táblázat vagy grafikon kapcsolása a forráskódhoz
 
 Ha a **Kód és táblázat beszúrása** vagy a **Kód és grafikon beszúrása** gombot választod, az összekapcsolás alapból be van jelölve. A jelölést beszúrás előtt törölheted. Már megnyitott kéziratbeli kódblokknál az új eredményt a **Kapcsolás ehhez a kódblokkhoz** jelölőnégyzettel akkor is hozzárendelheted, ha csak az eredményt szúrod be.
@@ -245,6 +699,12 @@ Egy kódblokkhoz több eredmény is tartozhat. A **Kimenet helye** lista a figye
 Egy eredménynek egyszerre egy forrása lehet. A **Kapcsolt eredmények** panelen a kapcsolat másik kódblokkhoz rendelhető vagy megszüntethető. A **Kapcsolat megszüntetése** mindkét elemet megőrzi.
 
 A kapcsolatot a Stúdió a kéziratbeli kódblokk azonosítójával menti az `.omi` fájlba. Ha a forrás csak külön fájlban van, a tartós kapcsolathoz előbb szúrd be a kódot a kéziratba. A fájl nevét és elérési útját a Stúdió nem használja az eredmény azonosítására. A kézirat megnyitása nem futtatja a kódot.
+
+#### Futtatási adatok
+
+Nyisd meg a forráshoz kapcsolt eredmények listáját, válaszd ki a táblázatot vagy grafikont, és nyisd le a **Futtatási adatok** részt. Új futtatásból származó kapcsolt eredménynél megtalálod a rögzítés idejét, az indítófájl nevét és lenyomatát, a futtatókörnyezet verzióját, valamint a feloldott bemenetek útvonalát és SHA-256-lenyomatát. A használt, verzióhoz kötött projektcsomagok verziója is megmarad. A futtató verziójának változása után a Stúdió újrafuttatást jelez.
+
+Ha a kód beolvassa az `omi.params.json` fájlt, annak tartalma 16 384 karakterig az eredménnyel és annak előzményeivel együtt mentődik. Ennél nagyobb fájlnál csak a lenyomat és az útvonal kerül be. Titkos adatot ne írj a paraméterek közé. Az interaktív konzol válaszait a Stúdió nem rögzíti itt. A nyilvános kiadványból a futtatási adatok kimaradnak. Az ismétléshez őrizd meg a projekt adott verzióját a forrásokkal és az adatokkal együtt.
 
 #### Miből látom, hogy újra kell futtatni a kódot?
 
@@ -380,16 +840,35 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 
 - A futtatás feltétele a WebAssembly és a Web Worker támogatása. Ha a motor nem érhető el, a forrás továbbra is szerkeszthető. Szerveroldali futtatásra nincs átváltás.
 - Egy futtatott fájl legfeljebb 256 KiB UTF-8 szöveg lehet. A Projekt legfeljebb 256 forrásfájlt és a nevekkel együtt összesen 4 MiB kódot adhat át a helyi munkaszálnak. Az időkorlát 5 másodperc a motor előkészítése után. A WebAssembly lineáris memóriájának felső határa 64 MiB, a kimeneté 64 KiB.
-- A program nem kap hozzáférést a Stúdió felületéhez, a teljes kézirathoz, a készülék fájljaihoz, külső hálózathoz vagy rendszerparancsokhoz. Külső csomagok telepítése és interaktív adatbevitel nem támogatott.
+- A program nem kap hozzáférést a Stúdió felületéhez, a teljes kézirathoz, a készülék fájljaihoz, külső hálózathoz vagy rendszerparancsokhoz. A Stúdió nem telepít külső csomagokat. Interaktív adatbevitelhez használd a **Futtatási profilok és konzol** panelt.
 - Csak ellenőrzött forrást indíts el. Minden futtatás friss környezetben kezdődik, az előző futás változói és táblái nem maradnak meg.
 
 ## Gyorsbillentyűk
 
 | Művelet | Billentyű |
 | --- | --- |
+| Parancspaletta | Ctrl+Shift+P |
+| Kódsablon kibontása | Ctrl+Alt+Szóköz |
+| Következő, illetve összes szöveges egyezés kijelölése | Ctrl+D, Ctrl+Shift+L |
+| Kurzor hozzáadása fent vagy lent | Ctrl+Alt+↑, Ctrl+Alt+↓ |
+| Téglalap alakú kijelölés | Alt + húzás az egérrel |
+| Megjegyzés be- és kikapcsolása | Ctrl+/ |
+| Sorok mozgatása vagy másolása | Alt+↑/↓, Alt+Shift+↑/↓ |
 | Helyi futtatás a kódmezőből | Ctrl+Enter |
 | Megnyitás, mentés | Ctrl+O, Ctrl+S |
-| Keresés és csere | Ctrl+F |
+| Ugrás projektfájlra vagy sorra | Ctrl+P |
+| Fájl szerkezete, projekt azonosítói | Ctrl+Shift+O, Ctrl+Alt+O |
+| Visszalépés, előrelépés | Ctrl+Alt+←, Ctrl+Alt+→ |
+| Keresés és csere a fájlban | Ctrl+F |
+| Keresés és csere a projektben | Ctrl+Shift+F |
+| Kódkiegészítés | Ctrl+Space |
+| Gyorsjavítás és refaktorálás | Ctrl+. |
+| Paraméterek és dokumentáció | Ctrl+Shift+Space |
+| Definíció, hivatkozások a projektben | F12, Shift+F12 |
+| Azonosító átnevezése | F2 |
+| Aktuális cella futtatása nyitott munkafüzetben | Shift+Enter |
+| Egyszerű töréspont be- és kikapcsolása projektforrásban | F9 |
+| Kód formázása | Alt+Shift+F |
 | Visszavonás, ismétlés | Ctrl+Z, Ctrl+Shift+Z |
 | Behúzás növelése, csökkentése | Tab, Shift+Tab |
 
@@ -411,12 +890,30 @@ A projektet a Stúdió dokumentummentésével egyetlen `.omi` fájlba mentheted 
 
 ### Projekt és GitHub
 
-A Projekt forráskódjai mellett a **GitHub** gombbal egy már létező GitHub.com-tárolóhoz kapcsolódhatsz. A tárolóban legyen legalább egy commit. A Stúdió nem hoz létre tárolót vagy ágat. Érdemes külön munkaágon dolgozni, majd a GitHubon pull requestet nyitni.
+A Projekt forráskódjai mellett a **GitHub** gombbal egy már létező GitHub.com-tárolóhoz kapcsolódhatsz. A tárolóban legyen legalább egy commit. A meglévő tárolón belül létrehozhatsz munkaágat, majd egyetlen pull requestben küldheted át a változtatásokat.
 
 1. Add meg a `tulajdonos/tároló` nevet vagy a GitHub-tároló HTTPS-címét. Nyilvános források olvasásához a token mező üresen maradhat.
 2. Privát olvasáshoz vagy mentéshez használj rövid lejáratú, egyetlen tárolóra korlátozott [személyes hozzáférési tokent](https://github.com/settings/personal-access-tokens/new). A **Contents** jogosultság olvasáshoz **Read-only**, mentéshez **Read and write** legyen. A szervezeti jóváhagyás és az ág védelme továbbra is érvényes. A tokent kizárólag a tokenmezőbe írd.
 3. Válassz ágat, vagy írd be a pontos nevét, ha nincs az első száz között. A mappa a tároló gyökeréhez viszonyított útvonal, például `kutatas/elemzes`. A gyökérhez hagyd üresen. Kattints a **Fájlok betöltése** gombra. Új mappát az első sikeres mentés hoz létre.
 4. A cél megjegyzését külön bekapcsolhatod. A tároló neve, az ág és a mappa csak ezen az eszközön, az adott felhasználó és projekt beállításai között marad meg. A **Leválasztás** törli a beállítást. A panel bezárásával a Stúdió elfelejti a tokent. A kapcsolat közvetlenül a készülék és az `api.github.com` között jön létre. Közös szerkesztéskor az átvett kód a projekt többi szerkesztőjéhez is eljut.
+
+#### Közös munkaág és egyetlen pull request
+
+1. Töltsd be a kiinduló ág fájljait. Az **Ágak és pull requestek** részen adj meg egy új ágnevet. Az **Ág létrehozása** az ellenőrzött commitból indul. Töltsd be az új ág fájljait.
+2. Ha a Projekt almappákat tartalmaz, a **Projektmappa** mezővel válaszd ki a helyi mappát, a **Mappa** mezővel pedig a GitHubon használt célmappát. Egyszerre egy mappa közvetlen fájljait hasonlíthatod össze.
+3. Ha a két változat eltér, az **Eltérések összefésülése** gombbal nyisd meg a szerkeszthető helyi szöveget. A két változat alapján készítsd el a kívánt forrást. Az összefésült változatot először a projektben alkalmazd. A távoli mentéshez töltsd be újra a fájlokat, ellenőrizd az eltéréseket, majd hagyd jóvá a mentést.
+4. Ismételd meg a mentést ugyanarra a munkaágra, ahányszor szükséges. A végén töltsd be az ág legfrissebb állapotát, add meg a célágat és a címet, majd válaszd a **Pull request megnyitása** gombot. Ehhez a tokennek a **Pull requests** területen is írási jogosultság kell. A kérés a két ág összes eltérését tartalmazza.
+
+#### Git-ágak közötti konfliktusok feloldása
+
+Ha a pull request célága közben megváltozott, a változásokat átveheted ugyanarra a munkaágra. A már megnyitott pull request a mentéssel frissül. A helyi projekt és a célág változatlan marad.
+
+1. A **Forrásfájlok** nézetben töltsd be a munkaág gyökerét, a **Mappa** mezőt hagyd üresen. A munkaág az alapértelmezett ágtól eltérő ág legyen. Az **Ágak és pull requestek** részen add meg ugyanannak a tárolónak a célágát, például a `main` ágat.
+2. Az **Ágütközések áttekintése** gombon ellenőrizd az irányt, például `main → work/code`. A Stúdió a két ágat a közös ősükkel veti össze, az almappákkal együtt. Az egymástól független módosításokat automatikusan összefésüli.
+3. Minden ütközésnél válaszd ki az egyik ág változatát, vagy írd be a kívánt szöveget az **Egyeztetett sorok** mezőbe. Ha az egyik ág törölt egy fájlt, a másik módosította, külön dönthetsz a törlésről. Az üres fájl és a törlés eltérő eredmény. Nagy eltéréseknél a teljes fájlról kell döntened.
+4. A **Teljes fájl áttekintése** alatt ellenőrizd az eredményt és a törléseket. Adj meg commitüzenetet, hagyd jóvá az összevonást, majd válaszd az **Összefésülés mentése** gombot. A Stúdió újra ellenőrzi az ágakat, és a két előzményt egyesítő commitot ment a munkaágra. Ha valamelyik ág elmozdult, töltsd be újra a fájlokat, és ismételd meg az ellenőrzést. A pull request végső beolvasztása külön művelet a GitHubon.
+
+Egy összevetés legfeljebb 20 átveendő fájlt kezelhet, változatonként 2 MiB, az összes vizsgált fájlváltozatra együtt 8 MiB méretig. Csak támogatott, normál UTF-8 szöveges források vehetők át. Hiányos fájllista, nem támogatott beérkező módosítás, például bináris fájl, rejtett útvonal vagy futtatható állomány esetén a művelet megáll. Az átnevezést a Stúdió törlésként és hozzáadásként vizsgálja.
 
 #### Kijelölt források
 
@@ -428,6 +925,16 @@ Jelölj ki fájlokat, majd válaszd a **Kijelöltek összehasonlítása** gombot
 - **Mentés a GitHubra** a jóváhagyott helyi forrásokat egyetlen commitban menti a megadott üzenettel. Felülíráskor a távoli fájl UTF-8 BOM-ját és sorvégjelét veszi alapul. Ellenőrizd az előnézetet, különösen nyilvános tárolónál. A commit előzményei és a tároló automatizmusai is hozzáférhetnek a feltöltött adatokhoz.
 
 A két irány egyikében sincs automatikus törlés, átnevezés vagy összefésülés. Ha az ág vagy a projekt közben megváltozik, töltsd be újra a fájlokat és ismételd meg az összehasonlítást. Ha mentés közben megszakad a kapcsolat, ellenőrizd a GitHubon a commitokat. A panel bezárása egy már elküldött kérést nem tud visszavonni.
+
+#### Soronkénti összehasonlítás és részleges commit
+
+1. A **Kijelöltek összehasonlítása** után nyisd le a **Sorok kiválasztása a commithoz** részt. A mínuszjeles sor a GitHubon lévő, a pluszjeles a helyi változatot mutatja. A sorok számozása mindkét változatot követi.
+2. Alapból minden változás ki van jelölve. Vedd ki a jelölést azoknál a soroknál, amelyeket még nem akarsz feltölteni. A párosított régi és új sor együtt választható ki. **A commit előnézete** megmutatja a létrejövő fájlt. Ha egyetlen eltérés sem marad, az adott fájl kimarad a commitból.
+3. Nézd át az eredményt és hagyd jóvá újra a kijelölést. Adj meg commitüzenetet, majd válaszd a **Mentés a GitHubra** gombot. A helyi projekt változatlan marad. A következő összehasonlításban ismét láthatod a kihagyott változásokat.
+
+Részleges kijelölésnél a távoli változat átvétele szünetel. A soronkénti mentés mindkét oldalon létező és írható fájloknál használható. Vegyes sorvégjelek, 500-nál több változás vagy túl nagy összehasonlítás esetén csak a teljes fájl menthető.
+
+A **Fájltörténet** gomb a kiválasztott ág összehasonlításkor rögzített állapotától indul. Az adott útvonal legutóbbi 20 commitjáról megmutatja a rövid azonosítót, az üzenetet, a szerzőt és a dátumot. A hivatkozás a GitHub commitoldalát nyitja meg. Átnevezés előtti bejegyzéseket a korábbi útvonalon keress.
 
 #### Teljes projekt mentése és letöltése
 

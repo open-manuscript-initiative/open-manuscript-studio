@@ -1,0 +1,40 @@
+const en = {
+  data: 'Import data', file: 'Data file', sheet: 'Worksheet', use: 'Load into draft', delimiter: 'CSV separator',
+  auto: 'Automatic', hint: 'CSV, JSON or XLSX. Review the JSON draft before inserting. Tables use text cells and cached values. Hidden from publication by default, included in the project.',
+  invalid: 'Check the file, separator, worksheet and limits (10,000 cells, 256 KiB of JSON).', duplicate: 'This data path already exists.',
+  book: 'Notebook', cell: 'Cell', add: 'Add cell', run: 'Run cell', all: 'Run all cells', edit: 'Edit cell', clear: 'Clear outputs',
+  replay: 'Replay preceding Python cells', replayHint: 'Each run starts fresh. Replay executes earlier cells again and hides their output.',
+  isolated: 'Each cell runs separately with the project dependencies.', limit: 'Up to 50 cells and 256 KiB of code.',
+  insert: 'Insert cell output as text', stale: 'Code or dependencies changed. Run again.',
+  record: 'Run details', engine: 'Runtime', inputs: 'Inputs and versions', parameters: 'Parameters', entry: 'Entry file',
+  paramsHint: 'Use omi.params.json for shared parameters. Linked results store the contents up to 16,384 characters, otherwise only a digest. Avoid secrets.',
+  exception: 'Pause on exception', log: 'Log message', logHint: 'A message logs without stopping. Insert a value with {data.rows[0]}. Watch paths also accept dots and indices.',
+  logs: 'Logpoints', more: 'Log limit reached', raised: 'Exception', failed: 'Uncaught error at the last traced statement',
+};
+const hu: typeof en = {
+  data: 'Adatfájl importálása', file: 'Adatfájl', sheet: 'Munkalap', use: 'Betöltés a piszkozatba', delimiter: 'CSV-elválasztó',
+  auto: 'Automatikus', hint: 'CSV, JSON vagy XLSX. Beszúrás előtt ellenőrizd a JSON-piszkozatot. A táblázat cellái szövegként, a képletek mentett értékkel kerülnek be. Alapból rejtett a kiadványban, a projektben megmarad.',
+  invalid: 'Ellenőrizd a fájlt, az elválasztót, a munkalapot és a korlátokat (10 000 cella, 256 KiB JSON).', duplicate: 'Ez az adatfájl már létezik.',
+  book: 'Munkafüzet', cell: 'Cella', add: 'Cella hozzáadása', run: 'Cella futtatása', all: 'Összes cella futtatása', edit: 'Cella szerkesztése', clear: 'Kimenetek törlése',
+  replay: 'Korábbi Python-cellák újrafuttatása', replayHint: 'Minden futás új környezetben indul. Újrafuttatáskor az előző cellák is lefutnak, kimenetük rejtve marad.',
+  isolated: 'Minden cella külön fut a projektfüggőségekkel.', limit: 'Legfeljebb 50 cella és 256 KiB kód.',
+  insert: 'Cellakimenet beszúrása szövegként', stale: 'A kód vagy a függőségek megváltoztak. Futtasd újra.',
+  record: 'Futtatási adatok', engine: 'Futtatókörnyezet', inputs: 'Bemenetek és verziók', parameters: 'Paraméterek', entry: 'Indítófájl',
+  paramsHint: 'Közös paraméterekhez használd az omi.params.json fájlt. A kapcsolt eredmény 16 384 karakterig a tartalmát is menti, afölött csak a lenyomatát. Titkos adatot ne adj meg.',
+  exception: 'Megállás kivételnél', log: 'Naplóüzenet', logHint: 'Üzenet megadásakor a futás megállás nélkül naplóz. Érték beszúrása például {data.rows[0]}. A figyelt változóknál is használhatsz pontot és indexet.',
+  logs: 'Naplózási pontok', more: 'A napló elérte a méretkorlátot', raised: 'Kivétel', failed: 'Kezeletlen hiba az utolsó követett utasításnál',
+};
+const de: typeof en = {
+  data: 'Daten importieren', file: 'Datendatei', sheet: 'Arbeitsblatt', use: 'In Entwurf laden', delimiter: 'CSV-Trennzeichen',
+  auto: 'Automatisch', hint: 'CSV, JSON oder XLSX. JSON vor dem Einfügen prüfen. Tabellen enthalten Text und gespeicherte Werte. Im Projekt enthalten, in der Publikation standardmäßig ausgeblendet.',
+  invalid: 'Datei, Trennzeichen, Blatt und Grenzen prüfen (10.000 Zellen, 256 KiB JSON).', duplicate: 'Diese Datendatei existiert bereits.',
+  book: 'Notizbuch', cell: 'Zelle', add: 'Zelle hinzufügen', run: 'Zelle ausführen', all: 'Alle Zellen ausführen', edit: 'Zelle bearbeiten', clear: 'Ausgaben löschen',
+  replay: 'Vorige Python-Zellen erneut ausführen', replayHint: 'Jeder Lauf startet neu. Die Wiederholung führt frühere Zellen ohne Ausgabe erneut aus.',
+  isolated: 'Jede Zelle läuft separat mit Projektabhängigkeiten.', limit: 'Maximal 50 Zellen und 256 KiB Code.',
+  insert: 'Zellenausgabe als Text einfügen', stale: 'Code oder Abhängigkeiten geändert. Erneut ausführen.',
+  record: 'Ausführungsdetails', engine: 'Laufzeit', inputs: 'Eingaben und Versionen', parameters: 'Parameter', entry: 'Startdatei',
+  paramsHint: 'omi.params.json für gemeinsame Parameter verwenden. Verknüpfte Ergebnisse speichern bis zu 16.384 Zeichen den Inhalt, darüber nur den Hashwert. Keine Geheimnisse eintragen.',
+  exception: 'Bei Ausnahme anhalten', log: 'Protokollmeldung', logHint: 'Eine Meldung protokolliert ohne Halt. Werte mit {data.rows[0]} einfügen. Punkte und Indizes sind auch bei beobachteten Variablen möglich.',
+  logs: 'Protokollpunkte', more: 'Protokolllimit erreicht', raised: 'Ausnahme', failed: 'Unbehandelter Fehler bei der letzten verfolgten Anweisung',
+};
+export const computation = (lang: string) => lang.startsWith('hu') ? hu : lang.startsWith('de') ? de : en;

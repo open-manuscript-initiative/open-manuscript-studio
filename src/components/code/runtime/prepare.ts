@@ -4,7 +4,7 @@ import sql from '@antonz/sqlite-wasi/dist/sqlite.wasm?url';
 import javascript from 'quickjs-wasi/quickjs.wasm?url';
 import { boundedModule, type Runnable } from './protocol';
 
-const assets = { lua, python, sql, javascript, typescript: javascript };
+const assets = { r: python, lua, python, sql, javascript, typescript: javascript };
 
 export async function prepare(language: Runnable, signal: AbortSignal) {
   const response = await fetch(assets[language], { signal, credentials: 'omit', redirect: 'error' });

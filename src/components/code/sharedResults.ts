@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import type { HocuspocusProvider } from '@hocuspocus/provider';
-import { codeFileName, runDigest, sourceDigest, sourceLanguage } from '../../editor/codeDocument';
+import { projectFileName, runDigest, sourceDigest, sourceLanguage } from '../../editor/codeDocument';
 import { OMI_VISUAL_NODE } from '../../editor/continuousManuscriptDocument';
 import type { DataVisual } from '../../model/refreshVisualData';
 import { restoredResult, type CheckedResult, type Proposal } from './publicationResults';
@@ -65,7 +65,7 @@ function resolveTargets({ document, roots }: SharedResultsSession, items: Checke
       const language = sourceLanguage(source.getAttribute('language'));
       const raw = source.getAttribute('omiSourceName');
       if (language !== expected.language || (project &&
-        codeFileName(typeof raw === 'string' ? raw : 'source', language) !== expected.name)) return;
+        projectFileName(typeof raw === 'string' ? raw : 'source', language) !== expected.name)) return;
       let text = '';
       for (const part of source.toArray()) {
         if (!(part instanceof Y.XmlText)) return;

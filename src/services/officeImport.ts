@@ -8,6 +8,7 @@ import {
   createTextBoxBlock,
   createTableBlock,
   MAX_VISUAL_IMPORT_BYTES,
+  MAX_TABLE_CELLS,
   parseDelimitedTable,
 } from '../model/visualBlocks';
 import type {
@@ -399,25 +400,63 @@ async function readSharedStrings(archive: ZipArchive): Promise<string[]> {
   );
 }
 
-function parseWorksheet(xmlText: string, sharedStrings: string[]): string[][] {
+// Read only explicitly chosen worksheet data. Never follow external
+// relationships or execute formulas, macros or embedded objects.
+export async function projectSheets(buffer: ArrayBuffer) {
+  const archive = new ZipArchive(buffer, 4 * 1024 * 1024);
+  const names = archive.names().filter(path => /^xl\/worksheets\/sheet\d+\.xml$/i.test(path));
+  if (!names.length) throw new Error('No worksheet');
+  let sheets = names.map(path => ({ path, label: path.split('/').pop()! }));
+  if (archive.has('xl/workbook.xml') && archive.has('xl/_rels/workbook.xml.rels')) {
+    const rels = parseXml(await archive.text('xl/_rels/workbook.xml.rels'));
+    const paths = new Map(descendantsByLocalName(rels, 'Relationship').flatMap(rel => {
+      const target = rel.getAttribute('Target') ?? '';
+      const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target;
+      const id = rel.getAttribute('Id');
+      return id && names.includes(path) && rel.getAttribute('TargetMode') !== 'External' ? [[id, path] as const] : [];
+    }));
+    const book = parseXml(await archive.text('xl/workbook.xml'));
+    sheets = descendantsByLocalName(book, 'sheet').flatMap(sheet => {
+      const path = paths.get(attributeByLocalName(sheet, 'id') ?? '');
+      return path ? [{ path, label: sheet.getAttribute('name') ?? path }] : [];
+    });
+  }
+  if (!sheets.length) throw new Error('No worksheet');
+  const strings = await readSharedStrings(archive);
+  return sheets.map(({ path, label }) => ({ label, read: async () =>
+    parseWorksheet(await archive.text(path), strings, true) }));
+}
+
+function parseWorksheet(xmlText: string, sharedStrings: string[], project = false): string[][] {
   const xml = parseXml(xmlText);
   const rows = descendantsByLocalName(xml, 'row');
   const matrix: string[][] = [];
   let maxColumn = 0;
+  let expanded = 0;
 
   for (const rowElement of rows) {
     const rowIndex = Math.max(0, Number(rowElement.getAttribute('r') ?? matrix.length + 1) - 1);
+    if (project && (!Number.isSafeInteger(rowIndex) || rowIndex >= MAX_TABLE_CELLS)) throw new Error('Invalid row');
     const row = matrix[rowIndex] ?? [];
     for (const cell of directChildrenByLocalName(rowElement, 'c')) {
       const reference = cell.getAttribute('r') ?? '';
-      const column = excelColumnIndex(reference);
+      const column = project && !reference ? row.length : excelColumnIndex(reference);
+      if (project && (!Number.isSafeInteger(column) || column >= MAX_TABLE_CELLS ||
+          (firstDescendant(cell, 'f') && !firstDescendant(cell, 'v')))) throw new Error('Invalid or uncached cell');
       maxColumn = Math.max(maxColumn, column);
       row[column] = readExcelCell(cell, sharedStrings);
+      // A shared string can be referenced thousands of times. Bound the expansion before JSON encoding.
+      if (project && (expanded += row[column]!.length) > 256 * 1024) throw new Error('Oversized worksheet');
     }
     matrix[rowIndex] = row;
   }
 
   const width = maxColumn + 1;
+  if (project) {
+    if (!matrix.length || width * matrix.length > MAX_TABLE_CELLS) throw new Error('Invalid sheet size');
+    return Array.from({ length: matrix.length }, (_, i) =>
+      Array.from({ length: width }, (_, j) => matrix[i]?.[j] ?? ''));
+  }
   return matrix.map((row) =>
     Array.from({ length: width }, (_, index) => row[index] ?? ''),
   );
@@ -653,7 +692,10 @@ class ZipArchive {
   private readonly buffer: ArrayBuffer;
   private readonly entries: Map<string, ZipEntry>;
 
-  constructor(buffer: ArrayBuffer) {
+  private readonly partLimit?: number;
+
+  constructor(buffer: ArrayBuffer, partLimit?: number) {
+    this.partLimit = partLimit;
     this.buffer = buffer;
     this.entries = parseZipEntries(buffer);
   }
@@ -673,6 +715,7 @@ class ZipArchive {
   async bytes(name: string): Promise<Uint8Array> {
     const entry = this.entries.get(name);
     if (!entry) throw new Error(`ZIP entry not found: ${name}`);
+    if (this.partLimit && entry.uncompressedSize > this.partLimit) throw new Error('Oversized sheet');
     const view = new DataView(this.buffer);
     const offset = entry.localHeaderOffset;
     if (view.getUint32(offset, true) !== 0x04034b50) {
@@ -685,7 +728,10 @@ class ZipArchive {
       this.buffer.slice(dataOffset, dataOffset + entry.compressedSize),
     );
 
-    if (entry.method === 0) return compressed;
+    if (entry.method === 0) {
+      if (this.partLimit && compressed.length !== entry.uncompressedSize) throw new Error('Invalid ZIP size');
+      return compressed;
+    }
     if (entry.method !== 8) {
       throw new Error(`Unsupported ZIP compression method ${entry.method} in ${name}.`);
     }
@@ -693,6 +739,20 @@ class ZipArchive {
     const stream = new Blob([compressed]).stream().pipeThrough(
       new DecompressionStream('deflate-raw'),
     );
+    if (this.partLimit) {
+      const reader = stream.getReader();
+      const bytes = new Uint8Array(entry.uncompressedSize);
+      let offset = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (offset + value.length > bytes.length) { await reader.cancel(); throw new Error('Invalid ZIP size'); }
+        bytes.set(value, offset);
+        offset += value.length;
+      }
+      if (offset !== bytes.length) throw new Error('Truncated ZIP entry');
+      return bytes;
+    }
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }
 }

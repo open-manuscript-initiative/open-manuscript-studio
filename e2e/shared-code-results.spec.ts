@@ -1,3 +1,4 @@
+import { samplePlot } from '../src/model/functionPlot';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import * as Y from 'yjs';
@@ -409,5 +410,31 @@ test('composite key columns are remembered independently for a table and chart w
       await page.keyboard.press('Escape');
     }
     expect(client.writes).toBe(0);
+  } finally { room.destroy(); }
+});
+
+test('shared function plot compares the original axes and restores the whole graph', async ({ page }) => {
+  const room = seed();
+  try {
+    const chart = room.getXmlFragment('section-one').get(3) as Y.XmlElement;
+    const initial = chart.getAttribute('omiVisual') as unknown as Record<string, unknown>;
+    const previous = samplePlot({ expressions: ['1/x'], xMin: -2, xMax: 2, yMin: -3, yMax: 3, xLabel: 'Time' })!;
+    const current = samplePlot({ expressions: ['x^2'], xMin: -5, xMax: 5, xLabel: 'Distance' })!;
+    chart.setAttribute('omiVisual', { ...initial, ...current, resultHistory: { previous: [previous] } } as unknown as string);
+    await join(page, room, 'EDITOR');
+    const history = page.locator('.omi-linked-history');
+    await history.locator('summary').click();
+    await history.getByRole('button', { name: 'Compare with current' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare results' });
+    const graphs = dialog.locator('svg[data-chart-type="function"]');
+    await expect(graphs).toHaveCount(2);
+    await expect(graphs.first()).toContainText('Time');
+    await expect(graphs.last()).toContainText('Distance');
+    await dialog.getByRole('button', { name: 'Close comparison' }).click();
+    await history.getByRole('button', { name: 'Restore this result' }).click();
+    await history.getByRole('button', { name: 'Confirm restore' }).click();
+    await expect(history).toContainText('Restored by Test EDITOR');
+    await expect(page.locator('.omi-chart-block svg[data-chart-type="function"]')).toContainText('Time');
+    expect(chart.getAttribute('omiVisual')).toMatchObject({ ...previous, showLegend: false });
   } finally { room.destroy(); }
 });

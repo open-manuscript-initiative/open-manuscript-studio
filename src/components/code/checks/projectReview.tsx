@@ -1,3 +1,4 @@
+import { literalRepair } from './literalRepair';
 import { useMemo, useState } from 'react';
 import { repairOptions, type Repair } from './referenceEdit';
 import { dependencyImpact } from './dependencyImpact';
@@ -12,6 +13,7 @@ import { missingSourceName, fileLimit, isTyped, projectLimit, scripts, type Proj
 import type { CheckSession } from './workerSession';
 
 export interface Review {
+  openFiles?: Unit[];
   workspace?: NonNullable<CodeTarget>['workspace'];
   sourceId?: string;
   name?: string;
@@ -29,9 +31,9 @@ type Unit = ProjectFile & { id: string };
 
 // The edited file is always index zero. IDs are used only for navigation,
 // never as compiler paths or substitutes for an ambiguous file name.
-export function siblings(workspace: Review['workspace'], sourceId?: string) {
+export function siblings(workspace: Review['workspace'], sourceId?: string, openFiles?: Unit[]) {
   if (!workspace) return;
-  const sources = projectFiles(workspace.doc).filter(file => file.id !== sourceId);
+  const sources = (openFiles ?? projectFiles(workspace.doc)).filter(file => file.id !== sourceId);
   const size = sources.reduce((sum, file) => sum + file.source.length, 0);
   return size > projectLimit || sources.length >= fileLimit ? 'projectLimit' : sources;
 }
@@ -61,7 +63,7 @@ export async function inspectProject(input: ProjectInput, syntax: CheckSession, 
 }
 
 export function message(copy: ReturnType<typeof checkCopy>, item: Issue) {
-  return copy.rules[item.rule] + (item.code ? ' TS' + item.code + ' · ' + item.detail : '');
+  return copy.rules[item.rule] + (item.code ? ' TS' + item.code + ' · ' + item.detail : item.detail ? ' · ' + item.detail : '');
 }
 
 type ApplyRepair = (item: Issue, choice: Repair) => void;
@@ -87,7 +89,7 @@ function RepairPicker({ choices, item, busy, copy, apply }: {
 export function ProjectReview({ files, reports, copy, review, settings, jump, repair }: {
   files: Unit[]; reports: ProjectReport; copy: ReturnType<typeof checkCopy>; review: Review;
   repair: ApplyRepair;
-  settings: Pick<CheckFocus, 'auto' | 'typed' | 'js'>; jump: (pos: { from: number; to: number }) => void;
+  settings: Pick<CheckFocus, 'auto' | 'typed' | 'js' | 'pythonTypes'>; jump: (pos: { from: number; to: number }) => void;
 }) {
   const [trace, setTrace] = useState<{ file: number; from: number; to: number }>();
   const impact = useMemo(() => dependencyImpact(reports), [reports]);
@@ -126,6 +128,7 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
         {text && <ol>{report.issues.map((item, index) => {
           const line = text.lineAt(item.from);
           const error = severity(item.rule) === 'error';
+          const fix = !i && literalRepair(file.source, item);
           const expanded = trace?.file === i && trace.from === item.from && trace.to === item.to;
           const name = review.sourceId && files.length < fileLimit && missingSourceName(file, item);
           return <li key={index}><button type="button" onClick={() => go(i, item)}
@@ -134,6 +137,7 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
             <code>{line.number}:{item.from - line.from + 1}</code>
             {message(copy, item)}
           </button>
+          {fix && <button type="button" disabled={review.busy} onClick={() => repair(item, fix)}>{fix.name}</button>}
           {item.rule === 'cycle' && <div className="code-cycle">
             <button type="button" aria-expanded={expanded}
               onClick={() => setTrace(expanded ? undefined : { file: i, from: item.from, to: item.to })}>

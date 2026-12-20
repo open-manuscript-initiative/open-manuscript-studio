@@ -1,3 +1,5 @@
+import { samplePlot } from '../src/model/functionPlot.ts';
+import { createChartBlock } from '../src/model/visualBlocks.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -9,7 +11,7 @@ import { serializeOmiJson } from '../src/services/exportOmi.ts';
 import { buildOmiContainer } from '../src/services/omiContainer.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
 import { clearMemoryAssetCache, getAssetPayload, putAssetPayload } from '../src/services/assetRepository.ts';
-import { commitManuscriptRevision, extractManuscriptState } from '../src/model/versioning.ts';
+import { commitManuscriptRevision, createInitialVersioningEnvelope, extractManuscriptState } from '../src/model/versioning.ts';
 import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -131,3 +133,19 @@ async function waitFor(condition: () => boolean) {
   }
   assert.fail('Android document receiver did not finish');
 }
+
+test('function plot formulas and empty samples survive OMI JSON and ZIP reopening', async () => {
+  const plot = samplePlot({ expressions: ['1/x', 'sqrt(x)'], xMin: -2, xMax: 2, xLabel: 'Idő' })!;
+  const state = extractManuscriptState(createVersionedTestManuscript());
+  state.sections[0]!.blocks.push(createChartBlock(plot.cells, { functionPlot: plot.functionPlot }));
+  const document = { ...state, ...createInitialVersioningEnvelope(state, { summary: 'Plot', timestamp: state.updatedAt, completeness: 'complete' }) };
+  const packed = await buildOmiContainer(document);
+  assert.equal(packed.validForExport, true);
+  for (const bytes of [encode(serializeOmiJson(document)), packed.bytes]) {
+    const { manuscript: reopened } = await readLocalManuscriptBytes(bytes);
+    const chart = reopened.sections[0]!.blocks.at(-1)?.visual;
+    assert.equal(chart?.kind, 'chart');
+    assert.deepEqual(chart.functionPlot, plot.functionPlot);
+    assert.deepEqual(chart.cells, plot.cells);
+  }
+});

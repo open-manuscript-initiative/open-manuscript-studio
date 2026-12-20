@@ -20,7 +20,7 @@ function scan(file: ProjectFile) {
 export function planRename(files: ProjectFile[], previous: string): RenameReport {
   if (!withinBudget(files) || !validRename(previous, files[0]!.name)) return 'unsupported';
   const name = files[0]!.name;
-  const old = fileIndex([{ name: previous }, ...files.slice(1)]);
+  const old = fileIndex([{ ...files[0]!, name: previous }, ...files.slice(1)]);
   const next = fileIndex(files);
   if (old.lookup(previous).length !== 1 || next.lookup(name).length !== 1) return 'conflict';
   const edits: RenameEdit[] = [];
@@ -31,8 +31,9 @@ export function planRename(files: ProjectFile[], previous: string): RenameReport
     const pieces: string[] = [];
     let offset = 0;
     for (const ref of refs) {
-      const was = resolveReference(old, file.language, ref);
-      const now = resolveReference(next, file.language, ref);
+      if (ref.pythonBinding === 'nested' && ref.name.startsWith(previous.slice(0, -3) + '/')) return 'unsupported';
+      const was = resolveReference(old, file.language, ref, file.name);
+      const now = resolveReference(next, file.language, ref, file.name);
       if (was.length === 1 && was[0] === 0) {
         const after = replacement(file, ref, name, next, 0);
         if (!after || ref.from < offset) return 'unsupported';
@@ -48,7 +49,7 @@ export function planRename(files: ProjectFile[], previous: string): RenameReport
     const checked = scan(updated[index]!);
     if (!checked || checked.length !== refs.length) return 'unsupported';
     for (const [i, ref] of checked.entries()) {
-      if (resolveReference(next, file.language, ref).join() !== resolveReference(old, file.language, refs[i]!).join()) return 'conflict';
+      if (resolveReference(next, file.language, ref, file.name).join() !== resolveReference(old, file.language, refs[i]!, file.name).join()) return 'conflict';
     }
   }
   return withinBudget(updated) ? edits : 'incomplete';

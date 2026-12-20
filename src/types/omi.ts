@@ -438,11 +438,35 @@ export interface OmiResultChange {
   action: 'created' | 'updated' | 'restored';
 }
 
+/** Editor-only provenance. No source text, console input or machine identifiers. */
+export interface OmiCodeRun {
+  at: string;
+  entry: string;
+  language: string;
+  runtime: string;
+  digest: string;
+  inputs: { path: string; digest: string }[];
+  packages: string[];
+  parameters?: string;
+}
+
+export interface OmiFunctionPlot {
+  expressions: string[];
+  xMin: number;
+  xMax: number;
+  yMin?: number;
+  yMax?: number;
+  xLabel?: string;
+  yLabel?: string;
+}
+
 export interface OmiResultVersion {
+  functionPlot?: OmiFunctionPlot;
   cells: string[][];
   sourceCodeDigest?: string;
   /** Editor-only import keys used for dependency freshness. */
   sourceCodeInputs?: string[];
+  sourceCodeRun?: OmiCodeRun;
   change?: OmiResultChange;
 }
 
@@ -460,6 +484,7 @@ export interface OmiTableBlockData {
   sourceCodeDigest?: string;
   /** Editor-only import keys used for dependency freshness. */
   sourceCodeInputs?: string[];
+  sourceCodeRun?: OmiCodeRun;
   resultHistory?: OmiResultHistory;
   /** Rectangular cell matrix. Cell text is scholarly data, not presentation HTML. */
   cells: string[][];
@@ -494,6 +519,8 @@ export type OmiChartType = 'bar' | 'horizontal-bar' | 'stacked-bar' | 'stacked-1
 export type OmiChartStyle = 'color' | 'editorial' | 'monochrome' | 'contrast';
 
 export interface OmiChartBlockData {
+  /** Cartesian coordinates in cells, with empty ordinates marking gaps. */
+  functionPlot?: OmiFunctionPlot;
   kind: 'chart';
   /** Optional manuscript code block for user-confirmed refresh suggestions. */
   sourceCodeBlockId?: string;
@@ -501,6 +528,7 @@ export interface OmiChartBlockData {
   sourceCodeDigest?: string;
   /** Editor-only import keys used for dependency freshness. */
   sourceCodeInputs?: string[];
+  sourceCodeRun?: OmiCodeRun;
   resultHistory?: OmiResultHistory;
   chartType: OmiChartType;
   /** Presentation only: source cells remain canonical and editable. */

@@ -50,3 +50,20 @@
   min-height: 2.5rem; border-radius: .4rem; font: 13px/1.45 monospace; background: #f0f6f7; color: #233642;
 }
 .omi-github mark { background: #ffe6a9; color: inherit; }
+.omi-github .github-branches { width: 100%; }
+.omi-github .github-branches summary { cursor: pointer; font-weight: 600; }
+.omi-github .github-branches p { margin: .5rem 0; }
+.omi-github textarea {
+  display: block; width: 100%; box-sizing: border-box; resize: vertical; font: 14px/1.45 monospace;
+  color: #233642; background: #fff; padding: .6rem; border: 1px solid #adbec6; border-radius: .4rem;
+}
+.omi-github .github-merge { display: grid; gap: .7rem; grid-template-columns: minmax(0, 1fr); }
+.omi-github .github-merge > section { border-top: 1px solid #c8d6dc; padding-block: .6rem; }
+.omi-github .github-conflict { margin: .6rem 0; border-inline-start: .2rem solid #a25429; padding-inline-start: .5rem; box-sizing: border-box; }
+.omi-github .github-merge .diff > div { min-width: 0; }
+.omi-github .github-merge summary { cursor: pointer; color: #275d70; padding-block: .4rem; }
+.omi-github .github-lines { max-height: 36dvh; overflow: auto; margin-block: .6rem; }
+.omi-github .github-lines summary { cursor: pointer; font-weight: 600; }
+.omi-github .github-lines :is(del, ins) { display: block; white-space: pre-wrap; padding: .2rem; }
+.omi-github .github-lines del { background: #ffe6e4; color: #7a2422; }
+.omi-github .github-lines ins { background: #e2f5ea; color: #17593a; }

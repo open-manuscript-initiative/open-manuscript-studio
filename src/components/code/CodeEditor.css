@@ -1,98 +1,257 @@
+@import '../../styles/publication-surfaces.css';
+
 .omi-code-editor {
+  --code-accent: #6d2130;
+  --code-muted: var(--omi-editor-text-muted, #52647a);
+  --code-paper: var(--omi-editor-surface, white);
+  --code-border: var(--omi-border, var(--omi-workspace-rule));
   box-sizing: border-box;
-  width: 100vw;
-  height: 100dvh;
+  width: calc(100vw - 1.5rem);
+  height: calc(100dvh - 1.5rem);
   max-width: none;
   max-height: none;
   padding: 0;
-  margin: 0;
-  border: none;
+  margin: auto;
+  border: 1px solid var(--omi-workspace-frame);
+  border-top: 3px solid var(--code-accent);
+  border-radius: .55rem;
+  box-shadow: 0 16px 54px #10152040;
   overflow: hidden;
-  color: #25282d;
-  background: #fff;
-  font: 14px/1.4 system-ui, sans-serif;
+  color: var(--omi-editor-text, #1e293b);
+  background: var(--code-paper);
+  font: inherit;
+  font-size: .82rem;
+  line-height: 1.4;
   color-scheme: light;
 }
 .omi-code-editor[open] { display: flex; flex-direction: column; }
-.omi-code-editor::backdrop { background: #25282d80; }
-.omi-code-editor :is(.code-title, .code-tools, .code-status) {
+.omi-code-editor::backdrop { background: #10152099; }
+.omi-code-editor [hidden] { display: none !important; }
+.omi-code-editor :is(.code-title, .code-tools, .code-status, .code-dock-title) {
   display: flex;
+  flex: none;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 18px;
-  border-bottom: 1px solid #e1e4e6;
+  gap: .4rem;
+  padding: .3rem .65rem;
+  border-bottom: 1px solid var(--code-border);
 }
-.omi-code-editor .code-title { gap: 12px; color: #6d2130; background: #faf8f6; }
-.omi-code-editor .code-title strong { font-size: 17px; }
-.omi-code-editor .code-title span { color: #60636b; }
-.omi-code-editor .code-title button, .omi-code-editor .code-apply { margin-left: auto; }
-.omi-code-editor :is(.code-title, .code-tools, .code-status) :is(button, select, .code-name) {
+.omi-code-editor :is(.code-title, .code-tools, .code-status, .code-dock-title, .code-rail) :where(button, select, .code-name) {
   box-sizing: border-box;
-  border: 1px solid #d5d9de;
-  border-radius: 6px;
-  min-height: 36px;
-  padding: 6px 10px;
+  border: 1px solid var(--code-border);
+  border-radius: .35rem;
+  min-height: 2rem;
+  padding: .3rem .55rem;
   color: inherit;
-  background: #fff;
+  background: var(--code-paper);
   font: inherit;
+  min-width: 0;
 }
-.omi-code-editor .code-name { flex: 1; min-width: 90px; }
-.omi-code-editor :is(.code-title, .code-tools, .code-status) button {
+.omi-code-editor :is(.code-title, .code-tools, .code-status, .code-dock-title, .code-rail) button {
   display: inline-flex;
-  gap: 7px;
   align-items: center;
+  justify-content: center;
+  gap: .35rem;
   cursor: pointer;
-  border-color: transparent;
+  font-size: .78rem;
+  font-weight: 550;
   white-space: nowrap;
 }
-.omi-code-editor button svg { width: 18px; height: 18px; }
-.omi-code-editor button:disabled { opacity: .5; cursor: default; }
-.omi-code-editor :is(.code-title, .code-tools) button:is(:hover, [aria-pressed=true]) {
-  color: #6d2130;
-  background: #f5e9ec;
+.omi-code-editor button svg { width: 17px; height: 17px; flex: none; }
+.omi-code-editor button:disabled { opacity: .48; cursor: default; }
+.omi-code-editor :is(button, select, input, textarea, summary):focus-visible {
+  outline: 2px solid var(--omi-workspace-focus);
+  outline-offset: -2px;
 }
-.omi-code-editor :is(button, select, input):focus-visible { outline: 2px solid #275d70; }
-.omi-code-editor .code-options { padding-block: 4px; background: #f8f9fa; }
-.omi-code-editor .code-options button { background: transparent; }
+.omi-code-editor :is(input[type=checkbox],input[type=radio]) { accent-color: var(--code-accent); margin: 0; }
+.omi-code-editor .code-title { flex-wrap: nowrap; gap: .65rem; }
+.omi-code-editor .code-title h2 {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 0;
+  white-space: nowrap;
+  font-size: .97rem;
+  font-weight: 650;
+}
+.omi-code-editor :is(.code-title h2, .code-dock-title) svg { color: var(--code-accent); width: 20px; height: 20px; flex: none; }
+.omi-code-editor .code-title .code-collapse[aria-expanded=false] { color: var(--code-accent); background: #6d213017; }
+.omi-code-editor[data-compact=true] :is(.code-rail, .code-options:not(:has(.code-recovery, [role=alert]))) { display: none; }
+.omi-code-editor .code-context {
+  color: var(--code-muted);
+  font-size: .78rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.omi-code-editor .code-title .code-palette-button {
+  margin-inline-start: auto;
+  font-weight: 500;
+  color: var(--code-muted);
+  background: var(--omi-workspace-toolbar);
+}
+.omi-code-editor .code-palette-button kbd {
+  font: 11px/1.5 ui-monospace, monospace;
+  margin-inline-start: .7rem;
+  padding-inline: .35rem;
+  border-radius: .25rem;
+  background: var(--omi-workspace-switch);
+}
+.omi-code-editor :is(.code-execution, .code-run-action, .code-edit-actions, .code-action-group, .code-preferences, .code-zoom) {
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+}
+.omi-code-editor :is(.code-title > button:last-child, .code-title .code-collapse, .code-dock-title button, .code-action-group button, .code-execution button:not(.code-run,.code-stop), .code-zoom button) {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: .45rem;
+}
+.omi-code-editor :is(.code-title, .code-tools, .code-status, .code-dock-title, .code-rail) button:is(:hover:not(:disabled),[aria-pressed=true],.code-check-button[aria-expanded=true],.code-options-toggle[aria-expanded=true]) {
+  color: var(--omi-workspace-active);
+  border-color: #6d21305e;
+  background: #6d213017;
+}
+.omi-code-editor .code-title .code-run { background: #185e52; border-color: #185e52; color: white; }
+.omi-code-editor .code-title .code-run:hover:not(:disabled) { background: #104a40; color: white; }
+.omi-code-editor .code-title .code-stop { background: #862238; color: white; }
+.omi-code-editor .code-title .code-stop:hover:not(:disabled) { background: #671529; color: white; }
+.omi-code-editor .code-file-actions, .omi-code-editor .code-options { background: var(--omi-workspace-toolbar); }
+.omi-code-editor .code-file-actions .code-name {
+  flex: 1;
+  min-width: 5rem;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+}
+.omi-code-editor .code-name[aria-invalid=true] { border-color: #a62232; }
+.omi-code-editor .code-options { padding-block: .2rem; }
+.omi-code-editor .code-edit-actions { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.omi-code-editor .code-action-group { flex: none; gap: .08rem; }
+.omi-code-editor .code-action-group + .code-action-group {
+  border-inline-start: 1px solid var(--code-border);
+  padding-inline-start: .3rem;
+}
+.omi-code-editor .code-options .code-options-toggle { display: none; }
+.omi-code-editor .code-preferences { flex-wrap: wrap; margin-inline-start: auto; gap: .3rem .9rem; font-size: .77rem; }
+.omi-code-editor .code-pref, .omi-code-editor .code-publication { display: inline-flex; gap: .35rem; align-items: center; cursor: pointer; }
+.omi-code-editor .code-local-saved { order: -1; color: #185e52; font-size: .75rem; }
+.omi-code-editor .code-workspace { display: flex; flex: 1 1 0; min-height: 0; }
+.omi-code-editor .code-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .25rem;
+  padding: .4rem .25rem;
+  border-inline-end: 1px solid var(--code-border);
+  background: var(--omi-workspace-toolbar);
+  flex: none;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.omi-code-editor .code-rail button {
+  flex: none;
+  flex-direction: column;
+  gap: .28rem;
+  background: transparent;
+  border-color: transparent;
+  padding: .55rem .28rem;
+  color: #334155;
+  min-width: var(--omi-workspace-rail);
+  font-size: .7rem;
+}
+.omi-code-editor .code-rail button svg { width: 20px; height: 20px; }
+.omi-code-editor .code-rail button[aria-pressed=true] { box-shadow: inset 3px 0 var(--code-accent); }
+.omi-code-editor .code-center { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; }
+.omi-code-editor .code-dock {
+  order: 1;
+  flex: 0 0 clamp(21rem, 29vw, 29rem);
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  border-inline-start: 1px solid var(--code-border);
+  background: var(--omi-workspace-toolbar);
+}
+.omi-code-editor .code-dock-title {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  flex-wrap: nowrap;
+  background: var(--code-paper);
+  font-size: .86rem;
+}
+.omi-code-editor .code-dock-title button { margin-inline-start: auto; flex: none; }
+.omi-code-editor .code-dock :is(.code-local,.omi-plot-editor) {
+  max-height: none;
+  min-width: 0;
+  padding: .75rem;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+  font: inherit;
+  color: inherit;
+}
+.omi-code-editor .code-dock .code-local fieldset { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; gap: .65rem; }
+.omi-code-editor .code-dock .code-local label:not(:has(input[type=checkbox])) { display: grid; grid-template-columns: minmax(0, 1fr); }
+.omi-code-editor .code-dock :is(input,textarea,select,button) { min-width: 0; max-width: 100%; }
+.omi-code-editor .code-dock textarea { box-sizing: border-box; resize: vertical; }
+.omi-code-editor .code-dock :is(.code-local,.omi-plot-editor) button {
+  border: 1px solid var(--code-border);
+  background: var(--code-paper);
+  color: var(--code-accent);
+  margin: 0;
+  min-height: 2rem;
+  font-weight: 550;
+}
+.omi-code-editor .code-dock :is(.code-local,.omi-plot-editor) button:hover:not(:disabled) { background: #6d213017; }
+.omi-code-editor .code-dock .omi-plot-editor > div:last-child > button { background: var(--code-accent); color: white; }
+.omi-code-editor .code-dock .omi-plot-editor > div:last-child > button:hover:not(:disabled) { background: var(--omi-workspace-active); }
 .omi-code-editor .code-surface { flex: 1; min-height: 0; min-width: 0; }
-.omi-code-editor .cm-editor { height: 100%; font-size: 15px; }
+.omi-code-editor .cm-editor { height: 100%; font-size: var(--code-size); }
 .omi-code-editor .cm-editor.cm-focused { outline: none; }
 .omi-code-editor .cm-scroller { overflow: auto; font-family: 'Cascadia Mono', Consolas, monospace; line-height: 1.65; }
 .omi-code-editor .cm-content { padding-block: 14px; }
+.omi-code-editor .cm-content:has(> .cm-line:only-child > br:only-child)::before {
+  content: attr(data-empty-hint);
+  position: absolute;
+  pointer-events: none;
+  padding-inline: 1.15rem .5rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font: .85rem/1.65 var(--omi-font-ui, system-ui, sans-serif);
+  color: var(--code-muted);
+}
 .omi-code-editor .cm-line { padding-inline: 14px; }
-.omi-code-editor .cm-gutters { background: #f8f9fa; color: #626977; border-color: #e1e4e6; }
-.omi-code-editor .cm-activeLine, .omi-code-editor .cm-activeLineGutter { background: #275d7010; }
+.omi-code-editor .cm-gutters { background: var(--omi-workspace-toolbar); color: var(--code-muted); border-color: var(--omi-workspace-rule); }
+.omi-code-editor .cm-activeLine { background: #edf3fa; }
+.omi-code-editor .cm-activeLineGutter { background: var(--omi-workspace-switch); color: var(--code-accent); font-weight: 600; }
 .omi-code-editor .code-error { padding: 8px 18px; color: #862238; background: #fcebed; }
 .omi-code-editor .code-status {
-  min-height: 32px;
-  background: #faf8f6;
-  border-top: 1px solid #e1e4e6;
-  gap: 8px 18px;
-  font-size: 13px;
-  color: #4a525c;
+  min-height: 30px;
+  background: var(--omi-workspace-toolbar);
+  border-top: 1px solid var(--code-border);
+  border-bottom: 0;
+  gap: .3rem 1rem;
+  font-size: .77rem;
+  color: var(--code-muted);
+  font-variant-numeric: tabular-nums;
 }
-.omi-code-editor .code-status .code-apply { background: #6d2130; color: white; font-weight: 600; padding-inline: 16px; }
-.omi-code-editor .code-status .code-apply:hover { background: #521721; }
-@media (max-width: 700px) {
-  .omi-code-editor :is(.code-title, .code-tools, .code-status) { padding: 4px 8px; gap: 4px; }
-  .omi-code-editor .code-title span, .omi-code-editor .code-tools button span,
-  .omi-code-editor .code-status span:nth-child(2) { display: none; }
-  .omi-code-editor .code-tools select { max-width: 32vw; padding-inline: 4px; }
-  .omi-code-editor .code-tools button { padding: 8px; }
-  .omi-code-editor .code-status { gap: 4px 10px; }
-  .omi-code-editor .code-status .code-apply { white-space: normal; }
+.omi-code-editor .code-status .code-zoom { margin-inline-start: auto; gap: 0; }
+.omi-code-editor .code-zoom button { font-size: .75rem; min-height: 1.75rem; padding: 0 .4rem; }
+.omi-code-editor .code-status .code-zoom svg { width: 15px; height: 15px; }
+.omi-code-editor .code-status .code-apply {
+  background: var(--code-accent);
+  color: white;
+  font-weight: 600;
+  padding-inline: 1rem;
+  white-space: normal;
 }
-
-.omi-code-editor .code-run-action, .omi-code-editor .code-stop { margin-inline-start: auto; }
-.omi-code-editor .code-tools .code-run { background: #185e52; color: white; }
-.omi-code-editor .code-tools .code-run:hover:not(:disabled) { background: #104a40; color: white; }
-.omi-code-editor .code-tools .code-stop { background: #862238; color: white; }
+.omi-code-editor .code-status .code-apply:hover:not(:disabled) { background: var(--omi-workspace-active); color: white; }
 .omi-code-editor .code-output {
   display: flex;
   flex-direction: column;
   max-height: 34dvh;
   min-height: 0;
+  overflow: auto;
   background: #f7f9fa;
   border-top: 1px solid #d5d9de;
 }
@@ -122,9 +281,6 @@
   overflow: auto;
 }
 @media (max-width: 700px) {
-  .omi-code-editor .code-options { gap: 2px; }
-  .omi-code-editor .code-options button { padding: 5px; }
-  .omi-code-editor .code-options select { max-width: 25vw; }
   .omi-code-editor .code-output > div { padding: 4px 8px; gap: 6px; }
 }
 
@@ -196,12 +352,7 @@
 .omi-code-editor .code-links .code-tools button { color: #6d2130; white-space: normal; }
 .omi-code-editor .code-data-options .code-suggested { font-weight: 600; color: #185e52; }
 .omi-code-editor .code-publication {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px;
-  font-size: 13px;
-  cursor: pointer;
+  padding: .25rem;
 }
 .omi-code-editor .code-publication:has(:checked) { color: #6d2130; background: #f5e9ec; border-radius: 6px; }
 .omi-code-editor .code-outdated {
@@ -220,7 +371,7 @@
   font-size: 13px;
 }
 .omi-code-editor .code-entry select { min-width: 0; max-width: min(16rem, 35vw); text-overflow: ellipsis; }
-.omi-code-editor .code-entry + :is(.code-run-action, .code-stop) { margin-inline-start: 0; }
+
 .omi-code-editor .code-output:has(.code-run-preview) { max-height: 48dvh; overflow-y: auto; }
 .omi-code-editor .code-run-preview {
   padding: .3rem .85rem;
@@ -244,3 +395,280 @@
   font-weight: 600;
 }
 .omi-code-editor .code-run-preview button svg { flex-shrink: 0; }
+
+.omi-code-editor .code-search {
+  max-height: 34dvh;
+  overflow: auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--code-border);
+  background: #faf8f6;
+  font-size: 13px;
+}
+.omi-code-editor .code-search :is(div, label, li) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.omi-code-editor .code-search div { flex-wrap: wrap; margin-block: 4px; }
+.omi-code-editor .code-search :is(button, input:not([type=checkbox])) {
+  border: 1px solid #d5d9de;
+  border-radius: 5px;
+  padding: 5px 8px;
+  min-height: 32px;
+  background: white;
+  color: #275d70;
+  font: inherit;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.omi-code-editor .code-search button { cursor: pointer; }
+.omi-code-editor .code-search .code-replace { background: #6d2130; color: white; }
+.omi-code-editor .code-search ol { margin: 0; padding: 0; list-style: none; }
+.omi-code-editor .code-search li button {
+  text-align: left;
+  flex: 1;
+  background: transparent;
+  border-color: transparent;
+  overflow-wrap: anywhere;
+}
+.omi-code-editor .code-search li button:hover { background: #e7eef1; }
+.omi-code-editor .code-search code { white-space: pre-wrap; color: #25282d; }
+.omi-code-editor .code-search mark { background: #ffe2a8; }
+.omi-code-editor .code-search ins { color: #135338; background: #dbf5e1; }
+
+.omi-code-editor .code-files {
+  display: flex;
+  position: relative;
+  background: var(--omi-workspace-switch);
+  border-bottom: 1px solid var(--code-border);
+  color: #38434b;
+  font-size: 13px;
+}
+.omi-code-editor .code-tabs { display: flex; overflow-x: auto; min-width: 0; }
+.omi-code-editor .code-tabs > div {
+  display: flex;
+  flex: none;
+  border-inline-start: 1px solid var(--code-border);
+  border-top: 2px solid transparent;
+}
+.omi-code-editor .code-tabs > .current { background: white; border-top-color: #6d2130; color: #6d2130; }
+.omi-code-editor .code-files button {
+  background: transparent;
+  cursor: pointer;
+  border: none;
+  padding: 5px 9px;
+  min-height: 34px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.omi-code-editor .code-files button:hover, .omi-code-editor .code-files [aria-current=true] { background: #f5e9ec; }
+.omi-code-editor .code-tabs button { white-space: nowrap; overflow: hidden; max-width: 43vw; text-overflow: ellipsis; }
+.omi-code-editor .code-tabs svg { width: 14px; height: 14px; }
+.omi-code-editor .code-files nav {
+  position: absolute;
+  top: 100%;
+  z-index: 20;
+  background: white;
+  padding: 8px;
+  width: min(320px, 85vw);
+  max-height: 44dvh;
+  overflow: auto;
+  border: 1px solid #d5d9de;
+  box-shadow: 0 6px 14px #25282d18;
+}
+.omi-code-editor .code-files nav summary { cursor: pointer; padding: 6px; font-weight: 600; overflow-wrap: anywhere; }
+.omi-code-editor .code-files nav button { display: block; width: 100%; }
+.omi-code-editor .code-files details > div { margin-left: 12px; border-left: 1px solid #d5d9de; }
+
+.omi-code-editor .code-function-help {
+  max-width: min(32rem, 75vw); max-height: 12rem; overflow: auto; overflow-wrap: anywhere;
+  font: 13px/1.5 system-ui, sans-serif; background: white; color: #25282d; padding: 8px 12px;
+}
+.omi-code-editor .code-function-help strong { background: #d3edea; color: #134a49; border-radius: 3px; padding: 1px 2px; }
+.omi-code-editor .code-function-help div { margin-top: 5px; white-space: pre-wrap; color: #414855; }
+
+.omi-code-editor .code-panes { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.omi-code-editor .code-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1 1 0; }
+.omi-code-editor .code-pane + .code-pane { border-inline-start: 2px solid #d5d9de; }
+.omi-code-editor .code-pane-title {
+  display: flex; align-items: center; gap: .5rem; min-height: 34px; padding-inline: .75rem;
+  color: #38434b; font-size: 13px; white-space: nowrap; overflow: hidden;
+  border-bottom: 1px solid var(--code-border); background: #f5f6f7;
+}
+.omi-code-editor .code-pane:focus-within .code-pane-title { background: #f5e9ec; color: #6d2130; }
+.omi-code-editor .code-pane-title select { min-width: 0; flex: 1; color: inherit; background: white; border: 1px solid #d5d9de; padding: 3px; }
+.omi-code-editor .code-pane-title button { display: inline-flex; background: transparent; padding: 5px; cursor: pointer; border: none; color: inherit; }
+.omi-code-editor .code-pane-title button:hover { background: white; }
+@media (max-width: 700px) {
+  .omi-code-editor .code-panes.split { flex-direction: column; }
+  .omi-code-editor .code-pane + .code-pane { border-inline-start: none; border-top: 2px solid #d5d9de; }
+}
+
+.omi-code-editor .code-quick {
+  box-sizing: border-box;
+  width: min(94vw, 40rem);
+  margin: 8dvh auto auto;
+  padding: .8rem;
+  background: white;
+  color: #25282d;
+  border: 1px solid #c9cdd2;
+  border-radius: .55rem;
+  box-shadow: 0 12px 40px #25282d33;
+  font: 14px/1.45 system-ui, sans-serif;
+  max-height: 82dvh;
+}
+.omi-code-editor .code-quick::backdrop { background: #19253638; }
+.omi-code-editor .code-quick header { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; }
+.omi-code-editor .code-quick button {
+  background: transparent; padding: 6px; border: 0; color: #38434b; font: inherit; cursor: pointer; border-radius: 4px;
+}
+.omi-code-editor .code-quick button:last-child { margin-inline-start: auto; }
+.omi-code-editor .code-quick button[aria-pressed=true] { color: #6d2130; background: #f5e9ec; font-weight: 600; }
+.omi-code-editor .code-quick input {
+  display: block; font: inherit; margin-block: .6rem; width: 100%; padding: 8px; box-sizing: border-box;
+  border: 1px solid #8a909a; border-radius: .3rem; color: inherit; background: white;
+}
+.omi-code-editor .code-quick :is(div, footer, span) { font-size: 13px; color: #535962; }
+.omi-code-editor .code-quick ul { list-style: none; margin: .4rem 0; padding: 0; overflow: auto; max-height: 48dvh; }
+.omi-code-editor .code-quick li {
+  cursor: pointer; padding: .5rem; border-inline-start: 3px solid transparent;
+  display: flex; gap: .25rem .75rem; flex-wrap: wrap; justify-content: space-between; overflow-wrap: anywhere;
+}
+.omi-code-editor .code-quick li:hover { background: #f5f6f7; }
+.omi-code-editor .code-quick li[aria-selected=true] { border-color: #185e52; background: #e6f3f0; }
+.omi-code-editor .code-files > button:disabled { opacity: .4; cursor: default; }
+
+.omi-code-editor .code-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; max-width: 100%; }
+.omi-code-editor .code-recovery summary { cursor: pointer; color: #6d2130; }
+.omi-code-editor .code-recovery details[open] { max-height: 28dvh; overflow: auto; }
+.omi-code-editor .code-recovery textarea { display: block; width: min(60vw, 36rem); min-height: 5rem; }
+.omi-code-editor .code-search button[aria-pressed=true] { background: #e6f3f0; border-color: #185e52; }
+.omi-code-editor .code-search div > code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.omi-code-editor .code-search select { max-width: 100%; }
+
+.omi-code-editor .code-local {
+  flex: 0 1 auto; max-height: 36dvh; overflow: auto; padding: 6px 16px;
+  font-size: 13px; border-bottom: 1px solid #d5d9de; background: #f8fafb; overflow-wrap: anywhere;
+}
+.omi-code-editor .code-local fieldset, .omi-code-editor .code-local div {
+  display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; border: 0; min-width: 0; padding: .3rem 0;
+}
+.omi-code-editor .code-local p { margin: .25rem 0; }
+.omi-code-editor .code-local label { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; max-width: 100%; }
+.omi-code-editor .code-local :is(button,input,textarea,select) {
+  max-width: 100%; box-sizing: border-box; border: 1px solid #ced8de; border-radius: 5px;
+  background: white; font: inherit; padding: 5px 8px; color: inherit;
+}
+.omi-code-editor .code-local button { background: #e8f1f3; color: #205468; cursor: pointer; margin-right: .4rem; }
+.omi-code-editor .code-local button:disabled { opacity: .6; cursor: default; }
+.omi-code-editor .code-local pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; background: #fff; padding: .5rem; }
+.omi-code-editor .code-changes span { display: block; }
+.omi-code-editor .code-changes [data-added=true] { color: #15563e; background: #dff3ea; }
+.omi-code-editor .code-changes [data-added=false] { color: #842436; background: #ffeaee; }
+.omi-code-editor .code-version-pair label { flex: 1 1 18rem; min-width: 0; }
+.omi-code-editor .code-version-pair textarea { width: 100%; font-family: monospace; }
+.omi-code-editor .code-palette header span { overflow-wrap: anywhere; min-width: 0; }
+.omi-code-editor .code-palette kbd {
+  color: #435661; background: #f9fbfc; border: 1px solid #cdd7db; border-radius: .25rem;
+  padding-inline: .35rem; font: 12px/1.6 ui-monospace, monospace;
+}
+
+.omi-code-editor .code-workbook article { border-inline-start: 3px solid #34796f; padding: .3rem .6rem; margin-block: .4rem; background: #f7faf9; }
+.omi-code-editor .code-workbook strong { overflow-wrap: anywhere; min-width: 0; }
+.omi-code-editor .code-workbook article pre { margin: .25rem 0; border-top: 1px solid #dfebea; }
+.omi-code-editor .code-run-record { overflow-wrap: anywhere; max-height: 23dvh; overflow: auto; padding: .4rem; }
+.omi-code-editor .code-run-record pre { white-space: pre-wrap; }
+.omi-code-editor .code-metrics { max-height: 20dvh; overflow: auto; padding: .5rem 1rem; }
+.omi-code-editor .code-metrics summary { cursor: pointer; font-weight: 600; }
+.omi-code-editor .code-metrics table { width: 100%; text-align: start; font-variant-numeric: tabular-nums; }
+.omi-code-editor .code-metrics :is(th,td) { text-align: start; padding-inline-end: .6rem; overflow-wrap: anywhere; }
+
+@media (max-width: 1150px) {
+  .omi-code-editor .code-options .code-options-toggle { display: inline-flex; margin-inline-start: auto; flex: none; }
+  .omi-code-editor .code-options[data-expanded=true] { max-height: 36dvh; overflow-y: auto; align-items: flex-start; }
+  .omi-code-editor .code-options[data-expanded=true] .code-edit-actions { flex-wrap: wrap; }
+  .omi-code-editor .code-options[data-expanded=true] .code-action-group { flex: 1 1 100%; padding: 0; border: 0; flex-wrap: wrap; }
+  .omi-code-editor .code-options[data-expanded=true] .code-action-group button { white-space: normal; text-align: start; }
+  .omi-code-editor .code-options[data-expanded=true] .code-action-group button::after { content: attr(aria-label); }
+  .omi-code-editor .code-options[data-expanded=true] .code-action-group span { display: none; }
+  .omi-code-editor .code-options[data-expanded=true] .code-options-toggle { position: sticky; inset-block-start: 0; background-color: #f5e9ec; }
+  .omi-code-editor .code-edit-actions { flex: 1 1 0; }
+  .omi-code-editor .code-preferences { flex-basis: 100%; }
+  .omi-code-editor .code-options[data-expanded=false] .code-preferences > :is(.code-pref, select, .code-local-saved) { display: none; }
+  .omi-code-editor .code-options[data-expanded=false] .code-preferences:not(:has(.code-recovery, [role=alert])) { display: none; }
+  .omi-code-editor .code-options[data-expanded=true] .code-preferences { padding-block: .3rem; }
+  .omi-code-editor .code-title kbd { display: none; }
+}
+@media (max-width: 940px) {
+  .omi-code-editor { width: 100vw; height: 100dvh; border-radius: 0; border-inline: none; }
+  .omi-code-editor .code-title :is(.code-context, .code-palette-button span) { display: none; }
+  .omi-code-editor .code-workspace { flex-direction: column; }
+  .omi-code-editor .code-rail {
+    flex-direction: row;
+    border-inline-end: none;
+    border-bottom: 1px solid var(--code-border);
+    gap: .15rem;
+    padding: .18rem .3rem;
+  }
+  .omi-code-editor .code-rail button { flex-direction: row; padding: .3rem .5rem; }
+  .omi-code-editor .code-rail button[aria-pressed=true] { box-shadow: inset 0 -3px var(--code-accent); }
+  .omi-code-editor .code-dock {
+    order: 0;
+    flex: 0 1 auto;
+    max-height: 48%;
+    border: 0;
+    border-bottom: 1px solid var(--code-border);
+  }
+  .omi-code-editor .code-dock-title { padding-block: .12rem; }
+  .omi-code-editor .code-action-group button span { display: none; }
+}
+@media (max-width: 700px) {
+  .omi-code-editor :is(.code-title, .code-tools, .code-status) { padding: .2rem .4rem; gap: .25rem; }
+  .omi-code-editor .code-title h2 { font-size: .88rem; gap: .28rem; }
+  .omi-code-editor .code-title .code-check-button span, .omi-code-editor .code-tools button span,
+  .omi-code-editor .code-status span:nth-child(2) { display: none; }
+  .omi-code-editor :is(.code-tools, .code-title, .code-rail, .code-dock-title) button { min-height: 2.25rem; padding-inline: .5rem; }
+  .omi-code-editor .code-file-actions .code-name { flex: 1 1 0; min-width: 0; }
+  .omi-code-editor .code-file-actions > select { max-width: 30vw; padding-inline: .25rem; }
+  .omi-code-editor .code-file-actions .code-entry { margin-inline-start: 0; flex: 1 0 100%; font-size: .75rem; }
+  .omi-code-editor .code-file-actions .code-entry select { flex: 1; max-width: none; }
+  .omi-code-editor .code-rail button { flex-direction: column; gap: .12rem; min-width: 3.2rem; padding: .22rem .35rem; }
+  .omi-code-editor .code-rail button svg { width: 17px; height: 17px; }
+  .omi-code-editor .code-rail { justify-content: safe space-evenly; }
+  .omi-code-editor .code-status { column-gap: .6rem; font-size: .72rem; }
+  .omi-code-editor .code-status .code-publication { font-size: .72rem; padding: .2rem; flex: 1 1 8rem; }
+  .omi-code-editor .code-status .code-apply { flex: 1 1 8rem; padding-inline: .45rem; }
+  .omi-code-editor .code-zoom button { min-height: 2rem; }
+  .omi-code-editor .code-center .code-panes { min-height: 7rem; }
+  .omi-code-editor .code-center .code-panes.split { min-height: 12rem; }
+  .omi-code-editor .code-center > :not(.code-panes) { flex-shrink: 0; }
+}
+@media (max-width: 520px) {
+  .omi-code-editor .code-title h2 svg { display: none; }
+  .omi-code-editor .code-title .code-execution { gap: .05rem; }
+  .omi-code-editor .code-title :is(button, .code-run-action button) { padding-inline: .4rem; }
+  .omi-code-editor .code-title .code-check-button b { gap: .1rem; }
+  .omi-code-editor .code-title h2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }
+  .omi-code-editor .code-title button { flex: none; }
+  .omi-code-editor .code-title .code-run { font-size: 0; gap: 0; min-width: 2.35rem; }
+  .omi-code-editor .code-title .code-stop { font-size: 0; gap: 0; }
+  .omi-code-editor .code-rail { scrollbar-width: thin; }
+  .omi-code-editor .code-rail button { flex: 1 0 auto; padding-inline: .22rem; }
+  .omi-code-editor .code-status .code-publication { flex-basis: 44%; }
+  .omi-code-editor .code-status .code-apply { flex-basis: 44%; }
+  .omi-code-editor .code-status .code-zoom { margin-inline-end: 0; }
+}
+@media (max-width: 360px) {
+  .omi-code-editor .code-title { gap: .125rem; padding-inline: .25rem; }
+  .omi-code-editor .code-title h2 { font-size: .8rem; }
+  .omi-code-editor .code-rail { gap: 0; }
+}
+@media (max-height: 540px) {
+  .omi-code-editor[open] { overflow-y: auto; }
+  .omi-code-editor .code-workspace { flex-basis: 12rem; flex-shrink: 0; }
+  .omi-code-editor .code-rail button span { display: none; }
+  .omi-code-editor .code-rail button { min-width: 2.5rem; }
+  .omi-code-editor .code-files { flex: none; }
+}

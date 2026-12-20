@@ -3,7 +3,7 @@ import { languageForFile } from '../../../model/codeFiles';
 import { checkLimit, readReport, type CheckInput, type Report, type Issue } from './protocol';
 
 export type ProjectFile = CheckInput & { name: string };
-export type ProjectInput = { files: ProjectFile[]; typed: boolean; js: boolean };
+export type ProjectInput = { pythonTypes?: boolean; files: ProjectFile[]; typed: boolean; js: boolean };
 export type LinkRange = Pick<Issue, 'from' | 'to'>;
 // One location per distinct dependency, in the same order as links.
 export type FileReport = Report & { links: number[]; locations: LinkRange[]; status?: 'limit' | 'unavailable' | 'typeSkipped' | 'typeFailed' };
@@ -27,7 +27,7 @@ export function missingSourceName(file: ProjectFile, item: Issue) {
 }
 
 export function localReferenceName(file: ProjectFile, item: Issue) {
-  if (item.pythonBinding === 'nested' || item.to - item.from > 256) return;
+  if (file.name.includes('/') || item.pythonBinding === 'nested' || item.to - item.from > 256) return;
   const literal = file.source.slice(item.from, item.to);
   const script = file.language === 'javascript' || file.language === 'typescript';
   let name: string;

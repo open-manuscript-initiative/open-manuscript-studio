@@ -1,4 +1,3 @@
-.omi-code-editor .code-tools .code-check-button[aria-expanded=true] { color: #6d2130; background: #f5e9ec; }
 .omi-code-editor .code-check-button b { display: inline-flex; align-items: center; gap: .25rem; }
 .omi-code-editor .code-check-error { color: #a62232; }
 .omi-code-editor .code-check-warning { color: #855000; }
@@ -181,3 +180,50 @@
   border-color: #b5cdd1;
   background: white;
 }
+
+.omi-code-editor .code-trial { margin-block: .4rem; overflow-wrap: anywhere; }
+.omi-code-editor .code-trial summary { cursor: pointer; font-weight: 600; padding-block: .3rem; }
+.omi-code-editor .code-trial fieldset, .omi-code-editor .code-trial article {
+  min-width: 0; border: 1px solid #d5d9de; background: white; border-radius: .4rem; margin: .25rem 0; padding: .5rem;
+}
+.omi-code-editor .code-trial button { display: inline-flex; background: #e8f1f3; margin: .2rem; }
+.omi-code-editor .code-trial pre { white-space: pre-wrap; max-height: 12rem; overflow: auto; }
+
+.omi-code-editor .code-debug-options { min-width: 0; display: grid; gap: .4rem; }
+.omi-code-editor .code-debug-options > div {
+  display: grid; align-items: center; gap: .3rem;
+  grid-template-columns: minmax(5rem, 1fr) 4.5rem repeat(2, minmax(0, 1fr)) auto;
+}
+.omi-code-editor .code-debug-options :is(select, input:not([type=checkbox])) { min-width: 0; width: 100%; }
+.omi-code-editor .code-stack ol { max-height: 10rem; overflow: auto; padding-inline-start: 1.5rem; }
+.omi-code-editor .code-stack button[aria-pressed=true] { background: #155761; color: white; }
+.omi-code-editor .code-stack mark { background: #ffe4a0; color: #242323; }
+@media (max-width: 600px) {
+  .omi-code-editor .code-debug-options > div > input[placeholder] { grid-column: 1 / -1; }
+  .omi-code-editor .code-debug-options > div { grid-template-columns: minmax(0, 1fr) 4.5rem; }
+}
+
+.omi-code-editor .code-break-gutter .cm-gutterElement { cursor: pointer; padding-inline: 3px; }
+.omi-code-editor .code-break-dot {
+  display: inline-block; vertical-align: middle; width: 10px; height: 10px;
+  border-radius: 50%; border: 1px solid transparent; box-sizing: border-box;
+}
+.omi-code-editor .code-break-gutter .cm-gutterElement:hover .code-break-dot { border-color: #b42338; }
+.omi-code-editor .code-break-dot.is-stop { background: #b42338; }
+.omi-code-editor .code-break-dot.is-rule { border: 2px solid #b42338; transform: rotate(45deg); border-radius: 2px; }
+.omi-code-editor .cm-line.code-paused-line { background-color: #fff0bc; box-shadow: inset 3px 0 #b87500; }
+
+.omi-code-editor .code-test-case { display: flex; flex-wrap: wrap; align-items: center; padding-block: .2rem; }
+.omi-code-editor .code-test-case + .code-test-case { border-top: 1px solid #e4e8ea; }
+.omi-code-editor .code-test-case label { flex: 1 1 18rem; min-width: 0; cursor: pointer; }
+.omi-code-editor .code-tests button { max-width: 100%; text-align: start; }
+.omi-code-editor .code-tests mark { font-family: monospace; background: #ffefbf; color: #442d00; padding-inline: .2em; }
+.omi-code-editor .code-tests fieldset { max-height: 16dvh; overflow-y: auto; }
+.omi-code-editor .cm-line.code-line-hit { box-shadow: inset 4px 0 #147754; background-color: #e3f5ea; }
+.omi-code-editor .cm-line.code-line-miss { box-shadow: inset 4px 0 #b44533; background-color: #fcece6; }
+.omi-code-editor .code-coverage { padding: .5rem; border-inline-start: 3px solid #275d70; }
+.omi-code-editor .code-coverage button[data-hit=true] { color: #15563e; background: #dff3ea; }
+.omi-code-editor .code-coverage button[data-hit=false] { color: #842436; background: #ffeaee; }
+.omi-code-editor .code-stack details > div { margin-inline-start: 1rem; border-inline-start: 1px solid #93afb9; padding-inline-start: .45rem; }
+.omi-code-editor .code-stack summary { cursor: pointer; }
+.omi-code-editor .code-stack code { overflow-wrap: anywhere; white-space: pre-wrap; }

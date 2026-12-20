@@ -1,3 +1,5 @@
+import { computation } from '../../i18n/computation';
+import { validRun } from '../../model/runRecord';
 import { useState } from 'react';
 import { Link2, Unlink2 } from 'lucide-react';
 import type { RefreshTarget } from '../../editor/codeDocument';
@@ -41,6 +43,8 @@ export function ResultLinks({ targets, locale, onChange, busy }: Props & {
   const linked = targets.filter(item => item.linked);
   const item = targets.find(target => target.id === id) ?? linked[0] ?? targets[0];
   if (!item) return null;
+  const run = item.data.sourceCodeRun;
+  const calc = computation(locale);
   const Icon = item.linked ? Unlink2 : Link2;
   return <details className="code-links">
     <summary>{copy.links} ({linked.length})</summary>
@@ -53,5 +57,14 @@ export function ResultLinks({ targets, locale, onChange, busy }: Props & {
         {item.linked ? copy.unlink : item.data.sourceCodeBlockId ? copy.relink : copy.link}
       </button>
     </div>
+    {validRun(run) && <details className="code-run-record">
+      <summary>{calc.record}</summary>
+      <p>{calc.engine} · {run.runtime} · {run.at}</p>
+      <div>{calc.entry} · {run.entry} · <code>{run.digest}</code></div>
+      {(!!run.inputs.length || !!run.packages.length) && <strong>{calc.inputs}</strong>}
+      {run.packages.map((pin, i) => <div key={i}>{pin}</div>)}
+      {run.inputs.map((file, i) => <div key={i}>{file.path} · <code>{file.digest}</code></div>)}
+      {run.parameters && <><strong>{calc.parameters}</strong><pre>{run.parameters}</pre></>}
+    </details>}
   </details>;
 }

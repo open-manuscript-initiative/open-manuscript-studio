@@ -1,3 +1,12 @@
+import { codeActions } from '../src/components/code/checks/codeActions.ts';
+import { editedSource, readActions } from '../src/components/code/checks/actionProtocol.ts';
+import { baseOf, matchesBase, readBackup } from '../src/components/code/draftStorage.ts';
+import { outline } from '../src/components/code/checks/outline.ts';
+import { choices, emptyTrail, lineOffset, mapTrail, readOutline, remember } from '../src/components/code/navigation.ts';
+import { ChangeSet, Text } from '@codemirror/state';
+import { newSession, forgetFile, remapLines, toggleLine } from '../src/components/code/checks/breakpoints.ts';
+import { pythonSymbols } from '../src/components/code/checks/pythonSymbols.ts';
+import { affectedTests, firstDifference, readCases, matchesOutput, testLocation } from '../src/components/code/checks/projectCases.ts';
 import { dependencyImpact } from '../src/components/code/checks/dependencyImpact.ts';
 import { cyclePath } from '../src/components/code/checks/cyclePath.ts';
 import { repairOptions } from '../src/components/code/checks/referenceEdit.ts';
@@ -21,6 +30,7 @@ const examples: Record<SyntaxLanguage, [string, string]> = {
   jsx: ['const a = <p/>', 'const a = <p></b>'],
   tsx: ['const a: JSX.Element = <p/>', 'const a = <a>'],
   json: ['{"x": true}', '{"x":1,}'],
+  r: ['n <- 1:3\nprint(mean(n))', 'print(mean(1:3)'],
   lua: ['print(12)', 'if a then print(1)'],
   sql: ['SELECT 1; SELECT 2;', 'SELECT FROM t'],
   python: ['def f():\n    return 42', 'if x\n    pass'],
@@ -79,8 +89,8 @@ test('duplicate JSON keys account for escapes and scope, and are separate from s
 });
 
 test('basic checks warn on conflict markers and invisible direction controls, never claim unsupported grammars', () => {
-  assert.equal(supportsSyntax('r'), false);
-  assert.deepEqual(analyze({ language: 'r', source: '<<<<<<< branch\nx <- "\u202e"\n>>>>>>> main' }).issues.map(i => i.rule),
+  assert.equal(supportsSyntax('julia'), false);
+  assert.deepEqual(analyze({ language: 'julia', source: '<<<<<<< branch\nx <- "\u202e"\n>>>>>>> main' }).issues.map(i => i.rule),
     ['conflict', 'direction', 'conflict']);
   assert.deepEqual(analyze({ language: 'text', source: '<<<<<<< example' }).issues, []);
   assert.deepEqual(analyze({ language: 'json', source: '  \n' }).issues, []);
@@ -522,4 +532,429 @@ test('impact follows a full project of SQL includes and recomputes when a draft 
   const after = dependencyImpact(analyzeProject(input));
   assert.deepEqual(after.direct, []);
   assert.deepEqual(after.indirect, []);
+});
+
+test('test discovery rejects partial suites, ambiguous entries and code overrides', () => {
+  const valid = { name: 'works', entry: 'index.js', expected: '42' };
+  const discover = (suite: unknown[]) => readCases(project(['index.js', 'console.log(42)'],
+    ['case.test.json', JSON.stringify(suite)]).files);
+  for (const suite of [[valid, { ...valid, fixtures: { 'index.js': '1' } }], Array(65).fill(valid),
+    [{ ...valid, entry: 'unknown.js' }], [{ ...valid, expected: 42 }]]) {
+    assert.deepEqual(discover(suite), { cases: [], invalid: ['case.test.json'] });
+  }
+  assert.equal(readCases(project(['index.js', ''], ['index.js', ''],
+    ['case.test.json', JSON.stringify([valid])]).files).cases.length, 0);
+  assert.equal(discover([valid]).cases.length, 1);
+  assert.ok(matchesOutput('42\r\n', '42'));
+  assert.ok(!matchesOutput('42 \n', '42'));
+});
+
+test('pinned dependencies and lock changes participate in the project graph', () => {
+  const input = project(['omi.lock.json', '{"packages":{"stats":"1.0.0"}}'],
+    ['src/main.ts', 'import {n} from "stats"; console.log(n);'],
+    ['vendor/stats/1.0.0/index.ts', 'export const n = 1']);
+  const reports = analyzeProject(input);
+  assert.deepEqual(reports[1]!.links, [0, 2]);
+  assert.deepEqual(dependencyImpact(reports).direct, [1]);
+  input.files[0]!.source = '{"packages":{"stats":"2.0.0"}}';
+  assert.ok(analyzeProject(input)[1]!.issues.some(i => i.rule === 'missing'));
+});
+
+test('symbol navigation follows aliases and excludes a shadowed name, string and comment', () => {
+  const source = 'import {sum as total} from "./lib";\nconst n = total(1);\n// total\nfunction f(total: string) { return total }';
+  const files = [{ name: 'src/main.ts', source, language: 'typescript' as const },
+    { name: 'src/lib.ts', source: 'export function sum(n: number) { return n + 1 }', language: 'typescript' as const }];
+  const position = source.indexOf('total(1)') + 1;
+  const definition = typeCheck.symbols({ files, position, mode: 'definition' });
+  assert.deepEqual(definition, { hits: [{ index: 1, from: 16, to: 19 }], truncated: false });
+  const result = typeCheck.symbols({ files, position, mode: 'references' });
+  assert.ok('hits' in result);
+  assert.ok(result.hits.some(hit => hit.index === 0 && hit.from === position - 1));
+  assert.ok(result.hits.every(hit => hit.index !== 0 || hit.from < source.indexOf('//')));
+  files[0]!.source = 'import {sum} from "./lib";\nsum(2).toF';
+  const complete = typeCheck.symbols({ files, position: files[0]!.source.length, mode: 'complete' });
+  assert.ok('names' in complete && complete.names.includes('toFixed'));
+});
+
+test('semantic rename follows exports without touching unrelated bindings, comments, strings or shorthand keys', () => {
+  const files = [
+    { name: 'lib.ts', language: 'typescript' as const, source: 'export const count = 42; const obj = { count };' },
+    { name: 'main.ts', language: 'typescript' as const, source: 'import {count} from "./lib"; print(count); // count\nfunction f(count: string) { return "count" + count }' },
+    { name: 'other.ts', language: 'typescript' as const, source: 'import {count as size} from "./lib"; print(size);' },
+  ];
+  const result = typeCheck.symbols({ files, position: 14, mode: 'rename', next: 'total' });
+  assert.ok('edits' in result);
+  const updated = files.map(f => f.source);
+  for (const { index, from, to, after } of [...result.edits].reverse()) {
+    updated[index] = updated[index]!.slice(0, from) + after + updated[index]!.slice(to);
+  }
+  assert.equal(updated[0], 'export const total = 42; const obj = { count: total };');
+  assert.equal(updated[1], 'import {total} from "./lib"; print(total); // count\nfunction f(count: string) { return "count" + count }');
+  assert.equal(updated[2], 'import {total as size} from "./lib"; print(size);');
+});
+
+test('semantic rename refuses reserved words, duplicate bindings and silent variable capture', () => {
+  const source = 'const count = 3; const taken = 2; function f(other: number) { return count + other }';
+  for (const next of ['class', 'a.b', 'taken', 'other', 'count']) {
+    assert.throws(() => typeCheck.symbols({ files: [{ name: 'a.ts', language: 'typescript', source }],
+      mode: 'rename', position: 7, next }), RangeError, next);
+  }
+});
+
+test('Python follows aliased relative imports, typed returns and self fields across files', () => {
+  const lib = 'class Report:\n    def __init__(self):\n        self.count = 1\n    def total(self):\n        return self.count\n' +
+    'def make() -> Report:\n    return Report()';
+  const main = 'from .lib import make as build\nr = build()\nprint(r.total())\nr.';
+  const { files } = project(['p/main.py', main], ['p/lib.py', lib], ['other.py', 'import p.lib as l\nx=l.Report()\nx.total()']);
+  assert.deepEqual(pythonSymbols({ files, mode: 'complete', position: main.length }), { names: ['__init__', 'count', 'total'] });
+  const position = main.indexOf('total');
+  const from = lib.indexOf('total');
+  assert.deepEqual(pythonSymbols({ files, mode: 'definition', position }), { hits: [{ index: 1, from, to: from + 5 }], truncated: false });
+  const refs = pythonSymbols({ files, mode: 'references', position });
+  assert.deepEqual(refs?.hits?.map(hit => hit.index), [0, 1, 2]);
+  assert.equal(pythonSymbols({ files, mode: 'definition', position: main.indexOf('build()') })?.hits?.[0]?.from, lib.indexOf('make'));
+});
+
+test('Python respects local scope, excludes string and comment matches, and bounds cyclic aliases', () => {
+  const code = 'x = 3\n# x\nprint("x", x)\ndef show(x: str):\n    print(x)\n    x.up';
+  const { files } = project(['a.py', code], ['b.py', 'x=1']);
+  assert.deepEqual(pythonSymbols({ files, mode: 'complete', position: code.length }), { names: ['upper'] });
+  assert.deepEqual(pythonSymbols({ files, mode: 'references', position: 0 })?.hits?.map(h => h.from), [0, code.indexOf('x)')]);
+  const cycle = project(['a.py', 'from b import x\nx.'], ['b.py', 'from a import x']);
+  assert.deepEqual(pythonSymbols({ files: cycle.files, mode: 'complete', position: cycle.files[0]!.source.length }), { names: [] });
+});
+
+test('Python completion filters imported names and understands annotated containers', () => {
+  for (const [source, names] of [
+    ['from lib import ', ['Report', 'report']],
+    ['from lib import Re', ['Report']],
+    ['import li', ['lib']],
+    ['def show(rows: list[str]):\n    rows.ap', ['append']],
+    ['def show(name=""):\n    name.up', ['upper']],
+    ['# print', []],
+  ] as const) {
+    const { files } = project(['main.py', source], ['lib.py', 'class Report: pass\nreport=Report()']);
+    assert.deepEqual(pythonSymbols({ files, mode: 'complete', position: source.length }), { names }, source);
+  }
+});
+
+test('debug markers track edits by source ID and drop deleted statements without resetting watches', () => {
+  const start = newSession();
+  start.watch = 'x';
+  start.rows = [{ id: 'a', line: 2, condition: 'x == 1' }, { id: 'b', line: 1, condition: '' }];
+  const marked = toggleLine(toggleLine(start, 'a', 2), 'b', 1);
+  assert.equal(start.lines.size, 0);
+  const doc = Text.of(['f()', 'g()', 'h()']);
+  const add = ChangeSet.of({ from: 4, insert: 'x=1\n' }, doc.length);
+  const after = add.apply(doc);
+  const moved = remapLines(marked, 'a', doc, after, add);
+  assert.deepEqual([...moved.lines], [['a', '3'], ['b', '1']]);
+  assert.deepEqual(moved.rows[0], { id: 'a', line: 3, condition: 'x == 1' });
+  assert.deepEqual(remapLines(moved, 'a', after, doc, add.invert(doc)), marked);
+  const format = ChangeSet.of({ from: 0, to: doc.length, insert: 'f();\ng();\nh();' }, doc.length);
+  assert.deepEqual(remapLines(marked, 'a', doc, format.apply(doc), format), marked);
+  const remove = ChangeSet.of({ from: 4, to: 8 }, doc.length);
+  const deleted = remapLines(marked, 'a', doc, remove.apply(doc), remove);
+  assert.deepEqual(deleted, forgetFile(marked, 'a'));
+  assert.equal(deleted.watch, 'x');
+  assert.equal(toggleLine(deleted, 'b', 1).lines.size, 0);
+});
+
+test('Python rename follows module-qualified calls, keyword parameters, alias boundaries and nested scopes', () => {
+  const { files } = project(['p/lib.py', 'def count(value):\n    return value+1\n'],
+    ['p/a.py', 'from .lib import count as measure\nprint(measure(value=1))  # count'],
+    ['main.py', 'import p.lib as lib\nprint(lib.count(value=2))\ndef local(count):\n    return count'],
+    ['consumer.py', 'from p.lib import count\nprint(count(2), "count")']);
+  function rename(position: number, next: string, units = files) {
+    const plan = pythonSymbols({ mode: 'rename', files: units, position, next });
+    assert.ok(plan && 'edits' in plan);
+    const result = units.map(f => f.source);
+    for (const { index, from, to, after } of [...plan.edits].reverse()) {
+      result[index] = result[index]!.slice(0, from) + after + result[index]!.slice(to);
+    }
+    return result;
+  }
+  const scoped = project(['lib.py', 'x = 0\ndef a():\n    n, x = 1, 2\n    return x\ndef b():\n    with f() as x: return x\nprint(x)']);
+  assert.equal(rename(0, 'outer', scoped.files)[0], 'outer = 0\ndef a():\n    n, x = 1, 2\n    return x\ndef b():\n    with f() as x: return x\nprint(outer)');
+  const changed = rename(5, 'összeg');
+  assert.equal(changed[0], 'def összeg(value):\n    return value+1\n');
+  assert.equal(changed[1], 'from .lib import összeg as measure\nprint(measure(value=1))  # count');
+  assert.equal(changed[2], 'import p.lib as lib\nprint(lib.összeg(value=2))\ndef local(count):\n    return count');
+  assert.equal(changed[3], 'from p.lib import összeg\nprint(összeg(2), "count")');
+  const params = rename(11, 'amount');
+  assert.match(params[0]!, /return amount/);
+  assert.match(params[1]!, /measure\(amount=1/);
+  assert.match(params[2]!, /lib.count\(amount=2/);
+  const alias = rename(files[1]!.source.indexOf('measure'), 'read', [files[1]!, files[0]!]);
+  assert.equal(alias[0], 'from .lib import count as read\nprint(read(value=1))  # count');
+  assert.equal(alias[1], files[0]!.source);
+});
+
+test('Python rename rejects collisions, unsafe scopes and incomplete or oversized rename plans', () => {
+  const { files } = project(['lib.py', 'x = 1\ntaken = 3'], ['main.py', 'from lib import x\ndef read(hidden):\n    return x + hidden']);
+  for (const next of ['x', 'taken', 'hidden', 'class', 'two words', 'a.b', '__init__', 'x\n', 'x'.repeat(129)]) {
+    assert.equal(pythonSymbols({ mode: 'rename', files, next, position: 0 }), undefined, next);
+  }
+  for (const source of ['from lib import *', 'from lib import x\nprint(', 'from lib import x\nprint(x, missing)',
+    'from lib import x\n' + 'print(x)\n'.repeat(300)]) {
+    const units = project(['lib.py', 'x=1'], ['other.py', source]).files;
+    assert.equal(pythonSymbols({ mode: 'rename', files: units, next: 'missing', position: 0 }), undefined, source);
+  }
+});
+
+test('parameter help resolves imported signatures, nested calls, keyword positions and plain text documentation', () => {
+  const ctor = project(['main.py', 'from lib import Entry\nEntry(1, '],
+    ['lib.py', 'class Entry:\n    def __init__(self, x, /, y): pass']);
+  const instance = pythonSymbols({ files: ctor.files, mode: 'signature', position: ctor.files[0]!.source.length });
+  assert.ok(instance && 'hint' in instance);
+  assert.equal(instance.hint.parameters[instance.hint.active], 'y');
+  const py = project(['main.py', 'from lib import f\nf(max(1,2), b='],
+    ['lib.py', 'def f(a: int, b: int = 0) -> int:\n    """Add <b>numbers</b>."""\n    return a+b']);
+  const help = pythonSymbols({ files: py.files, mode: 'signature', position: py.files[0]!.source.length });
+  assert.deepEqual(help, { hint: { prefix: 'def f(', parameters: ['a: int', 'b: int = 0'], active: 1,
+    suffix: ') -> int', documentation: 'Add <b>numbers</b>.' } });
+  const ts = project(['main.ts', 'import {sum} from "./lib"; sum(1, '],
+    ['lib.ts', '/** Total value */\nexport function sum(first:number, second:number){return first+second}']);
+  const signature = typeCheck.symbols({ files: ts.files, mode: 'signature', position: ts.files[0]!.source.length });
+  assert.ok(signature && 'hint' in signature);
+  assert.equal(signature.hint.active, 1);
+  assert.equal(signature.hint.documentation, 'Total value');
+  assert.match(signature.hint.parameters[1]!, /second/);
+  const info = typeCheck.symbols({ files: ts.files, mode: 'info', position: ts.files[0]!.source.indexOf('sum(') });
+  assert.ok(info && 'hint' in info);
+  assert.match(info.hint.prefix, /sum/);
+});
+
+test('project outline lists real nested declarations and preserves qualified names, offsets and lines', () => {
+  const { files } = project(['lib.py', '# def fake():\nclass Mérés:\n    @staticmethod\n    def érték():\n        def inner(): pass\n        return "class Fake:"'],
+    ['ui.tsx', 'interface Props { render(): void }\nexport const Card = () => <b/>;\nclass A { render(){} }'],
+    ['main.js', '/* function hidden() {} */\nexport function outer() { function fn(){} }'],
+    ['data.txt', 'def text(): pass']);
+  const result = outline(files)!;
+  assert.equal(result.partial, false);
+  assert.deepEqual(result.items.map(r => [r.kind, r.owner, files[r.index]!.source.slice(r.from, r.to), r.line]), [
+    ['class', '', 'Mérés', 2], ['method', 'Mérés', 'érték', 4], ['function', 'Mérés.érték', 'inner', 5],
+    ['type', '', 'Props', 1], ['method', 'Props', 'render', 1], ['function', '', 'Card', 2],
+    ['class', '', 'A', 3], ['method', 'A', 'render', 3], ['function', '', 'outer', 2], ['function', 'outer', 'fn', 2],
+  ]);
+  assert.equal(choices(files, result, 'mérés.ÉR lib')[0]?.title, 'érték');
+  assert.equal(choices(files, result, 'render ui').length, 2);
+  assert.equal(readOutline(result, files), result);
+  assert.equal(readOutline({ ...result, items: [{ ...result.items[0], to: 9999 }] }, files), undefined);
+  assert.equal(outline(project(['bad.py', 'def bad(:']).files)?.partial, true);
+  assert.equal(outline(project(['big.js', ' '.repeat(checkLimit + 1)]).files)?.partial, true);
+});
+
+test('quick navigation ranks exact file names and checks one-based line and column targets', () => {
+  const { files } = project(['long/other-calc.py', ''], ['src/calc.py', 'first\nsecond\n']);
+  assert.deepEqual(choices(files, undefined, 'calc.py:2:3')[0], { title: 'src/calc.py', index: 1, line: 2, column: 3 });
+  assert.equal(choices(files, undefined, ':1').length, 1);
+  const source = files[1]!.source;
+  assert.equal(lineOffset(source, 2, 3), 8);
+  assert.equal(lineOffset(source, 3, 1), source.length);
+  for (const [line, col] of [[1, 0], [1, 7], [0, 1], [4, 1], [1e30, 2]] as const) {
+    assert.equal(lineOffset(source, line, col), undefined);
+  }
+});
+
+test('navigation trail tracks both panes, limits history and clears forward destinations after branching', () => {
+  const a = { id: 'a', from: 3, to: 6 }, b = { id: 'b', from: 0, to: 0 };
+  const trail = remember(remember(emptyTrail(), a), b, 'back');
+  assert.deepEqual(trail.forward, [b]);
+  const next = remember(trail, a, 'forward');
+  const moved = mapTrail(next, 'a', ChangeSet.of({ from: 3, insert: '++' }, 7));
+  assert.deepEqual(moved.back, [{ ...a, from: 5, to: 8 }]);
+  assert.deepEqual(mapTrail(moved, 'a'), emptyTrail());
+  let history = remember(trail, b);
+  assert.equal(history.forward.length, 0);
+  for (let i = 0; i < 80; i++) history = remember(history, a);
+  assert.equal(history.back.length, 60);
+});
+
+test('draft recovery validates expiry, source identity, file names and duplicate records', () => {
+  const file = { id: 'a', ...project(['a.py', 'print(1)']).files[0]! };
+  const time = Date.now();
+  const draft = { ...file, source: 'print(2)', base: baseOf(file) };
+  const raw = JSON.stringify({ time, drafts: [draft] });
+  const backup = readBackup(raw, time)!;
+  assert.ok(matchesBase(backup, [file]));
+  for (const other of [{ ...file, id: 'b' }, { ...file, name: 'b.py' }, { ...file, source: 'print(0)' }]) {
+    assert.equal(matchesBase(backup, [other]), false);
+  }
+  for (const bad of [null, [], [draft, draft], [{ ...draft, language: '__proto__' }], [{ ...draft, source: '\0' }]]) {
+    assert.equal(readBackup(JSON.stringify({ time, drafts: bad }), time), undefined);
+  }
+  assert.equal(readBackup(raw, time + 7 * 86400000), undefined);
+  assert.equal(readBackup('{', time), undefined);
+});
+
+test('Python type checks verify imported parameters, keyword arguments, returns, defaults and inferred calls', () => {
+  const input = project(['main.py', 'from lib import f as calc\nx: str = calc(1)\ncalc("bad")\ncalc(1, count="two")\ncalc()\ncalc(1, unknown=1)'],
+    ['lib.py', 'def f(n: float, count: int=2) -> int:\n    return "bad"']);
+  const reports = analyzeProject(input);
+  assert.deepEqual(reports[0]!.issues.map(i => i.rule), ['pyAssignment','pyArgument','pyArgument','pyCall','pyCall']);
+  assert.equal(reports[1]!.issues[0]?.rule, 'pyReturn');
+  assert.equal(reports[1]!.issues[0]?.detail, 'str → int');
+  assert.ok(readProject(reports, input.files, false));
+  assert.deepEqual(analyzeProject({ ...input, pythonTypes: false }).flatMap(r => r.issues), []);
+  const standalone = analyze({ language: 'python', source: 'n: int = "41"\nn = "42"\nx: str = unknown()\ny: float = 2' });
+  assert.deepEqual(standalone.issues.map(i => i.rule), ['pyAssignment','pyAssignment']);
+  assert.deepEqual(analyze({ language: 'python', source: 'def f(*args): pass\nf(1,2)\nv: int = True' }).issues, []);
+});
+
+test('project import proposals preserve headers and reject ambiguous providers, aliases, strings and member access', () => {
+  const lib: [string, string] = ['pkg/calc.py', 'def count(x): return x'];
+  const action = (source: string, extra: [string, string][] = []) => {
+    const { files } = project(['app.py', source], lib, ...extra);
+    const from = source.lastIndexOf('count');
+    return codeActions({ files, action: 'quick', from, to: from });
+  };
+  const start = '#!/usr/bin/python\n"""Docstring"""\nfrom __future__ import annotations\n';
+  const src = start + 'count(42)';
+  assert.equal(editedSource(src, action(src)[0]!.edits), start + 'from pkg.calc import count\ncount(42)');
+  for (const text of ['r.count(1)', '"count"', '# count', 'def f(count): return count(1)', 'import x as count\ncount(1)']) {
+    assert.deepEqual(action(text), [], text);
+  }
+  assert.deepEqual(action('count(1)', [['alt.py', lib[1]]]), []);
+  const { files } = project(['src/main.ts', 'inc(1)'], ['lib.ts', 'export function inc(x:number){return x+1}']);
+  const plans = codeActions({ files, action: 'quick', from: 0, to: 0 });
+  assert.equal(plans[0]?.title, 'import { inc } from "../lib.ts";');
+  assert.equal(readActions(plans, files), plans);
+  assert.equal(readActions([{ title: 'bad', edits: [{ index: 0, from: -1, to: 0, insert: 'x' }] }], files), undefined);
+});
+
+test('quick fixes only rewrite unambiguous Python literals and missing colons', () => {
+  for (const [source, expected] of [['x = true','x = True'], ['n: int = "42"', 'n: int = 42'],
+    ['n: str = 42', 'n: str = "42"'], ['if True\n    pass', 'if True:\n    pass']] as const) {
+    const from = source.split('\n')[0]!.length;
+    const plans = codeActions({ files: project(['app.py', source]).files, action: 'quick', from, to: from });
+    assert.equal(editedSource(source, plans[0]!.edits), expected);
+  }
+  const source = 'id: int = "001"';
+  assert.deepEqual(codeActions({ files: project(['app.py', source]).files, action: 'quick', from: 12, to: 12 }), []);
+});
+
+test('extract and move preserve local scope and reject collisions, short circuits and captured dependencies', () => {
+  for (const [name, source, dest] of [['lib.py', 'def inc(n: int):\n    return n + 1', 'calc.py'],
+    ['lib.ts', 'export function inc(n: number) {\n  return n + 1;\n}', 'calc.ts']] as const) {
+    const files = project([name, source], [dest, '# helper'.replace('#', name.endsWith('ts') ? '//' : '#')]).files;
+    const from = source.indexOf('n + 1');
+    const req = { files, from, to: from + 5, name: 'subtotal' };
+    for (const action of ['variable','function'] as const) {
+      const plan = codeActions({ ...req, action })[0]!;
+      const value = editedSource(source, plan.edits);
+      assert.match(value, action === 'variable' ? /return subtotal/ : /return subtotal\(\)/);
+      for (const invalid of ['n','return','a.b','inc']) assert.deepEqual(codeActions({ ...req, action, name: invalid }), []);
+    }
+    const move = codeActions({ ...req, action: 'move', target: 1 })[0]!;
+    assert.equal(move.edits.length, 2);
+    assert.ok(move.edits[1]?.insert.includes(source));
+    assert.match(move.edits[0]!.insert, /import/);
+    const captured = project([name, source.replace('n + 1', 'n + factor')], [dest, '']).files;
+    assert.deepEqual(codeActions({ ...req, files: captured, action: 'move', target: 1 }), []);
+    const conditional = project([name, source.replace('n + 1', 'n and n + 1')]).files;
+    assert.deepEqual(codeActions({ ...req, files: conditional, action: 'variable', from: from + 6, to: from + 11 }), []);
+  }
+});
+
+test('affected tests follow transitive imports and respect JSON fixture isolation and the open test file', () => {
+  const full = { name: 'live', entry: 'index.js', expected: 'ok' };
+  const cases = [full, { ...full, name: 'override', fixtures: { 'data.json': '{}' } },
+    { ...full, name: 'unrelated', entry: 'misc.js' }];
+  const input = project(['data.json', '{}'], ['helper.js', 'import data from "./data.json"; export const result=data;'],
+    ['index.js', 'import {result} from "./helper.js";'], ['misc.js', 'console.log("ok")'],
+    ['check.test.json', JSON.stringify(cases)]);
+  function selected() {
+    const { tests, incomplete } = affectedTests(readCases(input.files).cases, analyzeProject(input));
+    return { names: tests.map(row => row.name.split(' · ')[1]), incomplete };
+  }
+  assert.deepEqual(selected(), { names: ['live'], incomplete: false });
+  input.files.push({ name: 'broken.js', language: 'javascript', source: 'import "./missing.js";' });
+  assert.equal(selected().incomplete, true);
+  input.files.push(input.files.shift()!);
+  assert.deepEqual(selected().names, ['live', 'override']);
+  input.files.unshift(input.files.splice(3, 1)[0]!);
+  assert.deepEqual(selected().names, ['live', 'override', 'unrelated']);
+});
+
+test('test identities survive tab reordering and expectation edits and select the correct duplicate case', () => {
+  const sample = { name: 'same', entry: 'index.js', expected: '41' };
+  const suite = [sample, { ...sample, fixtures: { 'data.json': '{"text":"}"}' }, expected: '42' }];
+  const source = JSON.stringify(suite, null, 2);
+  const input = project(['index.js', ''], ['data.json', '{}'], ['spec.test.json', source]);
+  const { cases } = readCases(input.files);
+  assert.equal(cases.length, 2);
+  assert.notEqual(cases[0]!.key, cases[1]!.key);
+  const range = testLocation(source, cases[1]!.position);
+  assert.deepEqual(JSON.parse(source.slice(range.from, range.to)), suite[1]);
+  input.files[2]!.source = source.replace('42', '43');
+  assert.deepEqual(readCases(input.files.reverse()).cases.map(c => c.key), cases.map(c => c.key));
+});
+
+test('output comparison locates spaces, missing characters, Unicode and normalized line endings', () => {
+  assert.equal(firstDifference('x\r\ny\r', 'x\ny'), undefined);
+  assert.deepEqual(firstDifference('x\r\n😀😀', 'x\n😀😁'), { line: 2, column: 2, expected: '"😀"', actual: '"😁"' });
+  assert.deepEqual(firstDifference('x', 'x '), { line: 1, column: 2, expected: '∅', actual: '␠' });
+  assert.deepEqual(firstDifference('x\n\n', 'x'), { line: 1, column: 2, expected: '"\\n"', actual: '∅' });
+  assert.equal(firstDifference('a'.repeat(65535), 'a'.repeat(65535) + 'b')?.column, 65536);
+});
+
+test('Python checks container elements, simple unions and explicit defaults conservatively', () => {
+  const source = [
+    'a: list[int] = [1, "two"]', 'b: dict[str, int] = {"ok": 1, "bad": "x"}',
+    'c: tuple[int, str] = (1, 2)', 'd: set[str] = {"hello", 3}', 'x: Optional[int] = None',
+    'y: Union[str, int] = 2', 'z: int | None = "wrong"', 'unknown: int | Custom = "opaque"',
+    'def f(n: int = "bad") -> int | None:', '    return None', 'f(4)',
+  ].join('\n');
+  const issues = analyze({ language: 'python', source }).issues;
+  assert.deepEqual(issues.map(i => source.slice(i.from, i.to)), ['"two"', '"x"', '2', '3', '"wrong"', '"bad"']);
+});
+
+test('Python type checks and navigation use only the pinned version and record the lock edge', () => {
+  const main = 'from stats import calc\ncalc(42)';
+  for (const version of ['1.0.0', '2.0.0']) {
+    const input = project(['main.py', main], ['omi.lock.json', JSON.stringify({ python: { stats: version } })],
+      ['vendor/python/stats/1.0.0/stats.py', 'def calc(x: str): return x'],
+      ['vendor/python/stats/2.0.0/stats.py', 'def calc(x: int): return x']);
+    const index = version === '1.0.0' ? 2 : 3;
+    const reports = analyzeProject(input);
+    assert.deepEqual(reports[0]!.links.sort(), [1, index]);
+    assert.deepEqual(reports[0]!.issues.map(i => i.rule), index === 2 ? ['pyArgument'] : []);
+    assert.ok(readProject(reports, input.files, false));
+    assert.equal(pythonSymbols({ files: input.files, mode: 'definition', position: main.lastIndexOf('calc') })?.hits?.[0]?.index, index);
+  }
+});
+
+test('parameter permutations follow declarations and direct references across files and reject side effects', () => {
+  for (const py of [true, false]) {
+    const files = py ? project(['calc.py', 'def sub(x: int, y: int):\n    return x-y'], ['app.py', 'from calc import sub\nprint(sub(45, 3))']).files :
+      project(['calc.ts', 'export function sub(x: number, y: number) { return x-y }'], ['app.ts', 'import { sub } from "./calc"; console.log(sub(45, 3))']).files;
+    const from = files[0]!.source.indexOf('sub');
+    const change = () => codeActions({ files, action: 'parameters', name: 'y, x', from, to: from }, py ? undefined : typeCheck.symbols);
+    const plan = change()[0];
+    assert.ok(plan, files[0]!.source);
+    assert.equal(plan.edits.length, 2, JSON.stringify(plan));
+    assert.match(plan.edits[0]!.insert, /^y: \w+, x:/);
+    assert.equal(plan.edits[1]!.insert, '3, 45');
+    files[1]!.source = files[1]!.source.replace('45', 'getNumber()');
+    assert.deepEqual(change(), []);
+  }
+});
+
+test('import organization preserves barriers and unused code is only reported', () => {
+  const source = 'import sys\nimport os\n# group\nimport re\nprint(sys.version, os, re)\nunread = 2';
+  const req = { files: project(['main.py', source]).files, from: 0, to: 0 };
+  const sorted = codeActions({ ...req, action: 'imports' })[0]!;
+  assert.equal(editedSource(source, sorted.edits), source.replace('import sys\nimport os', 'import os\nimport sys'));
+  assert.deepEqual(codeActions({ ...req, action: 'unused' }).map(p => p.title), ['unread']);
+});
+
+test('signature changes account for every parameter and never silently drop an argument', () => {
+  const file = 'def f(x, y): return x\nprint(f(42, 0))';
+  const req = { files: project(['main.py', file]).files, action: 'parameters' as const, from: 4, to: 4 };
+  const proposal = codeActions({ ...req, name: 'x, -y, scale=1' })[0]!;
+  assert.equal(editedSource(file, proposal.edits), 'def f(x, scale = 1): return x\nprint(f(42, 1))');
+  for (const name of ['x', 'y, -x', 'x,x', '-y, x, x=1', 'x, y, bad=eval()']) {
+    assert.deepEqual(codeActions({ ...req, name }), []);
+  }
 });

@@ -1,3 +1,4 @@
+import { FunctionPlotSvg } from './FunctionPlotSvg';
 import type { ReactNode } from 'react';
 import { tableToChartDataset } from '../model/visualBlocks';
 import type { OmiChartBlockData } from '../types/omi';
@@ -129,6 +130,8 @@ function RadarChart({ labels, series, colors, showLegend, showGrid, showValues, 
 }
 
 export function ChartPreview({ data, emptyLabel, marker }: Props) {
+  if (data.functionPlot) return <FunctionPlotSvg data={data} emptyLabel={emptyLabel} marker={marker}
+    colors={COLORS[data.stylePreset ?? 'color'] ?? COLORS.color} />;
   const dataset = tableToChartDataset(data.cells);
   const visibleLabels = dataset.labels.slice(0, MAX_VISIBLE);
   const series = dataset.series.map(s => ({ ...s, values: s.values.slice(0, MAX_VISIBLE) }));

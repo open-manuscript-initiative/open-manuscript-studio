@@ -1,3 +1,8 @@
+import { plotSource } from '../src/components/code/plotSource.ts';
+import { combineLines } from '../src/components/code/checks/lineCoverage.ts';
+import { addVersion, compareVersions, readVersions, versionLimit } from '../src/components/code/fileVersions.ts';
+import { readProfiles } from '../src/components/code/localTools.ts';
+import { decodePoint, shouldPause, lineLimits, matchesStop, settings, type Point } from '../src/components/code/runtime/debugFrames.ts';
 import { languageForFile } from '../src/model/codeFiles.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -12,7 +17,7 @@ async function load(runtime: string) {
 }
 
 async function run(language: Runnable, source: string) {
-  const runtime = language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language;
+  const runtime = language === 'r' ? 'python' : language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language;
   return execute({ language, source, module: await load(runtime) });
 }
 
@@ -93,7 +98,7 @@ async function runProject(...pairs: [string, string][]) {
   const project = pairs.map(([name, source]) => ({ name, source, language: languageForFile(name) }));
   const { language, source } = project[0]!;
   assert.ok(canRun(language));
-  const module = await load(language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language);
+  const module = await load(language === 'r' ? 'python' : language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language);
   return execute({ language, source, module, project });
 }
 
@@ -181,4 +186,388 @@ test('local cycle errors report the closing line and omit the entry path leading
   assert.match(result.output, /b\.js:2 — Circular dependency: a\.js → b\.js → a\.js/);
   const self = await runProject(['main.js', 'require("./main");']);
   assert.match(self.output, /main\.js:1 — Circular dependency: main\.js → main\.js/);
+});
+
+test('nested import keys are scoped to the importer for ESM, CommonJS and SQL', async () => {
+  for (const common of [false, true]) {
+    const result = await runProject(['app/main.js', common ?
+      'console.log(require("../left/a") + require("../right/b"))' :
+      'import a from "../left/a"; import b from "../right/b"; console.log(a+b)'],
+    ['left/a.js', common ? 'module.exports = require("./n.json")' : 'export {default} from "./n.json"'],
+    ['right/b.js', common ? 'module.exports = require("./n.json")' : 'export {default} from "./n.json"'],
+    ['left/n.json', '20'], ['right/n.json', '22']);
+    assert.equal(result.output, '42\n');
+    assert.deepEqual(result.inputs, ['./left/a', './left/n.json', './right/b', './right/n.json']);
+  }
+  const sql = await runProject(['app/main.sql', '-- omi:include ../db/setup.sql\nSELECT * FROM n;'],
+    ['db/setup.sql', 'CREATE TABLE n(value); INSERT INTO n VALUES (42);']);
+  assert.match(sql.output, /42/);
+  assert.equal((await runProject(['app/main.js', 'import "../../bad.js"'], ['bad.js', ''])).status, 'failed');
+});
+
+test('Python virtual packages and Lua requires resolve relative to the importing module', async () => {
+  const py = await runProject(['app/main.py', 'from lib.maths.calc import total\nprint(total)'],
+    ['lib/maths/calc.py', 'from .nums import n\nfrom ..other import m\ntotal = n + m'],
+    ['lib/maths/nums.py', 'n = 40'], ['lib/other.py', 'm = 2']);
+  assert.equal(py.output, '42\n');
+  const lua = await runProject(['app/main.lua', 'print(require("../lib/add") + 1)'],
+    ['lib/add.lua', 'return require("./num") + 1'], ['lib/num.lua', 'return 40']);
+  assert.equal(lua.output, '42\n');
+});
+
+test('package imports follow the exact local version including its relative dependencies', async () => {
+  const pinned = (version: string) => runProject(['main.ts', 'import {n} from "stats"; console.log(n);'],
+    ['omi.lock.json', JSON.stringify({ packages: { stats: version } })],
+    ['vendor/stats/1.0.0/index.js', 'export {n} from "./data";'],
+    ['vendor/stats/1.0.0/data.js', 'export const n = 42;'],
+    ['vendor/stats/2.0.0/index.ts', 'export const n: number = 24;']);
+  const first = await pinned('1.0.0');
+  assert.equal(first.output, '42\n');
+  assert.deepEqual(first.inputs, ['./omi.lock.json', './vendor/stats/1.0.0/data', 'stats']);
+  assert.equal((await pinned('2.0.0')).output, '24\n');
+  for (const version of ['latest', '^1.0.0', '3.0.0']) assert.equal((await pinned(version)).status, 'failed');
+});
+
+test('debug snapshots reflect local values before the statement in four isolated guests', async () => {
+  for (const [name, source, runtime] of [
+    ['main.py', 'x = 42\nprint(x)', 'python'],
+    ['main.lua', 'local x = 42\nprint(x)', 'lua'],
+    ['main.ts', 'const x: number = 42;\nconsole.log(x);', 'quickjs'],
+    ['main.js', 'let x = 42\nconsole.log(x)', 'quickjs'],
+  ] as const) {
+    const language = languageForFile(name);
+    assert.ok(canRun(language));
+    const result = await execute({ language, source, trace: true, module: await load(runtime), project: [{ name, source, language }] });
+    assert.equal(result.status, 'done', result.output);
+    assert.match(result.output, /@omi:2:.*x = 42/, name + result.output);
+  }
+});
+
+test('live callbacks suspend inside nested functions and resume the original invocation', async () => {
+  const { liveScript } = await import('../src/components/code/runtime/liveScript.ts');
+  for (const [name, source, runtime] of [
+    ['main.js', 'function add(n){\n n += 2;\n return n;\n}\nconsole.log(add(40))', 'js'],
+    ['main.ts', 'function add(n: number){\n n += 2;\n return n;\n}\nconsole.log(add(await Promise.resolve(40)))', 'js'],
+    ['main.py', 'def add(n):\n n += 2\n return n\nprint(add(40))', 'python'],
+    ['main.lua', 'local function add(n)\n n = n + 2\n return n\nend\nprint(add(40))', 'lua'],
+  ] as const) {
+    if (runtime !== 'js' && !('Suspending' in WebAssembly)) continue;
+    const language = languageForFile(name);
+    assert.ok(canRun(language));
+    const module = runtime === 'js' ? await WebAssembly.compile(new Uint8Array(readFileSync(
+      new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-asyncify/wasm'))))) : await load(runtime);
+    const paused = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const rows: Point[] = [];
+    const limits = new Map([[name, source.split('\n').length]]);
+    const execution = (runtime === 'js' ? liveScript : execute)({
+      module, language, source, trace: true, project: [{ name, language, source }],
+    }, row => {
+      const point = decodePoint(row, limits);
+      assert.ok(point, row);
+      rows.push(point);
+      if (point.stack[0].line === 2) { paused.resolve(); return gate.promise; }
+    });
+    await Promise.race([paused.promise, execution.then(result => assert.fail(result.output))]);
+    assert.equal(new Map(rows.at(-1)!.locals).get('n'), 40);
+    assert.equal(rows.at(-1)!.stack[1].line, source.split('\n').length);
+    gate.resolve();
+    const result = await execution;
+    assert.equal(result.output, '42\n');
+    assert.equal(new Map(rows.find(p => p.stack[0].line === 3)!.locals).get('n'), 42);
+  }
+});
+
+test('conditional stops compare typed scalars without evaluating expressions and reject malformed frames', () => {
+  const limits = new Map([['lib.py', 2]]);
+  const point: Point = { stack: [{ name: 'add', file: 'lib.py', line: 2 }],
+    locals: [['x', 2], ['enabled', true], ['label', 'árvíz'], ['nothing', null]] };
+  const config = (condition: string) => settings('app.py', new Set(), 'x, label',
+    [{ file: 'lib.py', line: 2, condition }], limits);
+  for (const text of ['x<=2', 'x > 1', 'x!=1', 'enabled == True', 'label == "árvíz"', 'nothing == None', '']) {
+    assert.ok(matchesStop(point, config(text)!.stops), text);
+  }
+  for (const text of ['x == "2"', 'x > 2', 'missing != 2', 'enabled == 1']) {
+    assert.equal(matchesStop(point, config(text)!.stops), false, text);
+  }
+  for (const text of ['x.y == 1', 'x = 2', 'x == run()', 'x == {}', 'x >= false', 'x == 1 || true', 'x == 1e500']) {
+    assert.equal(config(text), undefined, text);
+  }
+  assert.equal(matchesStop(point, [{ file: 'main.py', line: 2 }]), false);
+  for (const invalid of [{ stack: [] }, { stack: Array(33).fill(point.stack[0]) }, { locals: [['x', {}]] },
+    { stack: [{ name: 'add', file: 'other', line: 1 }] }, { stack: [{ name: 'add', file: 'lib.py', line: 3 }] }]) {
+    assert.equal(decodePoint('@omi:' + JSON.stringify({ ...point, ...invalid }), limits), undefined);
+  }
+});
+
+test('cross-file live hooks keep module and caller lines, including CommonJS and quoted variables', async () => {
+  const { liveScript } = await import('../src/components/code/runtime/liveScript.ts');
+  for (const [name, source, lib, body] of [
+    ['main.js', 'const inc = require("./calc");\nconsole.log(inc(41))', 'calc.js', 'module.exports = function inc(x){\n const label="A\\nB";\n return x+1;\n}'],
+    ['main.ts', 'import {inc,Amount} from "./calc";\nconsole.log(inc(41 as Amount))', 'calc.ts', 'export type Amount = number; export function inc(x:Amount){\n const label="A\\nB";\n return x+1;\n}'],
+    ['main.py', 'from calc import inc\nprint(inc(41))', 'calc.py', 'def inc(x):\n label="A\\nB"\n return x+1'],
+    ['main.lua', 'local inc=require("calc")\nprint(inc(41))', 'calc.lua', 'local function inc(x)\n local label="A\\nB"\n return x+1\nend\nreturn inc'],
+  ] as const) {
+    const language = languageForFile(name);
+    assert.ok(canRun(language));
+    const js = language.endsWith('script');
+    if (!js && !('Suspending' in WebAssembly)) continue;
+    const module = js ? await WebAssembly.compile(new Uint8Array(readFileSync(
+      new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-asyncify/wasm'))))) : await load(language);
+    const files = [{ language, name, source }, { language, name: lib, source: body }];
+    const limits = lineLimits(files);
+    const frames: Point[] = [];
+    const result = await (js ? liveScript : execute)({ language, module, source, project: files, trace: true, priority: ['label'] },
+      async row => {
+        const point = decodePoint(row, limits);
+        assert.ok(point, row);
+        if (matchesStop(point, [{ file: lib, line: 3, condition: { key: 'x', op: '==', value: 41 } }])) frames.push(point);
+      });
+    assert.equal(result.output, '42\n');
+    assert.equal(frames.length, 1, name);
+    assert.deepEqual(frames[0].stack.map(f => [f.file, f.line]), [[lib, 3], [name, 2]]);
+    assert.equal(new Map(frames[0].locals).get('label'), 'A\nB');
+  }
+});
+
+test('stepping respects depth, exact cursor location and nested conditional stops', () => {
+  const caller = { file: 'main.py', name: 'main', line: 3 };
+  const fn = { file: 'calc.py', name: 'recurse', line: 3 };
+  const inner: Point = { stack: [fn, fn, caller], locals: [['x', 2]] };
+  const same: Point = { stack: [fn, caller], locals: [] };
+  const outer: Point = { stack: [caller], locals: [] };
+  assert.ok(shouldPause(inner, [], 'into', 2));
+  assert.equal(shouldPause(inner, [], 'over', 2), false);
+  assert.ok(shouldPause(same, [], 'over', 2));
+  assert.equal(shouldPause(same, [], 'out', 2), false);
+  assert.ok(shouldPause(outer, [], 'out', 2));
+  assert.equal(shouldPause(inner, [], caller, 2), false);
+  assert.ok(shouldPause(outer, [], caller, 2));
+  const stop = { ...fn, condition: { key: 'x', op: '==', value: 2 } };
+  for (const mode of ['over', 'out', 'continue', caller] as const) {
+    assert.ok(shouldPause(inner, [stop], mode, 2));
+    assert.equal(shouldPause({ ...inner, locals: [] }, [stop], mode, 2), false);
+  }
+});
+
+test('line coverage measures branch bodies across local modules without changing expected output', async () => {
+  for (const [language, name, source, helper, body] of [
+    ['javascript', 'main.js', 'import { f } from "./lib.js";\nconsole.log(f(2));', 'lib.js', 'export function f(x) {\n  if (x > 0) {\n    return 42;\n  }\n  return 0;\n}'],
+    ['typescript', 'main.ts', 'import { f } from "./lib.ts";\nconsole.log(f(2));', 'lib.ts', 'export function f(x: number) {\n  if (x > 0) {\n    return 42;\n  }\n  return 0;\n}'],
+    ['python', 'main.py', 'from lib import f\nprint(f(2))', 'lib.py', 'def f(x):\n    if x > 0:\n        return 42\n    # skipped\n    return 0'],
+    ['lua', 'main.lua', 'local f = require("lib")\nprint(f(2))', 'lib.lua', 'return function(x)\n  if x > 0 then\n    return 42\n  end\n  return 0\nend'],
+  ] as const) {
+    const module = await load(language.endsWith('script') ? 'quickjs' : language);
+    const result = await execute({ language, source, module, coverage: true, project: [
+      { name, language, source }, { name: helper, language, source: body },
+    ] });
+    assert.equal(result.output, '42\n', language + ': ' + JSON.stringify(result));
+    assert.equal(result.status, 'done');
+    const lines = result.coverage?.find(r => r.name === helper)?.lines;
+    assert.ok(lines?.includes(3) && lines.includes(-5) && !lines.includes(-4), language + ': ' + JSON.stringify(result));
+  }
+});
+
+test('profile data is bounded and stays data in preloaded Python and Lua input', async () => {
+  const profile = { title: 'Sample', language: 'python', entry: '1', args: ['"; print(99)', 'ár víz'], stdin: 'ab\ncd', interactive: false };
+  assert.deepEqual(readProfiles(JSON.stringify([profile])), [profile]);
+  for (const change of [{ interactive: 1 }, { stdin: '\0' }, { args: ['x\ny'] }, { args: Array(65).fill('a') }]) {
+    assert.throws(() => readProfiles(JSON.stringify([{ ...profile, ...change }])));
+  }
+  for (const [language, name, source] of [
+    ['python', 'start.py', 'import sys\nprint(sys.argv[1]); print(sys.argv[2]); print(input()); print(input()); print(len(sys.stdin.read()))'],
+    ['lua', 'start.lua', 'print(arg[1]); print(arg[2]); print(io.read()); print(io.read()); print(#io.read("*a"))'],
+  ] as const) {
+    const result = await execute({ language, module: await load(language), source, config: profile, project: [{ language, name, source }] });
+    assert.equal(result.output, '"; print(99)\nár víz\nab\ncd\n0\n');
+    assert.equal(result.status, 'done');
+  }
+});
+
+test('coverage unions lines by source name, reports unsupported results and rejects invalid payloads', () => {
+  const files = ['a.js', 'b.js'].map(name => ({ name, source: 'a\nb', language: 'javascript' as const }));
+  const totals = combineLines(files, [
+    [{ name: 'b.js', lines: [1, -2] }],
+    [{ name: 'a.js', lines: [-1] }, { name: 'b.js', lines: [1, 2] }], undefined,
+  ]);
+  assert.equal(totals.count, 3);
+  assert.equal(totals.reached, 2);
+  assert.equal(totals.partial, true);
+  assert.deepEqual(totals.modules[0], { index: 1, name: 'b.js', lines: [[1, true], [2, true]] });
+  for (const lines of [[0], [1.5], [Infinity], Array(12001).fill(1)]) {
+    assert.equal(decodeResult({ status: 'done', output: '', coverage: [{ name: 'a.js', lines }] }), undefined);
+  }
+});
+
+test('saved versions deduplicate, bound storage, reject corrupt records and compare lines at their original offsets', () => {
+  const versions = Array.from({ length: 10 }, (_, n) => ({ source: String(n), time: 20 - n }));
+  const next = addVersion(versions, 'x', 21)!;
+  assert.equal(next.length, 10);
+  assert.equal(next[9]!.source, '8');
+  assert.equal(addVersion(next, 'x', 22)!.length, 10);
+  assert.equal(addVersion([], 'é'.repeat(versionLimit), 23), undefined);
+  assert.deepEqual(readVersions(JSON.stringify(next)), next);
+  assert.throws(() => readVersions('[{"time":1,"source":42}]'));
+  assert.deepEqual(compareVersions('a\nb\nc', 'a\nd\ne\nc').changes, [
+    { line: 2, added: false, text: 'b' }, { line: 2, added: true, text: 'd' }, { line: 3, added: true, text: 'e' },
+  ]);
+  assert.ok(compareVersions('0\n'.repeat(800), '1\n'.repeat(800)).shortened);
+});
+
+test('Python pinned modules resolve relative imports, reject missing versions and prevent shadowing', async () => {
+  const pinned = (version: string, ...extra: [string, string][]) => runProject(
+    ['main.py', 'from stats.calc import add\nprint(add(2))'],
+    ['omi.lock.json', JSON.stringify({ python: { stats: version } })],
+    ['vendor/python/stats/1.0.0/stats/calc.py', 'from .base import n\ndef add(a): return n+a'],
+    ['vendor/python/stats/1.0.0/stats/base.py', 'n = 40'],
+    ['vendor/python/stats/2.0.0/stats/calc.py', 'def add(a): return 22+a'], ...extra);
+  const result = await pinned('1.0.0');
+  assert.equal(result.output, '42\n');
+  assert.deepEqual(result.inputs, ['omi.lock.json', 'stats/base.py', 'stats/calc.py']);
+  assert.equal((await pinned('2.0.0')).output, '24\n');
+  for (const version of ['latest', '3.0.0']) assert.equal((await pinned(version)).status, 'failed');
+  assert.equal((await pinned('1.0.0', ['stats/calc.py', 'def add(a): return -1'])).status, 'failed');
+});
+
+test('live snapshots bound complex locals, skip getters and identify cycles in each runtime', async () => {
+  const { liveScript } = await import('../src/components/code/runtime/liveScript.ts');
+  for (const [name, source, runtime] of [
+    ['main.js', 'let count=0;\nconst data={rows:[42],get test(){count++;return 2}};\ndata.self=data;\nconsole.log(count);', 'js'],
+    ['main.py', 'data={"rows":[42]}\ndata["self"]=data\nprint(0)', 'python'],
+    ['main.lua', 'local data = {rows={42}}\ndata.self=data\nprint(0)', 'lua'],
+  ] as const) {
+    if (runtime !== 'js' && !('Suspending' in WebAssembly)) continue;
+    const language = languageForFile(name);
+    assert.ok(canRun(language));
+    const module = runtime === 'js' ? await WebAssembly.compile(new Uint8Array(readFileSync(
+      new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-asyncify/wasm'))))) : await load(runtime);
+    const rows: Point[] = [];
+    const limits = new Map([[name, source.split('\n').length]]);
+    const result = await (runtime === 'js' ? liveScript : execute)({
+      module, language, source, trace: true, priority: ['data', 'árvíztűrő_tükörfúrógép'], project: [{ name, language, source }],
+    }, row => {
+      const point = decodePoint(row, limits);
+      assert.ok(point, row);
+      rows.push(point);
+      return undefined;
+    });
+    assert.equal(result.output, '0\n');
+    const data = rows.map(r => new Map(r.objects).get('data')).find(t => t?.items.some(([k]) => k === 'self'));
+    assert.ok(data, JSON.stringify(rows));
+    assert.match(JSON.stringify(data.items), /42/);
+    assert.match(JSON.stringify(data.items), /cycle/);
+    if (runtime === 'js') assert.match(JSON.stringify(data.items), /accessor/);
+  }
+});
+
+test('live object payload validation enforces depth, width and total budgets before rendering', () => {
+  const limits = new Map([['main.py', 1]]);
+  const read = (objects: unknown[]) => decodePoint('@omi:' + JSON.stringify({
+    stack: [{ name: 'main', file: 'main.py', line: 1 }], locals: [], objects,
+  }), limits);
+  const wrap = (value: unknown, count = 1) => ({ kind: 'list', items: Array.from({ length: count }, (_, i) => [String(i), value]) });
+  assert.ok(read([['x', wrap(wrap(wrap(1)))]]));
+  assert.equal(read([['x', wrap(wrap(wrap(wrap(wrap(1)))))]]), undefined);
+  assert.equal(read([['x', wrap(0, 9)]]), undefined);
+  assert.equal(read([['x', wrap(wrap(1, 8), 6)]]), undefined);
+  assert.equal(read([['x', { kind: 'unknown', items: [] }]]), undefined);
+  assert.equal(read(Array(13).fill(['x', wrap(1)])), undefined);
+});
+
+test('Python reads declared JSON data in dependencies and returns only consumed inputs', async () => {
+  const result = await runProject(['main.py', 'from lib import n\nprint(n)'],
+    ['lib.py', 'import omi\nn=int(omi.data("data/a.csv.json")[1][0])+omi.data("omi.params.json")["inc"]'],
+    ['data/a.csv.json', '[["x"],["41"]]'], ['omi.params.json', '{"inc":1}'], ['data/b.json', 'null']);
+  assert.equal(result.output, '42\n');
+  assert.deepEqual(result.inputs, ['data/a.csv.json', 'lib.py', 'omi.params.json', 'omi.py']);
+  for (const path of ['missing.json', '../outside.json', 'other.py']) {
+    assert.equal((await runProject(['main.py', 'import omi\nprint(omi.data("' + path + '"))'], ['other.py', 'pass'])).status, 'failed');
+  }
+});
+
+test('Python cell replay retains state without mixing earlier standard output into the cell', async () => {
+  const source = 'print(1)\nx=41\n# %% Second\nprint(x+1)';
+  const result = await execute({ language: 'python', module: await load('python'), source, cellStart: 2,
+    project: [{ name: 'main.py', language: 'python', source }] });
+  assert.equal(result.output, '42\n');
+});
+
+test('snapshot expressions observe nested values and arithmetic without evaluating arbitrary code', async () => {
+  const { watchValue, formatLog } = await import('../src/components/code/runtime/watch.ts');
+  const point: Point = { stack: [{ name: 'main', file: 'a', line: 2 }], locals: [['n', 3]],
+    objects: [['obj', { kind: 'dict', items: [['v', { kind: 'list', items: [['0', 4]] }]] }]] };
+  assert.equal(watchValue('(obj["v"][0] + n) * -2', point)?.value, -14);
+  assert.equal(formatLog('n={n}, result={obj.v[0]+2*n}', point), 'n=3, result=10');
+  assert.equal(watchValue('obj.constructor', point)?.value, undefined);
+  assert.equal(watchValue('n / 0', point)?.value, undefined);
+  for (const expr of ['x()', 'n++', 'x[bad()]', 'n=1', 'a +', 'x'.repeat(129)]) assert.equal(watchValue(expr, point), undefined);
+  const config = settings('a', new Set(), 'foo bar, obj.v[0] + n', [{ file: 'a', line: 2, log: '{n}', condition: 'n >= 2' }], new Map([['a', 2]]));
+  assert.deepEqual(config?.watches, ['foo', 'bar', 'obj.v[0] + n']);
+  assert.equal(matchesStop(point, config!.stops), false);
+  assert.equal(decodePoint('@omi:' + JSON.stringify({ ...point, exception: 'x'.repeat(97) }), new Map([['a', 2]])), undefined);
+});
+
+test('recorded engine versions match the shipped runtime packages', async () => {
+  const { runtimeName } = await import('../src/model/runRecord.ts');
+  const { dependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const [language, pkg] of Object.entries({ python: '@antonz/python-wasi', sql: '@antonz/sqlite-wasi',
+    lua: '@antonz/lua-wasi', javascript: 'quickjs-wasi', typescript: 'sucrase' })) {
+    assert.ok(runtimeName(language)?.includes(pkg.split('/').pop() + ' ' + dependencies[pkg]));
+  }
+});
+
+test('R statistics run inside WASI using local source files, numeric vectors and data frames', async () => {
+  const result = await runProject(['main.r', 'source("helper.r")\nprint(mean(values))\nprint(sd(1:3))\ncat(sum(values[values>1]),"\\n",sep="")'],
+    ['helper.r', 'values <- c(1,2,3)']);
+  assert.equal(result.output, '[1] 2\n[1] 1\n5\n');
+  assert.deepEqual(result.inputs, ['helper.r']);
+  const data = await run('r', 'v <- 1:3\nx <- data.frame(category=c("A","B","C"), value=v^2)\nwrite.csv(x, row.names=FALSE)');
+  assert.equal(data.output, 'category,value\nA,1\nB,4\nC,9\n');
+  for (const script of ['source("../secret.r")','system("date")','1:99999999','a <- [1','library(stats)']) {
+    assert.equal((await run('r', script)).status, 'failed');
+  }
+});
+
+test('opt-in elapsed, linear memory and function totals stay separate from program output', async () => {
+  for (const [file, source] of [
+    ['main.py', 'def inc(n):\n    return n+1\nprint(inc(inc(40)))'],
+    ['main.js', 'function inc(n){return n+1;} console.log(inc(inc(40)))'],
+    ['main.ts', 'const inc = (n:number) => (n+1); console.log(inc(inc(40)))'],
+    ['main.lua', 'local function inc(n) return n+1 end\nprint(inc(inc(40)))'],
+    ['main.sql', 'SELECT 42 AS n;'],
+  ] as const) {
+    const language = languageForFile(file);
+    assert.ok(canRun(language));
+    const module = await load(language === 'sql' ? 'sqlite' : language.endsWith('script') ? 'quickjs' : language);
+    const result = await execute({ language, source, module, measure: true });
+    assert.equal(result.status, 'done', file + result.output);
+    assert.equal(result.output.trim(), language === 'sql' ? 'n\n42' : '42');
+    const stats = decodeResult(result)?.measurements;
+    assert.ok(stats && stats.ms >= 0 && stats.bytes > 0, JSON.stringify(result));
+    if (language !== 'sql') assert.equal(stats.functions.find(row => row.name === 'inc')?.calls, 2, JSON.stringify(stats));
+  }
+  assert.equal(decodeResult({ status: 'done', output: '', measurements: { bytes: -1 } }), undefined);
+});
+
+test('R reads imported project tables by column and records JSON inputs', async () => {
+  const result = await runProject(['main.R', 'd <- omi.data("data/n.csv.json")\np <- omi.data("omi.params.json")\nprint(sum(as.numeric(d$value))*p$k)'],
+    ['data/n.csv.json', '[["value"],["8"],["13"]]'], ['omi.params.json', '{"k":2}']);
+  assert.equal(result.output, '[1] 42\n');
+  assert.deepEqual(result.inputs, ['data/n.csv.json', 'omi.params.json']);
+});
+
+test('plot helpers accept literal arguments in all three runtimes and emit one editable plot', async () => {
+  const functionPlot = { expressions: ['sqrt(x)', 'cos(π*x)'], xMin: -2, xMax: 2, yMin: -3, yMax: 3, xLabel: 't', yLabel: 'f(t)' };
+  const title = 'A "line"\\test\nÁbra';
+  for (const lang of ['python', 'javascript', 'typescript'] as const) {
+    const source = plotSource({ kind: 'chart', chartType: 'line', cells: [], functionPlot, title }, lang === 'python');
+    const result = await run(lang, source);
+    assert.equal(result.status, 'done', result.output);
+    const data = readDataOutput(result.output, lang)!;
+    assert.deepEqual(data.functionPlot, functionPlot);
+    assert.equal(data.title, title);
+    assert.deepEqual(data.cells[201], ['0', '0', '1']);
+  }
+  const single = await run('python', 'import omi\nomi.plot("x^2")');
+  assert.deepEqual(readDataOutput(single.output, 'python')?.functionPlot, { expressions: ['x^2'], xMin: -5, xMax: 5 });
 });

@@ -238,7 +238,7 @@ integrate shared-workspace membership when the server workspace model is ready.
 Expand the History and Archives module with other provider adapters and add jurisdiction-specific legal-source connectors where official APIs are available.
 
 
-## Mathematics equation workspace
+## Mathematics equations and function plots
 
 `org.omi.mathematics` adds the existing equation authoring feature to the module
 catalog, server installation allow-list and per-workspace activation settings.
@@ -263,8 +263,18 @@ The JATS XML safety scanner examines brackets only inside the DOCTYPE
 declaration, so preserved LaTeX annotations such as `\\sqrt[3]{x}` no longer
 trigger a false internal-subset alarm. Actual internal subsets remain rejected.
 
-This release does not add theorem/proof domain objects, inline editor nodes,
-symbolic calculation or function plotting. External file/clipboard objects still
+The Mathematics panel also inserts Cartesian function plots. Its shared editor
+can generate literal calls for the Python, JavaScript and TypeScript runners.
+Generation never starts a run. A bounded expression parser samples up to four
+curves locally. A standard line chart carries the numerical matrix and an
+optional `functionPlot` descriptor for formulas, domains and axis labels. Empty
+ordinates break paths. The renderer reads saved samples without executing the
+source code. HTML and PDF print input embed inline SVG. JATS retains the plot
+descriptor and samples in chart media. Linked updates and history restoration
+replace the matrix and descriptor together while preserving publication style.
+
+Theorem/proof domain objects, inline editor nodes and symbolic calculation
+remain outside this module. External file/clipboard objects still
 use the existing reviewed source/provenance import boundary.
 
 

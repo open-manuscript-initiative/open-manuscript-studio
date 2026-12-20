@@ -1,14 +1,24 @@
-import type { fileIndex } from '../../../model/codeFiles';
+import { validProjectPath, relativePath, scriptKey, type fileIndex } from '../../../model/codeFiles';
 import type { Node } from '@babel/types';
 import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common';
 
-export type Reference = { pythonBinding?: 'implicit' | 'nested'; typeOnly?: boolean; commonJS?: boolean; from: number; to: number; name: string; kind: 'script' | 'file' | 'module' | 'relative' };
+export type Reference = { pythonBinding?: 'implicit' | 'nested'; typeOnly?: boolean; commonJS?: boolean; from: number; to: number; name: string; kind: 'data' | 'script' | 'file' | 'module' | 'relative' };
 export type Collect = (ref: Reference) => void;
 
-export function resolveReference(index: ReturnType<typeof fileIndex>, language: string, ref: Reference) {
-  if (ref.kind === 'script') return index.script(ref.name);
-  const local = ref.name.replace(/^(?:\.\/)+/, '');
-  return index.lookup(language === 'html' || language === 'css' ? local.split(/[?#]/, 1)[0]! : local);
+export function referenceKey(from: string, language: string, ref: Reference) {
+  if (ref.kind === 'data') return validProjectPath(ref.name) && ref.name.endsWith('.json') ? ref.name : undefined;
+  if (ref.kind === 'script') return scriptKey(from, ref.name);
+  const path = language === 'html' || language === 'css' ? ref.name.split(/[?#]/, 1)[0]! : ref.name;
+  return relativePath(ref.kind === 'module' ? '' : from, path);
+}
+
+export function resolveReference(index: ReturnType<typeof fileIndex>, language: string, ref: Reference, from: string) {
+  if (language === 'python') {
+    const key = referenceKey(index.pythonPath(from) ?? from, language, ref);
+    return key ? ref.kind === 'data' ? index.lookup(key) : index.python(key) : [];
+  }
+  const key = referenceKey(from, language, ref);
+  return !key ? [] : ref.kind === 'script' ? index.script(key) : index.lookup(key);
 }
 
 export function scriptReference(node: Node, collect: Collect) {
@@ -45,16 +55,33 @@ export function grammarReference(language: string, ref: SyntaxNodeRef, source: s
       collect({ from: node.from, to: node.to, name, kind: 'file' });
     }
   };
+  if (language === 'python' && ref.name === 'CallExpression') {
+    const target = ref.node.firstChild;
+    const args = ref.node.getChild('ArgList');
+    const literal = args?.getChild('String');
+    if (target && text(target) === 'omi.data' && literal && args?.firstChild?.nextSibling?.from === literal.from &&
+        /^(['"])[^'"]+\1$/.test(text(literal))) {
+      collect({ from: literal.from, to: literal.to, name: unquote(literal), kind: 'data' });
+    }
+  }
   if (language === 'python' && ref.name === 'ImportStatement') {
     const nodes = children(ref.node);
     const from = nodes[0]?.name === 'from';
     const start = nodes.findIndex(n => n.name === 'import');
     if (start < 0) return;
     const relative = from && nodes[1]?.name === '.';
-    const imported = (node: SyntaxNode, bind = false) => collect({ from: node.from, to: node.to,
-      pythonBinding: (relative && nodes[2]?.name === '.') || node.nextSibling?.name === '.' ? 'nested'
-        : bind && node.nextSibling?.name !== 'as' ? 'implicit' : undefined,
-      name: text(node) + '.py', kind: relative ? 'relative' : 'module' });
+    const imported = (node: SyntaxNode, bind = false) => {
+      const parts = [text(node)];
+      let last = node;
+      while (last.nextSibling?.name === '.' && last.nextSibling.nextSibling?.name === 'VariableName') {
+        last = last.nextSibling.nextSibling;
+        parts.push(text(last));
+      }
+      const levels = relative ? nodes.slice(1, start).filter(n => n.name === '.').length - 1 : 0;
+      collect({ from: node.from, to: last.to,
+        pythonBinding: levels || parts.length > 1 ? 'nested' : bind && last.nextSibling?.name !== 'as' ? 'implicit' : undefined,
+        name: '../'.repeat(levels) + parts.join('/') + '.py', kind: relative ? 'relative' : 'module' });
+    };
     if (from && start > 1) {
       const module = nodes.slice(1, start).find(n => n.name === 'VariableName');
       if (module) { imported(module); return; }

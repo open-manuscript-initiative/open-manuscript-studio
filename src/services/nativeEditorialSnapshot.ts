@@ -179,6 +179,7 @@ async function appendReviewBlock(
       type: 'chart',
       cells: visual.cells.map((row) => [...row]),
       chartType: visual.chartType,
+      ...(visual.functionPlot ? { functionPlot: visual.functionPlot } : {}),
       ...(visual.title?.trim() ? { title: visual.title.trim() } : {}),
     });
   } else if (visual?.kind === 'image') {

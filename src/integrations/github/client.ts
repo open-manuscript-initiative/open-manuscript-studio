@@ -1,9 +1,10 @@
+import { assembled, reconcile, type Answers, type MergeFile } from './threeWay';
 import { readBoundedResponseBlob } from '../../services/boundedResponseBlob';
 import { codeLimit, languages } from '../../model/codeFiles';
 
 export const batchLimit = 8 * 1024 * 1024;
 export const fileCountLimit = 20;
-export type Failure = 'invalid' | 'denied' | 'missing' | 'changed' | 'limit' | 'network' | 'unknown' | 'binary' | 'stale' | 'packageError';
+export type Failure = 'invalid' | 'denied' | 'missing' | 'changed' | 'limit' | 'network' | 'unknown' | 'binary' | 'stale' | 'packageError' | 'merge' | 'upToDate';
 export class GitHubError extends Error {
   readonly code: Failure;
   constructor(code: Failure) { super(code); this.code = code; }
@@ -51,6 +52,9 @@ export type RemoteFile = { name: string; sha: string; size: number; executable: 
 export type Listing = { repo: Repository; branch: string; folder: string; head: string; refId: string;
   files: RemoteFile[]; folders: string[]; blocked: string[]; newFolder: boolean };
 
+export type BranchPlan = { listing: Listing; incoming: string; head: string; refId: string; ancestor: string;
+  tree: string; files: MergeFile[] };
+
 function toBase64(bytes: Uint8Array) {
   const chunks: string[] = [];
   for (let i = 0; i < bytes.length; i += 16384) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 16384)));
@@ -66,13 +70,13 @@ const mutation = `mutation StudioProjectCommit($input: CreateCommitOnBranchInput
 export function github(token: string, signal: AbortSignal) {
   token = token.trim();
   requireValue(!token || /^[a-zA-Z0-9_]{10,512}$/.test(token), 'denied');
-  async function request(path: string, max = 1024 * 1024, payload?: string): Promise<unknown> {
+  async function request(path: string, max = 1024 * 1024, payload?: string, method: 'POST' | 'PATCH' = 'POST'): Promise<unknown> {
     const headers: Record<string, string> = { Accept: payload ? 'application/json' : 'application/vnd.github+json' };
     if (token) headers.Authorization = 'Bearer ' + token;
     if (payload) headers['Content-Type'] = 'application/json';
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(payload ? 60000 : 25000)]);
     try {
-      const response = await fetch('https://api.github.com' + path, { method: payload ? 'POST' : 'GET',
+      const response = await fetch('https://api.github.com' + path, { method: payload ? method : 'GET',
         headers, body: payload, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal: bounded });
       if (!response.ok) {
         void response.body?.cancel().catch(() => {});
@@ -164,11 +168,27 @@ export function github(token: string, signal: AbortSignal) {
     return Uint8Array.from(binary, char => char.charCodeAt(0));
   }
 
+  async function history(listing: Listing, file: RemoteFile) {
+    requireValue(listing.files.includes(file) && oid(listing.head) && sourceFile(file.name));
+    const query = new URLSearchParams({ sha: listing.head, path: [...parts(listing.folder), file.name].join('/'), per_page: '20' });
+    const repo = parseRepo(listing.repo.name);
+    const data = await request('/repos/' + repo + '/commits?' + query);
+    requireValue(Array.isArray(data) && data.length <= 20);
+    return data.map(item => {
+      const row = record(item), commit = record(row.commit), author = record(commit.author);
+      requireValue(oid(row.sha) && typeof commit.message === 'string' && typeof author.name === 'string' &&
+        typeof author.date === 'string' && Number.isFinite(Date.parse(author.date)));
+      return { sha: row.sha, title: commit.message.split('\n')[0]!.slice(0, 200), author: author.name.slice(0, 100),
+        date: author.date, url: 'https://github.com/' + repo + '/commit/' + row.sha };
+    });
+  }
+
   async function ensureCurrent(listing: Listing) {
     const { head, refId } = await reference(listing.repo, listing.branch);
     requireValue(head === listing.head && refId === listing.refId, 'changed');
     const info = record(await request('/repos/' + listing.repo.name));
     requireValue(info.id === listing.repo.id && info.private === listing.repo.private, 'changed');
+    return info.default_branch;
   }
 
   async function commit(listing: Listing, files: { name: string; bytes: Uint8Array }[], message: string, assertCurrent: () => void) {
@@ -199,5 +219,166 @@ export function github(token: string, signal: AbortSignal) {
     requireValue(oid(result) && result !== listing.head, 'unknown');
     return result;
   }
-  return { repository, list, read, ensureCurrent, commit, authenticated: !!token };
+  async function createBranch(listing: Listing, name: string, check: () => void) {
+    requireValue(token, 'denied');
+    encodedBranch(name);
+    requireValue(name !== listing.branch && !listing.repo.branches.includes(name));
+    await ensureCurrent(listing);
+    check();
+    const ref = 'refs/heads/' + name;
+    const created = record(await request('/repos/' + listing.repo.name + '/git/refs', 256 * 1024,
+      JSON.stringify({ ref, sha: listing.head })));
+    requireValue(created.ref === ref && record(created.object).sha === listing.head, 'unknown');
+  }
+
+  async function openPull(listing: Listing, base: string, title: string, check: () => void) {
+    requireValue(token, 'denied');
+    requireValue(base !== listing.branch && title.trim() && title.length <= 200 && !/[\r\n]/.test(title));
+    const destination = await reference(listing.repo, base);
+    requireValue(destination.head !== listing.head);
+    await ensureCurrent(listing);
+    check();
+    const pull = record(await request('/repos/' + listing.repo.name + '/pulls', 1024 * 1024,
+      JSON.stringify({ base, head: listing.branch, title: title.trim() })));
+    requireValue(typeof pull.number === 'number' && Number.isSafeInteger(pull.number) && pull.number > 0 &&
+      record(pull.head).ref === listing.branch && record(pull.base).ref === base, 'unknown');
+    return 'https://github.com/' + listing.repo.name + '/pull/' + pull.number;
+  }
+  // Read complete trees by immutable commit ID. A folder-scoped diff or a
+  // truncated compare response cannot safely describe a two-parent commit.
+  async function snapshot(repo: Repository, sha: string) {
+    const prefix = '/repos/' + parseRepo(repo.name) + '/git/';
+    const commit = record(await request(prefix + 'commits/' + sha));
+    const tree = record(commit.tree).sha;
+    requireValue(commit.sha === sha && oid(tree));
+    const response = record(await request(prefix + 'trees/' + tree + '?recursive=1', 8 * 1024 * 1024));
+    requireValue(response.sha === tree && response.truncated === false && Array.isArray(response.tree) &&
+      response.tree.length <= 20000, 'limit');
+    const entries = new Map<string, Json>();
+    for (const item of response.tree) {
+      const entry = record(item);
+      requireValue(typeof entry.path === 'string' && !entries.has(entry.path) && oid(entry.sha));
+      entries.set(entry.path, entry);
+    }
+    return { tree, entries };
+  }
+
+  async function verifyHeads(listing: Listing, incoming: string, head: string, refId: string) {
+    requireValue(await ensureCurrent(listing) === listing.repo.branch, 'changed');
+    const current = await reference(listing.repo, incoming);
+    requireValue(current.head === head && current.refId === refId, 'changed');
+  }
+
+  async function compareBranches(listing: Listing, incoming: string) {
+    const { repo } = listing;
+    requireValue(token, 'denied');
+    requireValue(listing.branch !== repo.branch && listing.branch !== incoming && !listing.folder, 'merge');
+    const other = await reference(repo, incoming);
+    requireValue(await ensureCurrent(listing) === repo.branch, 'changed');
+    const base = '/repos/' + repo.name;
+    const comparison = record(await request(base + '/compare/' + listing.head + '...' + other.head + '?per_page=1',
+      8 * 1024 * 1024));
+    const ancestor = record(comparison.merge_base_commit).sha;
+    requireValue(oid(ancestor) && record(comparison.base_commit).sha === listing.head);
+    requireValue(ancestor !== other.head, 'upToDate');
+    const ours = await snapshot(repo, listing.head);
+    const theirs = await snapshot(repo, other.head);
+    const common = ancestor === listing.head ? ours : await snapshot(repo, ancestor);
+    const paths = new Set([...common.entries.keys(), ...theirs.entries.keys()]);
+    const same = (left?: Json, right?: Json) => left?.sha === right?.sha && left?.mode === right?.mode;
+    const changed: string[] = [];
+    let total = 0;
+    for (const path of paths) {
+      const a = ours.entries.get(path);
+      const o = common.entries.get(path);
+      const b = theirs.entries.get(path);
+      if (same(o, b) || same(a, b)) continue;
+      const versions = [a, o, b].filter((item): item is Json => !!item);
+      if (versions.every(v => v.type === 'tree' && v.mode === '040000')) continue;
+      const names = path.split('/');
+      requireValue(names.length <= 9 && names.every(safePart) && sourceFile(names.at(-1)!) &&
+        versions.every(v => v.type === 'blob' && v.mode === '100644'), 'merge');
+      for (const entry of versions) {
+        requireValue(typeof entry.size === 'number' && Number.isSafeInteger(entry.size) &&
+          entry.size >= 0 && entry.size <= codeLimit, 'limit');
+        total += entry.size;
+      }
+      changed.push(path);
+      requireValue(total <= batchLimit && changed.length <= fileCountLimit, 'limit');
+    }
+    const cache = new Map<string, string>();
+    async function content(entry?: Json) {
+      if (!entry) return null;
+      const sha = String(entry.sha);
+      if (!cache.has(sha)) {
+        const file = { sha, name: String(entry.path), size: Number(entry.size), executable: false };
+        const bytes = await read({ ...listing, files: [file] }, file);
+        try {
+          const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+          requireValue(!value.includes('\0'), 'binary');
+          cache.set(sha, value);
+        } catch { throw new GitHubError('binary'); }
+      }
+      return cache.get(sha)!;
+    }
+    const files: MergeFile[] = [];
+    for (const path of changed) {
+      const a = ours.entries.get(path);
+      const b = theirs.entries.get(path);
+      const local = await content(a);
+      const original = await content(common.entries.get(path));
+      const remote = await content(b);
+      files.push({ path, ours: local, ancestor: original, theirs: remote, parts: reconcile(local, original, remote),
+        theirsSha: b?.sha as string | undefined });
+    }
+    await verifyHeads(listing, incoming, other.head, other.refId);
+    return { listing, incoming, head: other.head, refId: other.refId, ancestor, tree: ours.tree, files };
+  }
+
+  async function mergeBranches(plan: BranchPlan, answers: Answers, message: string, check: () => void) {
+    const { listing, incoming, head, refId } = plan;
+    const { repo, branch } = listing;
+    requireValue(token && branch !== repo.branch && branch !== incoming && !listing.folder, 'denied');
+    requireValue(message.trim() && message.length <= 200 && !/[\r\n]/.test(message));
+    const tree = [];
+    let total = 0;
+    for (const file of plan.files) {
+      const text = assembled(file, answers);
+      requireValue(text !== undefined, 'merge');
+      if (text === file.ours) continue;
+      const entry = { path: file.path, mode: '100644', type: 'blob' };
+      if (text === file.theirs) tree.push({ ...entry, sha: file.theirsSha ?? null });
+      else {
+        requireValue(text !== null && !text.includes('\0') && !/^(?:<{7}|={7}|>{7})(?: |$)/m.test(text), 'merge');
+        const size = new TextEncoder().encode(text).length;
+        total += size;
+        requireValue(size <= codeLimit && total <= batchLimit, 'limit');
+        tree.push({ ...entry, content: text });
+      }
+    }
+    const prefix = '/repos/' + parseRepo(repo.name) + '/git/';
+    await verifyHeads(listing, incoming, head, refId);
+    check();
+    let sha = plan.tree;
+    if (tree.length) {
+      const result = record(await request(prefix + 'trees', 8 * 1024 * 1024, JSON.stringify({ base_tree: sha, tree })));
+      requireValue(oid(result.sha), 'unknown');
+      sha = result.sha;
+    }
+    check();
+    const commit = record(await request(prefix + 'commits', 1024 * 1024, JSON.stringify({
+      message: message.trim(), tree: sha, parents: [listing.head, head],
+    })));
+    requireValue(oid(commit.sha) && record(commit.tree).sha === sha && Array.isArray(commit.parents) &&
+      commit.parents.length === 2 && record(commit.parents[0]).sha === listing.head &&
+      record(commit.parents[1]).sha === head, 'unknown');
+    // No branch moves until both refs and the editing session are checked again.
+    await verifyHeads(listing, incoming, head, refId);
+    check();
+    const result = record(await request(prefix + 'refs/heads/' + encodedBranch(branch), 256 * 1024,
+      JSON.stringify({ sha: commit.sha, force: false }), 'PATCH'));
+    requireValue(result.ref === 'refs/heads/' + branch && record(result.object).sha === commit.sha, 'unknown');
+    return commit.sha;
+  }
+  return { repository, list, read, history, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, authenticated: !!token };
 }

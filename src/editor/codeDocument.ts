@@ -1,3 +1,6 @@
+import { runtimeName, validRun } from '../model/runRecord';
+import type { OmiCodeRun } from '../types/omi';
+import { hitLimit, type SourceChange } from '../model/projectSearch';
 import { readRename, validRename, type RenameEdit } from '../model/codeRename';
 import { recordResult } from '../model/resultHistory';
 import type { Node } from '@tiptap/pm/model';
@@ -7,8 +10,8 @@ import { closeHistory } from '@tiptap/pm/history';
 import { OMI_VISUAL_NODE } from './continuousManuscriptDocument';
 import { refreshVisualData, type DataVisual } from '../model/refreshVisualData';
 
-import { fileIndex, validInputs, codeFileName, codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
-export { codeLimit, codeLanguages, codeFileName, languages, languageForFile, type CodeLanguage } from '../model/codeFiles';
+import { fileIndex, validProjectPath, validInputs, projectFileName, codeLimit, codeLanguages, languageForFile, type CodeLanguage } from '../model/codeFiles';
+export { codeLimit, codeLanguages, codeFileName, projectFileName, languages, languageForFile, type CodeLanguage } from '../model/codeFiles';
 
 export function readCodeFile(bytes: ArrayBuffer) {
   if (bytes.byteLength > codeLimit) throw new Error('size');
@@ -96,7 +99,7 @@ export function projectFiles(doc: Node) {
     let unit = unitCache.get(node);
     if (!unit) {
       const language = sourceLanguage(node.attrs.language);
-      const name = codeFileName(typeof omiSourceName === 'string' ? omiSourceName : 'source', language);
+      const name = projectFileName(typeof omiSourceName === 'string' ? omiSourceName : 'source', language);
       unit = { id, language, name, source: node.textContent };
       unitCache.set(node, unit);
     }
@@ -119,7 +122,7 @@ function projectDigests(files: readonly SourceUnit[], hashes: Map<SourceUnit, st
   return (entry: SourceUnit, base: string, inputs: string[]) => {
     const script = ['javascript', 'typescript'].includes(entry.language);
     const dependencies = inputs.map(key => {
-      const matches = script ? index.script(key) : index.lookup(key);
+      const matches = script ? index.script(key) : entry.language === 'python' ? index.python(key) : index.lookup(key);
       if (matches.length !== 1) return [key, matches.length];
       const file = files[matches[0]!]!;
       if (!hashes.has(file)) hashes.set(file, sourceDigest(file.language, file.source));
@@ -152,6 +155,8 @@ export type ResultStatus = 'current' | 'outdated' | 'unverified' | 'missingSourc
 export function compareResult(data: DataVisual, digest: string): ResultStatus {
   const saved = data.sourceCodeDigest;
   if (!saved || saved === 'linked:' + digest) return 'unverified';
+  if (data.sourceCodeRun && (!validRun(data.sourceCodeRun) ||
+      runtimeName(data.sourceCodeRun.language) !== data.sourceCodeRun.runtime)) return 'outdated';
   return saved === digest ? 'current' : 'outdated';
 }
 
@@ -224,12 +229,14 @@ export function selectedVisual(state: EditorState) {
 }
 
 export type CodeInsertion =
+  | { kind: 'tabs'; files: SourceUnit[] }
+  | { kind: 'replaceSources'; changes: SourceChange[] }
   | { kind: 'rename'; id: string; previous: string; name: string; text: string; edits: RenameEdit[] }
   | { kind: 'visibility'; hidden: boolean }
   | { kind: 'link'; targetId: string; enabled: boolean }
   | { kind: 'source'; appendId?: string; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean }
-  | { kind: 'output'; output: CodeOutput; runDigest?: string; inputs?: string[]; refreshId?: string; linkSource?: boolean }
-  | { kind: 'both'; runDigest?: string; inputs?: string[]; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
+  | { kind: 'output'; output: CodeOutput; runDigest?: string; inputs?: string[]; runRecord?: OmiCodeRun; refreshId?: string; linkSource?: boolean }
+  | { kind: 'both'; runDigest?: string; inputs?: string[]; runRecord?: OmiCodeRun; text: string; language: CodeLanguage; sourceName?: string; hideFromPublication?: boolean; output: CodeOutput; refreshId?: string; linkSource?: boolean };
 
 // A single transaction keeps the manuscript's native undo and collaboration owners.
 // Never interpret source as HTML, and never replace a selection containing notes or citations.
@@ -240,6 +247,39 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
   if (append && (insertion.kind === 'visibility' || insertion.kind === 'link' ||
       ('refreshId' in insertion && insertion.refreshId !== undefined))) return null;
   if (!type || (!append && !selected && (!$from.depth || !$to.depth))) return null;
+  if (insertion.kind === 'tabs') {
+    if (append || !selectedSourceId(state) || !insertion.files.length) return null;
+    const edits = new Map(insertion.files.map(file => [file.id, file]));
+    const all = projectFiles(state.doc);
+    const index = fileIndex(all.map(file => edits.get(file.id) ?? file));
+    if (edits.size !== insertion.files.length) return null;
+    const tr = closeHistory(state.tr);
+    for (const { id, source, name, language } of insertion.files) {
+      const file = linkedSource(state.doc, id);
+      if (!file || !validProjectPath(name) || !codeLanguages.includes(language) || index.lookup(name).length !== 1 ||
+          source.includes('\0') || new TextEncoder().encode(source).length > codeLimit) return null;
+      const pos = tr.mapping.map(file.pos);
+      if (file.node.attrs.language !== language) tr.setNodeAttribute(pos, 'language', language);
+      if (file.node.attrs.omiSourceName !== name) tr.setNodeAttribute(pos, 'omiSourceName', name);
+      if (source !== file.node.textContent) tr.insertText(source, pos + 1, pos + 1 + file.node.content.size);
+    }
+    return tr.docChanged ? tr : null;
+  }
+  if (insertion.kind === 'replaceSources') {
+    const { changes } = insertion;
+    if (append || !selectedSourceId(state) || !changes.length || changes.length > hitLimit) return null;
+    const seen = new Set<string>();
+    const tr = closeHistory(state.tr);
+    for (const { id, before, after } of changes) {
+      const file = linkedSource(state.doc, id);
+      if (!file || seen.has(id) || file.node.textContent !== before || before === after ||
+          after.includes('\0') || new TextEncoder().encode(after).length > codeLimit) return null;
+      seen.add(id);
+      const start = tr.mapping.map(file.pos) + 1;
+      tr.insertText(after, start, start + file.node.content.size);
+    }
+    return tr;
+  }
   if (insertion.kind === 'rename') {
     const { id, previous, name, text, edits } = insertion;
     if (append || !id || selectedSourceId(state) !== id || !text || text.includes('\0') || !validRename(previous, name)) return null;
@@ -277,6 +317,7 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
     if (!sourceId || !target || target.linked === insertion.enabled) return null;
     const data = { ...target.data };
     delete data.resultHistory;
+    delete data.sourceCodeRun;
     delete data.sourceCodeInputs;
     if (insertion.enabled) {
       data.sourceCodeBlockId = sourceId;
@@ -329,7 +370,9 @@ export function codeTransaction(state: EditorState, insertion: CodeInsertion, ac
     const setRun = (data: DataVisual, linked: boolean) => {
       delete data.sourceCodeInputs;
       delete data.sourceCodeDigest;
+      delete data.sourceCodeRun;
       if (!linked) return;
+      if (validRun(insertion.runRecord)) data.sourceCodeRun = insertion.runRecord;
       data.sourceCodeDigest = insertion.runDigest ?? (insertion.kind === 'both'
         ? sourceDigest(insertion.language, insertion.text) : blockDigest($from.parent));
       if (insertion.inputs?.length && validInputs(insertion.inputs)) data.sourceCodeInputs = insertion.inputs;

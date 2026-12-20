@@ -1,3 +1,6 @@
+import { development } from '../../../i18n/development';
+import { literalRepair } from './literalRepair';
+import type { DebugSession } from './breakpoints';
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import { CircleAlert, CircleOff, ListChecks, LoaderCircle, TriangleAlert, X } from 'lucide-react';
 import type { Text } from '@codemirror/state';
@@ -10,6 +13,10 @@ import { checkCopy } from '../../../i18n/codeChecks';
 import { languageNames } from '../../../i18n/codeLanguages';
 import { checkLimit, combineReports, severity, supportsSyntax, type Issue, type Report } from './protocol';
 import { ResultImpact } from './ResultImpact';
+import { TrialRun } from './TrialRun';
+import { TracePanel } from './TracePanel';
+import { PackageList } from './PackageList';
+import { ProjectTests, type TestHistory } from './ProjectTests';
 import { CheckSession } from './workerSession';
 import { inspectProject, message, ProjectReview, siblings, type Review } from './projectReview';
 import { withinBudget, type ProjectReport } from './project';
@@ -24,22 +31,23 @@ const subscribeNone = () => () => {};
 const current = () => true;
 const delay = 450;
 
-export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, language: CodeLanguage, lang: string, review: Review) {
+export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, language: CodeLanguage, lang: string, debug: DebugSession, testHistory: TestHistory, review: Review) {
   const copy = checkCopy(lang);
   const { workspace, sourceId, name, focus } = review;
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
-  const others = useMemo(() => siblings(workspace, sourceId), [workspace, sourceId]);
+  const others = useMemo(() => siblings(workspace, sourceId, review.openFiles), [workspace, sourceId, review.openFiles]);
   const [open, expand] = useState(focus?.open ?? !!focus);
   const [auto, toggle] = useState(focus?.auto ?? true);
   const [syntaxSession] = useState(() => new CheckSession(false));
   const [typeSession] = useState(() => new CheckSession(true));
   const [typed, setTyped] = useState(focus?.typed ?? true);
   const [js, setJs] = useState(focus?.js ?? false);
+  const [pythonTypes, setPythonTypes] = useState(focus?.pythonTypes ?? true);
   const isTS = language === 'typescript' || language === 'tsx';
   const isJS = language === 'javascript' || language === 'jsx';
   const types = isTS ? typed : isJS && js;
-  const revision = useMemo(() => ({ doc, language, auto, types, others, name, stale, typed, js }),
-    [doc, language, auto, types, others, name, stale, typed, js]);
+  const revision = useMemo(() => ({ doc, language, auto, types, others, name, stale, typed, js, pythonTypes }),
+    [doc, language, auto, types, others, name, stale, typed, js, pythonTypes]);
   const [request, check] = useState<{ revision: typeof revision }>();
   const manual = request?.revision === revision ? request : undefined;
   const [last, publish] = useState<{ revision: typeof revision; manual?: typeof manual; value: Result }>();
@@ -89,13 +97,13 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
           ...reports[0]!, project: { files, reports },
           typeStatus: pending ? 'typePending' : reports.some(report => report.status) ? 'incomplete' : undefined,
         });
-        const reports = await inspectProject({ files, typed, js }, syntaxSession, typeSession, signal,
+        const reports = await inspectProject({ files, typed, js, pythonTypes }, syntaxSession, typeSession, signal,
           partial => display(partial, true));
         return reports ? display(reports) : show('unavailable');
       }
       if (new TextEncoder().encode(source).length > checkLimit) return show('limit');
       if (!source.trim()) return show({ issues: [], truncated: false });
-      const syntax = await syntaxSession.run({ source, language }, signal);
+      const syntax = await syntaxSession.run({ source, language, pythonTypes }, signal);
       if (!syntax) return show('unavailable');
       if (!types || signal.aborted) return show(syntax);
       if (syntax.issues.some(item => severity(item.rule) === 'error')) {
@@ -106,7 +114,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
       show(semantic ? combineReports(syntax, semantic) : { ...syntax, typeStatus: 'typeFailed' });
     }, manual ? 0 : delay);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [view, doc, language, copy, revision, active, manual, types, syntaxSession, typeSession, others, name, sourceId, typed, js]);
+  }, [view, doc, language, copy, revision, active, manual, types, syntaxSession, typeSession, others, name, sourceId, typed, js, pythonTypes]);
 
   function jump({ from, to }: Pick<Issue, 'from' | 'to'>) {
     const editor = view.current;
@@ -115,10 +123,10 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
     editor.focus();
   }
 
-  function repair(item: Issue, choice: Repair) {
+  function repair(item: Pick<Issue, 'from' | 'to'>, choice: Repair) {
     const editor = view.current;
     const { from, to } = item;
-    if (!editor || review.busy || !workspace?.current() || editor.state.doc !== doc ||
+    if (!editor || review.busy || (workspace && !workspace.current()) || editor.state.doc !== doc ||
         doc.sliceString(from, to) !== choice.before) return;
     editor.dispatch({
       changes: { from, to, insert: choice.after },
@@ -136,7 +144,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
     {!!warnings && <b className="code-check-warning"><TriangleAlert aria-hidden />{warnings}</b>}</>;
   const label = copy.title + ' · ' + (issues.length ? [copy.errors, errors, copy.warnings, warnings, typeStatus ? copy[typeStatus] : ''].join(' ').trim() : summary);
   return {
-    settings: { auto, typed, js, open },
+    settings: { auto, typed, js, pythonTypes, open },
     control: visible && <button className="code-check-button" type="button" aria-expanded={open}
       aria-label={label} title={label} onClick={() => expand(!open)}>
       {issues.length ? counts : <CheckIcon className={unavailable ? 'code-check-warning' : undefined} aria-hidden />}
@@ -146,6 +154,8 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
       <div>
         <strong>{copy.title} · {languageNames[language]}</strong>
         <label><input type="checkbox" checked={auto} onChange={event => toggle(event.target.checked)} />{copy.auto}</label>
+        {(language === 'python' || review.openFiles?.some(f => f.language === 'python')) &&
+          <label><input type="checkbox" checked={pythonTypes} onChange={event => setPythonTypes(event.target.checked)} />{copy.types} · Python</label>}
         {workspace ? <>
           <label><input type="checkbox" checked={typed} onChange={event => setTyped(event.target.checked)} />{copy.types} · TS/TSX</label>
           <label><input type="checkbox" checked={js} onChange={event => setJs(event.target.checked)} />{copy.types} · JS/JSX</label>
@@ -154,14 +164,27 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
         <button type="button" disabled={empty || oversized || stale} onClick={() => check({ revision })}>{copy.run}</button>
         <button type="button" aria-label={copy.close} title={copy.close} onClick={() => expand(false)}><X aria-hidden /></button>
       </div>
-      <p>{workspace ? copy.projectHint : basic ? copy.basicHint : copy.hint} {!workspace && types && copy.typeHint} {language === 'lua' ? copy.lua : language === 'sql' ? copy.sql : ''}</p>
+      <p>{workspace ? copy.projectHint : basic ? copy.basicHint : copy.hint} {!workspace && types && copy.typeHint} {language === 'lua' ? copy.lua : language === 'sql' ? copy.sql : language === 'r' ? development(lang).r : ''}</p>
       <div aria-live="polite">{issues.length ? <>
         {copy.errors} {errors} · {copy.warnings} {warnings} {typeStatus && copy[typeStatus]}
         {!project && typeof result === 'object' && result.truncated && <strong>{copy.truncated}</strong>}
       </> : summary}</div>
+      {project && <TrialRun {...project} review={review} lang={lang} />}
+      {project && <TracePanel debug={debug} view={view} {...project} lang={lang} busy={review.busy} jump={jump} />}
+      {project && <PackageList files={project.files} lang={lang} busy={review.busy} open={index => {
+        if (!review.busy && workspace?.current()) review.navigate(project.files[index]!.id,
+          { from: 0, to: 0, auto, typed, js, pythonTypes, open: true });
+      }} change={(field, version) => repair(field, { name: version, before: field.before, after: JSON.stringify(version) })} />}
+      {project && <ProjectTests {...project} view={view} lang={lang} busy={review.busy} history={testHistory}
+        go={(index, pos) => {
+          if (review.busy || !workspace?.current()) return;
+          if (!index) jump(pos);
+          else review.navigate(project.files[index]!.id, { ...pos, auto, typed, js, pythonTypes, open: true });
+        }} />}
       <ResultImpact files={project?.files} review={review} lang={lang} />
-      {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} repair={repair} settings={{ auto, typed, js }} />
+      {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} repair={repair} settings={{ auto, typed, js, pythonTypes }} />
         : issues.length > 0 && <ol>{issues.map((item, index) => {
+        const fix = item.rule.startsWith('py') && literalRepair(doc.toString(), item);
         const { from, rule } = item;
         const line = doc.lineAt(from);
         const error = severity(rule) === 'error';
@@ -169,7 +192,7 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
           <b className={error ? 'code-check-error' : 'code-check-warning'}>{error ? copy.error : copy.warning}</b>
           <code>{line.number}:{from - line.from + 1}</code>
           {message(copy, item)}
-        </button></li>;
+        </button>{fix && <button type="button" disabled={review.busy} onClick={() => repair(item, fix)}>{fix.name}</button>}</li>;
       })}</ol>}
     </section>,
   };

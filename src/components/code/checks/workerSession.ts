@@ -1,3 +1,6 @@
+import { readActions, type ActionRequest } from './actionProtocol';
+import { readOutline } from '../navigation';
+import { readSymbols, type SymbolRequest } from './symbols';
 import { readRename } from '../../../model/codeRename';
 import { readProject, type ProjectFile, type ProjectInput } from './project';
 import { readReport, type CheckInput, type Report } from './protocol';
@@ -27,7 +30,19 @@ export class CheckSession {
     return this.request({ files, previous }, signal, data => readRename(data, files));
   }
 
-  private request<T>(input: CheckInput | ProjectInput | { files: ProjectFile[]; previous: string }, signal: AbortSignal,
+  actions(input: ActionRequest, signal: AbortSignal) {
+    return this.request(input, signal, data => readActions(data, input.files));
+  }
+
+  outline(files: ProjectFile[], signal: AbortSignal) {
+    return this.request({ files, outline: true }, signal, data => readOutline(data, files));
+  }
+
+  symbols(input: SymbolRequest, signal: AbortSignal) {
+    return this.request(input, signal, data => readSymbols(data, input));
+  }
+
+  private request<T>(input: ActionRequest | { files: ProjectFile[]; outline: true } | SymbolRequest | CheckInput | ProjectInput | { files: ProjectFile[]; previous: string }, signal: AbortSignal,
     read: (data: unknown) => T | undefined): Promise<T | undefined> {
     return new Promise(resolve => {
       if (signal.aborted) { resolve(undefined); return; }
@@ -45,7 +60,11 @@ export class CheckSession {
       const timer = setTimeout(abort, 5000);
       signal.addEventListener('abort', abort, { once: true });
       try {
-        this.worker ??= this.types
+        this.worker ??= 'outline' in input || ('action' in input && !this.types)
+          ? new Worker(new URL('./outline.worker.ts', import.meta.url), { type: 'module', name: 'omi-source-outline' })
+          : 'mode' in input && input.files[0]?.language === 'python'
+          ? new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'omi-python-symbols' })
+          : this.types
           ? new Worker(new URL('./types.worker.ts', import.meta.url), { type: 'module', name: 'omi-type-check' })
           : new Worker(new URL('./check.worker.ts', import.meta.url), { type: 'module', name: 'omi-code-check' });
         this.worker.onmessage = event => finish(read(event.data));
