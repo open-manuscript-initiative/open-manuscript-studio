@@ -129,6 +129,16 @@ A Python-elemzés statikus. Szintaktikai hiba, csillagos import, nem egyértelm�
 
 A Stúdió visszaellenőrzi a javasolt változatban a hivatkozásokat. Névütközés, érvénytelen név, hiányos vizsgálat vagy 300-nál több érintett hely esetén nem kínál részleges átnevezést.
 
+## Kódsablonok és saját gyorsparancsok
+
+A **Kódsablonok** panelen a fájl nyelvéhez tartozó sablonok közül választhatsz. A **Sablon beszúrása** az elsődleges szerkesztőben a kijelölést cseréli le, üres kijelölésnél a kurzorhoz ír. Pythonban például írd be az `fn` parancsot, majd nyomd meg a **Ctrl+Alt+Szóköz** billentyűket. A függvény nevének megadása után a **Tab** visz a paraméterhez, majd a törzshöz. A beszúrás visszavonható, és önmagában nem futtatja a kódot.
+
+1. Válaszd az **Új kódsablon** lehetőséget. A **Gyorsparancs** mezőbe írj egyedi azonosítót, például `osszeg`.
+2. A **Sablonszöveg** mezőbe írd be a `print(#{1:x} + #{2:y})` sort. A számok a mezők sorrendjét, az `x` és az `y` a kezdőértékeket jelölik.
+3. Kattints a **Sablon mentése** gombra. A szerkesztőben írd be az `osszeg` parancsot, majd használd a fenti billentyűkombinációt. A panelen a mentett sablont később módosíthatod vagy törölheted.
+
+A parancs legfeljebb 32 karakteres azonosító. Egy sablon legfeljebb 4096 karaktert és 32 mezőt tartalmazhat. A Stúdió felhasználónként és programnyelvenként legfeljebb 32 saját sablont tárol az eszközön, olvasható formában. A sablonokat más projektben is eléred ugyanazon a böngészőprofilon belül. Ne ments beléjük jelszót vagy hozzáférési kulcsot.
+
 ## Keresés és csere a projektben
 
 1. Nyiss meg egy már felvett projektforrást. A **Keresés a projektben** gomb vagy a **Ctrl+Shift+F** megnyitja a keresőt. Az egysoros kijelölést átveszi keresett szövegként. A **Ctrl+F** továbbra is az aktuális fájlban keres.
@@ -136,7 +146,9 @@ A Stúdió visszaellenőrzi a javasolt változatban a hivatkozásokat. Névütk�
 3. Válaszd a **Csere előnézete** lehetőséget. Írd be a csere szövegét. Az üres mező a kijelölt szövegrészek törlését jelenti. Ellenőrizd a találatonkénti előnézetet és az elavuló eredmények számát. A **Minden találat kijelölése** kapcsolóval egyszerre törölheted a kijelöléseket, majd egyenként kiválaszthatod a módosítandó helyeket.
 4. A **Kijelölt cserék alkalmazása** egy műveletben frissíti a projekt forrásait. A kéziratszerkesztőben egyetlen visszavonással helyreállíthatod a korábbi állapotot. Ha közben a dokumentum megváltozott, nyisd meg újra a szerkesztőt. A csere nem futtatja a kódot, és nem ír a GitHubra.
 
-A keresés szó szerinti, a megjegyzések és a szövegliterálok is számítanak. A rejtett források részt vesznek a keresésben, a futtatási kimenetek és a kézirat folyószövege kimaradnak. A teljes projekt határa 256 forrás és 4 MiB. A lista legfeljebb 300 találatot mutat. Ennél több találat esetén csere előtt szűkítsd a keresést.
+A **Reguláris kifejezés** kapcsolóval névvel vagy számmal hivatkozhatsz a találat részeire. Például a `(?<nev>adat)_(\d+)` minta és a `$<nev>[$2]` csere az `adat_42` szövegből `adat[42]` alakot készít. A `$&` a teljes egyezést, a `$$` egy dollárjelet ír be. A `^` mintával minden sor elejére szúrhatsz szöveget. A mintát határoló perjelek nélkül add meg. Legfeljebb 256 karakteres mintát, 32 rögzítőcsoportot és találatonként 1024 karakteres cserét használhatsz. A keresés külön munkaszálon fut. Ha 1,5 másodperc alatt nem készül el, szűkítsd a mintát.
+
+Alapértelmezésben a keresés szó szerinti. Mindkét módban a megjegyzések és a szövegliterálok is számítanak. A rejtett források részt vesznek a keresésben, a futtatási kimenetek és a kézirat folyószövege kimaradnak. A teljes projekt határa 256 forrás és 4 MiB. A lista legfeljebb 300 találatot mutat. Ennél több találat esetén csere előtt szűkítsd a keresést.
 
 ## Automatikus kódellenőrzés
 
@@ -160,7 +172,7 @@ A **Típusellenőrzés · Python** alapértelmezés szerint aktív. Az ellenőrz
 
 Például az `ev: int = "1720"` sorban az ellenőrző `str → int` eltérést jelez. A hiba mellett felajánlott javításra kattintva az érték számmá alakítható. A kezdő nullás azonosítóknál, például a `"001"` szövegnél nem ajánl automatikus átalakítást.
 
-Az elemző a konténerek külső típusát ismeri. Az elemek típusait, az összetett típusuniókat, a dinamikusan létrejövő értékeket, a dekorátorok hatásait és a külső csomagokat nem ellenőrzi teljes körűen. A bizonytalan következtetéseket kihagyhatja.
+Az elemző az egyszerű uniókat (`int | None`, `Optional[int]`, `Union[int, str]`) és a típusjelölt paraméterek alapértékeit is ellenőrzi. A közvetlenül megadott listák, halmazok, szótárak és tuple értékek elemeit összeveti az egyszerű típusjelölésekkel. Például az `adat: dict[str, int] = {"év": "1700"}` sorban az idézőjeles évszámot jelzi. A többszörösen beágyazott típusokat, a futás közben bővülő gyűjteményeket, a dinamikusan létrejövő értékeket, a dekorátorok hatásait és a külső csomagokat nem ellenőrzi teljes körűen. A bizonytalan következtetéseket kihagyhatja.
 
 A **Kódellenőrzés** panelen a **Típusellenőrzés** TypeScript és TSX esetén alapból aktív. JavaScript és JSX esetén külön bekapcsolhatod, ilyenkor az ellenőrző a JSDoc típusjelöléseket is figyelembe veszi. A két nyelvpár beállítását a szerkesztő bezárásáig külön kezeli.
 
@@ -311,7 +323,11 @@ Ha útközben teljesül egy töréspont feltétele, a program ott megáll. A kur
 
 Üres feltétellel a töréspont minden alkalommal megállítja a programot. Feltételként egy nevet hasonlíthatsz össze számmal, idézőjeles szöveggel, logikai értékkel vagy `null`, `None`, illetve `nil` értékkel. Használhatod az `==` és `!=` jeleket, számoknál a `<`, `<=`, `>`, `>=` jeleket is. A feltétel nem hívhat függvényt. Ha ugyanarra a sorra feltétel nélküli töréspontot is beállítasz, a program mindig megáll ott.
 
-Legfeljebb 12 változónevet figyelhetsz. Érdemes indulás előtt megadni őket, hogy a futtató előnyben részesítse a megfigyelt neveket. A pillanatkép legfeljebb 40 egyszerű értéket tartalmaz. Az összetett objektumok, hosszú szövegek, túl nagy számok és az adott helyen nem látható változók kimaradhatnak. Ha a névhez nincs érték a pillanatképben, a rá vonatkozó feltétel nem állítja meg a programot.
+Legfeljebb 12 változónevet figyelhetsz. Érdemes indulás előtt megadni őket, hogy a futtató előnyben részesítse a megfigyelt neveket. A pillanatkép legfeljebb 40 egyszerű értéket tartalmaz. A hosszú szövegek, túl nagy számok és az adott helyen nem látható változók kimaradhatnak. Ha a névhez nincs érték a pillanatképben, a rá vonatkozó feltétel nem állítja meg a programot.
+
+Megálláskor a **Figyelt változók** és az **Összetett változók** részben kattints az érték melletti nyílra. Pythonban többek között szótárakat, listákat, tuple értékeket és egyszerű példánymezőket, JavaScriptben és TypeScriptben objektumokat és tömböket, Luában táblákat bonthatsz ki. Például a `data = {"rows": [42]}` utáni soron megállva nyisd ki a `data`, majd a `rows` elemet. A 0. indexen a 42 látszik.
+
+A nézet a megálláskor készült másolatot mutatja. Legfeljebb 12 összetett változót és három szinten összesen 48 mezőt láthatsz, értékenként legfeljebb nyolcat. A három pont rövidítést jelez. A körkörös hivatkozás külön jelzést kap. A JavaScript olvasófüggvényeit a nézet kihagyja. A töréspont feltétele továbbra is csak egyszerű értékkel használható.
 
 Pythonhoz és Luához az élő megállítás WebAssembly JSPI-t támogató böngészőt igényel. A **Futás rögzítése** mind a négy nyelven elérhető. Ilyenkor a program végigfut, majd a megnyitott fájl legfeljebb 200 rögzített lépését nézheted át előre és hátra. A visszajátszás csak az egyszerű sorszámlistát használja.
 
@@ -491,6 +507,15 @@ A fájlnév mezőben írd be például az `app/main.ts` és a `lib/osszeg.ts` ne
 A gyökérből kilépő útvonalak nem használhatók. Mappaváltáskor az importokat kézzel igazítsd az új helyhez, majd ellenőrizd újra a Projektet.
 
 JavaScript- és TypeScript-könyvtárhoz másold be a használni kívánt kiadás forrását például `vendor/stats/1.0.0/index.js` néven. A gyökérben lévő `omi.lock.json` tartalma legyen `{"packages":{"stats":"1.0.0"}}`. Ezután a `stats` névvel importálhatod a könyvtárat. A **Helyi csomagok** részen ellenőrizheted a hozzárendelést. Másik verzió kipróbálásához adj hozzá új verziómappát és módosítsd a rögzített verziót. A futtató pontos, három számból álló verziót vár. A csomag forrását a felhasználó adja meg, a Stúdió nem tölt le csomagokat vagy futtat telepítőszkripteket.
+
+Pythonban egy tisztán Python-forrásból álló helyi modul két változatát így próbálhatod ki.
+
+1. A `vendor/python/stats/1.0.0/stats.py` fájlba írd az `n = 42`, a `vendor/python/stats/2.0.0/stats.py` fájlba az `n = 24` sort.
+2. A projekt gyökerében az `omi.lock.json` tartalma legyen `{"python":{"stats":"1.0.0"}}`. Ha már van `packages` szakasz, mellette vedd fel a `python` objektumot.
+3. A `main.py` fájl első sorába írd a `from stats import n`, a másodikba a `print(n)` utasítást. Futtatáskor az eredmény 42.
+4. A **Helyi csomagok · Python** részen válaszd az **omi.lock.json szerkesztése** gombot. A megnyitott fájlnál ugyanitt a **Csomagverzió** listából válaszd a `2.0.0` kiadást. Ellenőrizd a piszkozatot, majd alkalmazd a módosítást. Az új futtatás eredménye 24.
+
+Többmodulos névtércsomagnál például a `vendor/python/stats/1.0.0/stats/calc.py` fájlnak a `stats.calc` modulnév felel meg. Az elemző, a definícióra ugrás és a futtató a rögzített verziót követi. A zárolási fájl és a használt modulok változása befolyásolja a kapcsolt eredmények érvényességét. Hiányzó kiadás vagy azonos nevű helyi modul esetén ellenőrizd az útvonalakat. A Stúdió nem telepít PyPI-csomagokat vagy natív bővítményeket.
 
 ### Az eredmény beszúrása a kéziratba
 
