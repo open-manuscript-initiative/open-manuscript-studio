@@ -850,3 +850,54 @@ test('opt-in Python formatting on save preserves BOM and CRLF and can be undone'
   await dialog.locator('.cm-content').press('Control+z');
   await expect(dialog.locator('.cm-content')).toContainText('return x+y');
 });
+
+test('workspace controls keep the code visible beside tools and restore keyboard focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  await dialog.getByLabel('Language', { exact: true }).selectOption('python');
+  const code = dialog.locator('.cm-content');
+  await code.press('Control+a');
+  await page.keyboard.insertText('print(42)');
+  const tools = dialog.getByRole('group', { name: 'Editor tools' });
+  const plot = tools.getByRole('button', { name: 'Function plot' });
+  await plot.click();
+  const dock = dialog.locator('.code-dock');
+  await expect(dock).toBeVisible();
+  const pane = await dialog.locator('.code-pane').boundingBox();
+  expect((await dock.boundingBox())!.x).toBeGreaterThanOrEqual(pane!.x + pane!.width);
+  await dock.getByRole('button', { name: 'Close tool panel' }).press('Escape');
+  await expect(plot).toBeFocused();
+  await expect(dock).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Hide editing tools' }).click();
+  await expect(tools).toBeHidden();
+  await expect(dialog.getByRole('button', { name: 'Run locally' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Code checks/ })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Show editing tools' }).click();
+  await expect(plot).toBeVisible();
+  await expect(code).toHaveText('print(42)');
+});
+
+test('workspace controls fit one file row and stack tools above the code at 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  await dialog.getByLabel('Language', { exact: true }).selectOption('javascript');
+  const name = await dialog.getByLabel('File name').boundingBox();
+  const save = await dialog.getByRole('button', { name: 'Save file' }).boundingBox();
+  expect(Math.abs(name!.y - save!.y)).toBeLessThan(4);
+  const options = dialog.getByRole('button', { name: 'Editing options' });
+  await options.click();
+  for (const label of ['Format on save', 'Automatic suggestions', 'Local autosave']) {
+    await expect(dialog.getByLabel(label)).toBeVisible();
+  }
+  await options.click();
+  await dialog.getByRole('button', { name: 'Function plot', exact: true }).click();
+  const dock = dialog.locator('.code-dock');
+  await expect(dock).toBeInViewport();
+  const panel = await dock.boundingBox();
+  expect((await dialog.locator('.code-pane').boundingBox())!.y).toBeGreaterThanOrEqual(panel!.y + panel!.height);
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByRole('button', { name: 'Close tool panel' }).click();
+  await expect(dialog.locator('.cm-content')).toBeInViewport();
+});

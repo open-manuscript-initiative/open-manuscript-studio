@@ -2488,3 +2488,21 @@ test('function plot inserts TypeScript without running it and keeps a linked man
   await expect(chart.locator('svg[data-chart-type="function"]')).toBeVisible();
   await expect(chart).toContainText('Edit the functions in the linked code');
 });
+
+test('workspace controls resize both panes and keep the text size when switching files', async ({ page }) => {
+  await createProject(page, [['main.py', 'print(42)'], ['lib.py', 'n = 2']]);
+  const { dialog, button } = controls(page);
+  await button.click();
+  await dialog.getByRole('button', { name: 'Split editor', exact: true }).click();
+  const editors = dialog.locator('.cm-editor');
+  await expect(editors).toHaveCount(2);
+  await dialog.getByRole('button', { name: 'Larger text' }).click();
+  await expect(editors.first()).toHaveCSS('font-size', '16px');
+  await expect(editors.last()).toHaveCSS('font-size', '16px');
+  await dialog.getByRole('button', { name: 'Make primary' }).click();
+  await expect(editors.first()).toContainText('n = 2');
+  await expect(editors.first()).toHaveCSS('font-size', '16px');
+  await dialog.getByRole('button', { name: 'Close split' }).click();
+  await dialog.getByRole('button', { name: 'Reset text size' }).click();
+  await expect(editors).toHaveCSS('font-size', '15px');
+});
