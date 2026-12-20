@@ -62,3 +62,8 @@
 .omi-github .github-conflict { margin: .6rem 0; border-inline-start: .2rem solid #a25429; padding-inline-start: .5rem; box-sizing: border-box; }
 .omi-github .github-merge .diff > div { min-width: 0; }
 .omi-github .github-merge summary { cursor: pointer; color: #275d70; padding-block: .4rem; }
+.omi-github .github-lines { max-height: 36dvh; overflow: auto; margin-block: .6rem; }
+.omi-github .github-lines summary { cursor: pointer; font-weight: 600; }
+.omi-github .github-lines :is(del, ins) { display: block; white-space: pre-wrap; padding: .2rem; }
+.omi-github .github-lines del { background: #ffe6e4; color: #7a2422; }
+.omi-github .github-lines ins { background: #e2f5ea; color: #17593a; }

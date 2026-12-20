@@ -168,6 +168,21 @@ export function github(token: string, signal: AbortSignal) {
     return Uint8Array.from(binary, char => char.charCodeAt(0));
   }
 
+  async function history(listing: Listing, file: RemoteFile) {
+    requireValue(listing.files.includes(file) && oid(listing.head) && sourceFile(file.name));
+    const query = new URLSearchParams({ sha: listing.head, path: [...parts(listing.folder), file.name].join('/'), per_page: '20' });
+    const repo = parseRepo(listing.repo.name);
+    const data = await request('/repos/' + repo + '/commits?' + query);
+    requireValue(Array.isArray(data) && data.length <= 20);
+    return data.map(item => {
+      const row = record(item), commit = record(row.commit), author = record(commit.author);
+      requireValue(oid(row.sha) && typeof commit.message === 'string' && typeof author.name === 'string' &&
+        typeof author.date === 'string' && Number.isFinite(Date.parse(author.date)));
+      return { sha: row.sha, title: commit.message.split('\n')[0]!.slice(0, 200), author: author.name.slice(0, 100),
+        date: author.date, url: 'https://github.com/' + repo + '/commit/' + row.sha };
+    });
+  }
+
   async function ensureCurrent(listing: Listing) {
     const { head, refId } = await reference(listing.repo, listing.branch);
     requireValue(head === listing.head && refId === listing.refId, 'changed');
@@ -365,5 +380,5 @@ export function github(token: string, signal: AbortSignal) {
     requireValue(result.ref === 'refs/heads/' + branch && record(result.object).sha === commit.sha, 'unknown');
     return commit.sha;
   }
-  return { repository, list, read, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, authenticated: !!token };
+  return { repository, list, read, history, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, authenticated: !!token };
 }

@@ -1,4 +1,5 @@
 import type { Node } from '@tiptap/pm/model';
+import { lineChanges, stagedText, type LineChange } from './lineChanges';
 import type { EditorState } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { validProjectPath } from '../../model/codeFiles';
@@ -7,7 +8,7 @@ import { batchLimit, fileCountLimit, GitHubError, sourceFile, type Listing, type
 
 type Local = { node: Node; pos: number };
 export type Pair = { name: string; local?: Local; remote?: RemoteFile };
-export type Review = Pair & { text?: string; bytes?: Uint8Array; same: boolean };
+export type Review = Pair & { changes?: LineChange[]; format?: { bom: boolean; eol: string }; text?: string; bytes?: Uint8Array; same: boolean };
 
 export function sourcePairs(doc: Node, listing: Listing, folder = '') {
   if (folder && !validProjectPath(folder + '/a')) throw new GitHubError('invalid');
@@ -52,10 +53,12 @@ export async function reviewSources(pairs: Pair[], read: (file: RemoteFile) => P
   let total = 0;
   for (const pair of pairs) {
     let source;
+    let mixed = false;
     if (pair.remote) {
       if (pair.remote.size > codeLimit || pair.remote.size + total > batchLimit) throw new GitHubError('limit');
       const bytes = await read(pair.remote);
       try { source = readCodeFile(bytes.buffer); } catch { throw new GitHubError('binary'); }
+      mixed = new Set(new TextDecoder().decode(bytes).match(/\r\n?|\n/g)).size > 1;
       if (manuscriptOutput(source.text) !== source.text) throw new GitHubError('binary');
     }
     const local = pair.local?.node.textContent;
@@ -67,9 +70,19 @@ export async function reviewSources(pairs: Pair[], read: (file: RemoteFile) => P
     }
     total += Math.max(bytes?.length ?? 0, pair.remote?.size ?? 0);
     if (total > batchLimit) throw new GitHubError('limit');
-    reviews.push({ ...pair, text: source?.text, bytes, same: local !== undefined && local === source?.text });
+    const changes = source && local !== undefined && !mixed && local !== source.text ? lineChanges(source.text, local) : undefined;
+    reviews.push({ ...pair, ...(changes && source ? { changes, format: { bom: source.bom, eol: source.eol } } : {}), text: source?.text, bytes, same: local !== undefined && local === source?.text });
   }
   return reviews;
+}
+
+export function stagedSource(item: Review, excluded?: Set<number>) {
+  if (!excluded?.size) return { text: item.local?.node.textContent, bytes: item.bytes };
+  if (!item.changes || !item.format || item.text === undefined) throw new GitHubError('invalid');
+  const text = stagedText(item.text, item.changes, excluded);
+  const bytes = text === item.text ? undefined : new TextEncoder().encode(
+    (item.format.bom ? '\uFEFF' : '') + text.replace(/\n/g, item.format.eol));
+  return { text, bytes };
 }
 
 // Resolutions are applied to the editable project first. Publishing a resolved

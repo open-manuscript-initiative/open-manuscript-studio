@@ -1,14 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { useAuthStore } from '../../store/authStore';
 import { linkedSource, projectFiles } from '../../editor/codeDocument';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
+import { development } from '../../i18n/development';
 import { githubCopy } from '../../i18n/projectGitHub';
 import { BranchMerge } from './BranchMerge';
 import { fileCountLimit, type BranchPlan, github, GitHubError, safePart, type Failure, type Listing, type Repository } from '../../integrations/github/client';
-import { changedRange, pullSources, resolveSources, reviewSources, sourcePairs, type Review } from '../../integrations/github/sources';
+import { changedRange, stagedSource, pullSources, resolveSources, reviewSources, sourcePairs, type Review } from '../../integrations/github/sources';
 import { destinationFor } from '../../integrations/github/destination';
 import { inspectProject, packageProject } from '../../integrations/github/projectPackage';
 import { saveExportBlob } from '../../services/exportFileDelivery';
@@ -24,6 +25,9 @@ export default function ProjectGitHub({ editor, locale, close }: {
   editor: Editor; locale: string; close: () => void;
 }) {
   const copy = githubCopy(locale);
+  const dev = development(locale);
+  const [omitted, exclude] = useState(new Map<string, Set<number>>());
+  const [logs, setLogs] = useState(new Map<string, Awaited<ReturnType<Connection['api']['history']>>>());
   const dialog = useRef<HTMLDialogElement>(null);
   const token = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -47,6 +51,8 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const [snapshot, show] = useState<Snapshot>();
   const [selected, select] = useState<string[]>([]);
   const [reviews, review] = useState<Review[]>();
+  const staged = useMemo(() => new Map(reviews?.filter(row => !row.same && row.local).map(row =>
+    [row.name, stagedSource(row, omitted.get(row.name))])), [reviews, omitted]);
   const [full, setFull] = useState(false);
   const [name, rename] = useState('project.omi');
   const [backup, prepare] = useState<Backup>();
@@ -60,8 +66,8 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const target = snapshot?.target;
   const api = connection?.api;
   const changes = reviews?.filter(item => !item.same) ?? [];
-  const canPull = changes.length > 0 && changes.every(item => item.remote);
-  const canPush = !edits.size && api?.authenticated && (backup || (changes.length > 0 && changes.every(item => item.local && !item.remote?.executable)));
+  const canPull = !omitted.size && changes.length > 0 && changes.every(item => item.remote);
+  const canPush = !edits.size && api?.authenticated && (backup || (changes.some(item => staged.get(item.name)?.bytes) && changes.every(item => item.local && !item.remote?.executable)));
   const existing = target?.files.find(item => item.name === name);
 
   useLayoutEffect(() => {
@@ -75,6 +81,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
 
   function resetReview() {
     setPlan(undefined); setEdits(new Map());
+    exclude(new Map()); setLogs(new Map());
     review(undefined); prepare(undefined); approve(false); describe(''); fail(undefined);
   }
   function resetFiles() {
@@ -210,7 +217,10 @@ export default function ProjectGitHub({ editor, locale, close }: {
     if (!api || !snapshot || !canPush || !approved) return;
     const check = backup?.check ?? snapshot.check;
     check();
-    const files = backup ? [backup] : changes.map(item => ({ name: item.name, bytes: item.bytes! }));
+    const files = backup ? [backup] : changes.flatMap(item => {
+      const bytes = staged.get(item.name)?.bytes;
+      return bytes ? [{ name: item.name, bytes }] : [];
+    });
     setSending(true);
     const oid = await api.commit(snapshot.target, files, message, check);
     resetFiles();
@@ -339,6 +349,31 @@ export default function ProjectGitHub({ editor, locale, close }: {
                 return <div key={i}><small>{i ? copy.remote : copy.local}</small>
                   <pre>{before}<mark>{diff}</mark>{after}</pre></div>;
               })}</div>}
+              {api && item.remote && <>
+                <button onClick={() => void run(async () => {
+                  const rows = await api.history(target, item.remote!);
+                  snapshot.check();
+                  setLogs(new Map(logs).set(item.name, rows));
+                })}>{dev.history} · {item.name}</button>
+                {logs.has(item.name) && <ol>{logs.get(item.name)!.length ? logs.get(item.name)!.map(row =>
+                  <li key={row.sha}><a href={row.url} target="_blank" rel="noopener noreferrer">{row.sha.slice(0, 7)} · {row.title}</a>
+                    {' · '}{row.author} · {new Date(row.date).toLocaleDateString(locale)}</li>) : <li>{dev.empty}</li>}</ol>}
+              </>}
+              {!item.same && local !== undefined && remote !== undefined && !edits.size && (item.changes ?
+                <details className="github-lines"><summary>{dev.lines} · {item.changes.length}</summary>
+                  {item.changes.map((row, i) => <label className="choice" key={i}>
+                    {api?.authenticated && !item.remote?.executable && <input type="checkbox"
+                      checked={!omitted.get(item.name)?.has(i)} onChange={event => {
+                        const next = new Map(omitted), skip = new Set(next.get(item.name));
+                        if (event.target.checked) skip.delete(i); else skip.add(i);
+                        if (skip.size) next.set(item.name, skip); else next.delete(item.name);
+                        exclude(next); approve(false);
+                      }} />}
+                    <code>{row.before !== undefined && <del>− {row.at + 1} · {row.before}</del>}
+                      {row.after !== undefined && <ins>+ {row.next + 1} · {row.after}</ins>}</code>
+                  </label>)}
+                </details> : <p>{dev.limited}</p>)}
+              {omitted.has(item.name) && <><strong>{dev.staged} · {item.name}</strong><pre>{staged.get(item.name)?.text}</pre></>}
               {canPull && !item.same && local !== undefined && remote !== undefined &&
                 (edits.has(item.name) ? <>
                   <label>{copy.resolution} · {item.name}
@@ -354,6 +389,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
           })}
         </>}
         {(reviews || backup) && <>
+          {!!omitted.size && <p className="notice">{dev.partial}</p>}
           <button onClick={resetReview}>{copy.back}</button>
           {(canPush || canPull) && <label className="choice"><input type="checkbox" checked={approved}
             onChange={e => approve(e.target.checked)} />{backup ? copy.approve : copy.confirm}</label>}
