@@ -1,0 +1,146 @@
+name: Studio SPEC implementation observations
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-spec-observations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  observations:
+    name: Studio bounded SPEC suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install and prepare tests
+        id: deps
+        run: |
+          npm ci
+          npm run i18n:po:compile
+          npm run i18n:returned:generate
+      - name: Test observation runner
+        run: node --test tests/omi-spec-observation.test.mjs
+      # Keep the SPEC and exact file list in the name: the OMI public feed
+      # reads these step conclusions via GitHub's read-only Actions API.
+      # Run every bounded suite even when a previous suite failed.
+      - name: 'OMI-SPEC-000 | core-model-review'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs core-model-review
+      - name: 'OMI-SPEC-100 | document-structure,core-local-authoring'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs document-structure core-local-authoring
+      - name: 'OMI-SPEC-110 | named-anchors'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs named-anchors
+      - name: 'OMI-SPEC-120 | core-relationships'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs core-relationships
+      - name: 'OMI-SPEC-130 | notes-model'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs notes-model
+      - name: 'OMI-SPEC-140 | core-metadata'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs core-metadata
+      - name: 'OMI-SPEC-150 | identity-model'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs identity-model
+      - name: 'OMI-SPEC-160 | versioning-model'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs versioning-model
+      - name: 'OMI-SPEC-170 | translation-model'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs translation-model
+      - name: 'OMI-SPEC-180 | validation-model'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs validation-model
+      - name: 'OMI-SPEC-190 | collaboration-policy'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs collaboration-policy
+      - name: 'OMI-SPEC-200 | peer-review-model'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs peer-review-model
+      - name: 'OMI-SPEC-210 | citation-model'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs citation-model
+      - name: 'OMI-SPEC-220 | bibliographic-lookup'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs bibliographic-lookup
+      - name: 'OMI-SPEC-221 | reference-manager-integrations'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs reference-manager-integrations
+      - name: 'OMI-SPEC-225 | source-attribution-lifecycle'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs source-attribution-lifecycle
+      - name: 'OMI-SPEC-230 | publication-release-gates,publication-build'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs publication-release-gates publication-build
+      - name: 'OMI-SPEC-240 | publication-profile'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs publication-profile
+      - name: 'OMI-SPEC-300 | studio-module-framework'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs studio-module-framework
+      - name: 'OMI-SPEC-310 | studio-api-transport'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs studio-api-transport
+      - name: 'OMI-SPEC-311 | pdf-compute-provider'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs pdf-compute-provider
+      - name: 'OMI-SPEC-320 | omi-file-format'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs omi-file-format
+      - name: 'OMI-SPEC-330 | asset-container,omi-container-limits'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs asset-container omi-container-limits
+      - name: 'OMI-SPEC-340 | exchange-conformance'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs exchange-conformance
+      - name: 'OMI-SPEC-350 | runtime-capabilities'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs runtime-capabilities
+      - name: 'OMI-SPEC-360 | research-project'
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/run-omi-spec-observation.mjs research-project
+      - name: Upload suite test counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-spec-observations-${{ github.run_attempt }}
+          path: .generated/spec-observations/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
+
+  notify:
+    needs: observations
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'open-manuscript-initiative/open-manuscript-studio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Request immediate public results refresh when configured
+        env:
+          GH_TOKEN: ${{ secrets.OMI_SPEC_DISPATCH_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "The OMI scheduled poll will retrieve the results." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! gh api --method POST repos/open-manuscript-initiative/omi/actions/workflows/studio-ci-status.yml/dispatches -f ref=main; then
+            echo "::warning::Immediate refresh could not be dispatched; the scheduled poll remains available."
+          fi
