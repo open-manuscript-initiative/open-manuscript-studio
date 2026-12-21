@@ -93,8 +93,12 @@ test('selected-file receipt covers exact UTF-8 bytes and never includes project 
 
 test('readback rejects a BOM, newline conversion, same-size edits, reformatting and truncation', async () => {
   const bytes = Buffer.from(JSON.stringify(golden(), null, 2) + '\n');
+  // Change exactly one byte while preserving both length and JSON content.
+  const sameSize = Buffer.from(bytes);
+  assert.equal(sameSize.at(-1), 0x0a);
+  sameSize[sameSize.length - 1] = 0x20;
   for (const actual of [Buffer.concat([Buffer.from([239, 187, 191]), bytes]),
-    Buffer.from(bytes.toString().replaceAll('\n', '\r\n')), Buffer.from(bytes.toString().replace('\n', ' ')),
+    Buffer.from(bytes.toString().replaceAll('\n', '\r\n')), sameSize,
     Buffer.from(JSON.stringify(golden())), bytes.subarray(0, -1), new Uint8Array()])
     assert.equal(await confirmProjectWrite(bytes, actual), undefined);
 });
