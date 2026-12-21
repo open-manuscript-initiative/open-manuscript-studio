@@ -171,6 +171,29 @@ the summary and again on confirmation. Changed versions require a new review.
 A paused invalid combination can be corrected after loading. Synchronization
 still requires **Apply and sync merge**.
 
+### Compare decisions from two reviewers
+
+Keep the first review open, or resume its saved file. Choose **Load decisions**
+for the second file and select **Compare decisions**. Both files need the
+same base, device version, linked file and source-line mode. Check that the
+other reviewer used the same ordering for the two edited copies.
+
+- The list puts disagreements first and shows the actual field or item values.
+  Matching answers and current choices left open in the file stay intact.
+- **Select only unanswered** replaces the selection with answers to open
+  questions across all pages. To change an existing decision, explicitly
+  select that row. **Clear selection** leaves the current review untouched.
+- Check the remaining questions and graph status. **Take selected** rechecks
+  the linked file before applying the selection. A fully decided combination
+  that breaks graph integrity cannot be accepted.
+- Each accepted answer becomes a separate undoable step in conflict order.
+  This clears local redo and retains the most recent 1024 actions. Take up to
+  1024 answers per batch. Only active choices transfer from the other file.
+  A reset or redo in that file cannot remove or change decisions here.
+
+Use **Save decisions** to keep a combined checkpoint. Project synchronization
+still requires an explicit **Apply and sync merge**.
+
 The experimental [decision file format](https://github.com/open-manuscript-initiative/omi/tree/6755afe3e3d05e7460464925f5f95f7222405a6c/tests/project-graph/visual)
 supports up to 4096 conflicts and 512 KiB. For exchange with the offline
 reviewer use the same three Studio project exports in base, device, file order.

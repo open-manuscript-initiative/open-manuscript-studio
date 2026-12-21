@@ -100,8 +100,27 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
   await expect(summary).toContainText('Reviewed · 1 / 1');
   await expect(summary).toContainText('Redo decision · 1');
   expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await button('Compare decisions').click();
+  await button('Select only unanswered').click();
+  await expect(summary.getByRole('checkbox')).toBeChecked();
+  expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await summary.getByRole('button', { name: 'Cancel' }).click();
   await expect(apply).toBeDisabled();
+  // Choosing a different answer requires explicit, per-conflict selection.
+  await button('Cloud version').click();
+  await load(bytes);
+  await button('Compare decisions').click();
+  await expect(summary.getByText(/Different · 1/)).toBeVisible();
+  await expect(summary.getByText(/From file · This device · Anna Smith/)).toBeVisible();
+  await expect(button('Select only unanswered')).toBeDisabled();
+  await expect(button('Take selected')).toBeDisabled();
+  await summary.getByRole('checkbox').check();
+  await button('Take selected').click();
+  await expect(button('✓ This device')).toBeVisible();
+  await expect(button('Redo decision')).toBeDisabled();
+  await button('Undo decision').click();
+  await expect(button('✓ Cloud version')).toBeVisible();
+  expect((await readFile(page)).label).toBe('Anna Schmidt');
   await page.setViewportSize({ width: 1440, height: 900 });
   await load(bytes);
   await button('Resume review').click();
@@ -122,8 +141,10 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
     name: 'decisions.json', mimeType: 'application/json', buffer: bytes,
   });
   await expect(network.getByRole('dialog')).toBeVisible();
+  await network.getByRole('button', { name: 'Compare decisions' }).click();
+  await network.getByRole('button', { name: 'Select only unanswered' }).click();
   await changeFile(page, 'Anna Schmitt');
-  await network.getByRole('button', { name: 'Resume review' }).click();
+  await network.getByRole('button', { name: 'Take selected' }).click();
   await expect(network.getByRole('alert')).toContainText('changed again');
   await expect(network.locator('.graph-review-apply')).toBeDisabled();
   await apply.click();

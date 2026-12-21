@@ -113,7 +113,12 @@ def android_picker():
         return tree
 
     def reported(label):
-        log = run('adb', 'logcat', '-d', '-t', '3500')
+        try:
+            log = run('adb', 'logcat', '-d', '-t', '3500')
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            # ADB can go offline between the accessibility dump and logcat.
+            # The existing 120 s wait will require a fresh window and confirmation.
+            return False
         return '[network-picker] ' + label in log
 
     def tap(node, file_input=False):
@@ -213,15 +218,16 @@ def android_picker():
         files = [node for node in nodes if provider(node)]
         app = [node for node in nodes if node.get('package') == studio]
         if not files and app:
-            if selections and (reported(passed) or any(
-                    passed in (node.get('text'), node.get('content-desc')) for node in app)):
-                return True
             for node in app:
                 error = next((node.get(key, '') for key in ('text', 'content-desc')
                               if node.get(key, '').startswith('Network picker error:')), None)
                 if error:
                     raise RuntimeError(error)
-            return False
+            if not selections:
+                return False
+            # The fixture publishes the same import result to the UI and console.
+            return any(passed in (node.get('text'), node.get('content-desc'))
+                       for node in app) or reported(passed)
         if not files:
             return False
         last_provider = tree
@@ -344,15 +350,26 @@ def android_picker():
         raise
 
 
+def android_diagnostics():
+    # Neither a disconnected emulator nor a stalled diagnostic may hide the
+    # original picker exception. Keep both reads bounded and independent.
+    for args in [('shell', 'cat', '/sdcard/network-window.xml'), ('logcat', '-d', '-t', '5000')]:
+        try:
+            output = run('adb', *args)
+            if args[0] == 'logcat':
+                output = '\n'.join(line for line in output.splitlines()
+                                   if '[network-picker]' in line or 'FATAL EXCEPTION' in line)
+            print(output, flush=True)
+        except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+            print(f'Android {args[0]} diagnostic unavailable: {error}', flush=True)
+
 
 if __name__ == '__main__':
     if sys.argv[1] == 'android':
         try:
             android_picker()
         except Exception:
-            subprocess.run(['adb', 'shell', 'cat', '/sdcard/network-window.xml'])
-            log = run('adb', 'logcat', '-d', '-t', '5000')
-            print('\n'.join(line for line in log.splitlines() if '[network-picker]' in line or 'FATAL EXCEPTION' in line), flush=True)
+            android_diagnostics()
             raise
     else:
         with subprocess.Popen([sys.argv[1]]) as process:

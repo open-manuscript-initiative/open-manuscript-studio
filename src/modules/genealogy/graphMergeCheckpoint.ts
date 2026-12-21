@@ -141,3 +141,34 @@ export async function loadDecisions(context: Comparison, bytes: Uint8Array): Pro
   });
   return { initial, actions, cursor: order[file.cursor], position: file.position };
 }
+
+// loadDecisions has already validated and remapped the file's slots.
+// Only its active choices participate in a selective import.
+export function compareDecisions(state: Decisions, incoming: Decisions) {
+  const values = currentChoices(incoming);
+  const local = state.initial.length ? currentChoices(state) : Array<Choice>(values.length).fill(null);
+  check(local.length === values.length && values.length > 0 && values.length <= checkpointLimits.slots);
+  const available: number[] = [], disputed: number[] = [];
+  let agreed = 0, retained = 0;
+  values.forEach((value, i) => {
+    if (!value) { if (local[i]) retained++; }
+    else if (!local[i]) available.push(i);
+    else if (value !== local[i]) disputed.push(i);
+    else agreed++;
+  });
+  return { local, values, available, disputed, agreed, retained };
+}
+
+// Start a new branch at the current undo position. Record ordinary decisions
+// in display order so 0.1.0 readers can undo them one at a time.
+export function takeDecisions(state: Decisions, incoming: Decisions, selected: ReadonlySet<number>): Decisions {
+  const { available, disputed, values } = compareDecisions(state, incoming);
+  check(selected.size && selected.size <= checkpointLimits.actions, 'limit');
+  const indices = [...available, ...disputed].filter(i => selected.has(i)).sort((a, b) => a - b);
+  check(indices.length === selected.size);
+  const fold = Math.max(0, state.position + indices.length - checkpointLimits.actions);
+  const initial = state.initial.length ? currentChoices({ ...state, position: fold }) : Array<Choice>(values.length).fill(null);
+  const actions = state.actions.slice(fold, state.position);
+  for (const index of indices) actions.push([index, values[index]]);
+  return { initial, actions, position: actions.length, cursor: indices.at(-1)! };
+}

@@ -1,4 +1,5 @@
 """Replay Android window transitions without starting an emulator."""
+import subprocess
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -37,6 +38,7 @@ class AndroidPickerTest(unittest.TestCase):
     def replay(self, frames, log=''):
         self.taps = []
         self.launched_at = None
+        self.log_reads = 0
         self.dumps = 0
         self.now = 0
 
@@ -49,6 +51,9 @@ class AndroidPickerTest(unittest.TestCase):
             if args[1:4] == ('shell', 'input', 'tap'):
                 self.taps.append(args[-2:])
             if args[1] == 'logcat':
+                self.log_reads += 1
+                if isinstance(log, Exception):
+                    raise log
                 return log
             return ''
 
@@ -91,6 +96,48 @@ class AndroidPickerTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Pixel Launcher'):
             self.replay([dialog])
         self.assertEqual(self.taps, [])
+
+    def test_visible_import_result_does_not_depend_on_logcat(self):
+        for key in ('text', 'content-desc'):
+            done = window('org.openmanuscript.studio', {key: picker.passed})
+            with self.subTest(key=key):
+                self.replay([HOME, HOME, STUDIO, FILES, FILES, done],
+                            log=subprocess.CalledProcessError(255, ['adb', 'logcat']))
+                self.assertEqual(self.log_reads, 0)
+                self.assertEqual(self.taps[-1], ('50', '250'))
+
+    def test_offline_logcat_allows_a_later_fresh_studio_confirmation(self):
+        for error in (subprocess.CalledProcessError(255, ['adb', 'logcat']),
+                      subprocess.TimeoutExpired(['adb', 'logcat'], 20)):
+            with self.subTest(error=error):
+                self.replay([HOME, HOME, STUDIO, FILES, FILES, STUDIO, DONE], log=error)
+                self.assertEqual(self.log_reads, 1)
+                self.assertEqual(self.dumps, 7)
+
+    def test_offline_logcat_without_import_confirmation_times_out(self):
+        with self.assertRaisesRegex(RuntimeError, 'Timed out waiting for ' + picker.passed):
+            self.replay([HOME, HOME, STUDIO, FILES, FILES, STUDIO],
+                        log=subprocess.CalledProcessError(255, ['adb', 'logcat']))
+        self.assertGreater(self.log_reads, 1)
+        self.assertEqual(self.taps, [('193', '970'), ('50', '250')])
+
+    def test_visible_import_error_takes_precedence_over_a_success_log(self):
+        error = window('org.openmanuscript.studio', {'text': 'Network picker error: invalid graph'})
+        with self.assertRaisesRegex(RuntimeError, 'invalid graph'):
+            self.replay([HOME, HOME, STUDIO, FILES, FILES, error],
+                        log='[network-picker] ' + picker.passed)
+        self.assertEqual(self.log_reads, 0)
+
+    def test_logcat_can_still_confirm_after_selection_and_return_to_studio(self):
+        self.replay([HOME, HOME, STUDIO, FILES, FILES, STUDIO],
+                    log='[network-picker] ' + picker.passed)
+        self.assertEqual(self.log_reads, 1)
+
+    def test_failed_diagnostics_do_not_replace_the_original_error(self):
+        failures = [subprocess.TimeoutExpired('cat', 20), subprocess.CalledProcessError(255, 'logcat')]
+        with patch.object(picker, 'run', side_effect=failures) as adb:
+            picker.android_diagnostics()
+        self.assertEqual(adb.call_count, 2)
 
     def test_success_log_cannot_hide_a_file_provider_failure(self):
         with self.assertRaisesRegex(RuntimeError, 'Files'):
