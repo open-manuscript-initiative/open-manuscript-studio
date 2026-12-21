@@ -146,13 +146,37 @@ editing open forms in both panels before applying a resolution.
 - Use the review buttons or Ctrl+Z and Ctrl+Shift+Z while focus is inside the
   review. The last 1024 decision actions are available in this panel until
   the comparison changes or the panel closes. A changed local project or a
-  newer file invalidates the earlier choices.
+  newer file starts a new review. See the refresh rules below.
 - **Apply and sync merge** requires complete decisions and a valid graph.
   Studio rereads the file, stages the result in local project history, checks
   the file again before writing and verifies the saved project. A further
   conflict can leave the staged edit in the workspace. **Undo last change**
   reverses the local merge as one edit. It can synchronize like any other
   change. It cannot retract copies already downloaded by someone else.
+
+### Refresh after another edit to the linked file
+
+Choose **Refresh comparison** while a conflict is open, including during a
+partial review. Save a decision file first if you need the full history.
+Cancelling, an unchanged file, an unreadable file or an incompatible manual
+refresh leaves the current comparison in place. Refresh only reads the file.
+Both open panels follow the new version, each with its own previous answers.
+
+When the file changes, the new review starts with every conflict open. This
+also applies if Studio detects a new version while trying to apply decisions.
+**Review previous answers** offers active choices from the immediately preceding
+review when the base, device version and source-line mode are unchanged. Studio
+matches the record group, ID, field or item path and all three values, including
+absence. An answer to a changed question is excluded even if you previously
+chose the side that stayed the same. The counts refer to earlier answers.
+
+Select the answers you want, inspect the preview and choose **Take selected**.
+Studio rereads the linked file before accepting. A new review has its own undo
+history. Old reset and redo steps stay behind. The usual 4096-conflict and
+1024-action limits apply. Switching source mode, editing the local project or
+closing the panel discards the suggestions. Earlier decision files still require
+the original comparison. Save a new file to continue against the refreshed version.
+Synchronizing the project always requires a separate action.
 
 ### Pause and resume a comparison
 

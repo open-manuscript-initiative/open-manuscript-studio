@@ -6,6 +6,7 @@ import type { GraphCopy } from './copy';
 
 interface Props {
   decisions: Decisions;
+  previous: boolean;
   incoming: Decisions | { vectors: Choice[][]; names: string[] };
   context: Comparison;
   t: GraphCopy;
@@ -15,7 +16,7 @@ interface Props {
 }
 
 const perPage = 20;
-export function GraphDecisionComparison({ decisions, incoming, context, t, onBack, onCancel, onTake }: Props) {
+export function GraphDecisionComparison({ decisions, incoming, previous, context, t, onBack, onCancel, onTake }: Props) {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(new Map<number, Side>());
   const group = 'vectors' in incoming ? incoming : undefined;
@@ -46,7 +47,7 @@ export function GraphDecisionComparison({ decisions, incoming, context, t, onBac
     setSelected(next);
   }
   return <section className="graph-decision-comparison">
-    <h4>{t.decisionCompare}</h4>
+    <h4>{previous ? t.refreshCompare : t.decisionCompare}</h4>
     {diff.single ? <>
       <p>{t.decisionDisputed} · {manual.length} · {t.decisionAvailable} · {unanimous.size}</p>
       <p>{t.decisionAgreed} · {diff.single.agreed} · {t.decisionRetained} · {diff.single.retained}</p>
@@ -73,7 +74,7 @@ export function GraphDecisionComparison({ decisions, incoming, context, t, onBac
             <input type="checkbox" checked={selected.has(i)} onChange={() => toggle(i, single.values[i]!)} />
             {title}
             <span>{t.decisionCurrent} · {value(local[i])}</span>
-            <span>{t.decisionFile} · {value(single.values[i])}</span>
+            <span>{previous ? t.refreshPrior : t.decisionFile} · {value(single.values[i])}</span>
           </label>;
           return <fieldset key={i} className="graph-file-options">
             <legend>{title}</legend>
@@ -101,10 +102,10 @@ export function GraphDecisionComparison({ decisions, incoming, context, t, onBac
           {!plan.valid ? ' · ' + t.mergeInvalid : !plan.pending && ' · ' + t.decisionCompleteInfo}</>}
       </p>
       <small>{t.decisionBranch}</small>
-    </> : <p>{group ? t.decisionNoChanges : t.decisionSame}</p>}
+    </> : <p>{group || previous ? t.decisionNoChanges : t.decisionSame}</p>}
     <div className="genealogy-toolbar">
       <button type="button" onClick={onCancel}>{t.cancel}</button>
-      {!group && <button type="button" onClick={onBack}>{t.decisionBack}</button>}
+      {!group && !previous && <button type="button" onClick={onBack}>{t.decisionBack}</button>}
       <button type="button" disabled={!plan || plan.blocked} onClick={() => plan && onTake(plan.state)}>{t.decisionTake}</button>
     </div>
   </section>;

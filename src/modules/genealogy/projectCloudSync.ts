@@ -201,15 +201,34 @@ export function guardDecisionExport(key: string, snapshot: ProjectCloudSyncSnaps
   if (destination && target?.kind === 'native' && target.uri === destination) throw new Error('project');
 }
 
-// Polling is paused during a conflict. Re-read before accepting a checkpoint
-// without writing anything or discarding the active decisions on failure.
-export async function checkDecisionTarget(key: string, snapshot: ProjectCloudSyncSnapshot) {
+// Polling is paused during a conflict. Pin the snapshot across both the
+// asynchronous read and digest so a late result cannot replace a newer review.
+async function readDecisionTarget(key: string, snapshot: ProjectCloudSyncSnapshot) {
   const value = manager(key);
   guardDecisionExport(key, snapshot);
   if (!value.stored || !value.remoteDigest) throw new Error('stale');
   const project = parseResearchProjectFile(await readTarget(value.stored.target));
-  if (await digestProject(project) !== value.remoteDigest) throw new Error('stale');
+  const digest = await digestProject(project);
   guardDecisionExport(key, snapshot);
+  return { value, project, digest };
+}
+
+export async function checkDecisionTarget(key: string, snapshot: ProjectCloudSyncSnapshot) {
+  const { value, digest } = await readDecisionTarget(key, snapshot);
+  guardDecisionExport(key, snapshot);
+  if (digest !== value.remoteDigest) throw new Error('stale');
+}
+
+export async function refreshDecisionTarget(key: string, snapshot: ProjectCloudSyncSnapshot, lines: boolean) {
+  const { value, project, digest } = await readDecisionTarget(key, snapshot);
+  guardDecisionExport(key, snapshot);
+  if (digest === value.remoteDigest) return false;
+  const review = snapshot.review;
+  if (!review?.base || reviewGraphMerge(review.base, review.local, project, [], lines).problem === 'incompatible')
+    throw new Error('incompatible');
+  value.remoteDigest = digest;
+  publish(value, { status: 'conflict', fileName: snapshot.fileName, remote: project, error: 'stale' });
+  return true;
 }
 
 export async function resolveProjectCloudConflict(
