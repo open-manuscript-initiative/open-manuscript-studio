@@ -275,6 +275,9 @@
 .graph-recovery-files label { grid-template-columns: minmax(0, 1fr); }
 .graph-recovery-files input { width: 100%; min-width: 0; }
 
-.graph-receipt { min-width: 0; overflow-wrap: anywhere; }
-.graph-receipt summary { cursor: pointer; font-weight: 600; }
-.graph-receipt code { white-space: normal; }
+.graph-receipt, .graph-receipt-check { min-width: 0; overflow-wrap: anywhere; }
+.graph-receipt summary, .graph-receipt-check summary { cursor: pointer; font-weight: 600; }
+.graph-receipt code, .graph-receipt-check code { white-space: normal; }
+.graph-receipt-check > div { display: grid; gap: .65rem; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.graph-receipt-check .receipt-use-link { display: flex; align-items: center; }
+.graph-receipt-check button { justify-self: start; }

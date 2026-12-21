@@ -1,3 +1,4 @@
+import { ProjectReceiptCheck } from './ProjectReceiptCheck';
 import { getStudioPlatform } from '../../mobile/platform/platform';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -479,6 +480,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
           <p>{t.receiptHint}</p>
           <button type="button" disabled={cannotResolve} onClick={() => void saveReceipt()}>{t.receiptSave}</button>
         </details>}
+        <ProjectReceiptCheck key={storageKey} storageKey={storageKey} snapshot={cloudSnapshot} t={t} />
         {cloudSnapshot.error && <p role="alert">{cloudSnapshot.error === 'stale' ? t.mergeStale :
           cloudSnapshot.error === 'readback' ? t.readbackError : cloudSnapshot.error}</p>}
         {cloudSnapshot.status === 'conflict' && <>

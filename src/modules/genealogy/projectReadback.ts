@@ -1,3 +1,4 @@
+import { parseReviewJson } from './parseReviewJson';
 import { sha256Hex } from '../../model/assets';
 import { MAX_RESEARCH_PROJECT_BYTES } from './projectFile';
 
@@ -24,4 +25,37 @@ export function checkedReceipt(record: ProjectReceipt | undefined, sizeBytes: nu
   if (record?.profile !== profile || record.placement !== 'selected-file' || Object.keys(record).length !== 4 ||
       record.sizeBytes !== sizeBytes || record.sha256 !== sha256) return;
   return { profile, placement: 'selected-file', sizeBytes, sha256 };
+}
+
+export const receiptLimit = 64 * 1024;
+
+function parseReceipt(bytes: Uint8Array): ProjectReceipt | undefined {
+  try {
+    const record = parseReviewJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as ProjectReceipt | null;
+    if (!record || !Number.isInteger(record.sizeBytes) || record.sizeBytes < 1 ||
+        record.sizeBytes > MAX_RESEARCH_PROJECT_BYTES || typeof record.sha256 !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(record.sha256)) return;
+    return checkedReceipt(record, record.sizeBytes, record.sha256);
+  } catch {
+    return;
+  }
+}
+
+// Read-only comparison. Never promote an imported receipt to a verified write.
+// A matching original can help recovery even if the primary file is damaged.
+export async function reviewProjectReceipt(file: Uint8Array, receipt: Uint8Array, original?: Uint8Array) {
+  if (file.length > MAX_RESEARCH_PROJECT_BYTES || receipt.length > receiptLimit ||
+      (original && original.length > MAX_RESEARCH_PROJECT_BYTES)) return { code: 'RESOURCE_LIMIT' } as const;
+  const record = parseReceipt(receipt);
+  if (!record) return { code: 'RECEIPT_INVALID' } as const;
+  const sizeBytes = file.length;
+  const sha256 = await sha256Hex(file);
+  if (!checkedReceipt(record, sizeBytes, sha256)) {
+    if (!original) return { code: 'FILE_MISMATCH', sizeBytes, sha256 } as const;
+    const matches = original.length === record.sizeBytes && await sha256Hex(original) === record.sha256;
+    return { code: matches ? 'ORIGINAL_ONLY_MATCH' : 'NEITHER_MATCH', sizeBytes, sha256 } as const;
+  }
+  if (!original) return { code: 'RECEIPT_MATCH', sizeBytes, sha256 } as const;
+  const same = original.length === sizeBytes && file.every((byte, i) => original[i] === byte);
+  return { code: same ? 'ORIGINAL_MATCH' : 'ORIGINAL_MISMATCH', sizeBytes, sha256 } as const;
 }

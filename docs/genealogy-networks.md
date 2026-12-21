@@ -317,6 +317,19 @@ on restart and removes it from view when the file changes or is disconnected.
 Older links acquire a byte revision on successful observation and a receipt
 only on the next verified write.
 
+Open **Check a saved receipt** to compare without importing a project. Select
+the saved receipt (up to 64 KiB). Use **Read the linked file** to read the
+file again, including during conflict review, or deselect it to choose another
+file. Without a link, choose a file directly. Add an independent copy if
+available (up to 64 MiB per file). Choose **Check files**. If only the
+independent copy matches, preserve it before any recovery. A mismatch can
+also mean a legitimate newer edit. No copy is restored automatically.
+
+The result describes the last read. Repeat the check after external changes.
+Changing an input, closing the section or changing the linked snapshot clears
+the corresponding result. This check creates no write receipt and changes no
+merge choices. It does not validate project structure.
+
 In the [offline verifier](https://github.com/open-manuscript-initiative/omi/tree/main/tests/project-graph/visual)
 choose **Mentés ellenőrzése**. Supply the actual saved project file and receipt.
 A new export with different whitespace is a different byte sequence. If available,
