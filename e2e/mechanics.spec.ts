@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 test('mechanics recalculates loads, isolates cases and inserts only reviewed results', async ({ page }) => {
@@ -100,6 +101,24 @@ test('mechanics recalculates loads, isolates cases and inserts only reviewed res
     await expect(panel.locator('output')).toContainText(value);
     await expect(panel.getByRole('img')).toBeVisible();
   }
+  const projectDownload = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Save project JSON' }).click();
+  const projectFile = await (await projectDownload).path();
+  const exported = JSON.parse(await readFile(projectFile, 'utf8'));
+  expect(exported.version).toBe('0.1.0');
+  expect(exported.resources[0].schemaVersion).toBe('2');
+  expect(exported.resources[0].inline.cases.map((item: { version: number }) => item.version)).toEqual([
+    1, 1, 1, 2, 2, 2, 2, 2,
+  ]);
+  page.once('dialog', (prompt) => prompt.accept());
+  await panel.getByRole('button', { name: 'New project', exact: true }).click();
+  await expect(panel.getByRole('combobox', { name: 'Case name' }).locator('option')).toHaveCount(1);
+  const projectPicker = page.waitForEvent('filechooser');
+  await panel.getByRole('button', { name: 'Open project JSON' }).click();
+  page.once('dialog', (prompt) => prompt.accept());
+  await (await projectPicker).setFiles(projectFile);
+  await expect(panel.getByRole('combobox', { name: 'Case name' }).locator('option')).toHaveCount(8);
+  await expect(panel.locator('output')).toContainText('Mp = 235');
   await toggle.click();
   await page.getByRole('button', { name: 'Insert', exact: true }).click();
   const menu = page.locator('.focus-insert-menu-popover');

@@ -146,3 +146,29 @@ and desktop/mobile browser interaction. Existing exact-candidate gates remain;
 provider/native/operator acceptance is separate. No manuscript/container-generation
 change or database migration is introduced. Revisit for archive resources, resource
 schema changes, real provider bindings, concurrent writes or public projection.
+
+## Mechanics compatibility and operation binding — 2026-12-21
+
+The SPEC-360 Draft 0.3.0 envelope remains `0.1.0`. The experimental
+`org.omi.mechanics` inline JSON resource uses schema version `1` for the
+original beam, truss and force-system cases (case version 1) and schema version
+`2` for a workspace that can also contain the five strength models
+`profile`, `plane`, `shaft`, `thermal`, `plastic` (case version 2).
+Classic-only projects continue to write v1. Adding a v2 case upgrades the
+resource explicitly; removal does not silently downgrade it. A known formerly
+mislabeled v1 strength workspace is migrated without discarding case data,
+descriptor extensions, other resources or identity. Keep its original local
+bytes before replacing the cache. Refuse unknown versions, provide raw recovery
+export, and keep single-case import distinct from whole-project selection.
+
+For REQ-PRJ-025–027 capture the project and resource IDs, resource type,
+media type and schema version before a payload edit. Check the same binding on
+execution, including delayed case imports. An ordinary edit preserves the
+descriptor and all other resources; an upgrade is a separate operation. A new
+selection is presented only after its validated package is locally stored.
+Module editing and manuscript contribution remain separate; no new author
+editing restrictions. SPEC-350 Draft 0.3.0 evidence must be scoped by module,
+version, operation, placement and build; local recovery is not a cloud receipt.
+This adapter still accepts exactly one mechanics resource and inline JSON only.
+External provider conflicts, path members and independently verified durability
+remain separate capabilities.

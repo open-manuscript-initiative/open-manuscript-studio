@@ -5,7 +5,19 @@ import {
   newWorkspaceId,
   safeWorkspaceFileName,
 } from '../disciplineWorkspace';
-import { createMechanicsProject, loadMechanicsProject, parseMechanicsProject, projectWorkspace, saveMechanicsProject, updateMechanicsProject } from './project';
+import {
+  createMechanicsProject,
+  editMechanicsProject,
+  loadMechanicsProject,
+  mechanicsSelection,
+  parseMechanicsProject,
+  projectWorkspace,
+  readMechanicsRecovery,
+  saveMechanicsProject,
+  selectedMechanicsWorkspace,
+  type MechanicsProject,
+  type MechanicsSelection,
+} from './project';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { mechanicsCopy, type Copy } from './copy';
 import { AnalysisEditor, ElasticPlot, NodalResults } from './ElasticPanel';
@@ -19,7 +31,7 @@ import {
   example,
   groups,
   fmt,
-  isStudy,
+  readStudy,
   limit,
   options,
   presets,
@@ -39,7 +51,10 @@ function fields(g: Group, t: Copy) {
 
 function Editor({ study, change, t }: { study: Study; change: (s: Study) => void; t: Copy }) {
   function edit(i: number, rows: string[][]) {
-    change({ ...study, tables: study.tables.map((table, j) => (i === j ? rows : table)) });
+    change({
+      ...study,
+      tables: study.tables.map((table, j) => (i === j ? rows : table)),
+    });
   }
   return groups[study.kind].map((g, i) => {
     const rows = study.tables[i],
@@ -105,7 +120,10 @@ function Editor({ study, change, t }: { study: Study; change: (s: Study) => void
                         Number(s.replace(',', '.')) > j + 1 ? String(Number(s.replace(',', '.')) - 1) : s,
                       ),
                     );
-                  change({ ...study, tables: [rows.filter((_, n) => n !== j), bars] });
+                  change({
+                    ...study,
+                    tables: [rows.filter((_, n) => n !== j), bars],
+                  });
                 }}
               >
                 ×
@@ -118,7 +136,17 @@ function Editor({ study, change, t }: { study: Study; change: (s: Study) => void
   });
 }
 
-function Results({ study, t, file, add }: { study: Study; t: Copy; file: string; add?: (study:Study)=>void }) {
+function Results({
+  study,
+  t,
+  file,
+  add,
+}: {
+  study: Study;
+  t: Copy;
+  file: string;
+  add?: (study: Study) => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   let r;
   try {
@@ -159,11 +187,15 @@ function Results({ study, t, file, add }: { study: Study; t: Copy; file: string;
         <BeamDiagram
           result={r}
           t={t}
-          onSection={add && ((x, right, depth) => {
-            const point = depth === undefined ? '' : ' · 2z/h = ' + fmt(depth);
-            const title = study.title.slice(0, 85) + ' · x = ' + fmt(x) + ' m · ' + (right ? t.right : t.left) + point;
-            add(cutStudy(r, x, right, title, study.source, depth));
-          })}
+          onSection={
+            add &&
+            ((x, right, depth) => {
+              const point = depth === undefined ? '' : ' · 2z/h = ' + fmt(depth);
+              const title =
+                study.title.slice(0, 85) + ' · x = ' + fmt(x) + ' m · ' + (right ? t.right : t.left) + point;
+              add(cutStudy(r, x, right, title, study.source, depth));
+            })
+          }
         />
       )}
       {r.kind === 'truss' && <TrussDiagram result={r} t={t} />}
@@ -193,14 +225,21 @@ function freshProject(t: Copy) {
 function load(key: string, t: Copy) {
   const fallback = freshProject(t);
   try {
-    return { project: loadMechanicsProject(window.localStorage, key, fallback), blocked: false };
+    return {
+      project: loadMechanicsProject(window.localStorage, key, fallback),
+      blocked: false,
+    };
   } catch {
     // Preserve unreadable cache/legacy data. Full project export is still available.
     return { project: fallback, blocked: true };
   }
 }
 
-export function MechanicsPanel({ locale, storageKey }: { locale: string; storageKey: string }) {
+export function MechanicsPanel(props: { locale: string; storageKey: string }) {
+  return <MechanicsWorkspace key={props.storageKey} {...props} />;
+}
+
+function MechanicsWorkspace({ locale, storageKey }: { locale: string; storageKey: string }) {
   const t = mechanicsCopy(normalizeModuleLocale(locale));
   const dialog = useRef<HTMLDialogElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -209,9 +248,29 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
   }, [expanded]);
   const [initial] = useState(() => load(storageKey, t));
   const [project, setProject] = useState(initial.project);
+  const projectRef = useRef(project);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  function replaceProject(next: MechanicsProject) {
+    projectRef.current = next;
+    setProject(next);
+  }
   const w = projectWorkspace(project);
-  function set(next: Workspace | ((previous: Workspace) => Workspace)) {
-    setProject(old => updateMechanicsProject(old, typeof next === 'function' ? next(projectWorkspace(old)) : next));
+  const selection = mechanicsSelection(project);
+  function set(next: Workspace | ((previous: Workspace) => Workspace), target = selection) {
+    const old = projectRef.current;
+    try {
+      const current = selectedMechanicsWorkspace(old, target);
+      replaceProject(editMechanicsProject(old, target, typeof next === 'function' ? next(current) : next));
+      warn(false);
+    } catch {
+      warn(true);
+    }
   }
   const [preset, choose] = useState<Preset>('beam');
   const [error, warn] = useState(false);
@@ -223,7 +282,7 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
   const file = safeWorkspaceFileName(study.title, 'mechanics');
   const full = w.cases.length >= 30;
   useEffect(() => {
-    if (blocked) return;
+    if (blocked || projectRef.current !== project) return;
     try {
       saveMechanicsProject(window.localStorage, storageKey, project);
       setFailed(false);
@@ -232,38 +291,48 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
     }
   }, [project, storageKey, blocked]);
   function change(s: Study) {
-    set({ ...w, cases: w.cases.map((item) => (item.id === s.id ? s : item)) });
+    set((old) => ({
+      ...old,
+      cases: old.cases.map((item) => (item.id === s.id ? s : item)),
+    }));
   }
-  function add(s: Study) {
+  function add(s: Study, target: MechanicsSelection = selection) {
     const id = newWorkspaceId();
-    set((old) => (old.cases.length >= 30 ? old : { selected: id, cases: [...old.cases, { ...s, id }] }));
+    set(
+      (old) => (old.cases.length >= 30 ? old : { ...old, selected: id, cases: [...old.cases, { ...s, id }] }),
+      target,
+    );
   }
   async function loadCase(f: File) {
+    const target = selection;
     try {
       if (f.size > 256 * 1024) throw Error();
-      const s: unknown = JSON.parse(await f.text());
-      if (!isStudy(s)) throw Error();
-      add({
-        version: 1,
-        id: s.id,
-        title: s.title,
-        source: s.source,
-        kind: s.kind,
-        tables: s.tables,
-        analysis: s.analysis,
-      });
-      warn(false);
+      const study = readStudy(JSON.parse(await f.text()));
+      if (active.current) add(study, target);
     } catch {
       warn(true);
     }
   }
+  function switchProject(next: MechanicsProject, target: MechanicsSelection) {
+    selectedMechanicsWorkspace(projectRef.current, target);
+    if (!window.confirm(t.switchProject)) return;
+    // A project is only selected after a validated durable local cache write.
+    // A failed write must leave the visible project and previous selector alone.
+    saveMechanicsProject(window.localStorage, storageKey, next);
+    replaceProject(next);
+    setBlocked(false);
+    setFailed(false);
+    warn(false);
+  }
   async function openProject(f: File) {
+    const target = selection;
     try {
       if (f.size > 2 * 1024 * 1024) throw Error();
       const next = parseMechanicsProject(await f.text());
-      if (!window.confirm(t.switchProject)) return;
-      setProject(next); setBlocked(false); warn(false);
-    } catch { warn(true); }
+      if (active.current) switchProject(next, target);
+    } catch {
+      warn(true);
+    }
   }
   const content = (
     <div className="discipline-workspace mechanics">
@@ -274,16 +343,63 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
         </button>
       </div>
       <div className="mechanics-actions">
-        <label>{t.projectTitle}<input maxLength={1000} value={project.title}
-          onChange={e => setProject(old => ({ ...old, title: e.target.value, updatedAt: new Date(Math.max(Date.now(), Date.parse(old.updatedAt))).toISOString() }))} /></label>
-        <button type="button" onClick={() => {
-          if (window.confirm(t.switchProject)) { setProject(freshProject(t)); setBlocked(false); warn(false); }
-        }}>{t.newProject}</button>
-        <button type="button" onClick={() => projectInput.current?.click()}>{t.openProject}</button>
-        <button type="button" onClick={() => downloadWorkspaceJson(safeWorkspaceFileName(project.title, 'mechanics-project') + '.json', project)}>{t.saveProject}</button>
-        <input hidden ref={projectInput} type="file" accept=".json,application/json" onChange={e => {
-          const f = e.target.files?.[0]; if (f) void openProject(f); e.target.value = '';
-        }} />
+        <label>
+          {t.projectTitle}
+          <input
+            maxLength={1000}
+            value={project.title}
+            onChange={(e) => {
+              const old = projectRef.current;
+              try {
+                selectedMechanicsWorkspace(old, selection);
+                replaceProject({
+                  ...old,
+                  title: e.target.value,
+                  updatedAt: new Date(Math.max(Date.now(), Date.parse(old.updatedAt))).toISOString(),
+                });
+              } catch {
+                warn(true);
+              }
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            try {
+              switchProject(freshProject(t), selection);
+            } catch {
+              warn(true);
+            }
+          }}
+        >
+          {t.newProject}
+        </button>
+        <button type="button" onClick={() => projectInput.current?.click()}>
+          {t.openProject}
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            downloadWorkspaceJson(
+              safeWorkspaceFileName(project.title, 'mechanics-project') + '.json',
+              project,
+            )
+          }
+        >
+          {t.saveProject}
+        </button>
+        <input
+          hidden
+          ref={projectInput}
+          type="file"
+          accept=".json,application/json"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void openProject(f);
+            e.target.value = '';
+          }}
+        />
       </div>
       <div className="mechanics-actions">
         <label>
@@ -320,6 +436,22 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
       </div>
       {error && <p role="alert">{t.invalid}</p>}
       {failed && <p role="alert">{t.stored}</p>}
+      {blocked && (
+        <button
+          type="button"
+          onClick={() => {
+            try {
+              const bytes = readMechanicsRecovery(window.localStorage, storageKey);
+              if (bytes === null) throw Error();
+              downloadWorkspaceFile('mechanics-recovery.json', bytes, 'application/json;charset=utf-8');
+            } catch {
+              warn(true);
+            }
+          }}
+        >
+          {t.recoverProject}
+        </button>
+      )}
       <section className="discipline-workspace__section">
         <div className="mechanics-actions">
           <label>
@@ -327,7 +459,7 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
             <select
               aria-label={t.name}
               value={w.selected}
-              onChange={(e) => set({ ...w, selected: e.target.value })}
+              onChange={(e) => set((old) => ({ ...old, selected: e.target.value }))}
             >
               {w.cases.map((s, i) => (
                 <option key={s.id} value={s.id}>
@@ -339,7 +471,12 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
           <button
             type="button"
             disabled={full}
-            onClick={() => add({ ...study, title: study.title.slice(0, 125) + ' · ' + t.duplicate })}
+            onClick={() =>
+              add({
+                ...study,
+                title: study.title.slice(0, 125) + ' · ' + t.duplicate,
+              })
+            }
           >
             {t.duplicate}
           </button>
@@ -352,8 +489,10 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
             disabled={w.cases.length === 1}
             onClick={() => {
               if (!window.confirm(t.confirm)) return;
-              const cases = w.cases.filter((s) => s.id !== study.id);
-              set({ cases, selected: cases[0].id });
+              set((old) => {
+                const cases = old.cases.filter((s) => s.id !== study.id);
+                return { ...old, cases, selected: cases[0].id };
+              });
             }}
           >
             {t.remove}
@@ -377,7 +516,13 @@ export function MechanicsPanel({ locale, storageKey }: { locale: string; storage
             />
           </label>
         </div>
-        <p className="discipline-workspace__hint">{study.kind === 'space' ? t.spaceHelp : study.kind === 'beam' || study.kind === 'truss' ? t.help : t[`${study.kind}Help`]}</p>
+        <p className="discipline-workspace__hint">
+          {study.kind === 'space'
+            ? t.spaceHelp
+            : study.kind === 'beam' || study.kind === 'truss'
+              ? t.help
+              : t[`${study.kind}Help`]}
+        </p>
       </section>
       <div className="mechanics-layout">
         <div className="mechanics-fields">
