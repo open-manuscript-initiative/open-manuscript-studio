@@ -274,3 +274,7 @@
 .graph-recovery-files { display: grid; gap: .85rem; grid-template-columns: minmax(0, 1fr); }
 .graph-recovery-files label { grid-template-columns: minmax(0, 1fr); }
 .graph-recovery-files input { width: 100%; min-width: 0; }
+
+.graph-receipt { min-width: 0; overflow-wrap: anywhere; }
+.graph-receipt summary { cursor: pointer; font-weight: 600; }
+.graph-receipt code { white-space: normal; }

@@ -50,6 +50,7 @@ import {
   disconnectProjectCloudSync,
   getProjectCloudSyncSnapshot,
   holdProjectDraft,
+  prepareReceiptExport,
   reauthorizeProjectCloudFile,
   resolveProjectCloudConflict,
   startProjectCloudSync,
@@ -313,8 +314,21 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
   async function createCloudProject() {
     setBusy(true); setError('');
     try { await createSyncedProjectFile(storageKey, project, () => window.confirm(t.cloudOverwriteConfirm)); }
-    catch (e) { setError(e instanceof Error ? e.message : t.cloudError); }
+    catch (e) {
+      const message = e instanceof Error ? e.message : t.cloudError;
+      setError(message === 'readback' ? t.readbackError : message === 'stale' ? t.mergeStale : message);
+    }
     finally { setBusy(false); }
+  }
+  async function saveReceipt() {
+    setBusy(true); setError('');
+    try {
+      const { receipt, guard } = await prepareReceiptExport(storageKey, cloudSnapshot);
+      await saveExportBlob(new Blob([JSON.stringify(receipt, null, 2)], { type: 'application/json' }),
+        'OMI-project-receipt.json', guard);
+    } catch (e) {
+      setError(e instanceof Error && e.message === 'project' ? t.decisionProject : t.receiptError);
+    } finally { setBusy(false); }
   }
   const editing = !active && (!!edgeDraft || (!!draft && draft.id === selected?.id &&
     JSON.stringify(draft) !== JSON.stringify(selected)));
@@ -459,7 +473,14 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
                 : cloudSnapshot.status === 'conflict' ? t.mergeNotice
                   : cloudSnapshot.status === 'permission' ? t.cloudPermission : t.cloudError}
         </p>
-        {cloudSnapshot.error && <p role="alert">{cloudSnapshot.error === 'stale' ? t.mergeStale : cloudSnapshot.error}</p>}
+        {cloudSnapshot.receipt && <details className="graph-receipt">
+          <summary>{t.receiptTitle} · {cloudSnapshot.receipt.sizeBytes} B</summary>
+          <p>SHA-256 · <code>{cloudSnapshot.receipt.sha256}</code></p>
+          <p>{t.receiptHint}</p>
+          <button type="button" disabled={cannotResolve} onClick={() => void saveReceipt()}>{t.receiptSave}</button>
+        </details>}
+        {cloudSnapshot.error && <p role="alert">{cloudSnapshot.error === 'stale' ? t.mergeStale :
+          cloudSnapshot.error === 'readback' ? t.readbackError : cloudSnapshot.error}</p>}
         {cloudSnapshot.status === 'conflict' && <>
           {unsavedDraft && <p role="alert">{t.mergeDraft}</p>}
           <GraphMergePanel mode={mode} storageKey={storageKey} snapshot={cloudSnapshot} t={t}

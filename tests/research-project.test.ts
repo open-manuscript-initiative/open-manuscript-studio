@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { checkedReceipt, confirmProjectWrite } from '../src/modules/genealogy/projectReadback.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -71,4 +73,32 @@ test('a failed package write cannot advance the selected-project binding or clai
   s.openProject('key',golden());await s.flush('key');
   assert.equal(s.snapshot('key').status,'error');assert.deepEqual(values.get('key:project-binding-v1'),before);
   assert.equal(s.snapshot('key').project.projectId,golden().projectId);
+});
+
+
+test('selected-file receipt covers exact UTF-8 bytes and never includes project data', async () => {
+  const bytes = Buffer.from(JSON.stringify({ ...golden(), title: 'Árvíz 🌳' }, null, 2) + '\n');
+  const actual = Buffer.concat([Buffer.from('x'), bytes, Buffer.from('y')]).subarray(1, bytes.length + 1);
+  const receipt = await confirmProjectWrite(bytes, actual);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  assert.deepEqual(receipt, {
+    profile: 'urn:omi:profile:linked-project-readback:0.1.0',
+    placement: 'selected-file', sizeBytes: bytes.length, sha256,
+  });
+  assert.deepEqual(checkedReceipt(receipt, bytes.length, sha256), receipt);
+  for (const invalid of [undefined, { ...receipt, uri: 'private' }, { ...receipt, placement: 'cloud' },
+    { ...receipt, sizeBytes: bytes.toString().length }, { ...receipt, sha256: '0'.repeat(64) }])
+    assert.equal(checkedReceipt(invalid, bytes.length, sha256), undefined);
+});
+
+test('readback rejects a BOM, newline conversion, same-size edits, reformatting and truncation', async () => {
+  const bytes = Buffer.from(JSON.stringify(golden(), null, 2) + '\n');
+  // Change exactly one byte while preserving both length and JSON content.
+  const sameSize = Buffer.from(bytes);
+  assert.equal(sameSize.at(-1), 0x0a);
+  sameSize[sameSize.length - 1] = 0x20;
+  for (const actual of [Buffer.concat([Buffer.from([239, 187, 191]), bytes]),
+    Buffer.from(bytes.toString().replaceAll('\n', '\r\n')), sameSize,
+    Buffer.from(JSON.stringify(golden())), bytes.subarray(0, -1), new Uint8Array()])
+    assert.equal(await confirmProjectWrite(bytes, actual), undefined);
 });
