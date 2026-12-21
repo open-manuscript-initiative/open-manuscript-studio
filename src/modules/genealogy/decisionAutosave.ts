@@ -4,7 +4,8 @@ interface Row {
   time: number;
   data: string;
 }
-export interface AutosaveStatus {
+export interface AutosaveStatus<T> {
+  committed?: T;
   kind: 'checking' | 'ready' | 'pending' | 'saving' | 'saved' | 'failed' | 'changed';
   time?: number;
   otherMode?: boolean;
@@ -84,16 +85,16 @@ interface Target<T> {
 
 // Start looking up the review on mount. Retain the newest edit during
 // initialization or a slow commit, even if the view is subsequently closed.
-export function watchDecisions<T>(target: Promise<Target<T>>, notify: (status: AutosaveStatus) => void) {
+export function watchDecisions<T>(target: Promise<Target<T>>, notify: (status: AutosaveStatus<T>) => void) {
   let key: string;
   let encode: Target<T>['encode'];
   let row: Row | undefined;
   let otherMode = false;
   let latest: T | undefined;
-  let kind: AutosaveStatus['kind'] = 'checking';
-  function report(next: AutosaveStatus['kind']) {
+  let kind: AutosaveStatus<T>['kind'] = 'checking';
+  function report(next: AutosaveStatus<T>['kind'], committed?: T) {
     kind = next;
-    notify({ kind, time: row?.time, otherMode });
+    notify({ kind, time: row?.time, otherMode, committed });
   }
   function failed(error: unknown) {
     latest = undefined;
@@ -103,14 +104,16 @@ export function watchDecisions<T>(target: Promise<Target<T>>, notify: (status: A
     if (latest === undefined || kind !== 'ready' && kind !== 'saved') return;
     report('saving');
     try {
+      let committed: T | undefined;
       while (latest !== undefined) {
         const state = latest;
         latest = undefined;
         const data = await encode(state);
         if (data.length > 512 * 1024) throw new Error('limit');
         row = (await access(key, row, 'write', data)).row;
+        committed = state;
       }
-      report('saved');
+      report('saved', committed);
     } catch (error) { failed(error); }
   }
   report('checking');

@@ -1,4 +1,5 @@
 // OMI-SPEC-360 · Linked projects in the genealogy and relationship network views.
+import { createHash } from 'node:crypto';
 import { readFile as readDownload } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -48,7 +49,7 @@ async function startWorkspace(page: Page, reopen = false) {
   await page.getByRole('button', { name: /^New OMI study/ }).click();
 }
 
-async function startComparison(page: Page) {
+async function createLinkedFile(page: Page) {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await startWorkspace(page);
@@ -64,6 +65,11 @@ async function startComparison(page: Page) {
   await button('Save').click();
   await button('Create project in cloud storage').click();
   await expect(tree.getByText(/Project file synchronized/)).toBeVisible();
+  return { tree, button, name, errors };
+}
+
+async function startComparison(page: Page) {
+  const { tree, button, name, errors } = await createLinkedFile(page);
   await name.fill('Anna Smith');
   await tree.getByLabel('Birth date', { exact: true }).fill('1650');
   await button('Save').click();
@@ -247,6 +253,7 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
   await apply.click();
   await expect(tree.getByText(/Project file synchronized/)).toBeVisible();
   await expect(review).toHaveCount(0);
+  await verifyReceipt(page, tree);
   expect(await readFile(page)).toMatchObject({ label: 'New local draft', birthDate: '1650', birthPlace: 'Patak' });
   await button('Undo last change').click();
   await expect(tree.getByLabel('Birth place', { exact: true })).toHaveValue('');
@@ -354,7 +361,18 @@ test('autosave survives abrupt close, isolates panels and verifies the linked co
   const first = await startComparison(page);
   await first.button('This device').click();
   await first.button('Reset decisions').click();
+  await expect(first.review.locator('.graph-autosave')).toContainText('Decisions saved');
+  // Record the first paint after undo, before a new transaction can finish.
+  await first.review.evaluate(node => {
+    const observer = new MutationObserver(() => {
+      if (!node.querySelector('.graph-review-values button[aria-pressed=true]')) return;
+      node.setAttribute('data-first-save-state', node.querySelector('.graph-autosave')?.textContent ?? '');
+      observer.disconnect();
+    });
+    observer.observe(node, { subtree: true, childList: true, attributes: true });
+  });
   await first.button('Undo decision').click();
+  await expect(first.review).toHaveAttribute('data-first-save-state', /Saving decisions locally/);
   await expect(first.review.locator('.graph-autosave')).toContainText('Decisions saved');
   await page.close({ runBeforeUnload: false });
 
@@ -432,4 +450,115 @@ test('blocked decision database leaves manual files and history available', asyn
   await button('Undo decision').click();
   await expect(button('Redo decision')).toBeEnabled();
   expect(errors).toEqual([]);
+});
+
+async function verifyReceipt(page: Page, tree: ReturnType<Page['locator']>) {
+  const details = tree.locator('.graph-receipt');
+  await expect(details).toBeVisible();
+  if (!await details.locator('code').isVisible()) await details.locator('summary').click();
+  const bytes = Buffer.from(await page.evaluate(async () => {
+    const file = await (await navigator.storage.getDirectory()).getFileHandle('family.json');
+    return Array.from(new Uint8Array(await (await file.getFile()).arrayBuffer()));
+  }));
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  await expect(details.locator('code')).toHaveText(sha256);
+  const event = page.waitForEvent('download');
+  await details.getByRole('button', { name: 'Save write receipt' }).click();
+  const file = await event;
+  expect(file.suggestedFilename()).toBe('OMI-project-receipt.json');
+  expect(JSON.parse((await readDownload(await file.path())).toString())).toEqual({
+    profile: 'urn:omi:profile:linked-project-readback:0.1.0',
+    placement: 'selected-file', sizeBytes: bytes.length, sha256,
+  });
+  return sha256;
+}
+
+test('write receipts track the linked bytes across reload and never certify read-only imports', async ({ page }) => {
+  const { tree, button, name, errors } = await createLinkedFile(page);
+  const original = await verifyReceipt(page, tree);
+  await name.fill('Őrség — Árvíz');
+  await button('Save').click();
+  const next = await verifyReceipt(page, tree);
+  expect(next).not.toEqual(original);
+  await page.reload();
+  await openTree(page);
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect(await verifyReceipt(page, tree)).toEqual(next);
+  const details = tree.locator('.graph-receipt');
+  expect(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await page.evaluate(async () => {
+    const file = await (await navigator.storage.getDirectory()).getFileHandle('family.json');
+    const text = await (await file.getFile()).text();
+    const writer = await file.createWritable();
+    await writer.write(text.replace(/\n$/, ' '));
+    await writer.close();
+  });
+  await expect(details).toHaveCount(0);
+  await expect(tree.getByText(/Project file synchronized/)).toBeVisible();
+  await page.reload();
+  await openTree(page);
+  await expect(tree.getByText(/Project file synchronized/)).toBeVisible();
+  await expect(details).toHaveCount(0);
+  await button('Disconnect cloud file').click();
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'showOpenFilePicker', { value: async () =>
+      [await (await navigator.storage.getDirectory()).getFileHandle('family.json')] });
+  });
+  await button('Connect existing cloud project').click();
+  await expect(tree.getByText(/Project file synchronized/)).toBeVisible();
+  await expect(details).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('same JSON with a changed final byte after writing cannot advance the common base', async ({ page }) => {
+  const { tree, button, name } = await createLinkedFile(page);
+  await page.evaluate(() => {
+    const open = FileSystemFileHandle.prototype.createWritable;
+    FileSystemFileHandle.prototype.createWritable = async function (...args) {
+      const writer = await open.apply(this, args);
+      const write = writer.write.bind(writer);
+      writer.write = data => write(typeof data === 'string' ? data.replace(/\n$/, ' ') : data);
+      return writer;
+    };
+  });
+  await name.fill('Anna Szabó');
+  await button('Save').click();
+  await expect(tree.getByText(/could not be verified byte for byte/)).toBeVisible();
+  await expect(tree.locator('.graph-receipt')).toHaveCount(0);
+  await expect(tree.getByText(/Project file synchronized/)).toHaveCount(0);
+  await expect(name).toHaveValue('Anna Szabó');
+  const stored = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const request = indexedDB.open('omi-research-project-sync');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const read = db.transaction('targets').objectStore('targets').getAll();
+    return new Promise<string>(resolve => {
+      read.onsuccess = () => { db.close(); resolve(read.result[0].base.resources[0].inline.nodes[0].label); };
+    });
+  });
+  expect(stored).toBe('Anna');
+});
+
+test('reformatting the linked file during review blocks applying a stale merge', async ({ page }) => {
+  const { tree, button, review } = await startComparison(page);
+  await button('This device').click();
+  const reformatted = await page.evaluate(async () => {
+    const handle = await (await navigator.storage.getDirectory()).getFileHandle('family.json');
+    const text = (await (await handle.getFile()).text()) + '\n';
+    const writer = await handle.createWritable();
+    await writer.write(text);
+    await writer.close();
+    return text;
+  });
+  await button('Apply and sync merge').click();
+  await expect(tree.getByText(/cloud project changed again/)).toBeVisible();
+  await expect(review).toBeVisible();
+  await expect(button('Apply and sync merge')).toBeDisabled();
+  const actual = await page.evaluate(async () => {
+    const handle = await (await navigator.storage.getDirectory()).getFileHandle('family.json');
+    return (await handle.getFile()).text();
+  });
+  expect(actual).toEqual(reformatted);
+  await expect(tree.locator('.graph-receipt')).toHaveCount(0);
 });

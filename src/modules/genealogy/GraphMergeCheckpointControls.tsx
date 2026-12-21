@@ -33,7 +33,7 @@ export function GraphMergeCheckpointControls({
   // rebuild the preview, but do not change the identity of the comparison.
   const [initial] = useState(context);
   const local = useRef<ReturnType<typeof watchDecisions<Decisions>> | null>(null);
-  const [saveStatus, setSaveStatus] = useState<AutosaveStatus>({ kind: 'checking' });
+  const [saveStatus, setSaveStatus] = useState<AutosaveStatus<Decisions>>({ kind: 'checking' });
   useEffect(() => {
     if (initial.conflicts.length > checkpointLimits.slots) return;
     let active = true;
@@ -138,7 +138,10 @@ export function GraphMergeCheckpointControls({
     setCandidate(undefined);
   }
 
-  const { kind, time, otherMode } = saveStatus;
+  const { time, otherMode } = saveStatus;
+  // A new decision renders before its save effect runs. The previous
+  // transaction cannot acknowledge this edit, even for one frame.
+  const kind = saveStatus.kind === 'saved' && saveStatus.committed !== decisions ? 'saving' : saveStatus.kind;
   const labels = {
     checking: t.autosaveChecking, ready: t.autosaveReady, pending: t.autosavePending,
     saving: t.autosaveSaving, saved: t.autosaveSaved, failed: t.autosaveFailed, changed: t.autosaveChanged,

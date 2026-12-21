@@ -299,6 +299,31 @@ Check the preview and choose **Take selected**. The usual undo, validation and
 synchronization rules apply. File names and imported history stay out of the
 saved decisions.
 
+### Verify a saved project file
+
+After creating a linked project, saving edits or writing a merge, expand
+**Verified file write** in Family tree or Relationship network. Studio reads
+the selected file again after closing the writer. It compares all bytes,
+including the final newline, before recording the size and SHA-256 digest.
+A local cache save, opening an existing file or accepting a remote version
+does not create a receipt. A changed or unreadable readback stops the update
+of the verified base. Inspect both copies before resolving a conflict.
+
+**Save write receipt** rechecks the linked file and exports
+`OMI-project-receipt.json`. Store this small JSON file separately from the
+project. The fingerprint can link copies of the same file. The receipt contains
+no path, title, handle or project content. Studio checks the saved receipt again
+on restart and removes it from view when the file changes or is disconnected.
+Older links acquire a byte revision on successful observation and a receipt
+only on the next verified write.
+
+In the [offline verifier](https://github.com/open-manuscript-initiative/omi/tree/main/tests/project-graph/visual)
+choose **Mentés ellenőrzése**. Supply the actual saved project file and receipt.
+A new export with different whitespace is a different byte sequence. If available,
+add an independently retained original to detect substitution of an older pair.
+The receipt describes a selected file at readback. It cannot establish authorship,
+freshness, upload completion or remote provider durability.
+
 ### Linked project limits
 
 For projects up to 8 MiB of serialized JSON, Studio keeps the last verified
