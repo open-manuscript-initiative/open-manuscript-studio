@@ -1,7 +1,7 @@
 // OMI-SPEC-360 · Three-way review of the genealogy module’s research project.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { currentChoices, decide, emptyDecisions, loadDecisions, saveDecisions, travel, checkpointLimits } from '../src/modules/genealogy/graphMergeCheckpoint.ts';
+import { type Decisions, compareDecisions, takeDecisions, currentChoices, decide, emptyDecisions, loadDecisions, saveDecisions, travel, checkpointLimits } from '../src/modules/genealogy/graphMergeCheckpoint.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGraphWorkspace, newGraphNode, newGraphEdge, type GraphWorkspace } from '../src/modules/genealogy/model.ts';
@@ -197,4 +197,63 @@ test('the 1025th decision folds only the oldest step into the saved starting sta
   assert.equal(copy.actions.length, 1024);
   assert.deepEqual(currentChoices({ ...copy, position: 0 }), ['local', null, null, null]);
   assert.deepEqual(currentChoices(travel(copy, true)), ['remote', null, null, null]);
+});
+
+test('SPEC-360 selective decisions preserve active work and do not replay a peer reset', async () => {
+  const ctx = checkpointComparison();
+  const incoming = await loadDecisions(ctx, reference());
+  const local = decide({ ...decide(emptyDecisions(), 4, 'remote'), cursor: 1 }, 4, 'local');
+  const current = travel(decide({ ...local, cursor: 3 }, 4, 'local'), true);
+  const untouched = structuredClone([current, incoming]);
+  const diff = compareDecisions(current, incoming);
+  assert.deepEqual(diff.available, [2]);
+  assert.deepEqual(diff.disputed, [0]);
+  assert.equal(diff.retained, 1);
+  const filled = takeDecisions(current, incoming, new Set(diff.available));
+  assert.deepEqual(currentChoices(filled), ['remote', 'local', 'remote', null]);
+  assert.equal(travel(filled, false), filled);
+  assert.deepEqual(currentChoices(travel(filled, true)), currentChoices(current));
+  const result = takeDecisions(current, incoming, new Set([2, 0]));
+  assert.deepEqual(currentChoices(result), ['local', 'local', 'remote', null]);
+  const reopened = await loadDecisions(ctx, Buffer.from(await saveDecisions(ctx, result)));
+  assert.deepEqual(result, reopened);
+  assert.deepEqual(currentChoices(travel(travel(reopened, true), true)), currentChoices(current));
+  assert.deepEqual([current, incoming], untouched);
+  assert.equal(compareDecisions(result, incoming).agreed, 2);
+  assert.throws(() => takeDecisions(current, incoming, new Set()));
+  assert.throws(() => takeDecisions(current, incoming, new Set([1])));
+  assert.throws(() => takeDecisions(result, incoming, new Set([2])));
+  assert.throws(() => takeDecisions(current, incoming, new Set([4])));
+});
+
+test('a selective batch folds only old local steps and never loses an accepted undo', () => {
+  const indices = new Set(Array.from({ length: 1025 }, (_, i) => i));
+  const local = decide({ ...emptyDecisions(), cursor: 1024 }, 1025, 'remote');
+  const incoming = { ...emptyDecisions(), initial: Array(1025).fill('local') };
+  assert.throws(() => takeDecisions(local, incoming, indices), /limit/);
+  indices.delete(1024);
+  const result = takeDecisions(local, incoming, indices);
+  assert.equal(result.position, 1024);
+  assert.deepEqual(currentChoices({ ...result, position: 0 }), currentChoices(local));
+  assert.equal(currentChoices(result).filter(c => c === 'local').length, 1024);
+  const fromBlank = takeDecisions(emptyDecisions(), incoming, new Set([0]));
+  assert.deepEqual(currentChoices(fromBlank).slice(0, 2), ['local', null]);
+});
+
+test('individually valid choices can conflict when combined and cannot authorize a project write', () => {
+  const { base, a, b, local, remote } = versions(g => {
+    g.edges = [newGraphEdge('first', 'a', 'b', 'parent'), newGraphEdge('second', 'a', 'c', 'parent')];
+  });
+  local.edges[0].from = 'c';
+  remote.edges[0].kind = 'other';
+  local.edges[1].kind = 'other';
+  remote.edges[1].from = 'b';
+  const review = (state: Decisions) => reviewGraphMerge(base, a, b, currentChoices(state));
+  const left: Decisions = { ...emptyDecisions(), initial: ['local', 'local'] };
+  const right: Decisions = { ...emptyDecisions(), initial: ['remote', 'remote'] };
+  assert(review(left).complete && review(right).complete);
+  const mixed = review(takeDecisions(left, right, new Set([1])));
+  assert.equal(mixed.problem, 'invalid');
+  assert.equal(mixed.complete, false);
+  assert.equal(mixed.preview, undefined);
 });

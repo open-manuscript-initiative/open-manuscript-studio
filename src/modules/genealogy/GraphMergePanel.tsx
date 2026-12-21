@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { currentChoices, decide, emptyDecisions, travel } from './graphMergeCheckpoint';
 import { GraphMergeCheckpointControls } from './GraphMergeCheckpointControls';
 import type { GraphCopy } from './copy';
-import { reviewGraphMerge, type GraphChange, type Side } from './mergeResearchGraph';
+import { heading, display } from './graphMergeLabels';
+import { reviewGraphMerge, type Side } from './mergeResearchGraph';
 import type { MergeDecision, ProjectCloudSyncSnapshot } from './projectCloudSync';
 
 interface Props {
@@ -11,27 +12,6 @@ interface Props {
   t: GraphCopy;
   busy: boolean;
   onApply: (decision: MergeDecision) => void;
-}
-
-function heading(change: GraphChange, t: GraphCopy) {
-  const [field, ...path] = change.path;
-  const labels = new Map(Object.entries({
-    label: change.group === 'edges' ? t.relationLabel : t.name, givenName: t.given, familyName: t.family,
-    birthDate: t.birth, birthPlace: t.birthPlace, deathDate: t.death, deathPlace: t.deathPlace,
-    alternateNames: t.alternateNames, notes: t.notes, source: t.source, certainty: t.certainty,
-    sex: t.sex, kind: t.relation, from: t.from, to: t.to, startDate: t.start, endDate: t.end,
-    pedigree: t.pedigree, directed: t.directed, gephi: 'Gephi',
-  }));
-  if (!field) return t.mergeRecord;
-  if (field === 'from' && path.length) return t.relationships;
-  const parts = field === 'source' || field === 'alternateNames' ? path.map(k => Number(k) + 1) : path;
-  return [labels.get(field) ?? field, ...parts].join(' · ');
-}
-
-function display(value: unknown, t: GraphCopy) {
-  if (value === undefined) return '∅ ' + t.mergeAbsent;
-  if (value === '') return '“” ' + t.mergeEmpty;
-  return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 }
 
 function Difference({ before, after }: { before: string; after: string }) {

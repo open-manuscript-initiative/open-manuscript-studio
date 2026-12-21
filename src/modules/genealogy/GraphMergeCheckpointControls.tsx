@@ -4,6 +4,7 @@ import type { GraphCopy } from './copy';
 import {
   checkpointLimits, currentChoices, loadDecisions, saveDecisions, type Comparison, type Decisions,
 } from './graphMergeCheckpoint';
+import { GraphDecisionComparison } from './GraphDecisionComparison';
 import { reviewGraphMerge } from './mergeResearchGraph';
 import { checkDecisionTarget, guardDecisionExport, type ProjectCloudSyncSnapshot } from './projectCloudSync';
 
@@ -24,7 +25,8 @@ export function GraphMergeCheckpointControls({
   const dialog = useRef<HTMLDialogElement>(null);
   const [candidate, setCandidate] = useState<{ state: Decisions; count: number; status: string }>();
   const [error, setError] = useState('');
-  const [restored, setRestored] = useState<Decisions>();
+  const [comparing, setComparing] = useState(false);
+  const [restored, setRestored] = useState<{ state: Decisions; message: string }>();
   useEffect(() => {
     if (candidate) dialog.current?.showModal();
     else dialog.current?.close();
@@ -63,16 +65,17 @@ export function GraphMergeCheckpointControls({
     const preview = reviewGraphMerge(context.base, context.local, context.remote, choices, context.sourceLines);
     if (preview.problem === 'incompatible') throw new Error('mismatch');
     await checkDecisionTarget(storageKey, snapshot);
+    setComparing(false);
     setCandidate({ state, count: choices.filter(Boolean).length,
       status: preview.problem ? t.mergeInvalid : preview.complete ? t.decisionComplete : t.mergePending });
   }
 
-  async function accept() {
+  async function accept(state: Decisions, message: string) {
     if (!candidate) return;
     await checkDecisionTarget(storageKey, snapshot);
     if (!dialog.current?.open) return;
-    onRestore(candidate.state);
-    setRestored(candidate.state);
+    onRestore(state);
+    setRestored({ state, message });
     setCandidate(undefined);
   }
 
@@ -89,17 +92,22 @@ export function GraphMergeCheckpointControls({
     </div>
     <small>{t.decisionHint}</small>
     {error && <p role="alert">{error}</p>}
-    {restored === decisions && <p role="status">{t.decisionRestored}</p>}
+    {restored?.state === decisions && <p role="status">{restored.message}</p>}
     <dialog ref={dialog} aria-label={t.decisionLoad} onCancel={() => setCandidate(undefined)}>
-      {candidate && <>
+      {candidate && comparing && <GraphDecisionComparison t={t} context={context}
+        decisions={decisions} incoming={candidate.state} onBack={() => setComparing(false)}
+        onCancel={() => setCandidate(undefined)}
+        onTake={state => void run(() => accept(state, t.decisionTaken), t.decisionInvalid)} />}
+      {candidate && !comparing && <>
         <h4>{t.decisionLoad}</h4>
         <p>{t.mergeResolved} · {candidate.count} / {context.conflicts.length}</p>
         <p>{t.mergeUndo} · {candidate.state.position} · {t.mergeRedo} · {candidate.state.actions.length - candidate.state.position}</p>
         <p>{candidate.status}</p>
+        <button type="button" onClick={() => setComparing(true)}>{t.decisionCompare}</button>
         <p>{t.decisionConfirm}</p>
         <div className="genealogy-toolbar">
           <button type="button" onClick={() => setCandidate(undefined)}>{t.cancel}</button>
-          <button type="button" onClick={() => void run(accept, t.decisionInvalid)}>{t.decisionResume}</button>
+          <button type="button" onClick={() => void run(() => accept(candidate.state, t.decisionRestored), t.decisionInvalid)}>{t.decisionResume}</button>
         </div>
       </>}
     </dialog>
