@@ -1,5 +1,6 @@
 import { isNativeStudio } from '../../services/nativeManuscriptFile';
 import { sha256Hex } from '../../model/assets';
+import { graphReviewLimit, reviewGraphMerge, type Choices } from './mergeResearchGraph';
 import { graphStore } from './workspaceStore';
 import { parseResearchProjectFile, type ResearchProjectFile } from './projectFile';
 
@@ -15,7 +16,9 @@ export interface ProjectCloudSyncSnapshot {
   status: ProjectCloudSyncStatus;
   fileName: string;
   remote?: ResearchProjectFile;
+  review?: { base?: ResearchProjectFile; local: ResearchProjectFile; id: number };
   error?: string;
+  hasDraft?: boolean;
 }
 
 interface BrowserFileHandle {
@@ -33,6 +36,7 @@ type SyncTarget =
 interface StoredTarget {
   target: SyncTarget;
   baseDigest: string;
+  base?: ResearchProjectFile;
   projectId: string;
 }
 
@@ -46,10 +50,18 @@ interface Manager {
   timer?: ReturnType<typeof setTimeout>;
   poll?: ReturnType<typeof setInterval>;
   refs: number;
+  drafts: number;
   stopStore?: () => void;
   busy: boolean;
 }
 
+export interface MergeDecision {
+  snapshot: ProjectCloudSyncSnapshot;
+  choices: Choices;
+  sourceLines: boolean;
+}
+
+let reviewId = 0;
 const managers = new Map<string, Manager>();
 const syncTargetKey = (key: string) => `genealogy-cloud-sync:${key}`;
 
@@ -62,6 +74,7 @@ function manager(key: string): Manager {
       snapshot: { status: 'disconnected', fileName: '' },
       baseDigest: '',
       refs: 0,
+      drafts: 0,
       busy: false,
     };
     managers.set(key, value);
@@ -70,7 +83,10 @@ function manager(key: string): Manager {
 }
 
 function publish(value: Manager, snapshot: ProjectCloudSyncSnapshot): void {
-  value.snapshot = snapshot;
+  if (snapshot.status === 'conflict') {
+    snapshot.review = { base: value.stored?.base, local: graphStore.snapshot(value.key).project, id: ++reviewId };
+  }
+  value.snapshot = { ...snapshot, hasDraft: value.drafts > 0 };
   value.listeners.forEach((listener) => listener());
 }
 
@@ -82,6 +98,19 @@ export function subscribeProjectCloudSync(key: string, listener: () => void): ()
   const value = manager(key);
   value.listeners.add(listener);
   return () => value.listeners.delete(listener);
+}
+
+// The tree and network panels can be mounted together. A form in either
+// view must block replacement until its changes are saved or discarded.
+export function holdProjectDraft(key: string): () => void {
+  const value = manager(key);
+  function update(delta: number) {
+    value.drafts += delta;
+    value.snapshot = { ...value.snapshot, hasDraft: value.drafts > 0 };
+    value.listeners.forEach(listener => listener());
+  }
+  update(1);
+  return () => update(-1);
 }
 
 export function startProjectCloudSync(key: string): () => void {
@@ -124,7 +153,7 @@ export async function createSyncedProjectFile(
   const baseDigest = await digestProject(project);
   if (await digestProject(verified) !== baseDigest)
     throw new Error('The cloud file did not retain the saved project data.');
-  const stored = { target, baseDigest, projectId: project.projectId };
+  const stored = storedVersion(target, project, baseDigest);
   await saveStoredTarget(key, stored);
   attach(manager(key), stored);
   return true;
@@ -142,42 +171,75 @@ export async function connectSyncedProjectFile(
   const local = graphStore.snapshot(key).project;
   if (await digestProject(local) !== baseDigest && acceptReplace && !acceptReplace(project))
     return null;
-  const stored = { target, baseDigest, projectId: project.projectId };
+  const stored = storedVersion(target, project, baseDigest);
   await saveStoredTarget(key, stored);
   attach(manager(key), stored);
   return project;
 }
 
+// Save the bound file, digest and last verified common ancestor together.
+// Older bindings only have a digest. Never infer a base from divergent edits.
+function storedVersion(target: SyncTarget, project: ResearchProjectFile, baseDigest: string): StoredTarget {
+  const base = new TextEncoder().encode(JSON.stringify(project)).length <= graphReviewLimit ? project : undefined;
+  return { target, base, baseDigest, projectId: project.projectId };
+}
+
+async function remember(value: Manager, project: ResearchProjectFile, digest: string) {
+  const stored = storedVersion(value.stored!.target, project, digest);
+  await saveStoredTarget(value.key, stored);
+  value.stored = stored;
+  value.baseDigest = digest;
+}
+
 export async function resolveProjectCloudConflict(
   key: string,
-  resolution: 'remote' | 'local',
+  resolution: 'remote' | 'local' | MergeDecision,
 ): Promise<void> {
   const value = manager(key);
-  if (value.snapshot.status !== 'conflict' || !value.snapshot.remote || !value.stored || !value.remoteDigest)
-    return;
+  const snapshot = value.snapshot;
+  if (value.busy || value.drafts || snapshot.status !== 'conflict' || !snapshot.remote || !snapshot.review ||
+      !value.stored || !value.remoteDigest) return;
+  const { base, local } = snapshot.review;
+  const { target } = value.stored;
+  const fileName = target.fileName;
+  let project = local;
+  if (typeof resolution === 'object') {
+    if (resolution.snapshot !== snapshot || !base) return;
+    const result = reviewGraphMerge(base, local, snapshot.remote, resolution.choices, resolution.sourceLines);
+    if (!result.complete || !result.preview) return;
+    project = result.preview;
+  }
   value.busy = true;
   try {
-    const latest = parseResearchProjectFile(await readTarget(value.stored.target));
+    const latest = parseResearchProjectFile(await readTarget(target));
     const latestDigest = await digestProject(latest);
+    if (value.snapshot !== snapshot || local !== graphStore.snapshot(key).project) return;
     if (latestDigest !== value.remoteDigest) {
       value.remoteDigest = latestDigest;
-      publish(value, { status: 'conflict', fileName: value.stored.target.fileName, remote: latest, error: 'The cloud project changed again. Review the new version before resolving this conflict.' });
+      publish(value, { status: 'conflict', fileName, remote: latest, error: 'stale' });
       return;
     }
     if (resolution === 'remote') {
-      value.baseDigest = latestDigest;
-      value.stored.projectId = latest.projectId;
-      await saveStoredTarget(key, { ...value.stored, baseDigest: latestDigest });
       graphStore.openProject(key, latest);
-      publish(value, { status: 'synced', fileName: value.stored.target.fileName });
+      await remember(value, latest, latestDigest);
+      publish(value, { status: 'synced', fileName });
       return;
     }
-    value.baseDigest = latestDigest;
-    await writeWorkspace(value, graphStore.snapshot(key).project, true);
+    // Stage a single undoable local edit. The write guard below reads the
+    // file again after local persistence, before opening a writable stream.
+    if (typeof resolution === 'object') {
+      graphStore.openProject(key, project);
+      project = graphStore.snapshot(key).project;
+      await graphStore.flush(key);
+      const current = graphStore.snapshot(key);
+      if (current.project !== project || current.status !== 'saved') return;
+    }
+    await writeWorkspace(value, project, latestDigest);
   } catch (error) {
-    publish(value, { status: 'error', fileName: value.stored.target.fileName, error: errorText(error) });
+    publish(value, { status: 'conflict', remote: snapshot.remote, fileName, error: errorText(error) });
   } finally {
     value.busy = false;
+    if (value.snapshot.status === 'synced' && graphStore.snapshot(key).project !== project) scheduleWrite(value);
   }
 }
 
@@ -219,6 +281,8 @@ async function restore(value: Manager): Promise<void> {
       publish(value, { status: 'disconnected', fileName: '' });
       return;
     }
+    if (stored.base && (stored.base.projectId !== stored.projectId || await digestProject(stored.base) !== stored.baseDigest))
+      stored.base = undefined;
     if (!(await hasReadWritePermission(stored.target))) {
       value.stored = stored;
       value.baseDigest = stored.baseDigest;
@@ -237,15 +301,18 @@ async function restore(value: Manager): Promise<void> {
     }
     if (remoteDigest === stored.baseDigest) {
       if (localDigest !== stored.baseDigest) await writeWorkspace(value, local);
-      else publish(value, { status: 'synced', fileName: stored.target.fileName });
+      else {
+        if (!stored.base) await remember(value, remote, remoteDigest);
+        publish(value, { status: 'synced', fileName: stored.target.fileName });
+      }
     } else if (localDigest === stored.baseDigest || localDigest === remoteDigest) {
-      value.baseDigest = remoteDigest;
-      await saveStoredTarget(value.key, {
-        target: stored.target,
-        baseDigest: remoteDigest,
-        projectId: stored.projectId,
-      });
+      if (value.drafts || local !== graphStore.snapshot(value.key).project) {
+        value.remoteDigest = remoteDigest;
+        publish(value, { status: 'conflict', fileName: stored.target.fileName, remote });
+        return;
+      }
       if (localDigest !== remoteDigest) graphStore.openProject(value.key, remote);
+      await remember(value, remote, remoteDigest);
       publish(value, { status: 'synced', fileName: stored.target.fileName });
     } else {
       value.remoteDigest = remoteDigest;
@@ -263,7 +330,11 @@ function attach(value: Manager, stored: StoredTarget): void {
   publish(value, { status: 'synced', fileName: stored.target.fileName });
   value.stopStore?.();
   value.stopStore = value.refs
-    ? graphStore.subscribe(value.key, () => scheduleWrite(value))
+    ? graphStore.subscribe(value.key, () => {
+      if (value.snapshot.status !== 'conflict') scheduleWrite(value);
+      else if (value.snapshot.review?.local !== graphStore.snapshot(value.key).project)
+        publish(value, { ...value.snapshot });
+    })
     : undefined;
   if (value.poll) clearInterval(value.poll);
   value.poll = value.refs ? setInterval(() => void pollRemote(value), 3000) : undefined;
@@ -299,10 +370,7 @@ async function syncLocal(value: Manager): Promise<void> {
       publish(value, { status: 'conflict', fileName: value.stored.target.fileName, remote: verified, error: 'The cloud file changed during the save. Choose which version to keep.' });
       return;
     }
-    value.baseDigest = localDigest;
-    value.stored.baseDigest = localDigest;
-    value.stored.projectId = project.projectId;
-    await saveStoredTarget(value.key, value.stored);
+    await remember(value, verified, verifiedDigest);
     publish(value, { status: 'synced', fileName: value.stored.target.fileName });
   } catch (error) {
     publish(value, { status: 'error', fileName: value.stored?.target.fileName ?? '', error: errorText(error) });
@@ -318,7 +386,7 @@ async function syncLocal(value: Manager): Promise<void> {
 }
 
 async function pollRemote(value: Manager): Promise<void> {
-  if (!value.stored || value.busy || value.snapshot.status === 'permission') return;
+  if (!value.stored || value.busy || value.drafts || value.snapshot.status === 'permission' || value.snapshot.status === 'conflict') return;
   value.busy = true;
   try {
     if (!(await hasReadWritePermission(value.stored.target))) {
@@ -340,10 +408,13 @@ async function pollRemote(value: Manager): Promise<void> {
     const local = graphStore.snapshot(value.key).project;
     const localDigest = await digestProject(local);
     if (localDigest === value.baseDigest || localDigest === remoteDigest) {
-      value.baseDigest = remoteDigest;
-      value.stored.baseDigest = remoteDigest;
-      await saveStoredTarget(value.key, value.stored);
+      if (value.drafts || local !== graphStore.snapshot(value.key).project) {
+        value.remoteDigest = remoteDigest;
+        publish(value, { status: 'conflict', fileName: value.stored.target.fileName, remote });
+        return;
+      }
       if (localDigest !== remoteDigest) graphStore.openProject(value.key, remote);
+      await remember(value, remote, remoteDigest);
       publish(value, { status: 'synced', fileName: value.stored.target.fileName });
     } else {
       value.remoteDigest = remoteDigest;
@@ -369,20 +440,22 @@ function canWriteLocalCopy(value: Manager): boolean {
 async function writeWorkspace(
   value: Manager,
   project: ResearchProjectFile,
-  allowProjectReplacement = false,
+  reviewedDigest?: string,
 ): Promise<void> {
   if (!value.stored) return;
   const currentRemote = parseResearchProjectFile(await readTarget(value.stored.target));
   const currentDigest = await digestProject(currentRemote);
   const localDigest = await digestProject(project);
-  if ((currentDigest !== value.baseDigest && currentDigest !== localDigest)
-    || (!allowProjectReplacement && (project.projectId !== value.stored.projectId || currentRemote.projectId !== value.stored.projectId))) {
+  if (reviewedDigest && (value.drafts || graphStore.snapshot(value.key).project !== project)) return;
+  if (reviewedDigest ? currentDigest !== reviewedDigest :
+    ((currentDigest !== value.baseDigest && currentDigest !== localDigest) ||
+     project.projectId !== value.stored.projectId || currentRemote.projectId !== value.stored.projectId)) {
     value.remoteDigest = currentDigest;
     publish(value, { status: 'conflict', fileName: value.stored.target.fileName, remote: currentRemote });
     return;
   }
   publish(value, { status: 'syncing', fileName: value.stored.target.fileName });
-  await writeTarget(value.stored.target, serialize(project));
+  if (currentDigest !== localDigest) await writeTarget(value.stored.target, serialize(project));
   const remote = parseResearchProjectFile(await readTarget(value.stored.target));
   const digest = await digestProject(remote);
   if (digest !== localDigest) {
@@ -390,10 +463,7 @@ async function writeWorkspace(
     publish(value, { status: 'conflict', fileName: value.stored.target.fileName, remote, error: 'The cloud file changed during the save. Choose which version to keep.' });
     return;
   }
-  value.baseDigest = digest;
-  value.stored.baseDigest = digest;
-  value.stored.projectId = project.projectId;
-  await saveStoredTarget(value.key, value.stored);
+  await remember(value, remote, digest);
   publish(value, { status: 'synced', fileName: value.stored.target.fileName });
 }
 

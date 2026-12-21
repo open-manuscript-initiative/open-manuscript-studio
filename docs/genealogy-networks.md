@@ -128,10 +128,45 @@ remains the graph-only legacy backup and does not include other project
 resources. An OMI file containing the inserted SVG retains the diagram image,
 not the graph editor dataset.
 
-If both local and cloud copies change, automatic writes pause and the user
-chooses which copy to keep. The native/browser file APIs do not expose atomic
-provider revision checks, so a narrow simultaneous-write race remains; avoid
-editing the same project on two devices at the same time. File payloads move
+### Review simultaneous changes
+
+When both copies change, automatic writes pause. **Compare changes** in the
+project file panel shows the last synchronized base, this device and the file
+version. The family tree and network views share the same project. Finish
+editing open forms in both panels before applying a resolution.
+
+- Independent edits are combined in the preview. Choose a side for each
+  conflicting record, field or item. Pending entries show the file value
+  provisionally. A deleted record can be selected explicitly.
+- Names use unchanged, unique entries as anchors. Ambiguous changes require
+  a decision for the whole field. Enable one citation per line only if that
+  convention applies to all source fields. Changing modes clears decisions.
+  An attribute and its Gephi type stay together, as do relationship endpoints
+  and the identity of the relationship. Original imports are compared by ID.
+- Use the review buttons or Ctrl+Z and Ctrl+Shift+Z while focus is inside the
+  review. The last 100 decision actions are available in this panel until
+  the comparison changes or the panel closes. A changed local project or a
+  newer file invalidates the earlier choices.
+- **Apply and sync merge** requires complete decisions and a valid graph.
+  Studio rereads the file, stages the result in local project history, checks
+  the file again before writing and verifies the saved project. A further
+  conflict can leave the staged edit in the workspace. **Undo last change**
+  reverses the local merge as one edit. It can synchronize like any other
+  change. It cannot retract copies already downloaded by someone else.
+
+For projects up to 8 MiB of serialized JSON, Studio keeps the last verified
+base with the file binding in local IndexedDB. Disconnecting removes that
+binding and its base. Older connections need a successful synchronization
+before a base is available. If there is no verified base, project identity
+or other resources differ, records have been reordered or an added ID
+collides, only explicit whole-copy resolution is offered. Save backups
+before replacing a complete project.
+
+This integration adapts the [SPEC-360 reference](https://github.com/open-manuscript-initiative/omi/tree/5ee420e860cd8365daad92fadbd88a5f66cba36d/tests/project-graph)
+to Studio's parsed project objects. JSON formatting is not preserved. The
+native/browser file APIs do not expose atomic provider revision checks, so
+a narrow simultaneous-write race remains. Avoid editing the same project
+on two devices at the same time. File payloads move
 directly between Studio and the selected file, never through the Studio API.
 This adapter uses OS file providers and synchronized folders, not the separate
 OAuth cloud-backup accounts in Settings. Provider-specific direct integrations

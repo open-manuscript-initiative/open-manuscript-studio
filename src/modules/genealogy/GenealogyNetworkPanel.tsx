@@ -10,6 +10,7 @@ import { decodeGedcom, parseGedcom } from './gedcom';
 import NetworkImportWorker from './networkImport.worker?worker&inline';
 import { exportNetwork } from './networkExport';
 import type { OmiImageBlockData } from '../../types/omi';
+import { GraphMergePanel } from './GraphMergePanel';
 import { GraphCanvas } from './GraphCanvas';
 import { graphLayout, graphSvg } from './layout';
 import {
@@ -43,10 +44,12 @@ import {
 } from './projectFile';
 import { useGraphWorkspace } from './useGraphWorkspace';
 import {
+  type MergeDecision,
   connectSyncedProjectFile,
   createSyncedProjectFile,
   disconnectProjectCloudSync,
   getProjectCloudSyncSnapshot,
+  holdProjectDraft,
   reauthorizeProjectCloudFile,
   resolveProjectCloudConflict,
   startProjectCloudSync,
@@ -313,7 +316,13 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
     catch (e) { setError(e instanceof Error ? e.message : t.cloudError); }
     finally { setBusy(false); }
   }
-  async function resolveCloudConflict(resolution: 'remote' | 'local') {
+  const editing = !active && (!!edgeDraft || (!!draft && draft.id === selected?.id &&
+    JSON.stringify(draft) !== JSON.stringify(selected)));
+  useEffect(() => editing ? holdProjectDraft(storageKey) : undefined, [editing, storageKey]);
+  const unsavedDraft = editing || cloudSnapshot.hasDraft;
+  const cannotResolve = busy || status !== 'saved' || !!unsavedDraft;
+  async function resolveCloudConflict(resolution: 'remote' | 'local' | MergeDecision) {
+    if (cannotResolve || (typeof resolution === 'string' && !window.confirm(t.mergeConfirm))) return;
     setBusy(true); setError('');
     try { await resolveProjectCloudConflict(storageKey, resolution); }
     catch (e) { setError(e instanceof Error ? e.message : t.cloudError); }
@@ -438,23 +447,31 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
         <legend>{t.cloudHeading}</legend>
         <p>{t.cloudInfo}</p>
         <div className="genealogy-toolbar">
-          <button type="button" disabled={busy || status === 'loading'} onClick={() => void connectCloudProject()}>{t.cloudConnect}</button>
-          <button type="button" disabled={busy || status === 'loading'} onClick={() => void createCloudProject()}>{t.cloudCreate}</button>
-          {cloudSnapshot.status !== 'disconnected' && <button type="button" disabled={busy || cloudSnapshot.status === 'syncing'} onClick={() => void disconnectProjectCloudSync(storageKey).catch((e) => setError(e instanceof Error ? e.message : t.cloudError))}>{t.cloudDisconnect}</button>}
+          <button type="button" disabled={busy || status === 'loading' || cloudSnapshot.status === 'conflict' || cloudSnapshot.status === 'syncing'} onClick={() => void connectCloudProject()}>{t.cloudConnect}</button>
+          <button type="button" disabled={busy || status === 'loading' || cloudSnapshot.status === 'conflict' || cloudSnapshot.status === 'syncing'} onClick={() => void createCloudProject()}>{t.cloudCreate}</button>
+          {cloudSnapshot.status !== 'disconnected' && <button type="button" disabled={busy || cloudSnapshot.status === 'syncing' || cloudSnapshot.status === 'conflict'} onClick={() => void disconnectProjectCloudSync(storageKey).catch((e) => setError(e instanceof Error ? e.message : t.cloudError))}>{t.cloudDisconnect}</button>}
           {cloudSnapshot.status === 'permission' && <button type="button" disabled={busy} onClick={() => void reauthorizeProjectCloudFile(storageKey).catch((e) => setError(e instanceof Error ? e.message : t.cloudError))}>{t.cloudReconnect}</button>}
         </div>
         <p role={cloudSnapshot.status === 'error' || cloudSnapshot.status === 'conflict' ? 'alert' : 'status'}>
           {cloudSnapshot.status === 'disconnected' ? t.cloudDisconnected
             : cloudSnapshot.status === 'syncing' ? t.cloudSyncing
               : cloudSnapshot.status === 'synced' ? `${t.cloudSynced}${cloudSnapshot.fileName ? ` · ${cloudSnapshot.fileName}` : ''}`
-                : cloudSnapshot.status === 'conflict' ? t.cloudConflict
+                : cloudSnapshot.status === 'conflict' ? t.mergeNotice
                   : cloudSnapshot.status === 'permission' ? t.cloudPermission : t.cloudError}
         </p>
-        {cloudSnapshot.error && <p role="alert">{cloudSnapshot.error}</p>}
-        {cloudSnapshot.status === 'conflict' && <div className="genealogy-toolbar">
-          <button type="button" disabled={busy} onClick={() => void resolveCloudConflict('remote')}>{t.cloudUseRemote}</button>
-          <button type="button" disabled={busy} onClick={() => void resolveCloudConflict('local')}>{t.cloudKeepLocal}</button>
-        </div>}
+        {cloudSnapshot.error && <p role="alert">{cloudSnapshot.error === 'stale' ? t.mergeStale : cloudSnapshot.error}</p>}
+        {cloudSnapshot.status === 'conflict' && <>
+          {unsavedDraft && <p role="alert">{t.mergeDraft}</p>}
+          <GraphMergePanel key={cloudSnapshot.review?.id} snapshot={cloudSnapshot} t={t}
+            busy={cannotResolve} onApply={decision => void resolveCloudConflict(decision)} />
+          <details>
+            <summary>{t.mergeWhole}</summary>
+            <div className="genealogy-toolbar">
+              <button type="button" disabled={cannotResolve} onClick={() => void resolveCloudConflict('remote')}>{t.cloudUseRemote}</button>
+              <button type="button" disabled={cannotResolve} onClick={() => void resolveCloudConflict('local')}>{t.cloudKeepLocal}</button>
+            </div>
+          </details>
+        </>}
       </fieldset>
       </>}
       <fieldset

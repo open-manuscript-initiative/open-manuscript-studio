@@ -178,3 +178,57 @@
   box-sizing: border-box;
 }
 .genealogy-diagram-review img { display: block; max-height: 60vh; object-fit: contain; }
+
+.genealogy-cloud-sync .graph-review {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .75rem;
+  margin-block: .8rem;
+  overflow-wrap: anywhere;
+}
+.graph-review :is(h4, p, pre) { margin: 0; }
+.graph-review .genealogy-toolbar label { flex: 1 1 16rem; }
+.graph-review-values, .graph-review-changes > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .6rem;
+}
+.graph-review-values > div {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .6rem;
+  border: 1px solid var(--border-color, #98a2b3);
+  border-radius: .5rem;
+  padding: .7rem;
+}
+.graph-review-values [data-selected="true"] { box-shadow: inset 0 0 0 2px #08746a; }
+.graph-review pre {
+  font: inherit;
+  white-space: pre-wrap;
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.graph-review mark { background: #fae7ad; color: #492d04; }
+.graph-review del { background: #ffdfdb; color: #792e27; }
+.graph-review-changes { max-height: 22rem; overflow: auto; }
+.graph-review-changes > div { border-top: 1px solid var(--border-color, #d0d5dd); padding: .5rem 0; }
+.graph-review small { display: block; opacity: .8; }
+.graph-review button[aria-pressed="true"], .graph-review button.graph-review-apply {
+  background: #086760;
+  color: white;
+  border-color: #086760;
+}
+.graph-review-apply { justify-self: start; }
+@container (max-width: 560px) {
+  .graph-review-values, .graph-review-changes > div { grid-template-columns: minmax(0, 1fr); }
+}
+.graph-review-values > div:first-child { background: color-mix(in srgb, currentColor 4%, transparent); }
+.graph-review-values > div:nth-child(2) { border-top: 3px solid #5487b6; }
+.graph-review-values > div:last-child { border-top: 3px solid #bc8e3c; }
+.graph-review-values > div:nth-child(2) mark { background: #cbe1f7; color: #173b61; }
+.graph-review-values pre { font-size: 1.05rem; }
+.graph-review-values [data-selected="true"] { background: color-mix(in srgb, #08746a 7%, transparent); }
+.graph-review-changes > div > :last-child pre { font-weight: 600; }
