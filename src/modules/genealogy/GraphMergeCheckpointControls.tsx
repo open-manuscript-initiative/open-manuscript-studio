@@ -2,11 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import type { GraphCopy } from './copy';
 import {
-  checkpointLimits, currentChoices, loadDecisions, loadDecisionGroup, saveDecisions, type Choice, type Comparison, type Decisions,
+  checkpointLimits, currentChoices, emptyDecisions, loadDecisions, loadDecisionGroup, saveDecisions, type Choice, type Comparison, type Decisions,
 } from './graphMergeCheckpoint';
+import { comparisonCopy, recoverDecisions } from './refreshGraphReview';
 import { GraphDecisionComparison } from './GraphDecisionComparison';
 import { reviewGraphMerge } from './mergeResearchGraph';
 import { checkDecisionTarget, guardDecisionExport, type ProjectCloudSyncSnapshot } from './projectCloudSync';
+
+type Candidate = (
+  { previous: Decisions } | { state: Decisions; count: number; status: string } | { vectors: Choice[][]; names: string[] }
+) & { recovered?: { eligible: number; excluded: number } };
 
 interface Props {
   storageKey: string;
@@ -24,16 +29,17 @@ export function GraphMergeCheckpointControls({
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [candidate, setCandidate] = useState<
-    { previous: Decisions } | { state: Decisions; count: number; status: string } | { vectors: Choice[][]; names: string[] }
-  >();
+  const [candidate, setCandidate] = useState<Candidate>();
+  const [recovering, setRecovering] = useState(false);
+  const oldCopy = useRef<HTMLInputElement>(null);
+  const oldFiles = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [comparing, setComparing] = useState(false);
   const [restored, setRestored] = useState<{ state: Decisions; message: string }>();
   useEffect(() => {
-    if (candidate) dialog.current?.showModal();
+    if (candidate || recovering) dialog.current?.showModal();
     else dialog.current?.close();
-  }, [candidate]);
+  }, [candidate, recovering]);
 
   if (context.conflicts.length > checkpointLimits.slots) return <small>{t.decisionLimit}</small>;
 
@@ -45,8 +51,9 @@ export function GraphMergeCheckpointControls({
       await task();
     } catch (e) {
       setCandidate(undefined);
+      setRecovering(false);
       const messages = new Map([
-        ['mode', t.decisionMode], ['mismatch', t.decisionMismatch], ['damaged', t.decisionDamaged],
+        ['copyLimit', t.recoverySize], ['mode', t.decisionMode], ['mismatch', t.decisionMismatch], ['damaged', t.decisionDamaged],
         ['files', t.decisionFiles], ['limit', t.decisionLimit], ['project', t.decisionProject], ['stale', t.mergeStale],
       ]);
       setError((e instanceof Error && messages.get(e.message)) || fallback);
@@ -59,6 +66,24 @@ export function GraphMergeCheckpointControls({
     const data = await saveDecisions(context, decisions);
     await saveExportBlob(new Blob([data], { type: 'application/json' }), 'OMI-dontesek.json',
       destination => guardDecisionExport(storageKey, snapshot, destination));
+  }
+
+  async function saveCopy() {
+    const data = comparisonCopy(context.remote);
+    await saveExportBlob(new Blob([data], { type: 'application/json' }), 'OMI-remote.json',
+      destination => guardDecisionExport(storageKey, snapshot, destination));
+  }
+
+  async function recover(copy: File, files: File[]) {
+    const { vectors, eligible, excluded } = await recoverDecisions(context, copy, files);
+    if (!dialog.current?.open) return;
+    await checkDecisionTarget(storageKey, snapshot);
+    if (!dialog.current?.open) return;
+    const recovered = { eligible, excluded };
+    setRecovering(false);
+    setCandidate(files.length === 1
+      ? { recovered, previous: { ...emptyDecisions(), initial: vectors[0] } }
+      : { recovered, vectors, names: files.map(f => f.name) });
   }
 
   async function inspect(files: File[]) {
@@ -93,6 +118,13 @@ export function GraphMergeCheckpointControls({
     <div className="genealogy-toolbar">
       <button type="button" onClick={() => void run(save, t.exportError)}>{t.decisionSave}</button>
       <button type="button" onClick={() => input.current?.click()}>{t.decisionLoad}</button>
+      <button type="button" onClick={() => {
+        if (window.confirm(t.recoveryPrivate)) void run(saveCopy, t.exportError);
+      }}>{t.recoverySave}</button>
+      <button type="button" onClick={() => {
+        setError('');
+        setRecovering(true);
+      }}>{t.recoveryOpen}</button>
       {previous && <button type="button" onClick={() => {
         setError('');
         setCandidate({ previous });
@@ -107,7 +139,25 @@ export function GraphMergeCheckpointControls({
     <small>{t.decisionFiles} {t.decisionHint}</small>
     {error && <p role="alert">{error}</p>}
     {restored?.state === decisions && <p role="status">{restored.message}</p>}
-    <dialog ref={dialog} aria-label={t.decisionLoad} onCancel={() => setCandidate(undefined)}>
+    <dialog ref={dialog} aria-label={recovering || candidate?.recovered ? t.recoveryOpen : t.decisionLoad}
+      onCancel={() => { setCandidate(undefined); setRecovering(false); }}>
+      {recovering && <div className="graph-recovery-files">
+        <h4>{t.recoveryOpen}</h4>
+        <p>{t.recoveryHint}</p>
+        <label>{t.recoveryCopy}<input type="file" ref={oldCopy} accept=".json,application/json" /></label>
+        <label>{t.recoveryFiles}<input type="file" ref={oldFiles} multiple accept=".json,application/json" /></label>
+        <div className="genealogy-toolbar">
+          <button type="button" onClick={() => setRecovering(false)}>{t.cancel}</button>
+          <button type="button" onClick={() => {
+            const copy = oldCopy.current?.files?.[0];
+            const files = Array.from(oldFiles.current?.files ?? []);
+            if (copy && files.length) void run(() => recover(copy, files), t.recoveryError);
+            else (copy ? oldFiles : oldCopy).current?.click();
+          }}>{t.recoveryCheck}</button>
+        </div>
+      </div>}
+      {candidate?.recovered && <p role="status">{t.refreshAvailable} · {candidate.recovered.eligible}
+        {' · '}{t.refreshExcluded} · {candidate.recovered.excluded}</p>}
       {candidate && (!('state' in candidate) || comparing) && <GraphDecisionComparison t={t} context={context}
         decisions={decisions} incoming={'vectors' in candidate ? candidate : 'previous' in candidate ? candidate.previous : candidate.state}
         previous={'previous' in candidate} onBack={() => setComparing(false)}

@@ -33,7 +33,7 @@ async function readFile(page: Page) {
   });
 }
 
-test('graph review survives reload, rejects stale choices and synchronizes a single undoable merge', async ({ page }) => {
+async function startComparison(page: Page) {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await installMockStudioApi(page);
@@ -62,6 +62,11 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
   await changeFile(page, 'Anna Schmidt');
   const review = tree.locator('.graph-review');
   await expect(review).toBeVisible();
+  return { tree, button, name, review, errors };
+}
+
+test('graph review survives reload, rejects stale choices and synchronizes a single undoable merge', async ({ page }) => {
+  const { tree, button, name, review, errors } = await startComparison(page);
   await page.reload();
   await openTree(page);
   await expect(review).toBeVisible();
@@ -271,5 +276,68 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
   await expect(tree.getByText(/No verified common base/)).toBeVisible();
   await expect(apply).toHaveCount(0);
   expect((await readFile(page)).label).toBe('Another cloud edit');
+  expect(errors).toEqual([]);
+});
+
+test('recover earlier decisions after a restart without replacing current work or the linked file', async ({ page }) => {
+  const { button, review, errors } = await startComparison(page);
+  async function save(label: string) {
+    const event = page.waitForEvent('download');
+    await button(label).click();
+    return readDownload(await (await event).path());
+  }
+  await button('This device').click();
+  const left = await save('Save decisions');
+  await button('Cloud version').click();
+  const right = await save('Save decisions');
+  await changeFile(page, 'Anna Schmidt');
+  // Save the comparison's original copy even though storage has changed.
+  page.once('dialog', dialog => dialog.accept());
+  const copy = await save('Save remote copy');
+  expect(JSON.parse(copy.toString()).resources[0].inline.nodes[0].label).toBe('Anna Schmidt');
+  await page.reload();
+  await openTree(page);
+  await page.setViewportSize({ width: 390, height: 900 });
+  const modal = review.getByRole('dialog');
+  const apply = button('Apply and sync merge');
+  await expect(button('Review previous answers')).toHaveCount(0);
+  await expect(apply).toBeDisabled();
+  await button('Cloud version').click();
+  await button('Undo decision').click();
+  const file = (buffer: Buffer) => ({ name: 'same.json', mimeType: 'application/json', buffer });
+  async function recover(...answers: Buffer[]) {
+    await button('Recover earlier decisions').click();
+    await modal.getByLabel(/Earlier cloud copy/).setInputFiles(file(copy));
+    await modal.getByLabel(/Earlier decision files/).setInputFiles(answers.map(file));
+    expect(await modal.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await button('Check files').click();
+  }
+  await recover(left, Buffer.from('{}'));
+  await expect(review.getByRole('alert')).toBeVisible();
+  await expect(button('Redo decision')).toBeEnabled();
+  await recover(left, right);
+  await expect(modal).toContainText('Previous answers available · 1');
+  await expect(button('Select unanimous answers')).toBeDisabled();
+  await expect(button('Resume review')).toHaveCount(0);
+  await modal.getByRole('button', { name: 'Cancel' }).click();
+  await expect(button('Redo decision')).toBeEnabled();
+  await recover(left);
+  await expect(button('Take selected')).toBeDisabled();
+  await button('Select only unanswered').click();
+  await button('Take selected').click();
+  await expect(button('✓ This device')).toBeVisible();
+  await expect(button('Redo decision')).toBeDisabled();
+  const saved = await save('Save decisions');
+  expect(JSON.parse(saved.toString()).reviewId).not.toEqual(JSON.parse(left.toString()).reviewId);
+  expect(saved.toString()).not.toMatch(/Anna|Patak|same.json/);
+  await button('Undo decision').click();
+  await expect(apply).toBeDisabled();
+  await recover(left);
+  await button('Select only unanswered').click();
+  await changeFile(page, 'Anna Schmitt');
+  await button('Take selected').click();
+  await expect(review.getByRole('alert')).toContainText('changed again');
+  await expect(button('Redo decision')).toBeEnabled();
+  expect((await readFile(page)).label).toBe('Anna Schmitt');
   expect(errors).toEqual([]);
 });
