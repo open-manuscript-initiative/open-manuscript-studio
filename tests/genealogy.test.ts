@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { type Decisions, groupDecisions, takeGroup, loadDecisionGroup, compareDecisions, takeDecisions, currentChoices, decide, emptyDecisions, loadDecisions, saveDecisions, travel, checkpointLimits } from '../src/modules/genealogy/graphMergeCheckpoint.ts';
+import { previousAnswers } from '../src/modules/genealogy/refreshGraphReview.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGraphWorkspace, newGraphNode, newGraphEdge, type GraphWorkspace } from '../src/modules/genealogy/model.ts';
@@ -296,4 +297,47 @@ test('SPEC-360 rejects an entire group on count, size, mode, checksum or read er
   const broken = new File([], 'missing');
   broken.arrayBuffer = async () => { throw new Error('read'); };
   await assert.rejects(loadDecisionGroup(ctx, [valid, broken]), /read/);
+});
+
+test('SPEC-360 refresh remaps live answers by record, field and exact values, never by ordinal', () => {
+  const { base, a, b, local, remote } = versions();
+  for (const n of local.nodes) n.label = 'Left';
+  remote.nodes[1].label = remote.nodes[2].label = 'Right';
+  const latest = structuredClone(b);
+  const graph = latest.resources[0].inline as GraphWorkspace;
+  graph.nodes[0].label = 'Right';
+  graph.nodes[1].notes = 'Unrelated';
+  graph.nodes[2].label = 'Different';
+  const saved = structuredClone([base, a, b, latest]);
+  const prior = previousAnswers(base, a, b, latest, ['remote', 'local'], false)!;
+  assert.equal(prior.eligible, 1);
+  assert.equal(prior.excluded, 1);
+  assert.deepEqual(prior.state, { ...emptyDecisions(), initial: [null, 'remote', null] });
+  const result = takeDecisions(emptyDecisions(), prior.state, new Set([1]));
+  assert.deepEqual(currentChoices(travel(result, true)), [null, null, null]);
+  assert.deepEqual([base, a, b, latest], saved);
+  graph.nodes[1].label = 'Left';
+  assert.equal(previousAnswers(base, a, b, latest, ['remote', null], false)?.eligible, 0);
+  assert.equal(previousAnswers(base, a, b, latest, ['remote'], false), undefined);
+  latest.projectId = 'urn:other';
+  assert.equal(previousAnswers(base, a, b, latest, ['remote', 'local'], false), undefined);
+});
+
+test('SPEC-360 refresh preserves unchanged deletions and drops changed items, Gephi types and redo', async () => {
+  const ctx = checkpointComparison();
+  const { base, local, remote } = ctx;
+  const loaded = await loadDecisions(ctx, reference());
+  const newer = structuredClone(remote);
+  const graph = newer.resources[0].inline as GraphWorkspace;
+  graph.nodes[0].alternateNames = ['A', 'Anita v2', 'C'];
+  graph.nodes[1].gephi!.attributeTypes!.year = 'float';
+  const result = previousAnswers(base, local, remote, newer, ['local', 'local', 'remote', 'local'], true)!;
+  assert.deepEqual(result.state.initial, ['local', null, null, 'local']);
+  assert.equal(result.excluded, 2);
+  const old = currentChoices(travel(loaded, true));
+  assert.deepEqual(previousAnswers(base, local, remote, newer, old, true)?.state.initial, ['local', null, null, null]);
+  graph.nodes[0].source = 'I\nNEW\nIII';
+  assert.equal(previousAnswers(base, local, remote, newer, old, true)?.eligible, 0);
+  const fresh = { ...ctx, remote: newer, conflicts: reviewGraphMerge(base, local, newer, [], true).conflicts };
+  await assert.rejects(loadDecisions(fresh, reference()), /mismatch/);
 });

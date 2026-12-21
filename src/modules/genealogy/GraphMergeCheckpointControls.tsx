@@ -13,18 +13,19 @@ interface Props {
   snapshot: ProjectCloudSyncSnapshot;
   context: Comparison;
   decisions: Decisions;
+  previous?: Decisions;
   onRestore: (state: Decisions) => void;
   onBusy: (busy: boolean) => void;
   t: GraphCopy;
 }
 
 export function GraphMergeCheckpointControls({
-  storageKey, snapshot, context, decisions, onRestore, onBusy, t,
+  storageKey, snapshot, context, decisions, previous, onRestore, onBusy, t,
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [candidate, setCandidate] = useState<
-    { state: Decisions; count: number; status: string } | { vectors: Choice[][]; names: string[] }
+    { previous: Decisions } | { state: Decisions; count: number; status: string } | { vectors: Choice[][]; names: string[] }
   >();
   const [error, setError] = useState('');
   const [comparing, setComparing] = useState(false);
@@ -92,6 +93,10 @@ export function GraphMergeCheckpointControls({
     <div className="genealogy-toolbar">
       <button type="button" onClick={() => void run(save, t.exportError)}>{t.decisionSave}</button>
       <button type="button" onClick={() => input.current?.click()}>{t.decisionLoad}</button>
+      {previous && <button type="button" onClick={() => {
+        setError('');
+        setCandidate({ previous });
+      }}>{t.refreshCompare}</button>}
       <input ref={input} hidden multiple type="file" accept=".json,application/json" aria-label={t.decisionLoad}
         onChange={event => {
           const files = Array.from(event.target.files ?? []);
@@ -103,8 +108,9 @@ export function GraphMergeCheckpointControls({
     {error && <p role="alert">{error}</p>}
     {restored?.state === decisions && <p role="status">{restored.message}</p>}
     <dialog ref={dialog} aria-label={t.decisionLoad} onCancel={() => setCandidate(undefined)}>
-      {candidate && ('vectors' in candidate || comparing) && <GraphDecisionComparison t={t} context={context}
-        decisions={decisions} incoming={'vectors' in candidate ? candidate : candidate.state} onBack={() => setComparing(false)}
+      {candidate && (!('state' in candidate) || comparing) && <GraphDecisionComparison t={t} context={context}
+        decisions={decisions} incoming={'vectors' in candidate ? candidate : 'previous' in candidate ? candidate.previous : candidate.state}
+        previous={'previous' in candidate} onBack={() => setComparing(false)}
         onCancel={() => setCandidate(undefined)}
         onTake={state => void run(() => accept(state, t.decisionTaken), t.decisionInvalid)} />}
       {candidate && 'state' in candidate && !comparing && <>

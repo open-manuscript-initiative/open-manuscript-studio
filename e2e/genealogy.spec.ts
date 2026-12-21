@@ -163,11 +163,44 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
   await load(Buffer.from(JSON.stringify(broken)));
   await expect(review.getByRole('alert')).toContainText('checksum');
   await expect(apply).toBeEnabled();
+  // An unrelated revision may offer the same answer, but cannot apply it
+  // automatically or grant another panel access to this panel's decisions.
+  const refresh = async (confirm = true) => {
+    page.once('dialog', dialog => confirm ? dialog.accept() : dialog.dismiss());
+    await button('Refresh comparison').click();
+  };
+  await refresh();
+  await expect(review).toContainText('The linked file is unchanged');
+  await expect(apply).toBeEnabled();
+  await changeFile(page, 'Anna Schmidt');
+  await refresh(false);
+  await expect(apply).toBeEnabled();
+  await refresh();
+  await expect(review).toContainText('Previous answers available · 1');
+  await expect(apply).toBeDisabled();
+  await load(bytes);
+  await expect(review.getByRole('alert')).toContainText('different comparison');
+  await button('Review previous answers').click();
+  await expect(summary).toContainText('Previous answer · This device · Anna Smith');
+  await expect(button('Take selected')).toBeDisabled();
+  await button('Select only unanswered').click();
+  await button('Take selected').click();
+  await expect(apply).toBeEnabled();
+  await button('Undo decision').click();
+  await expect(apply).toBeDisabled();
+  await button('Redo decision').click();
+  await expect(apply).toBeEnabled();
+  const freshDownload = page.waitForEvent('download');
+  await button('Save decisions').click();
+  const freshBytes = await readDownload(await (await freshDownload).path());
+  expect(JSON.parse(freshBytes.toString()).reviewId).not.toEqual(JSON.parse(bytes.toString()).reviewId);
+  expect((await readFile(page)).label).toBe('Anna Schmidt');
   // Restore in the second view and recheck the remote again on confirmation.
   const sibling = page.getByRole('region', { name: 'Relationship network', exact: true });
   const network = sibling.locator('.graph-review');
+  await expect(network.getByRole('button', { name: 'Review previous answers' })).toHaveCount(0);
   await network.locator('.graph-checkpoint input').setInputFiles({
-    name: 'decisions.json', mimeType: 'application/json', buffer: bytes,
+    name: 'decisions.json', mimeType: 'application/json', buffer: freshBytes,
   });
   await expect(network.getByRole('dialog')).toBeVisible();
   await network.getByRole('button', { name: 'Compare decisions' }).click();
@@ -178,6 +211,8 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
   await expect(network.locator('.graph-review-apply')).toBeDisabled();
   await apply.click();
   await expect(review).toContainText('Anna Schmitt');
+  await expect(review).toContainText('Previous answers available · 0');
+  await expect(button('Review previous answers')).toHaveCount(0);
   await expect(apply).toBeDisabled();
   expect((await readFile(page)).label).toBe('Anna Schmitt');
   await load(bytes);

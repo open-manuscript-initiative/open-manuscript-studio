@@ -4,7 +4,8 @@ import { GraphMergeCheckpointControls } from './GraphMergeCheckpointControls';
 import type { GraphCopy } from './copy';
 import { heading, display } from './graphMergeLabels';
 import { reviewGraphMerge, type Side } from './mergeResearchGraph';
-import type { MergeDecision, ProjectCloudSyncSnapshot } from './projectCloudSync';
+import { previousAnswers, type PreviousAnswers } from './refreshGraphReview';
+import { refreshDecisionTarget, type MergeDecision, type ProjectCloudSyncSnapshot } from './projectCloudSync';
 
 interface Props {
   storageKey: string;
@@ -26,10 +27,55 @@ function Difference({ before, after }: { before: string; after: string }) {
     <del>{a.slice(start, a.length - end).join('')}</del>}{b.slice(b.length - end).join('')}</>;
 }
 
-export function GraphMergePanel({ storageKey, snapshot, t, busy, onApply }: Props) {
-  const [lines, setLines] = useState(false);
+interface Session {
+  snapshot: ProjectCloudSyncSnapshot;
+  lines: boolean;
+  decisions: ReturnType<typeof emptyDecisions>;
+  previous?: PreviousAnswers;
+}
+
+// Each view owns its decisions. Only an update to the remote copy may
+// propose answers, and even then the new review starts with no choices.
+function nextSession(old: Session, snapshot: ProjectCloudSyncSnapshot): Session {
+  const { review, remote } = snapshot;
+  const before = old.snapshot;
+  if (!review?.base || !remote || !before.remote || review.base !== before.review?.base ||
+      review.local !== before.review.local) return { snapshot, lines: false, decisions: emptyDecisions() };
+  if (remote === before.remote) return { ...old, snapshot };
+  const choices = currentChoices(old.decisions);
+  const previous = choices.some(Boolean)
+    ? previousAnswers(review.base, review.local, before.remote, remote, choices, old.lines) : undefined;
+  return { snapshot, lines: old.lines, decisions: emptyDecisions(), previous };
+}
+
+export function GraphMergePanel(props: Props) {
+  const [session, setSession] = useState<Session>(() => ({
+    snapshot: props.snapshot, lines: false, decisions: emptyDecisions(),
+  }));
+  if (session.snapshot.review !== props.snapshot.review) {
+    setSession(nextSession(session, props.snapshot));
+    return null;
+  }
+  return <Review key={props.snapshot.review?.id} {...props} session={session} update={setSession} />;
+}
+
+function Review({ storageKey, snapshot, t, busy, onApply, session, update }: Props & {
+  session: Session; update: (next: Session) => void;
+}) {
+  const { lines, decisions, previous } = session;
+  const setDecisions = (next: Session['decisions']) => update({ ...session, decisions: next });
   const [pendingFile, setPendingFile] = useState(false);
-  const [decisions, setDecisions] = useState(emptyDecisions);
+  const [notice, setNotice] = useState('');
+  async function refresh() {
+    if (!window.confirm(t.refreshConfirm)) return;
+    setPendingFile(true);
+    setNotice('');
+    try {
+      if (!await refreshDecisionTarget(storageKey, snapshot, lines)) setNotice(t.refreshSame);
+    } catch (error) {
+      setNotice(error instanceof Error && error.message === 'incompatible' ? t.mergeUnsupported : t.refreshError);
+    } finally { setPendingFile(false); }
+  }
   const { cursor: index, position, actions } = decisions;
   const choices = useMemo(() => currentChoices(decisions), [decisions]);
   const [limit, setLimit] = useState(30);
@@ -63,9 +109,13 @@ export function GraphMergePanel({ storageKey, snapshot, t, busy, onApply }: Prop
     <legend>{t.mergeTitle}</legend>
     <label className="genealogy-checkbox"><input type="checkbox" checked={lines} onChange={event => {
       if ((actions.length || count) && !window.confirm(t.mergeMode)) return;
-      setLines(event.target.checked);
-      setDecisions(emptyDecisions());
+      update({ snapshot, lines: event.target.checked, decisions: emptyDecisions() });
     }} />{t.mergeLines}</label>
+    <div className="genealogy-toolbar">
+      <button type="button" onClick={() => void refresh()}>{t.refreshReview}</button>
+      {notice && <small role="status">{notice}</small>}
+    </div>
+    {previous && <p role="status">{t.refreshAvailable} · {previous.eligible} · {t.refreshExcluded} · {previous.excluded}</p>}
     {current && <>
       <div className="genealogy-toolbar">
         <label>{t.mergeConflict} · {count} / {conflicts.length}
@@ -100,7 +150,7 @@ export function GraphMergePanel({ storageKey, snapshot, t, busy, onApply }: Prop
       {review?.base && remote && <GraphMergeCheckpointControls key={String(lines)}
         storageKey={storageKey} snapshot={snapshot} t={t} decisions={decisions}
         context={{ base: review.base, local: review.local, remote, conflicts, sourceLines: lines }}
-        onRestore={setDecisions} onBusy={setPendingFile} />}
+        previous={previous?.eligible ? previous.state : undefined} onRestore={setDecisions} onBusy={setPendingFile} />}
     </>}
     <h4>{t.mergePreview} · {changes.length}</h4>
     <p role={result.problem ? 'alert' : 'status'}>{result.problem ? t.mergeInvalid : complete ? t.mergeReady : t.mergePending}</p>
