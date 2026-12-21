@@ -1,5 +1,5 @@
 import { readMechanicsProject, projectWorkspace } from './mechanics/project';
-import { calculate, isWorkspace, report } from './mechanics/model';
+import { calculate, isWorkspace, readWorkspace, report } from './mechanics/model';
 import { mechanicsCopy } from './mechanics/copy';
 import { normalizeModuleLocale } from './moduleLocale';
 import { parseProject, reviewedExcerpts } from './palaeography/model';
@@ -59,7 +59,7 @@ export function readResearchExcerpts(moduleId: string, userId: string, locale = 
         project = record(projectWorkspace(active));
       } else {
         const legacy = window.localStorage.getItem(key);
-        project = legacy ? record(JSON.parse(legacy) as unknown) : null;
+        project = legacy ? record(readWorkspace(JSON.parse(legacy))) : null;
       }
     } else {
       const json = window.localStorage.getItem(key);

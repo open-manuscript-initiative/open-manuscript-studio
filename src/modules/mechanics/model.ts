@@ -73,9 +73,12 @@ export const defaultAnalysis = {
   damping: '2',
 };
 export type Analysis = typeof defaultAnalysis;
+export function studyVersion(kind: Kind): 1 | 2 {
+  return kind === 'beam' || kind === 'truss' || kind === 'space' ? 1 : 2;
+}
 export interface Study {
   analysis?: Analysis;
-  version: 1;
+  version: 1 | 2;
   id: string;
   title: string;
   source: string;
@@ -95,7 +98,12 @@ export function example(preset: Preset, id: string, title: string): Study {
     preset !== 'truss' &&
     preset !== 'space'
   )
-    return { ...base, kind: preset, tables: strengthExample(preset) };
+    return {
+      ...base,
+      version: 2,
+      kind: preset,
+      tables: strengthExample(preset),
+    };
   if (preset === 'space')
     return {
       ...base,
@@ -136,7 +144,11 @@ export function example(preset: Preset, id: string, title: string): Study {
       ],
     };
   if (preset === 'cantilever')
-    return { ...base, kind: 'beam', tables: [[['3']], [['0', 'fixed']], [['3', '0', '-5', '0']], [], []] };
+    return {
+      ...base,
+      kind: 'beam',
+      tables: [[['3']], [['0', 'fixed']], [['3', '0', '-5', '0']], [], []],
+    };
   return {
     ...base,
     kind: 'beam',
@@ -159,13 +171,13 @@ export function isStudy(input: unknown): input is Study {
   if (!input || typeof input !== 'object') return false;
   const s = input as Study;
   if (
-    s.version !== 1 ||
     !short(s.id, 100) ||
     !s.id ||
     !short(s.title, 150) ||
     !short(s.source, 500) ||
     typeof s.kind !== 'string' ||
     !Object.hasOwn(groups, s.kind) ||
+    s.version !== studyVersion(s.kind) ||
     !Array.isArray(s.tables)
   )
     return false;
@@ -215,6 +227,38 @@ export function isWorkspace(input: unknown): input is Workspace {
     new Set(w.cases.map((s) => s.id)).size === w.cases.length &&
     w.cases.some((s) => s.id === w.selected)
   );
+}
+
+// Build 5476 introduced the strength kinds while still writing version 1.
+// Recognize only that known transitional representation and upgrade its marker,
+// never infer a schema for an unknown kind or an unsupported version.
+export function readStudy(input: unknown): Study {
+  if (isStudy(input)) return input;
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const s = input as Study;
+    if (
+      s.version === 1 &&
+      typeof s.kind === 'string' &&
+      Object.hasOwn(groups, s.kind) &&
+      studyVersion(s.kind) === 2
+    ) {
+      const migrated = { ...s, version: 2 };
+      if (isStudy(migrated)) return migrated;
+    }
+  }
+  throw Error('invalid or unsupported mechanics case');
+}
+
+export function readWorkspace(input: unknown): Workspace {
+  if (isWorkspace(input)) return input;
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const w = input as Workspace;
+    if (Array.isArray(w.cases) && w.cases.length <= 30) {
+      const migrated = { ...w, cases: w.cases.map(readStudy) };
+      if (isWorkspace(migrated)) return migrated;
+    }
+  }
+  throw Error('invalid or unsupported mechanics workspace');
 }
 
 function num(cell: string) {
@@ -268,9 +312,22 @@ export function calculate(study: Study) {
   }
   const beam: Beam = {
     length: num(t[0][0][0]),
-    supports: t[1].map(([x, type]) => ({ x: num(x), type: type as Support['type'] })),
-    forces: t[2].map(([x, fx, fy, m]) => ({ x: num(x), fx: num(fx), fy: num(fy), m: num(m) })),
-    loads: t[3].map(([a, b, qa, qb]) => ({ a: num(a), b: num(b), qa: num(qa), qb: num(qb) })),
+    supports: t[1].map(([x, type]) => ({
+      x: num(x),
+      type: type as Support['type'],
+    })),
+    forces: t[2].map(([x, fx, fy, m]) => ({
+      x: num(x),
+      fx: num(fx),
+      fy: num(fy),
+      m: num(m),
+    })),
+    loads: t[3].map(([a, b, qa, qb]) => ({
+      a: num(a),
+      b: num(b),
+      qa: num(qa),
+      qb: num(qb),
+    })),
     hinges: t[4].map(([x]) => num(x)),
   };
   const excitation =

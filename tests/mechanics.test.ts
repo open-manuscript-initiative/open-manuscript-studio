@@ -1,5 +1,16 @@
 import { mechanicsCopy } from '../src/modules/mechanics/copy.ts';
-import { createMechanicsProject, loadMechanicsProject, parseMechanicsProject, projectWorkspace, readMechanicsProject, saveMechanicsProject, updateMechanicsProject } from '../src/modules/mechanics/project.ts';
+import {
+  createMechanicsProject,
+  editMechanicsProject,
+  loadMechanicsProject,
+  mechanicsSelection,
+  parseMechanicsProject,
+  projectWorkspace,
+  readMechanicsProject,
+  readMechanicsRecovery,
+  saveMechanicsProject,
+  updateMechanicsProject,
+} from '../src/modules/mechanics/project.ts';
 import {
   harmonicMotion,
   beamFEM,
@@ -19,6 +30,7 @@ import {
   example,
   isStudy,
   isWorkspace,
+  readStudy,
   peak,
   presets,
 } from '../src/modules/mechanics/model.ts';
@@ -99,11 +111,19 @@ test('Gerber hinge releases moment, uplift stays signed', () => {
 test('mechanisms, hyperstatic supports, duplicate stations and invalid load intervals are rejected', () => {
   assert.throws(() => solveBeam({ ...simple, supports: [{ x: 0, type: 'pin' }] }), /unstable/);
   assert.throws(
-    () => solveBeam({ ...simple, supports: [...simple.supports, { x: 2, type: 'roller' }] }),
+    () =>
+      solveBeam({
+        ...simple,
+        supports: [...simple.supports, { x: 2, type: 'roller' }],
+      }),
     /redundant/,
   );
   assert.throws(
-    () => solveBeam({ ...simple, supports: [...simple.supports, { x: 0, type: 'roller' }] }),
+    () =>
+      solveBeam({
+        ...simple,
+        supports: [...simple.supports, { x: 0, type: 'roller' }],
+      }),
     /geometry/,
   );
   assert.throws(() => solveBeam({ ...simple, loads: [{ a: 1, b: 8, qa: -1, qb: 0 }] }), /geometry/);
@@ -154,7 +174,11 @@ test('bounded case import, decimal comma and invalid numeric drafts', () => {
   }
 });
 test('projection recalculates valid inputs in the requested language and omits broken drafts', () => {
-  const good = { ...example('beam', '1', 'Teher'), source: 'S1', result: 'untrusted' };
+  const good = {
+    ...example('beam', '1', 'Teher'),
+    source: 'S1',
+    result: 'untrusted',
+  };
   const draft = example('cantilever', '2', 'draft');
   draft.tables[0][0][0] = '';
   const old = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -187,7 +211,11 @@ const steel = { eGPa: 210, widthMM: 100, heightMM: 200 };
 const excitation = { density: 7850, hz: 5, dampingPercent: 2 };
 const EI = (210e9 * 0.1 * 0.2 ** 3) / 12;
 const mid = { ...simple, forces: [{ x: 3, fx: 0, fy: -12, m: 0 }] };
-const fixed: Beam = { ...simple, supports: [{ x: 0, type: 'fixed' }], forces: [{ x: 6, fx: 10, fy: -4, m: 0 }] };
+const fixed: Beam = {
+  ...simple,
+  supports: [{ x: 0, type: 'fixed' }],
+  forces: [{ x: 6, fx: 10, fy: -4, m: 0 }],
+};
 
 test('rectangular section combines axial and bending stress with signed shear in MPa', () => {
   const section = rectangle(steel);
@@ -335,7 +363,11 @@ test('dynamic and truss inputs round-trip while legacy statics remains the defau
     const s = example(kind, '1', 'test');
     const before = calculate(s);
     assert.ok(before.kind !== 'space' && !before.fem);
-    s.analysis = { ...defaultAnalysis, method: kind === 'beam' ? 'dynamic' : 'elastic', width: '100,0' };
+    s.analysis = {
+      ...defaultAnalysis,
+      method: kind === 'beam' ? 'dynamic' : 'elastic',
+      width: '100,0',
+    };
     const parsed = JSON.parse(JSON.stringify(s));
     assert.ok(isStudy(parsed));
     const r = calculate(parsed);
@@ -371,14 +403,25 @@ test('steady motion converts mm into SI velocity and acceleration over a cycle',
 
 test('mechanics project owns its cases; switching projects preserves separate caches and legacy bytes', () => {
   const data = new Map<string, string>();
-  const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); } };
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
   const key = 'user:workspace:mechanics';
   const w = { selected: 'a', cases: [example('beam', 'a', 'Legacy')] };
   const fresh = createMechanicsProject(w, 'project-a', 'A');
   storage.setItem(key, JSON.stringify(w));
   const first = loadMechanicsProject(storage, key, fresh);
   const legacyBytes = storage.getItem(key);
-  first.resources.push({ resourceId: 'opaque', resourceType: 'other', schemaVersion: '1', mediaType: 'application/json', inline: { retained: true } });
+  first.resources.push({
+    resourceId: 'opaque',
+    resourceType: 'other',
+    schemaVersion: '1',
+    mediaType: 'application/json',
+    inline: { retained: true },
+  });
   saveMechanicsProject(storage, key, first);
   const b = createMechanicsProject({ selected: 'b', cases: [example('truss', 'b', 'B')] }, 'project-b', 'B');
   saveMechanicsProject(storage, key, b);
@@ -387,7 +430,9 @@ test('mechanics project owns its cases; switching projects preserves separate ca
   assert.equal(readMechanicsProject(storage, 'other:user'), undefined);
   const a = parseMechanicsProject(storage.getItem(key + ':project:project-a')!);
   assert.equal(a.projectId, 'project-a');
-  assert.deepEqual(updateMechanicsProject(a, w).resources[1].inline, { retained: true });
+  assert.deepEqual(updateMechanicsProject(a, mechanicsSelection(a), w).resources[1].inline, {
+    retained: true,
+  });
   assert.equal(storage.getItem(key), legacyBytes);
   storage.setItem(key + ':active-project', 'missing');
   assert.throws(() => loadMechanicsProject(storage, key, fresh), /missing project/);
@@ -575,6 +620,7 @@ test('FEM cut snapshots retain source, do not mix shear limits and use parabolic
 test('strength cases survive whole-project exchange with CSV and localized manuscript reports', () => {
   const cases = (['profile', 'plane', 'thermal', 'plastic', 'shaft'] as const).map((p) => example(p, p, p));
   const project = createMechanicsProject({ selected: 'plane', cases }, 'strength', 'Strength II');
+  assert.equal(project.resources[0].schemaVersion, '2');
   const p = projectWorkspace(parseMechanicsProject(JSON.stringify(project)));
   assert.deepEqual(p.cases, cases);
   for (const s of p.cases) {
@@ -588,4 +634,166 @@ test('strength cases survive whole-project exchange with CSV and localized manus
       assert.doesNotMatch(lines.join(' '), /undefined|Infinity|NaN/);
     }
   }
+});
+
+test('classic v1 remains compatible; known mislabeled strength cases migrate without losing other data', () => {
+  const beam = example('beam', 'beam', 'Beam');
+  const strength = example('profile', 'strength', 'Strength');
+  const workspace = { selected: 'beam', cases: [beam] };
+  const classic = createMechanicsProject(workspace, 'classic', 'Classic');
+  assert.equal(classic.resources[0].schemaVersion, '1');
+  assert.equal(beam.version, 1);
+  assert.equal(strength.version, 2);
+  assert.deepEqual(parseMechanicsProject(JSON.stringify(classic)), classic);
+  const transitional = {
+    ...classic,
+    resources: [
+      {
+        ...classic.resources[0],
+        note: 'descriptor retained',
+        inline: {
+          ...workspace,
+          sourceExtension: { retained: true },
+          cases: [beam, { ...strength, version: 1, annotations: ['retain'] }],
+        },
+      },
+      {
+        resourceId: 'other',
+        resourceType: 'other',
+        schemaVersion: '99',
+        mediaType: 'application/json',
+        inline: { untouched: true },
+      },
+    ],
+  };
+  const raw = JSON.stringify(transitional);
+  const migrated = parseMechanicsProject(raw);
+  assert.equal(migrated.resources[0].schemaVersion, '2');
+  assert.deepEqual(migrated.resources[1], transitional.resources[1]);
+  assert.equal(migrated.resources[0].note, 'descriptor retained');
+  assert.deepEqual(projectWorkspace(migrated).cases[1], {
+    ...strength,
+    annotations: ['retain'],
+  });
+  assert.equal(migrated.projectId, classic.projectId);
+  assert.equal(migrated.updatedAt, classic.updatedAt);
+  assert.deepEqual(parseMechanicsProject(JSON.stringify(migrated)), migrated);
+  assert.deepEqual(readStudy({ ...strength, version: 1 }), strength);
+  assert.throws(() => readStudy({ ...strength, version: 3 }), /unsupported/);
+  assert.throws(() => readStudy({ ...strength, version: 1, kind: 'future' }), /unsupported/);
+  const data = new Map<string, string>([
+    ['k:active-project', 'classic'],
+    ['k:project:classic', raw],
+  ]);
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+  const failing = {
+    ...storage,
+    setItem: (key: string) => {
+      throw Error('quota ' + key);
+    },
+  };
+  assert.throws(() => saveMechanicsProject(failing, 'k', migrated), /quota/);
+  assert.equal(data.get('k:project:classic'), raw);
+  saveMechanicsProject(storage, 'k', migrated);
+  assert.equal(data.get('k:project:classic:legacy-v1'), raw);
+  assert.equal(readMechanicsProject(storage, 'k')?.resources[0].schemaVersion, '2');
+  const future = JSON.stringify({
+    ...classic,
+    resources: [{ ...classic.resources[0], schemaVersion: '3' }],
+  });
+  data.set('k:project:classic', future);
+  assert.throws(() => readMechanicsProject(storage, 'k'), /unsupported/);
+  assert.equal(readMechanicsRecovery(storage, 'k'), future);
+});
+
+test('resource edits bind project ID, resource ID, type, media and version; upgrade is explicit and monotonic', () => {
+  const beam = example('beam', 'beam', 'Beam');
+  const workspace = { selected: 'beam', cases: [beam] };
+  const project = createMechanicsProject(workspace, 'original', 'Original', '2026-12-20T00:00:00.000Z');
+  project.resources[0].note = 'keep this';
+  project.resources.push({
+    resourceId: 'other',
+    resourceType: 'graph',
+    schemaVersion: '2',
+    mediaType: 'application/json',
+    inline: { graph: true },
+  });
+  const selection = mechanicsSelection(project);
+  const updated = { ...workspace, cases: [{ ...beam, title: 'Edited' }] };
+  const before = structuredClone(project);
+  const now = '2026-12-21T00:00:00.000Z';
+  const edited = updateMechanicsProject(project, selection, updated, now);
+  assert.deepEqual(edited, {
+    ...before,
+    updatedAt: now,
+    resources: [{ ...before.resources[0], inline: updated }, before.resources[1]],
+  });
+  assert.deepEqual(project, before);
+  for (const change of [
+    { projectId: 'other' },
+    { resourceId: 'other' },
+    { resourceType: 'other' },
+    { mediaType: 'text/plain' },
+    { schemaVersion: '2' },
+  ]) {
+    assert.throws(
+      () => updateMechanicsProject(project, { ...selection, ...change } as typeof selection, updated),
+      /selection changed/,
+    );
+  }
+  assert.throws(
+    () => updateMechanicsProject({ ...project, projectId: 'other' }, selection, updated),
+    /selection changed/,
+  );
+  const mixed = {
+    ...workspace,
+    cases: [beam, example('shaft', 'shaft', 'Shaft')],
+  };
+  assert.throws(() => updateMechanicsProject(project, selection, mixed), /requires migration/);
+  const upgraded = editMechanicsProject(project, selection, mixed, now);
+  assert.equal(upgraded.resources[0].schemaVersion, '2');
+  assert.deepEqual(upgraded.resources[1], project.resources[1]);
+  assert.throws(() => editMechanicsProject(upgraded, selection, workspace), /selection changed/);
+  const reduced = editMechanicsProject(
+    upgraded,
+    mechanicsSelection(upgraded),
+    workspace,
+    '2026-12-19T00:00:00.000Z',
+  );
+  assert.equal(reduced.resources[0].schemaVersion, '2');
+  assert.equal(reduced.updatedAt, now);
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+  saveMechanicsProject(storage, 'k', project);
+  const original = data.get('k:project:original');
+  saveMechanicsProject(storage, 'k', upgraded);
+  assert.equal(data.get('k:project:original:legacy-v1'), original);
+  const next = createMechanicsProject(workspace, 'next', 'Next');
+  assert.throws(
+    () =>
+      saveMechanicsProject(
+        {
+          ...storage,
+          setItem: (key, value) => {
+            if (key === 'k:active-project') throw Error('selector write failed');
+            storage.setItem(key, value);
+          },
+        },
+        'k',
+        next,
+      ),
+    /selector write failed/,
+  );
+  assert.equal(readMechanicsProject(storage, 'k')?.projectId, 'original');
+  assert.equal(parseMechanicsProject(data.get('k:project:next')!).projectId, 'next');
 });

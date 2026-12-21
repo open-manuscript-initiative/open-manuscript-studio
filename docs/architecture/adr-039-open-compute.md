@@ -34,7 +34,19 @@ Require independent interoperability, revocation/restart and device evidence
 before promotion. Disable external access per the [personal](personal-pdf-export.md)
 and [institutional](institutional-pdf-export.md) guides without changing local export.
 
-OMI-SPEC-311 is Reserved / Exploratory. SPEC-230 and SPEC-240 Draft 0.4.0
+As of 2026-12-21, [OMI-SPEC-311 Draft 0.1.0](https://openmanuscript.org/docs/specifications/open-compute-interface/)
+defines 39 requirement groups. This replaces the earlier Reserved / Exploratory
+lifecycle; the provider implementation remains experimental. Preserve the
+authority, direct-payload and no-fallback decisions above. The strict closed
+request schema/UTF-8 and duplicate-member checks (REQ-OCI-032–033) are explicitly
+not yet established for all pinned local/remote parsers. Require exact-profile
+and scoped evidence for authorization, replay, ownership, deadlines, artifact
+verification, cleanup, six resource ceilings and isolation before promotion.
+The [reference HTTPS/Unix-socket run](https://github.com/open-manuscript-initiative/omi/actions/runs/50692343308)
+demonstrates bounded bursts for the three synthetic profiles; it does not
+establish independent interoperability, production multi-tenancy, sustained
+capacity or physical erasure. ADR-043 local scientific execution remains
+outside these delegated PDF profiles. SPEC-230 and SPEC-240 Draft 0.4.0
 checks are supplemental to E02. Scope article XML and ordered image digests
 to the exact destination and build; preserve partial outcomes. Check visible
 DOI text and link targets independently on the exact PDF and slices. No job
