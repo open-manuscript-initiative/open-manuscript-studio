@@ -10,7 +10,7 @@ import { decodeGedcom, parseGedcom } from './gedcom';
 import NetworkImportWorker from './networkImport.worker?worker&inline';
 import { exportNetwork } from './networkExport';
 import type { OmiImageBlockData } from '../../types/omi';
-import { GraphConflictReview } from './GraphConflictReview';
+import { GraphMergePanel } from './GraphMergePanel';
 import { GraphCanvas } from './GraphCanvas';
 import { graphLayout, graphSvg } from './layout';
 import {
@@ -462,7 +462,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
         {cloudSnapshot.error && <p role="alert">{cloudSnapshot.error === 'stale' ? t.mergeStale : cloudSnapshot.error}</p>}
         {cloudSnapshot.status === 'conflict' && <>
           {unsavedDraft && <p role="alert">{t.mergeDraft}</p>}
-          <GraphConflictReview key={cloudSnapshot.review?.id} snapshot={cloudSnapshot} t={t}
+          <GraphMergePanel key={cloudSnapshot.review?.id} snapshot={cloudSnapshot} t={t}
             busy={cannotResolve} onApply={decision => void resolveCloudConflict(decision)} />
           <details>
             <summary>{t.mergeWhole}</summary>

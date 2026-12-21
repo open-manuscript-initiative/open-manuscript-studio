@@ -1,6 +1,6 @@
 import { isNativeStudio } from '../../services/nativeManuscriptFile';
 import { sha256Hex } from '../../model/assets';
-import { graphReviewLimit, reviewGraphMerge, type Choices } from './graphReview';
+import { graphReviewLimit, reviewGraphMerge, type Choices } from './mergeResearchGraph';
 import { graphStore } from './workspaceStore';
 import { parseResearchProjectFile, type ResearchProjectFile } from './projectFile';
 

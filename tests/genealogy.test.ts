@@ -1,8 +1,9 @@
+// OMI-SPEC-360 · Three-way review of the genealogy module’s research project.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGraphWorkspace, newGraphNode, newGraphEdge, type GraphWorkspace } from '../src/modules/genealogy/model.ts';
 import { createResearchProjectFile, researchProjectGraph } from '../src/modules/genealogy/projectFile.ts';
-import { reviewGraphMerge } from '../src/modules/genealogy/graphReview.ts';
+import { reviewGraphMerge } from '../src/modules/genealogy/mergeResearchGraph.ts';
 
 function versions(setup: (g: GraphWorkspace) => void = () => {}) {
   const workspace = createGraphWorkspace();

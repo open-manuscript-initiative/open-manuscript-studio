@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { GraphCopy } from './copy';
-import { reviewGraphMerge, type GraphChange, type Side } from './graphReview';
+import { reviewGraphMerge, type GraphChange, type Side } from './mergeResearchGraph';
 import type { MergeDecision, ProjectCloudSyncSnapshot } from './projectCloudSync';
 
 interface Props {
@@ -44,7 +44,7 @@ function Difference({ before, after }: { before: string; after: string }) {
 }
 
 type Action = { index: number; before: (Side | null)[]; after: (Side | null)[] };
-export function GraphConflictReview({ snapshot, t, busy, onApply }: Props) {
+export function GraphMergePanel({ snapshot, t, busy, onApply }: Props) {
   const [lines, setLines] = useState(false);
   const [index, setIndex] = useState(0);
   const [choices, setChoices] = useState<(Side | null)[]>([]);

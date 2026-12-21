@@ -1,3 +1,4 @@
+// OMI-SPEC-360 · Linked projects in the genealogy and relationship network views.
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
