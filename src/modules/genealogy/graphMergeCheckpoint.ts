@@ -96,11 +96,24 @@ async function identity({ base, local, remote, conflicts, sourceLines }: Compari
     return digest([reviewId, group, id, path, deletion ? 'delete-edit' : 'edit-edit']);
   }));
   check(new Set(keys).size === keys.length);
-  return { reviewId, keys };
+  return { reviewId, keys, coarse };
 }
 
 export async function saveDecisions(context: Comparison, state: Decisions) {
-  const { reviewId, keys } = await identity(context);
+  return encode(context, state, await identity(context));
+}
+
+// Project and conflict hashes are invariant for this mounted comparison.
+export async function autosaveTarget(context: Comparison, storageKey: string, mode: string) {
+  const target = await identity(context);
+  return {
+    scope: await digest(['studio', storageKey, mode, target.coarse]),
+    lines: context.sourceLines,
+    encode: (state: Decisions) => encode(context, state, target),
+  };
+}
+
+async function encode(context: Comparison, state: Decisions, { reviewId, keys }: Awaited<ReturnType<typeof identity>>) {
   const data: Omit<Checkpoint, 'checksum'> = {
     format: 'omi-graph-review-checkpoint', version: '0.1.0', reviewId, sourceLines: context.sourceLines,
     slots: keys.map((key, i) => [key, state.initial[i] ?? null]),
