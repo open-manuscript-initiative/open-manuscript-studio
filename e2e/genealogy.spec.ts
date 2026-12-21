@@ -1,4 +1,5 @@
 // OMI-SPEC-360 · Linked projects in the genealogy and relationship network views.
+import { readFile as readDownload } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
@@ -77,13 +78,61 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
   await button('Reset decisions').click();
   await button('Undo decision').click();
   await expect(apply).toBeEnabled();
+  // The checkpoint carries one decision and a redoable reset. It is not
+  // a project upload and must not write through the linked file handle.
+  const download = page.waitForEvent('download');
+  await button('Save decisions').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('OMI-dontesek.json');
+  const bytes = await readDownload(await file.path());
+  expect(bytes.toString()).not.toMatch(/Anna|Patak|1650|family.json/);
+  const load = (buffer: Buffer) => review.locator('.graph-checkpoint input').setInputFiles({
+    name: 'decisions.json', mimeType: 'application/json', buffer,
+  });
+  await page.reload();
+  await openTree(page);
+  await expect(apply).toBeDisabled();
+  await page.setViewportSize({ width: 390, height: 900 });
+  const chooser = page.waitForEvent('filechooser');
+  await button('Load decisions').click();
+  await (await chooser).setFiles({ name: 'decisions.json', mimeType: 'application/json', buffer: bytes });
+  const summary = review.getByRole('dialog');
+  await expect(summary).toContainText('Reviewed · 1 / 1');
+  await expect(summary).toContainText('Redo decision · 1');
+  expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await summary.getByRole('button', { name: 'Cancel' }).click();
+  await expect(apply).toBeDisabled();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await load(bytes);
+  await button('Resume review').click();
+  await expect(apply).toBeEnabled();
+  expect((await readFile(page)).label).toBe('Anna Schmidt');
+  await button('Redo decision').click();
+  await expect(apply).toBeDisabled();
+  await button('Undo decision').click();
+  const broken = JSON.parse(bytes.toString());
+  broken.actions[0][1] = 'remote';
+  await load(Buffer.from(JSON.stringify(broken)));
+  await expect(review.getByRole('alert')).toContainText('checksum');
+  await expect(apply).toBeEnabled();
+  // Restore in the second view and recheck the remote again on confirmation.
+  const sibling = page.getByRole('region', { name: 'Relationship network', exact: true });
+  const network = sibling.locator('.graph-review');
+  await network.locator('.graph-checkpoint input').setInputFiles({
+    name: 'decisions.json', mimeType: 'application/json', buffer: bytes,
+  });
+  await expect(network.getByRole('dialog')).toBeVisible();
   await changeFile(page, 'Anna Schmitt');
+  await network.getByRole('button', { name: 'Resume review' }).click();
+  await expect(network.getByRole('alert')).toContainText('changed again');
+  await expect(network.locator('.graph-review-apply')).toBeDisabled();
   await apply.click();
   await expect(review).toContainText('Anna Schmitt');
   await expect(apply).toBeDisabled();
   expect((await readFile(page)).label).toBe('Anna Schmitt');
+  await load(bytes);
+  await expect(review.getByRole('alert')).toContainText('different comparison');
   await button('This device').click();
-  const sibling = page.getByRole('region', { name: 'Relationship network', exact: true });
   const otherName = sibling.getByLabel('Display name', { exact: true });
   await otherName.fill('Unsaved in the other panel');
   await expect(apply).toBeDisabled();

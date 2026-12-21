@@ -45,3 +45,12 @@ test('research project envelope validates and round-trips with dynamic code gene
   const project = createResearchProjectFile(createGraphWorkspace());
   assert.deepEqual(parseResearchProjectFile(JSON.stringify(project)), project);
 });
+
+test('the SPEC-360 decision file validator runs under the native script policy', async () => {
+  const { default: validate } = await import('../src/schemas/generated/graphReviewCheckpoint.js');
+  const { readFile } = await import('node:fs/promises');
+  const checkpoint = JSON.parse(await readFile(new URL('./fixtures/graph-review-checkpoint.json', import.meta.url), 'utf8'));
+  assert.equal(validate(checkpoint), true);
+  assert.equal(validate({ ...checkpoint, version: 'unsupported' }), false);
+  assert.equal(validate({ ...checkpoint, notes: 'unexpected' }), false);
+});

@@ -144,7 +144,7 @@ editing open forms in both panels before applying a resolution.
   An attribute and its Gephi type stay together, as do relationship endpoints
   and the identity of the relationship. Original imports are compared by ID.
 - Use the review buttons or Ctrl+Z and Ctrl+Shift+Z while focus is inside the
-  review. The last 100 decision actions are available in this panel until
+  review. The last 1024 decision actions are available in this panel until
   the comparison changes or the panel closes. A changed local project or a
   newer file invalidates the earlier choices.
 - **Apply and sync merge** requires complete decisions and a valid graph.
@@ -154,6 +154,33 @@ editing open forms in both panels before applying a resolution.
   reverses the local merge as one edit. It can synchronize like any other
   change. It cannot retract copies already downloaded by someone else.
 
+### Pause and resume a comparison
+
+In **Family tree** or **Relationship network**, use **Save decisions** before
+closing the panel. Keep the downloaded `OMI-dontesek.json` separate from the
+project. It includes the selected conflict, open choices and undo/redo history.
+Older decisions remain in the starting state once the 1024-step window fills.
+The file contains fingerprints and choices, including undone choices. Keep it
+private. The checksum detects damage but cannot identify its author.
+
+Reopen the same linked project and comparison with the same source-line
+setting. Choose **Load decisions**, inspect the counts and graph status, then
+choose **Resume review**. This replaces only this panel's decisions and history.
+Cancel to retain current work. Studio rechecks the linked file before showing
+the summary and again on confirmation. Changed versions require a new review.
+A paused invalid combination can be corrected after loading. Synchronization
+still requires **Apply and sync merge**.
+
+The experimental [decision file format](https://github.com/open-manuscript-initiative/omi/tree/6755afe3e3d05e7460464925f5f95f7222405a6c/tests/project-graph/visual)
+supports up to 4096 conflicts and 512 KiB. For exchange with the offline
+reviewer use the same three Studio project exports in base, device, file order.
+Studio fingerprints each parsed snapshot using its project export encoding
+(UTF-8, two-space JSON indentation, LF, no BOM or trailing newline). A manually
+reformatted input in the offline reviewer produces a different fingerprint.
+The decision file alone cannot restore the three projects or reconnect storage.
+
+### Linked project limits
+
 For projects up to 8 MiB of serialized JSON, Studio keeps the last verified
 base with the file binding in local IndexedDB. Disconnecting removes that
 binding and its base. Older connections need a successful synchronization
@@ -162,7 +189,7 @@ or other resources differ, records have been reordered or an added ID
 collides, only explicit whole-copy resolution is offered. Save backups
 before replacing a complete project.
 
-This integration adapts the [SPEC-360 reference](https://github.com/open-manuscript-initiative/omi/tree/5ee420e860cd8365daad92fadbd88a5f66cba36d/tests/project-graph)
+This integration adapts the [SPEC-360 reference](https://github.com/open-manuscript-initiative/omi/tree/6755afe3e3d05e7460464925f5f95f7222405a6c/tests/project-graph)
 to Studio's parsed project objects. JSON formatting is not preserved. The
 native/browser file APIs do not expose atomic provider revision checks, so
 a narrow simultaneous-write race remains. Avoid editing the same project

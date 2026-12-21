@@ -232,3 +232,21 @@
 .graph-review-values pre { font-size: 1.05rem; }
 .graph-review-values [data-selected="true"] { background: color-mix(in srgb, #08746a 7%, transparent); }
 .graph-review-changes > div > :last-child pre { font-weight: 600; }
+
+.graph-checkpoint {
+  display: grid;
+  gap: .45rem;
+  padding-block: .6rem;
+  border-block: 1px solid var(--border-color, #d0d5dd);
+}
+.graph-checkpoint dialog {
+  box-sizing: border-box;
+  width: min(30rem, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  border: 1px solid var(--border-color, #98a2b3);
+  border-radius: .6rem;
+}
+.graph-checkpoint dialog::backdrop { background: rgb(16 24 40 / 45%); }
+.graph-checkpoint dialog > * + * { margin-top: .75rem; }
+.graph-checkpoint dialog .genealogy-toolbar { justify-content: flex-end; }

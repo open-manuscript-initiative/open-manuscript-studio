@@ -1,6 +1,6 @@
 {
   "repository": "open-manuscript-initiative/omi",
-  "revision": "2b090b024ed421a121da6aae674823012b996e22",
+  "revision": "6755afe3e3d05e7460464925f5f95f7222405a6c",
   "schemas": [
     {
       "path": "src/schemas/omi-manuscript-0.3.schema.json",
@@ -71,6 +71,11 @@
       "path": "src/schemas/fixtures/studio-code-authoring-1.json",
       "sourcePath": "static/examples/studio-code-authoring/1.json",
       "sha256": "0ddba6cd400ddc36403830a51a11e33784e1e7c2481b315de07e02d977b725e0"
+    },
+    {
+      "path": "src/schemas/graph-review-checkpoint-0.1.schema.json",
+      "sourcePath": "static/schemas/graph-review-checkpoint-0.1.schema.json",
+      "sha256": "386f95f948e9dc7dc90b874b0dbf6eb42105ba7687db9d1c2fcc46fc7d18f0b8"
     }
   ]
 }

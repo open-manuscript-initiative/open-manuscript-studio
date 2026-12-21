@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
+import { currentChoices, decide, emptyDecisions, travel } from './graphMergeCheckpoint';
+import { GraphMergeCheckpointControls } from './GraphMergeCheckpointControls';
 import type { GraphCopy } from './copy';
 import { reviewGraphMerge, type GraphChange, type Side } from './mergeResearchGraph';
 import type { MergeDecision, ProjectCloudSyncSnapshot } from './projectCloudSync';
 
 interface Props {
+  storageKey: string;
   snapshot: ProjectCloudSyncSnapshot;
   t: GraphCopy;
   busy: boolean;
@@ -43,13 +46,12 @@ function Difference({ before, after }: { before: string; after: string }) {
     <del>{a.slice(start, a.length - end).join('')}</del>}{b.slice(b.length - end).join('')}</>;
 }
 
-type Action = { index: number; before: (Side | null)[]; after: (Side | null)[] };
-export function GraphMergePanel({ snapshot, t, busy, onApply }: Props) {
+export function GraphMergePanel({ storageKey, snapshot, t, busy, onApply }: Props) {
   const [lines, setLines] = useState(false);
-  const [index, setIndex] = useState(0);
-  const [choices, setChoices] = useState<(Side | null)[]>([]);
-  const [past, setPast] = useState<Action[]>([]);
-  const [future, setFuture] = useState<Action[]>([]);
+  const [pendingFile, setPendingFile] = useState(false);
+  const [decisions, setDecisions] = useState(emptyDecisions);
+  const { cursor: index, position, actions } = decisions;
+  const choices = useMemo(() => currentChoices(decisions), [decisions]);
   const [limit, setLimit] = useState(30);
   const { review, remote } = snapshot;
   const result = useMemo(() => review?.base && remote
@@ -63,44 +65,37 @@ export function GraphMergePanel({ snapshot, t, busy, onApply }: Props) {
   const next = conflicts.findIndex((_, i) => i > index && !choices[i]);
   const pending = next < 0 ? conflicts.findIndex((_, i) => !choices[i]) : next;
   function edit(choice: Side | null, reset = false) {
-    if (!reset && (choices[index] ?? null) === choice) return;
-    const after = reset ? [] : conflicts.map((_, i) => i === index ? choice : choices[i] ?? null);
-    setPast([...past.slice(-99), { index, before: choices, after }]);
-    setChoices(after);
-    setFuture([]);
+    if (reset ? !count : (choices[index] ?? null) === choice) return;
+    setDecisions(decide(decisions, conflicts.length, reset ? 'reset' : choice));
   }
-  function travel(undo: boolean) {
-    const action = (undo ? past : future).at(-1);
-    if (!action) return;
-    setPast(undo ? past.slice(0, -1) : [...past, action]);
-    setFuture(undo ? [...future, action] : future.slice(0, -1));
-    setChoices(undo ? action.before : action.after);
-    setIndex(action.index);
+  function move(undo: boolean) {
+    setDecisions(travel(decisions, undo));
   }
-  return <fieldset className="graph-review" disabled={busy} onKeyDown={event => {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || busy) return;
+  return <fieldset className="graph-review" disabled={busy || pendingFile} onKeyDown={event => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || busy || pendingFile ||
+        event.currentTarget.querySelector('dialog[open]')) return;
     const key = event.key.toLowerCase();
     if (key !== 'z' && key !== 'y') return;
     event.preventDefault();
     event.stopPropagation();
-    travel(key === 'z' && !event.shiftKey);
+    move(key === 'z' && !event.shiftKey);
   }}>
     <legend>{t.mergeTitle}</legend>
     <label className="genealogy-checkbox"><input type="checkbox" checked={lines} onChange={event => {
-      if ((past.length || future.length) && !window.confirm(t.mergeMode)) return;
+      if ((actions.length || count) && !window.confirm(t.mergeMode)) return;
       setLines(event.target.checked);
-      setChoices([]); setPast([]); setFuture([]); setIndex(0);
+      setDecisions(emptyDecisions());
     }} />{t.mergeLines}</label>
     {current && <>
       <div className="genealogy-toolbar">
         <label>{t.mergeConflict} · {count} / {conflicts.length}
-          <select value={index} onChange={event => setIndex(Number(event.target.value))}>
+          <select value={index} onChange={event => setDecisions({ ...decisions, cursor: Number(event.target.value) })}>
             {conflicts.map((item, i) => <option key={i} value={i}>
               {choices[i] ? '✓ ' : ''}{i + 1}. {item.label} · {heading(item, t)}
             </option>)}
           </select>
         </label>
-        <button type="button" disabled={pending < 0 || pending === index} onClick={() => setIndex(pending)}>{t.mergeNext}</button>
+        <button type="button" disabled={pending < 0 || pending === index} onClick={() => setDecisions({ ...decisions, cursor: pending })}>{t.mergeNext}</button>
       </div>
       <p><strong>{heading(current, t)}</strong> · {current.label} ({current.id})</p>
       <div className="graph-review-values">
@@ -117,11 +112,15 @@ export function GraphMergePanel({ snapshot, t, busy, onApply }: Props) {
         })}
       </div>
       <div className="genealogy-toolbar">
-        <button type="button" disabled={!past.length} onClick={() => travel(true)}>{t.mergeUndo}</button>
-        <button type="button" disabled={!future.length} onClick={() => travel(false)}>{t.mergeRedo}</button>
+        <button type="button" disabled={!position} onClick={() => move(true)}>{t.mergeUndo}</button>
+        <button type="button" disabled={position === actions.length} onClick={() => move(false)}>{t.mergeRedo}</button>
         <button type="button" disabled={!choices[index]} onClick={() => edit(null)}>{t.mergeClear}</button>
         <button type="button" disabled={!count} onClick={() => edit(null, true)}>{t.mergeReset}</button>
       </div>
+      {review?.base && remote && <GraphMergeCheckpointControls key={String(lines)}
+        storageKey={storageKey} snapshot={snapshot} t={t} decisions={decisions}
+        context={{ base: review.base, local: review.local, remote, conflicts, sourceLines: lines }}
+        onRestore={setDecisions} onBusy={setPendingFile} />}
     </>}
     <h4>{t.mergePreview} · {changes.length}</h4>
     <p role={result.problem ? 'alert' : 'status'}>{result.problem ? t.mergeInvalid : complete ? t.mergeReady : t.mergePending}</p>

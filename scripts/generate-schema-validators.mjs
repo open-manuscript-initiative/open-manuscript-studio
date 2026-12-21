@@ -29,12 +29,13 @@ for (const [name, schemaFile, formats] of [
   ['imageAuthoringScan', 'studio-image-authoring-2.schema.json', {}],
   ['imageAuthoringTone', 'studio-image-authoring-3.schema.json', {}],
   ['textBoxContent', 'text-box-content-0.1.schema.json', {}],
+  ['graphReviewCheckpoint', 'graph-review-checkpoint-0.1.schema.json', {}],
   ['researchProject', 'research-project-0.1.schema.json', reportFormats],
   ['codeAuthoring', 'studio-code-authoring-1.schema.json', {}],
 ]) {
   const schema = JSON.parse(readFileSync(new URL(`../src/schemas/${schemaFile}`, import.meta.url), 'utf8'));
   const ajv = new Ajv2020({
-    allErrors: true, strict: true, validateFormats: true,
+    allErrors: name !== 'graphReviewCheckpoint', strict: true, validateFormats: true,
     code: { source: true, esm: true, lines: true, formats: _`formats` },
   });
   for (const [format, validate] of Object.entries(formats)) ajv.addFormat(format, validate);
@@ -45,8 +46,8 @@ for (const [name, schemaFile, formats] of [
     ajv.addSchema(JSON.parse(readFileSync(new URL('../src/schemas/studio-image-authoring-2.schema.json', import.meta.url), 'utf8')));
   }
   let code = standaloneCode(ajv, ajv.compile(schema));
-  const outputDirectory = ['textBoxContent', 'imageAuthoring', 'imageAuthoringScan', 'imageAuthoringTone', 'researchProject', 'codeAuthoring'].includes(name) ? new URL('../src/schemas/generated/', import.meta.url) : directory;
-  let imports = ['textBoxContent', 'imageAuthoring', 'imageAuthoringScan', 'imageAuthoringTone', 'codeAuthoring'].includes(name) ? '' : `import { ${name === 'manuscript' ? 'manuscriptFormats' : 'reportFormats'} as formats } from '../schemaFormats';\n`;
+  const outputDirectory = ['textBoxContent', 'imageAuthoring', 'imageAuthoringScan', 'imageAuthoringTone', 'researchProject', 'graphReviewCheckpoint', 'codeAuthoring'].includes(name) ? new URL('../src/schemas/generated/', import.meta.url) : directory;
+  let imports = ['textBoxContent', 'imageAuthoring', 'imageAuthoringScan', 'imageAuthoringTone', 'graphReviewCheckpoint', 'codeAuthoring'].includes(name) ? '' : `import { ${name === 'manuscript' ? 'manuscriptFormats' : 'reportFormats'} as formats } from '../schemaFormats';\n`;
   if (name === 'researchProject') imports = "import { reportFormats as formats } from '../../services/schemaFormats';\n";
   // Ajv emits CommonJS references for its two pure runtime helpers even in ESM
   // mode. Import those helpers through our npm alias without shipping the compiler.
