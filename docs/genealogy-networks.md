@@ -195,6 +195,34 @@ the summary and again on confirmation. Changed versions require a new review.
 A paused invalid combination can be corrected after loading. Synchronization
 still requires **Apply and sync merge**.
 
+### Recover earlier decisions after a restart
+
+Before closing a review, use **Save decisions**. If the linked file may change,
+keep a separate copy of the remote version used for that comparison. **Save
+remote copy** asks for confirmation and exports the snapshot shown in the
+panel, even if the linked file has since changed. This optional JSON file
+contains the entire remote project, including private notes and raw imports.
+Keep it private and separate from the linked project and the decision files.
+No project content is added to the decision file.
+
+After reopening the same base and device copy in the same source mode, choose
+**Recover earlier decisions**. Select the earlier remote project (up to 8 MiB)
+and one to eight matching decision files (up to 512 KiB each). **Check files**
+reconstructs the old comparison and verifies every decision file against it.
+A failed check leaves your work and redo steps intact. A decision file alone
+cannot identify which values changed.
+
+Review the counts of distinct earlier questions. Only unchanged questions
+with active answers appear as proposals. Take the answers you want using the
+usual comparison controls. Existing choices require explicit replacement.
+The old history never replaces your current work. Save the updated decisions
+separately. Project synchronization remains a separate action.
+
+Studio uses its usual two-space JSON export for the remote copy. If indentation
+would exceed 8 MiB, Studio saves compact JSON for recovery in Studio. Exchange
+with the offline reviewer requires matching two-space Studio export bytes for
+all versions.
+
 ### Compare decisions from two reviewers
 
 Keep the first review open, or resume its saved file. Choose **Load decisions**

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { type Decisions, groupDecisions, takeGroup, loadDecisionGroup, compareDecisions, takeDecisions, currentChoices, decide, emptyDecisions, loadDecisions, saveDecisions, travel, checkpointLimits } from '../src/modules/genealogy/graphMergeCheckpoint.ts';
-import { previousAnswers } from '../src/modules/genealogy/refreshGraphReview.ts';
+import { comparisonCopy, previousAnswers, recoverDecisions } from '../src/modules/genealogy/refreshGraphReview.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGraphWorkspace, newGraphNode, newGraphEdge, type GraphWorkspace } from '../src/modules/genealogy/model.ts';
@@ -340,4 +340,56 @@ test('SPEC-360 refresh preserves unchanged deletions and drops changed items, Ge
   assert.equal(previousAnswers(base, local, remote, newer, old, true)?.eligible, 0);
   const fresh = { ...ctx, remote: newer, conflicts: reviewGraphMerge(base, local, newer, [], true).conflicts };
   await assert.rejects(loadDecisions(fresh, reference()), /mismatch/);
+});
+
+test('SPEC-360 rebuilds earlier comparisons after restart and counts each eligible question once', async () => {
+  const old = checkpointComparison();
+  const copy = new File([comparisonCopy(old.remote)], 'old.json');
+  const first = new File([reference()], 'decision.json');
+  const remote = structuredClone(old.remote);
+  const graph = remote.resources[0].inline as GraphWorkspace;
+  graph.nodes[0].source = 'I\nChanged\nIII';
+  graph.nodes[0].notes = 'Unrelated';
+  const ctx = { ...old, remote, conflicts: reviewGraphMerge(old.base, old.local, remote, [], true).conflicts };
+  await assert.rejects(loadDecisions(ctx, reference()), /mismatch/);
+  const one = await recoverDecisions(ctx, copy, [first]);
+  assert.deepEqual(one, { vectors: [[null, null, 'remote', null]], eligible: 1, excluded: 1 });
+  const reversed = { ...old, conflicts: old.conflicts.toReversed() };
+  const second = new File([await saveDecisions(reversed, {
+    ...emptyDecisions(), initial: ['local', 'local', null, 'local'],
+  })], 'decision.json');
+  const group = await recoverDecisions(ctx, copy, [first, second]);
+  assert.deepEqual(group, { vectors: [[null, null, 'remote', null], [null, null, 'local', 'local']],
+    eligible: 2, excluded: 1 });
+  assert.equal(groupDecisions(emptyDecisions(), group.vectors).unanimous.size, 0);
+  const current = decide({ ...emptyDecisions(), cursor: 1 }, 4, 'remote');
+  const accepted = takeGroup(current, group.vectors, new Map([[2, 'local']]));
+  assert.deepEqual(currentChoices(travel(accepted, true)), currentChoices(current));
+  const saved = await saveDecisions(ctx, accepted);
+  assert.doesNotMatch(saved, /Unrelated|old.json|decision.json|Changed/);
+  assert.deepEqual(await loadDecisions(ctx, Buffer.from(saved)), accepted);
+  await assert.rejects(loadDecisions(old, Buffer.from(saved)), /mismatch/);
+});
+
+test('SPEC-360 rejects an incorrect earlier copy or any invalid member before suggesting answers', async () => {
+  const ctx = checkpointComparison();
+  const raw = comparisonCopy(ctx.remote);
+  const copy = new File([raw], 'old.json');
+  const file = new File([reference()], 'old.json');
+  await assert.rejects(recoverDecisions(ctx, copy, []), /files/);
+  await assert.rejects(recoverDecisions(ctx, copy, Array(9).fill(file)), /files/);
+  await assert.rejects(recoverDecisions(ctx, copy, [file, new File([new Uint8Array(524289)], 'bad')]), /limit/);
+  await assert.rejects(recoverDecisions(ctx, new File([new Uint8Array(8388609)], 'large'), [file]), /copyLimit/);
+  await assert.rejects(recoverDecisions(ctx, new File([new Uint8Array([255])], 'bad'), [file]));
+  await assert.rejects(recoverDecisions(ctx, new File(['{"title":"duplicate",' + raw.slice(1)], 'bad'), [file]), /copy/);
+  const broken = new File([reference().toString().replace('"local"', '"remote"')], 'bad');
+  await assert.rejects(recoverDecisions(ctx, copy, [file, broken]), /damaged/);
+  await assert.rejects(recoverDecisions({ ...ctx, sourceLines: false }, copy, [file]), /mode/);
+  for (const key of ['local', 'base'] as const) {
+    const changed = structuredClone(ctx);
+    changed[key].updatedAt = '2026-12-01T10:00:01Z';
+    await assert.rejects(recoverDecisions(changed, copy, [file]), /mismatch/);
+  }
+  const different = new File([raw.replace('Keep this private', 'other')], 'other');
+  await assert.rejects(recoverDecisions(ctx, different, [file]), /mismatch/);
 });
