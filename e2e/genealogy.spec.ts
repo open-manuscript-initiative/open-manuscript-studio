@@ -562,3 +562,92 @@ test('reformatting the linked file during review blocks applying a stale merge',
   expect(actual).toEqual(reformatted);
   await expect(tree.locator('.graph-receipt')).toHaveCount(0);
 });
+
+test('verify a prior receipt after restart, identify a backup and clear stale results without importing', async ({ page }) => {
+  const { tree, button, name, errors } = await createLinkedFile(page);
+  await tree.locator('.graph-receipt summary').click();
+  const download = page.waitForEvent('download');
+  await button('Save write receipt').click();
+  const record = await readDownload(await (await download).path());
+  const saved = Buffer.from(await page.evaluate(async () => {
+    const handle = await (await navigator.storage.getDirectory()).getFileHandle('family.json');
+    return Array.from(new Uint8Array(await (await handle.getFile()).arrayBuffer()));
+  }));
+  const file = (buffer: Buffer) => ({ name: 'copy.json', mimeType: 'application/json', buffer });
+  await page.reload();
+  await openTree(page);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await expect(tree.getByText(/Project file synchronized/)).toBeVisible();
+  const panel = tree.locator('.graph-receipt-check');
+  const summary = panel.locator('summary');
+  await summary.click();
+  const receipt = panel.getByLabel('Write receipt (JSON)');
+  const original = panel.getByLabel('Independent copy (optional)');
+  const result = panel.getByRole('status');
+  const verify = button('Check files');
+  await expect(verify).toBeDisabled();
+  await receipt.setInputFiles(file(record));
+  await verify.click();
+  await expect(result).toContainText('The project file matches the receipt.');
+  await original.setInputFiles(file(saved));
+  await expect(result).toBeEmpty();
+  await verify.click();
+  await expect(result).toContainText('Both files match');
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await changeFile(page, 'Updated elsewhere');
+  await expect(result).toBeEmpty({ timeout: 10000 });
+  await verify.click();
+  await expect(result).toContainText('Only the independent copy matches');
+  await expect(name).toHaveValue('Updated elsewhere');
+  await expect(tree.locator('.graph-receipt')).toHaveCount(0);
+  await original.setInputFiles(file(Buffer.from('{}')));
+  await verify.click();
+  await expect(result).toContainText('Neither file matches');
+  const useLink = panel.getByRole('checkbox');
+  await useLink.uncheck();
+  await expect(result).toBeEmpty();
+  await expect(verify).toBeDisabled();
+  await panel.getByLabel('Project file', { exact: true }).setInputFiles(file(saved));
+  await verify.click();
+  await expect(result).toContainText('the independent copy differs');
+  await useLink.check();
+  await expect(result).toBeEmpty();
+  await button('Disconnect cloud file').click();
+  await expect(useLink).toHaveCount(0);
+  await expect(verify).toBeDisabled();
+  await receipt.setInputFiles(file(record));
+  await summary.click();
+  await expect(verify).toHaveCount(0);
+  await summary.click();
+  await expect(receipt).toHaveValue('');
+  await expect(verify).toBeDisabled();
+  await panel.getByLabel('Project file', { exact: true }).setInputFiles(file(saved));
+  await receipt.setInputFiles(file(Buffer.from('{}')));
+  await verify.click();
+  await expect(result).toContainText('Invalid or unsupported');
+  await receipt.setInputFiles(file(record));
+  await verify.click();
+  await expect(result).toContainText('The project file matches the receipt.');
+  await expect(name).toHaveValue('Updated elsewhere');
+  await expect(tree.locator('.graph-receipt')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('checking the linked bytes in conflict leaves uncommitted choices intact', async ({ page }) => {
+  const { tree, review, button } = await startComparison(page);
+  await button('This device').click();
+  await tree.locator('.graph-receipt-check summary').click();
+  const record = {
+    profile: 'urn:omi:profile:linked-project-readback:0.1.0',
+    placement: 'selected-file', sizeBytes: 1, sha256: '0'.repeat(64),
+  };
+  await tree.getByLabel('Write receipt (JSON)').setInputFiles({
+    name: 'receipt.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(record)),
+  });
+  await button('Check files').click();
+  await expect(tree.getByText('The project file differs from the receipt.')).toBeVisible();
+  await expect(review).toBeVisible();
+  await expect(button('Undo decision')).toBeEnabled();
+  await expect(button('Apply and sync merge')).toBeEnabled();
+  expect((await readFile(page)).label).toBe('Anna Schmidt');
+});

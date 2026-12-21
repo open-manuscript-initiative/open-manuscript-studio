@@ -676,3 +676,15 @@ function errorText(error: unknown): string {
 function isMissingFileError(error: unknown): boolean {
   return error instanceof Error && /(?:not found|no such file|os error 2)/i.test(error.message);
 }
+
+// Observe the actual selected file, even during conflict review. A receipt
+// may refer to a different revision than either side of the current merge.
+export async function readLinkedProjectBytes(key: string, snapshot: ProjectCloudSyncSnapshot) {
+  const value = manager(key);
+  const target = value.stored?.target;
+  if (!target || value.snapshot !== snapshot || !['synced', 'conflict'].includes(snapshot.status))
+    throw new Error('stale');
+  const bytes = await readBytes(target);
+  if (value.snapshot !== snapshot || value.stored?.target !== target) throw new Error('stale');
+  return bytes;
+}

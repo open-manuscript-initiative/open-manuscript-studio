@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { checkedReceipt, confirmProjectWrite } from '../src/modules/genealogy/projectReadback.ts';
+import { checkedReceipt, confirmProjectWrite, receiptLimit, reviewProjectReceipt } from '../src/modules/genealogy/projectReadback.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -101,4 +101,35 @@ test('readback rejects a BOM, newline conversion, same-size edits, reformatting 
     Buffer.from(bytes.toString().replaceAll('\n', '\r\n')), sameSize,
     Buffer.from(JSON.stringify(golden())), bytes.subarray(0, -1), new Uint8Array()])
     assert.equal(await confirmProjectWrite(bytes, actual), undefined);
+});
+
+test('saved receipt identifies the matching copy even when the primary is truncated', async () => {
+  const file = Buffer.from(JSON.stringify(golden()) + '\n');
+  const other = file.subarray(0, -1);
+  const empty = Buffer.alloc(0);
+  const receipt = Buffer.from(JSON.stringify(await confirmProjectWrite(file, file)));
+  for (const [primary, copy, code] of [
+    [file, undefined, 'RECEIPT_MATCH'], [other, undefined, 'FILE_MISMATCH'],
+    [file, file, 'ORIGINAL_MATCH'], [file, other, 'ORIGINAL_MISMATCH'],
+    [other, file, 'ORIGINAL_ONLY_MATCH'], [empty, file, 'ORIGINAL_ONLY_MATCH'],
+    [other, empty, 'NEITHER_MATCH'], [empty, empty, 'NEITHER_MATCH'],
+  ] as const) {
+    const result = await reviewProjectReceipt(primary, receipt, copy);
+    assert.deepEqual(result, { code, sizeBytes: primary.length, sha256: createHash('sha256').update(primary).digest('hex') });
+  }
+});
+
+test('rejects invalid receipts including escaped duplicates and oversized data', async () => {
+  const file = Buffer.from('Őrség');
+  const record = await confirmProjectWrite(file, file);
+  const valid = JSON.stringify(record);
+  const duplicate = '{"\\u0073izeBytes":1,' + valid.slice(1);
+  for (const bad of [Buffer.from(duplicate), Buffer.from([255]), Buffer.from('null'), Buffer.from('[]'),
+    ...[{ profile: 'other' }, { placement: 'cloud' }, { extra: 'x' }, { sha256: 'A'.repeat(64) },
+      { sizeBytes: 0 }, { sizeBytes: '1' }, { sizeBytes: 1.5 }, { sizeBytes: 67108865 }]
+      .map(fields => Buffer.from(JSON.stringify({ ...record, ...fields })))])
+    assert.equal((await reviewProjectReceipt(file, bad, file)).code, 'RECEIPT_INVALID');
+  assert.equal((await reviewProjectReceipt(file, Buffer.from(valid.padEnd(receiptLimit)))).code, 'RECEIPT_MATCH');
+  assert.equal((await reviewProjectReceipt(file, Buffer.alloc(receiptLimit + 1))).code, 'RESOURCE_LIMIT');
+  assert.equal((await reviewProjectReceipt(file, Buffer.from(valid), Buffer.alloc(67108865))).code, 'RESOURCE_LIMIT');
 });

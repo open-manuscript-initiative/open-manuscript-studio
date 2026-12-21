@@ -1,3 +1,4 @@
+import { parseReviewJson } from './parseReviewJson';
 import {
   checkpointLimits, currentChoices, emptyDecisions, loadDecisionGroup, loadDecisions, maxDecisionFiles,
   type Choice, type Comparison, type Decisions,
@@ -58,20 +59,7 @@ export function comparisonCopy(remote: ResearchProjectFile) {
 function readCopy(bytes: ArrayBuffer) {
   if (bytes.byteLength > graphReviewLimit) throw new Error('copyLimit');
   const raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  // One colon outside strings per member. JSON.parse drops duplicate keys,
-  // so compare this count to all surviving members, including nested objects.
-  let members = 0, quoted = false;
-  for (let i = 0; i < raw.length; i++) {
-    if (quoted && raw[i] === '\\') i++;
-    else if (raw[i] === '"') quoted = !quoted;
-    else if (!quoted && raw[i] === ':') members++;
-  }
-  const project: unknown = JSON.parse(raw, (_, value) => {
-    if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('copy');
-    if (value && typeof value === 'object' && !Array.isArray(value)) members -= Object.keys(value).length;
-    return value;
-  });
-  if (members) throw new Error('copy');
+  const project = parseReviewJson(raw);
   validateResearchProject(project);
   return project;
 }
