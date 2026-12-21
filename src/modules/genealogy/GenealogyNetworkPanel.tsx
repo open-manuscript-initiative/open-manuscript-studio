@@ -462,7 +462,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
         {cloudSnapshot.error && <p role="alert">{cloudSnapshot.error === 'stale' ? t.mergeStale : cloudSnapshot.error}</p>}
         {cloudSnapshot.status === 'conflict' && <>
           {unsavedDraft && <p role="alert">{t.mergeDraft}</p>}
-          <GraphMergePanel storageKey={storageKey} snapshot={cloudSnapshot} t={t}
+          <GraphMergePanel mode={mode} storageKey={storageKey} snapshot={cloudSnapshot} t={t}
             busy={cannotResolve} onApply={decision => void resolveCloudConflict(decision)} />
           <details>
             <summary>{t.mergeWhole}</summary>

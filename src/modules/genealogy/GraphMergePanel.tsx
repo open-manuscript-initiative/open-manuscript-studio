@@ -8,6 +8,7 @@ import { previousAnswers, type PreviousAnswers } from './refreshGraphReview';
 import { refreshDecisionTarget, type MergeDecision, type ProjectCloudSyncSnapshot } from './projectCloudSync';
 
 interface Props {
+  mode: 'tree' | 'network';
   storageKey: string;
   snapshot: ProjectCloudSyncSnapshot;
   t: GraphCopy;
@@ -59,7 +60,7 @@ export function GraphMergePanel(props: Props) {
   return <Review key={props.snapshot.review?.id} {...props} session={session} update={setSession} />;
 }
 
-function Review({ storageKey, snapshot, t, busy, onApply, session, update }: Props & {
+function Review({ mode, storageKey, snapshot, t, busy, onApply, session, update }: Props & {
   session: Session; update: (next: Session) => void;
 }) {
   const { lines, decisions, previous } = session;
@@ -147,7 +148,7 @@ function Review({ storageKey, snapshot, t, busy, onApply, session, update }: Pro
         <button type="button" disabled={!choices[index]} onClick={() => edit(null)}>{t.mergeClear}</button>
         <button type="button" disabled={!count} onClick={() => edit(null, true)}>{t.mergeReset}</button>
       </div>
-      {review?.base && remote && <GraphMergeCheckpointControls key={String(lines)}
+      {review?.base && remote && <GraphMergeCheckpointControls key={String(lines)} mode={mode}
         storageKey={storageKey} snapshot={snapshot} t={t} decisions={decisions}
         context={{ base: review.base, local: review.local, remote, conflicts, sourceLines: lines }}
         previous={previous?.eligible ? previous.state : undefined} onRestore={setDecisions} onBusy={setPendingFile} />}

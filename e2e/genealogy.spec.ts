@@ -33,17 +33,25 @@ async function readFile(page: Page) {
   });
 }
 
-async function startComparison(page: Page) {
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await installMockStudioApi(page);
+async function startWorkspace(page: Page, reopen = false) {
+  await installMockStudioApi(page, { authenticated: reopen });
   await page.route('**/api/v1/modules/**', route => route.fulfill({
     json: { workspaceId: 'default', revision: 1,
       enabledModuleIds: ['org.omi.genealogy', 'org.omi.relationship-networks'],
       activeModuleIds: ['org.omi.genealogy', 'org.omi.relationship-networks'] },
   }));
+  if (reopen) {
+    await page.goto('/');
+    return;
+  }
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
+}
+
+async function startComparison(page: Page) {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await startWorkspace(page);
   const tree = await openTree(page);
   await page.evaluate(() => {
     Object.defineProperty(window, 'showSaveFilePicker', { value: async () =>
@@ -339,5 +347,89 @@ test('recover earlier decisions after a restart without replacing current work o
   await expect(review.getByRole('alert')).toContainText('changed again');
   await expect(button('Redo decision')).toBeEnabled();
   expect((await readFile(page)).label).toBe('Anna Schmitt');
+  expect(errors).toEqual([]);
+});
+
+test('autosave survives abrupt close, isolates panels and verifies the linked copy again', async ({ page, context }) => {
+  const first = await startComparison(page);
+  await first.button('This device').click();
+  await first.button('Reset decisions').click();
+  await first.button('Undo decision').click();
+  await expect(first.review.locator('.graph-autosave')).toContainText('Decisions saved');
+  await page.close({ runBeforeUnload: false });
+
+  const reopened = await context.newPage();
+  await startWorkspace(reopened, true);
+  const tree = await openTree(reopened);
+  const review = tree.locator('.graph-review');
+  const button = (name: string) => review.getByRole('button', { name, exact: true });
+  const network = reopened.getByRole('region', { name: 'Relationship network', exact: true });
+  await expect(network.locator('.graph-autosave')).toContainText('Decisions autosave');
+  await expect(button('Apply and sync merge')).toBeDisabled();
+  await button('Review autosave').click();
+  const dialog = review.getByRole('dialog');
+  await expect(dialog).toContainText('Reviewed · 1 / 1');
+  await expect(dialog).toContainText('Redo decision · 1');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await button('Cloud version').click();
+  await expect(review.locator('.graph-autosave')).toContainText('paused');
+  await button('Review autosave').click();
+  await button('Resume review').click();
+  await expect(button('✓ This device')).toBeVisible();
+  await button('Redo decision').click();
+  await expect(button('Apply and sync merge')).toBeDisabled();
+  await expect(review.locator('.graph-autosave')).toContainText('Decisions saved');
+  expect((await readFile(reopened)).label).toBe('Anna Schmidt');
+  await reopened.reload();
+  await openTree(reopened);
+  await button('Review autosave').click();
+  await expect(dialog).toContainText('Reviewed · 0 / 1');
+  await changeFile(reopened, 'Changed after preview');
+  await button('Resume review').click();
+  await expect(review.getByRole('alert')).toContainText('changed again');
+  await expect(button('Undo decision')).toBeDisabled();
+});
+
+test('citation mode autosaves stay separate, deletion leaves current choices intact', async ({ page }) => {
+  const { button, review } = await startComparison(page);
+  const lines = review.getByRole('checkbox', { name: /each source line/ });
+  await lines.check();
+  await button('This device').click();
+  await expect(review.locator('.graph-autosave')).toContainText('Decisions saved');
+  await page.reload();
+  await openTree(page);
+  await expect(review.locator('.graph-autosave')).toContainText('other source line setting');
+  await expect(button('Review autosave')).toHaveCount(0);
+  await lines.check();
+  await button('Review autosave').click();
+  await button('Resume review').click();
+  await expect(button('✓ This device')).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await button('Delete autosave').click();
+  await expect(review.locator('.graph-autosave')).toContainText('Decisions autosave');
+  await expect(button('Apply and sync merge')).toBeEnabled();
+  await page.reload();
+  await openTree(page);
+  await lines.check();
+  await expect(review.locator('.graph-autosave')).toContainText('Decisions autosave');
+  await expect(button('Review autosave')).toHaveCount(0);
+});
+
+test('blocked decision database leaves manual files and history available', async ({ page }) => {
+  await page.addInitScript(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, version) => {
+      if (name === 'omi-graph-decision-autosaves') throw new DOMException('blocked', 'SecurityError');
+      return open(name, version);
+    };
+  });
+  const { button, review, errors } = await startComparison(page);
+  await expect(review.locator('.graph-autosave')).toContainText('Local autosave unavailable');
+  await button('This device').click();
+  const download = page.waitForEvent('download');
+  await button('Save decisions').click();
+  expect((await download).suggestedFilename()).toBe('OMI-dontesek.json');
+  await button('Undo decision').click();
+  await expect(button('Redo decision')).toBeEnabled();
   expect(errors).toEqual([]);
 });

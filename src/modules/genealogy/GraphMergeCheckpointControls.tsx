@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import type { GraphCopy } from './copy';
 import {
-  checkpointLimits, currentChoices, emptyDecisions, loadDecisions, loadDecisionGroup, saveDecisions, type Choice, type Comparison, type Decisions,
+  autosaveTarget, checkpointLimits, currentChoices, emptyDecisions, loadDecisions, loadDecisionGroup, saveDecisions, type Choice, type Comparison, type Decisions,
 } from './graphMergeCheckpoint';
+import { watchDecisions, type AutosaveStatus } from './decisionAutosave';
 import { comparisonCopy, recoverDecisions } from './refreshGraphReview';
 import { GraphDecisionComparison } from './GraphDecisionComparison';
 import { reviewGraphMerge } from './mergeResearchGraph';
@@ -11,9 +12,10 @@ import { checkDecisionTarget, guardDecisionExport, type ProjectCloudSyncSnapshot
 
 type Candidate = (
   { previous: Decisions } | { state: Decisions; count: number; status: string } | { vectors: Choice[][]; names: string[] }
-) & { recovered?: { eligible: number; excluded: number } };
+) & { automatic?: boolean; recovered?: { eligible: number; excluded: number } };
 
 interface Props {
+  mode: 'tree' | 'network';
   storageKey: string;
   snapshot: ProjectCloudSyncSnapshot;
   context: Comparison;
@@ -25,8 +27,24 @@ interface Props {
 }
 
 export function GraphMergeCheckpointControls({
-  storageKey, snapshot, context, decisions, previous, onRestore, onBusy, t,
+  mode, storageKey, snapshot, context, decisions, previous, onRestore, onBusy, t,
 }: Props) {
+  // The parent keys these controls by review and source mode. Choice edits
+  // rebuild the preview, but do not change the identity of the comparison.
+  const [initial] = useState(context);
+  const local = useRef<ReturnType<typeof watchDecisions<Decisions>> | null>(null);
+  const [saveStatus, setSaveStatus] = useState<AutosaveStatus>({ kind: 'checking' });
+  useEffect(() => {
+    if (initial.conflicts.length > checkpointLimits.slots) return;
+    let active = true;
+    local.current = watchDecisions(autosaveTarget(initial, storageKey, mode), status => {
+      if (active) setSaveStatus(status);
+    });
+    return () => { active = false; };
+  }, [initial, storageKey, mode]);
+  useEffect(() => {
+    if (decisions.actions.length || decisions.initial.length) local.current?.save(decisions);
+  }, [decisions]);
   const input = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [candidate, setCandidate] = useState<Candidate>();
@@ -96,25 +114,47 @@ export function GraphMergeCheckpointControls({
     const [file] = files;
     if (file.size > checkpointLimits.bytes) throw new Error('limit');
     const state = await loadDecisions(context, new Uint8Array(await file.arrayBuffer()));
+    await previewState(state, false);
+  }
+
+  async function previewState(state: Decisions, automatic: boolean) {
     const choices = currentChoices(state);
     const preview = reviewGraphMerge(context.base, context.local, context.remote, choices, context.sourceLines);
     if (preview.problem === 'incompatible') throw new Error('mismatch');
     await checkDecisionTarget(storageKey, snapshot);
     setComparing(false);
-    setCandidate({ state, count: choices.filter(Boolean).length,
+    setCandidate({ state, automatic, count: choices.filter(Boolean).length,
       status: preview.problem ? t.mergeInvalid : preview.complete ? t.decisionComplete : t.mergePending });
   }
 
   async function accept(state: Decisions, message: string) {
     if (!candidate) return;
+    if (candidate.automatic) await local.current!.inspect();
     await checkDecisionTarget(storageKey, snapshot);
     if (!dialog.current?.open) return;
+    if (candidate.automatic) local.current!.resume();
     onRestore(state);
     setRestored({ state, message });
     setCandidate(undefined);
   }
 
+  const { kind, time, otherMode } = saveStatus;
+  const labels = {
+    checking: t.autosaveChecking, ready: t.autosaveReady, pending: t.autosavePending,
+    saving: t.autosaveSaving, saved: t.autosaveSaved, failed: t.autosaveFailed, changed: t.autosaveChanged,
+  };
   return <div className="graph-checkpoint">
+    <div className="genealogy-toolbar graph-autosave">
+      <small role="status">{labels[kind]} {time && (kind === 'pending' || kind === 'saved')
+        ? new Date(time).toLocaleString() : ''} {otherMode && t.autosaveOther}</small>
+      {kind === 'pending' && <button type="button" onClick={() => void run(async () => {
+        const bytes = await local.current!.inspect();
+        await previewState(await loadDecisions(context, bytes), true);
+      }, t.decisionInvalid)}>{t.autosaveReview}</button>}
+      {(kind === 'pending' || kind === 'saved') && <button type="button" onClick={() => {
+        if (window.confirm(t.autosaveConfirm)) void local.current?.discard();
+      }}>{t.autosaveRemove}</button>}
+    </div>
     <div className="genealogy-toolbar">
       <button type="button" onClick={() => void run(save, t.exportError)}>{t.decisionSave}</button>
       <button type="button" onClick={() => input.current?.click()}>{t.decisionLoad}</button>
@@ -139,7 +179,7 @@ export function GraphMergeCheckpointControls({
     <small>{t.decisionFiles} {t.decisionHint}</small>
     {error && <p role="alert">{error}</p>}
     {restored?.state === decisions && <p role="status">{restored.message}</p>}
-    <dialog ref={dialog} aria-label={recovering || candidate?.recovered ? t.recoveryOpen : t.decisionLoad}
+    <dialog ref={dialog} aria-label={recovering || candidate?.recovered ? t.recoveryOpen : candidate?.automatic ? t.autosaveReview : t.decisionLoad}
       onCancel={() => { setCandidate(undefined); setRecovering(false); }}>
       {recovering && <div className="graph-recovery-files">
         <h4>{t.recoveryOpen}</h4>
@@ -164,7 +204,7 @@ export function GraphMergeCheckpointControls({
         onCancel={() => setCandidate(undefined)}
         onTake={state => void run(() => accept(state, t.decisionTaken), t.decisionInvalid)} />}
       {candidate && 'state' in candidate && !comparing && <>
-        <h4>{t.decisionLoad}</h4>
+        <h4>{candidate.automatic ? t.autosaveReview : t.decisionLoad}</h4>
         <p>{t.mergeResolved} · {candidate.count} / {context.conflicts.length}</p>
         <p>{t.mergeUndo} · {candidate.state.position} · {t.mergeRedo} · {candidate.state.actions.length - candidate.state.position}</p>
         <p>{candidate.status}</p>

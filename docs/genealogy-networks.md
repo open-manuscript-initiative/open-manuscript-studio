@@ -178,7 +178,33 @@ closing the panel discards the suggestions. Earlier decision files still require
 the original comparison. Save a new file to continue against the refreshed version.
 Synchronizing the project always requires a separate action.
 
-### Pause and resume a comparison
+### Automatic local recovery after an unexpected close
+
+In Family tree and Relationship network, the first decision starts an automatic
+save on this device. Check the status after changes to answers, focus, undo,
+redo or reset. Only a completed save can be recovered. The browser may evict
+local data, especially in private mode. Use **Save decisions** for a portable
+backup, if storage fails or before changing any of the three versions.
+
+Reopen the same comparison in the same profile, account, workspace and panel.
+Choose the same source-line setting. A hint identifies a save in the other mode.
+**Review autosave** checks the decision file and the linked project. Inspect
+the counts and preview, then **Resume review** or compare and take selected
+answers. Studio rechecks both copies before accepting. No answer is applied
+automatically. **Apply and sync merge** remains a separate action.
+
+While a previous save awaits review, new edits stay in memory. Cancelling leaves
+the save intact. **Delete autosave** removes that copy after confirmation and
+leaves current decisions in place. The next edit starts a new save. If another
+window changes the save, export current decisions to a file and reopen.
+
+The device keeps one checkpoint per exact comparison and mode in IndexedDB,
+including undo and redo, a timestamp and an opaque revision. It contains
+linkable fingerprints, no project content, paths or credentials. Treat the
+browser profile as private. Copies expire seven days after the last write and
+are cleared on the next eligible review. Closing the panel does not erase them.
+
+### Pause and resume a comparison with a decision file
 
 In **Family tree** or **Relationship network**, use **Save decisions** before
 closing the panel. Keep the downloaded `OMI-dontesek.json` separate from the
