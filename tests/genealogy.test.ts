@@ -1,7 +1,7 @@
 // OMI-SPEC-360 · Three-way review of the genealogy module’s research project.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { type Decisions, compareDecisions, takeDecisions, currentChoices, decide, emptyDecisions, loadDecisions, saveDecisions, travel, checkpointLimits } from '../src/modules/genealogy/graphMergeCheckpoint.ts';
+import { type Decisions, groupDecisions, takeGroup, loadDecisionGroup, compareDecisions, takeDecisions, currentChoices, decide, emptyDecisions, loadDecisions, saveDecisions, travel, checkpointLimits } from '../src/modules/genealogy/graphMergeCheckpoint.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGraphWorkspace, newGraphNode, newGraphEdge, type GraphWorkspace } from '../src/modules/genealogy/model.ts';
@@ -256,4 +256,44 @@ test('individually valid choices can conflict when combined and cannot authorize
   assert.equal(mixed.problem, 'invalid');
   assert.equal(mixed.complete, false);
   assert.equal(mixed.preview, undefined);
+});
+
+test('SPEC-360 group review remaps each file and requires every file to answer for bulk selection', async () => {
+  const ctx = checkpointComparison();
+  const reversed = { ...ctx, conflicts: ctx.conflicts.toReversed() };
+  const peer = await saveDecisions(reversed, { ...emptyDecisions(), initial: ['local', 'local', 'remote', 'local'] });
+  const a = new File([reference()], 'one.json'), b = new File([peer], 'two.json');
+  const vectors = await loadDecisionGroup(ctx, [a, b, b]);
+  const state = travel(decide(emptyDecisions(), 4, 'remote'), true);
+  const { manual, unanimous } = groupDecisions(state, vectors);
+  assert.deepEqual(manual, [1, 2, 3]);
+  assert.deepEqual([...unanimous], [[0, 'local']]);
+  assert.deepEqual(groupDecisions(state, vectors.toReversed()), groupDecisions(state, vectors));
+  const result = takeGroup(state, vectors, new Map([[2, 'remote'], [0, 'local']]));
+  assert.deepEqual(result.actions, [[0, 'local'], [2, 'remote']]);
+  assert.deepEqual(currentChoices(travel(result, true)), ['local', null, null, null]);
+  assert.equal(travel(result, false), result);
+  assert.deepEqual(currentChoices(travel(state, false)), ['remote', null, null, null]);
+  assert.deepEqual(groupDecisions(travel(state, false), vectors).manual, [0, 1, 2, 3]);
+  assert.equal(groupDecisions(travel(state, false), vectors).unanimous.size, 0);
+  assert.throws(() => takeGroup(state, vectors, new Map([[0, 'local'], [1, 'local']])));
+  assert.throws(() => takeGroup(result, vectors, new Map([[0, 'local']])));
+  const saved = await saveDecisions(ctx, result);
+  assert.doesNotMatch(saved, /one.json|two.json/);
+  assert.deepEqual(await loadDecisions(ctx, Buffer.from(saved)), result);
+});
+
+test('SPEC-360 rejects an entire group on count, size, mode, checksum or read errors', async () => {
+  const ctx = checkpointComparison();
+  const valid = new File([reference()], 'same.json');
+  assert.equal((await loadDecisionGroup(ctx, Array(8).fill(valid))).length, 8);
+  await assert.rejects(loadDecisionGroup(ctx, Array(9).fill(valid)), /files/);
+  await assert.rejects(loadDecisionGroup(ctx, [valid, new File([new Uint8Array(524289)], 'bad')]), /limit/);
+  const mismatch = await saveDecisions({ ...ctx, sourceLines: false }, emptyDecisions());
+  await assert.rejects(loadDecisionGroup(ctx, [valid, new File([mismatch], 'other')]), /mode/);
+  const damaged = new File([reference().toString().replace('"local"', '"remote"')], 'same.json');
+  await assert.rejects(loadDecisionGroup(ctx, [valid, damaged]), /damaged/);
+  const broken = new File([], 'missing');
+  broken.arrayBuffer = async () => { throw new Error('read'); };
+  await assert.rejects(loadDecisionGroup(ctx, [valid, broken]), /read/);
 });

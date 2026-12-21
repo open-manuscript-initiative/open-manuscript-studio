@@ -202,6 +202,25 @@ Studio fingerprints each parsed snapshot using its project export encoding
 reformatted input in the offline reviewer produces a different fingerprint.
 The decision file alone cannot restore the three projects or reconnect storage.
 
+### Compare several decision files at once
+
+In **Load decisions**, select two to eight files from the same comparison.
+Studio verifies every file before showing any proposals. A damaged, unreadable
+or unrelated file stops the whole import. Open one file on its own to resume
+its history.
+
+The numbered file list is local to the dialog. Check the numbers beside each
+value to see which files chose it and which left the question open. A file name
+does not identify a reviewer. **Select unanimous answers** replaces the current
+selection across pages and covers only unanswered questions where every file
+chose the same side. A majority, a missing answer or a change to your own
+choice requires individual review. Select a value to take it, select it again
+to deselect it, or select its alternative to switch sides.
+
+Check the preview and choose **Take selected**. The usual undo, validation and
+synchronization rules apply. File names and imported history stay out of the
+saved decisions.
+
 ### Linked project limits
 
 For projects up to 8 MiB of serialized JSON, Studio keeps the last verified

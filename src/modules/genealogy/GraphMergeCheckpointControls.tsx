@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import type { GraphCopy } from './copy';
 import {
-  checkpointLimits, currentChoices, loadDecisions, saveDecisions, type Comparison, type Decisions,
+  checkpointLimits, currentChoices, loadDecisions, loadDecisionGroup, saveDecisions, type Choice, type Comparison, type Decisions,
 } from './graphMergeCheckpoint';
 import { GraphDecisionComparison } from './GraphDecisionComparison';
 import { reviewGraphMerge } from './mergeResearchGraph';
@@ -23,7 +23,9 @@ export function GraphMergeCheckpointControls({
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [candidate, setCandidate] = useState<{ state: Decisions; count: number; status: string }>();
+  const [candidate, setCandidate] = useState<
+    { state: Decisions; count: number; status: string } | { vectors: Choice[][]; names: string[] }
+  >();
   const [error, setError] = useState('');
   const [comparing, setComparing] = useState(false);
   const [restored, setRestored] = useState<{ state: Decisions; message: string }>();
@@ -44,7 +46,7 @@ export function GraphMergeCheckpointControls({
       setCandidate(undefined);
       const messages = new Map([
         ['mode', t.decisionMode], ['mismatch', t.decisionMismatch], ['damaged', t.decisionDamaged],
-        ['limit', t.decisionLimit], ['project', t.decisionProject], ['stale', t.mergeStale],
+        ['files', t.decisionFiles], ['limit', t.decisionLimit], ['project', t.decisionProject], ['stale', t.mergeStale],
       ]);
       setError((e instanceof Error && messages.get(e.message)) || fallback);
     } finally {
@@ -58,7 +60,14 @@ export function GraphMergeCheckpointControls({
       destination => guardDecisionExport(storageKey, snapshot, destination));
   }
 
-  async function inspect(file: File) {
+  async function inspect(files: File[]) {
+    if (files.length > 1) {
+      const vectors = await loadDecisionGroup(context, files);
+      await checkDecisionTarget(storageKey, snapshot);
+      setCandidate({ vectors, names: files.map(f => f.name) });
+      return;
+    }
+    const [file] = files;
     if (file.size > checkpointLimits.bytes) throw new Error('limit');
     const state = await loadDecisions(context, new Uint8Array(await file.arrayBuffer()));
     const choices = currentChoices(state);
@@ -83,22 +92,22 @@ export function GraphMergeCheckpointControls({
     <div className="genealogy-toolbar">
       <button type="button" onClick={() => void run(save, t.exportError)}>{t.decisionSave}</button>
       <button type="button" onClick={() => input.current?.click()}>{t.decisionLoad}</button>
-      <input ref={input} hidden type="file" accept=".json,application/json" aria-label={t.decisionLoad}
+      <input ref={input} hidden multiple type="file" accept=".json,application/json" aria-label={t.decisionLoad}
         onChange={event => {
-          const file = event.target.files?.[0];
+          const files = Array.from(event.target.files ?? []);
           event.target.value = '';
-          if (file) void run(() => inspect(file), t.decisionInvalid);
+          if (files.length) void run(() => inspect(files), t.decisionInvalid);
         }} />
     </div>
-    <small>{t.decisionHint}</small>
+    <small>{t.decisionFiles} {t.decisionHint}</small>
     {error && <p role="alert">{error}</p>}
     {restored?.state === decisions && <p role="status">{restored.message}</p>}
     <dialog ref={dialog} aria-label={t.decisionLoad} onCancel={() => setCandidate(undefined)}>
-      {candidate && comparing && <GraphDecisionComparison t={t} context={context}
-        decisions={decisions} incoming={candidate.state} onBack={() => setComparing(false)}
+      {candidate && ('vectors' in candidate || comparing) && <GraphDecisionComparison t={t} context={context}
+        decisions={decisions} incoming={'vectors' in candidate ? candidate : candidate.state} onBack={() => setComparing(false)}
         onCancel={() => setCandidate(undefined)}
         onTake={state => void run(() => accept(state, t.decisionTaken), t.decisionInvalid)} />}
-      {candidate && !comparing && <>
+      {candidate && 'state' in candidate && !comparing && <>
         <h4>{t.decisionLoad}</h4>
         <p>{t.mergeResolved} · {candidate.count} / {context.conflicts.length}</p>
         <p>{t.mergeUndo} · {candidate.state.position} · {t.mergeRedo} · {candidate.state.actions.length - candidate.state.position}</p>

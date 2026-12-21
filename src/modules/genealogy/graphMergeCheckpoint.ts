@@ -6,7 +6,7 @@ import { GRAPH_RESOURCE_TYPE, type ResearchProjectFile } from './projectFile';
 import type { GraphChange, Side } from './mergeResearchGraph';
 
 export const checkpointLimits = { bytes: 512 * 1024, slots: 4096, actions: 1024 } as const;
-type Choice = Side | null;
+export type Choice = Side | null;
 type Step = [number, Choice | 'reset'];
 export interface Decisions {
   initial: Choice[];
@@ -112,6 +112,25 @@ export async function saveDecisions(context: Comparison, state: Decisions) {
 }
 
 export async function loadDecisions(context: Comparison, bytes: Uint8Array): Promise<Decisions> {
+  return decodeDecisions(context, bytes, () => identity(context));
+}
+
+export const maxDecisionFiles = 8;
+
+export async function loadDecisionGroup(context: Comparison, files: File[]) {
+  check(files.length >= 2 && files.length <= maxDecisionFiles, 'files');
+  check(files.every(file => file.size <= checkpointLimits.bytes), 'limit');
+  const target = await identity(context);
+  const vectors: Choice[][] = [];
+  for (const file of files) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const state = await decodeDecisions(context, bytes, async () => target);
+    vectors.push(currentChoices(state));
+  }
+  return vectors;
+}
+
+async function decodeDecisions(context: Comparison, bytes: Uint8Array, identify: () => ReturnType<typeof identity>) {
   check(bytes.byteLength <= checkpointLimits.bytes, 'limit');
   const raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   // This closed schema has exactly nine root members, no nested objects
@@ -122,7 +141,7 @@ export async function loadDecisions(context: Comparison, bytes: Uint8Array): Pro
   check(validate(file));
   check(file.checksum === await checksum(file), 'damaged');
   check(file.sourceLines === context.sourceLines, 'mode');
-  const { reviewId, keys } = await identity(context);
+  const { reviewId, keys } = await identify();
   check(reviewId === file.reviewId && keys.length === file.slots.length, 'mismatch');
   const positions = new Map(keys.map((key, i) => [key, i]));
   const order = file.slots.map(([key]) => {
@@ -171,4 +190,33 @@ export function takeDecisions(state: Decisions, incoming: Decisions, selected: R
   const actions = state.actions.slice(fold, state.position);
   for (const index of indices) actions.push([index, values[index]]);
   return { initial, actions, position: actions.length, cursor: indices.at(-1)! };
+}
+
+// Group comparison only offers active answers. An abstention or a local
+// decision always prevents bulk selection, even with a clear majority.
+export function groupDecisions(state: Decisions, vectors: Choice[][]) {
+  check(vectors.length >= 2 && vectors.length <= maxDecisionFiles, 'files');
+  const size = vectors[0].length;
+  const local = state.initial.length ? currentChoices(state) : Array<Choice>(size).fill(null);
+  check(size && size <= checkpointLimits.slots && size === local.length && vectors.every(v => v.length === size));
+  const manual: number[] = [];
+  const unanimous = new Map<number, Side>();
+  for (let i = 0; i < size; i++) {
+    const answers = new Set(vectors.map(v => v[i]));
+    check([...answers].every(v => v === null || v === 'local' || v === 'remote'));
+    const first = vectors[0][i];
+    if (!local[i] && answers.size === 1 && first) unanimous.set(i, first);
+    else if ([...answers].some(v => v && v !== local[i])) manual.push(i);
+  }
+  return { local, manual, unanimous };
+}
+
+export function takeGroup(state: Decisions, vectors: Choice[][], selected: ReadonlyMap<number, Side>) {
+  const { local } = groupDecisions(state, vectors);
+  const initial = Array<Choice>(local.length).fill(null);
+  for (const [i, side] of selected) {
+    check((side === 'local' || side === 'remote') && vectors.some(v => v[i] === side));
+    initial[i] = side;
+  }
+  return takeDecisions(state, { ...emptyDecisions(), initial }, new Set(selected.keys()));
 }
