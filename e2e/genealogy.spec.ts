@@ -108,6 +108,35 @@ test('graph review survives reload, rejects stale choices and synchronizes a sin
   await expect(apply).toBeDisabled();
   // Choosing a different answer requires explicit, per-conflict selection.
   await button('Cloud version').click();
+  const otherDownload = page.waitForEvent('download');
+  await button('Save decisions').click();
+  const other = await readDownload(await (await otherDownload).path());
+  await button('Undo decision').click();
+  const group = (...files: Buffer[]) => review.locator('.graph-checkpoint input[type=file]').setInputFiles(
+    files.map(buffer => ({ name: 'same.json', mimeType: 'application/json', buffer })));
+  await group(bytes, Buffer.from('{}'));
+  await expect(review.getByRole('alert')).toBeVisible();
+  await expect(button('Redo decision')).toBeEnabled();
+  await group(bytes, other, other);
+  await expect(summary).toContainText('Review individually · 1');
+  await expect(button('Select unanimous answers')).toBeDisabled();
+  await expect(button('Resume review')).toHaveCount(0);
+  await expect(button('Take selected')).toBeDisabled();
+  const first = summary.getByRole('button', { name: /From file 1 · This device · Anna Smith/ });
+  await first.click();
+  await summary.getByRole('button', { name: /From file 2, 3 · Cloud version/ }).click();
+  await expect(first).toHaveAttribute('aria-pressed', 'false');
+  expect(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await summary.getByRole('button', { name: 'Cancel' }).click();
+  await expect(button('Redo decision')).toBeEnabled();
+  await group(bytes, bytes);
+  await button('Select unanimous answers').click();
+  await expect(summary).toContainText('Valid graph');
+  await button('Take selected').click();
+  await expect(button('✓ This device')).toBeVisible();
+  await expect(button('Redo decision')).toBeDisabled();
+  await button('Undo decision').click();
+  await button('Cloud version').click();
   await load(bytes);
   await button('Compare decisions').click();
   await expect(summary.getByText(/Different · 1/)).toBeVisible();
