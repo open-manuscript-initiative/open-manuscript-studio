@@ -191,6 +191,27 @@ async function remember(value: Manager, project: ResearchProjectFile, digest: st
   value.baseDigest = digest;
 }
 
+// A decision file is separate from the linked project. A native save dialog
+// can return the connected URI, even if a different default name was offered.
+export function guardDecisionExport(key: string, snapshot: ProjectCloudSyncSnapshot, destination?: string) {
+  const value = manager(key);
+  if (value.snapshot !== snapshot || value.busy || value.drafts || snapshot.status !== 'conflict' ||
+      snapshot.review?.local !== graphStore.snapshot(key).project) throw new Error('stale');
+  const target = value.stored?.target;
+  if (destination && target?.kind === 'native' && target.uri === destination) throw new Error('project');
+}
+
+// Polling is paused during a conflict. Re-read before accepting a checkpoint
+// without writing anything or discarding the active decisions on failure.
+export async function checkDecisionTarget(key: string, snapshot: ProjectCloudSyncSnapshot) {
+  const value = manager(key);
+  guardDecisionExport(key, snapshot);
+  if (!value.stored || !value.remoteDigest) throw new Error('stale');
+  const project = parseResearchProjectFile(await readTarget(value.stored.target));
+  if (await digestProject(project) !== value.remoteDigest) throw new Error('stale');
+  guardDecisionExport(key, snapshot);
+}
+
 export async function resolveProjectCloudConflict(
   key: string,
   resolution: 'remote' | 'local' | MergeDecision,

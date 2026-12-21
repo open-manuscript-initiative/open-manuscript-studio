@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmanuscript.org/schemas/graph-review-checkpoint-0.1.schema.json",
+  "title": "OMI-SPEC-360 experimental graph review checkpoint",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "reviewId", "sourceLines", "slots", "actions", "position", "cursor", "checksum"],
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 64 },
+    "index": { "type": "integer", "minimum": 0, "maximum": 4095 },
+    "slot": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "prefixItems": [{ "$ref": "#/$defs/digest" }, { "enum": [null, "local", "remote"] }]
+    },
+    "action": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "prefixItems": [{ "$ref": "#/$defs/index" }, { "enum": [null, "local", "remote", "reset"] }]
+    }
+  },
+  "properties": {
+    "format": { "const": "omi-graph-review-checkpoint" },
+    "version": { "const": "0.1.0" },
+    "reviewId": { "$ref": "#/$defs/digest" },
+    "sourceLines": { "type": "boolean" },
+    "slots": { "type": "array", "minItems": 1, "maxItems": 4096, "items": { "$ref": "#/$defs/slot" } },
+    "actions": { "type": "array", "maxItems": 1024, "items": { "$ref": "#/$defs/action" } },
+    "position": { "type": "integer", "minimum": 0, "maximum": 1024 },
+    "cursor": { "$ref": "#/$defs/index" },
+    "checksum": { "$ref": "#/$defs/digest" }
+  }
+}

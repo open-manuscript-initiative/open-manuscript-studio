@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(readFileSync(resolve(root, 'src/schemas/omi-schema-source.json'), 'utf8'));
 const requiredSources = new Map([
+  ['src/schemas/graph-review-checkpoint-0.1.schema.json', 'static/schemas/graph-review-checkpoint-0.1.schema.json'],
   ['src/schemas/omi-manuscript-0.3.schema.json', 'static/schemas/omi-manuscript-0.3.schema.json'],
   ['src/schemas/text-box-content-0.1.schema.json', 'static/schemas/text-box-content-0.1.schema.json'],
   ['src/schemas/fixtures/text-box-content-0.1.json', 'static/examples/text-box-content/0.1.json'],

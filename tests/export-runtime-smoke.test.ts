@@ -17,3 +17,13 @@ test('core portable export payloads have stable filenames and serializable conte
   assert.match(html.fileName, /\.html\.zip$/);
   assert.ok(html.bytes.byteLength > 0);
 });
+
+test('a stale decision export stops before browser delivery', async t => {
+  const { saveExportBlob } = await import('../src/services/exportFileDelivery.ts');
+  const urls = t.mock.method(URL, 'createObjectURL');
+  const checkpoint = new Blob(['{}'], { type: 'application/json' });
+  await assert.rejects(saveExportBlob(checkpoint, 'OMI-dontesek.json', () => {
+    throw new Error('Review changed');
+  }), /Review changed/);
+  assert.equal(urls.mock.callCount(), 0);
+});

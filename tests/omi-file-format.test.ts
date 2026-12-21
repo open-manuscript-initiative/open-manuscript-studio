@@ -440,3 +440,10 @@ test('passes the version-pinned OMI-SPEC-320@0.3.0 conformance fixtures', async 
     assert.deepEqual(actualDiagnostics, fixture.expectedDiagnostics, `${fixture.path}: diagnostic codes differ`);
   }
 });
+
+test('a SPEC-360 decision file cannot be opened as an OMI manuscript or research project', async () => {
+  const { parseResearchProjectFile } = await import('../src/modules/genealogy/projectFile.ts');
+  const raw = await readFile(new URL('./fixtures/graph-review-checkpoint.json', import.meta.url), 'utf8');
+  assert.throws(() => parseOmiJson(raw), OmiPortableFormatError);
+  assert.throws(() => parseResearchProjectFile(raw));
+});

@@ -21,7 +21,7 @@ export interface ExportWithSidecarDeliveryResult extends ExportDeliveryResult {
 export async function saveExportBlob(
   blob: Blob,
   fileName: string,
-  assertCurrent?: () => void,
+  assertCurrent?: (destination?: string) => void,
 ): Promise<ExportDeliveryResult> {
   assertCurrent?.();
   if (!isNativeStudio()) {
@@ -41,7 +41,7 @@ export async function saveExportBlob(
   if (!selected) return { saved: false };
 
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  assertCurrent?.();
+  assertCurrent?.(selected);
   await writeFile(selected, bytes);
   if (platform === 'android') await verifySavedBytes(selected, bytes, readFile);
 

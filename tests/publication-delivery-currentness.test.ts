@@ -82,6 +82,19 @@ function fixture(): PublicationArtifactSidecarInput {
   };
 }
 
+test('a native destination guard can protect the linked project before writing a separate decision file', async () => {
+  const project = '/projects/family.json';
+  selectPath = async () => project;
+  const guard = (destination?: string) => {
+    if (destination === project) throw new Error('Already connected');
+  };
+  await assert.rejects(saveExportBlob(new Blob(['{}']), 'OMI-dontesek.json', guard), /Already connected/);
+  assert.deepEqual(writes, []);
+  selectPath = async () => '/projects/OMI-dontesek.json';
+  await saveExportBlob(new Blob(['{}']), 'OMI-dontesek.json', guard);
+  assert.deepEqual(writes.map(item => item.path), ['/projects/OMI-dontesek.json']);
+});
+
 test('an already obsolete publication is rejected before reading its artifact or opening a picker', async t => {
   const input = fixture();
   const current = lease();
