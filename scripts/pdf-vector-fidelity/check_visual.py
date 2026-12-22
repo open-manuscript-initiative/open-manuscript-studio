@@ -15,7 +15,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from PIL import Image, ImageChops, ImageFilter, ImageStat
+import numpy as np
+
+from raster import read_png, write_png, require_rgb, resize_lanczos, foreground, dilate_two, probe_median
 from pypdf import PdfReader
 
 
@@ -23,31 +25,22 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def foreground(image: Image.Image) -> Image.Image:
-    red, green, blue = image.convert("RGB").split()
-    darkest = ImageChops.darker(ImageChops.darker(red, green), blue)
-    return darkest.point(lambda value: 255 if value < 235 else 0)
-
-
-def compare_images(actual: Image.Image, expected: Image.Image, colour_managed: bool) -> dict:
-    actual, expected = actual.convert("RGB"), expected.convert("RGB")
-    if actual.size != expected.size:
+def compare_images(actual: np.ndarray, expected: np.ndarray, colour_managed: bool) -> dict:
+    actual, expected = require_rgb(actual), require_rgb(expected)
+    if actual.shape != expected.shape:
         raise ValueError("Reference and PDF crop dimensions do not agree")
     left, right = foreground(actual), foreground(expected)
-    reference_pixels = sum(right.histogram()[1:])
+    reference_pixels = int(np.count_nonzero(right))
     if reference_pixels < 100:
         raise ValueError("The original SVG reference is blank or has insufficient painted area")
-    # A two-pixel allowance tolerates independent antialiasing. Small counters
-    # and edited nodes must also have explicit semantic probes in the manifest.
-    extra = ImageChops.subtract(left, right.filter(ImageFilter.MaxFilter(5)))
-    missing = ImageChops.subtract(right, left.filter(ImageFilter.MaxFilter(5)))
-    denominator = max(1, sum(left.histogram()[1:]), sum(right.histogram()[1:]))
-    mismatch = (sum(extra.histogram()[1:]) + sum(missing.histogram()[1:])) / denominator
-    difference = ImageChops.difference(actual, expected)
-    mae = sum(ImageStat.Stat(difference).mean) / 3
-    channels = difference.split()
-    worst = ImageChops.lighter(ImageChops.lighter(channels[0], channels[1]), channels[2])
-    large = sum(worst.histogram()[33:]) / (actual.width * actual.height)
+    # Same two-pixel boundary allowance and thresholds as the previous oracle.
+    extra = left & ~dilate_two(right)
+    missing = right & ~dilate_two(left)
+    denominator = max(1, int(np.count_nonzero(left)), reference_pixels)
+    mismatch = (int(np.count_nonzero(extra)) + int(np.count_nonzero(missing))) / denominator
+    difference = np.abs(actual.astype(np.int16) - expected.astype(np.int16))
+    mae = float(difference.mean())
+    large = int(np.count_nonzero(difference.max(axis=2) > 32)) / left.size
     return {
         "reference_foreground_pixels": reference_pixels,
         "geometry": {
@@ -108,39 +101,39 @@ def inspect_visual(pdf: Path, manifest: dict, references: Path, directory: Path,
                 record["reason"] = "The fixture does not declare its exact artwork position"
                 continue
             x, y, width, height = art
-            pixels = Image.open(page_images[index]).convert("RGB")
+            pixels = read_png(page_images[index])
+            pixel_height, pixel_width = pixels.shape[:2]
             # Use observed render dimensions (Poppler rounds page sizes), while
             # respecting TrimBox offsets when the press worker adds bleed.
-            sx, sy = pixels.width / float(media.width), pixels.height / float(media.height)
+            sx, sy = pixel_width / float(media.width), pixel_height / float(media.height)
             left = (float(trim.left - media.left) + x * 72 / 25.4) * sx
             top = (float(media.top - trim.top) + y * 72 / 25.4) * sy
             box = (round(left), round(top), round(left + width * 72 / 25.4 * sx), round(top + height * 72 / 25.4 * sy))
-            if box[0] < 0 or box[1] < 0 or box[2] > pixels.width or box[3] > pixels.height:
+            if box[0] < 0 or box[1] < 0 or box[2] > pixel_width or box[3] > pixel_height or box[2] <= box[0] or box[3] <= box[1]:
                 record.update(status="fail", geometry_status="fail", reason="Declared artwork extends outside the rendered page")
                 continue
-            expected = Image.open(reference).convert("RGB")
+            expected = read_png(reference)
+            expected_height, expected_width = expected.shape[:2]
             if not any(min(probe.get("rgb", [255, 255, 255])) < 235 for probe in case.get("visual_probes", [])):
                 record["reason"] = "The case has no non-white semantic probe for its original SVG"
                 continue
-            actual = pixels.crop(box).resize(expected.size, Image.Resampling.LANCZOS)
+            actual = resize_lanczos(pixels[box[1]:box[3], box[0]:box[2]], expected_width, expected_height)
             actual_path = directory / (case["id"] + ".png")
-            actual.save(actual_path)
+            write_png(actual_path, actual)
             record.update(compare_images(actual, expected, colour_managed))
             record["crop_png"] = str(actual_path)
             record["reference_sha256"] = sha256(reference)
             record["probes"] = []
-            viewbox = case.get("svg_view_box", [0, 0, expected.width, expected.height])
+            viewbox = case.get("svg_view_box", [0, 0, expected_width, expected_height])
             for probe in case.get("visual_probes", []):
-                px = round((probe["x"] - viewbox[0]) / viewbox[2] * expected.width)
-                py = round((probe["y"] - viewbox[1]) / viewbox[3] * expected.height)
-                if not (0 <= px < actual.width and 0 <= py < actual.height):
+                px = round((probe["x"] - viewbox[0]) / viewbox[2] * expected_width)
+                py = round((probe["y"] - viewbox[1]) / viewbox[3] * expected_height)
+                if not (0 <= px < expected_width and 0 <= py < expected_height):
                     raise ValueError("A semantic probe lies outside the artwork")
-                patch = actual.crop((max(0, px - 2), max(0, py - 2), min(actual.width, px + 3), min(actual.height, py + 3)))
-                rgb = [round(value) for value in ImageStat.Stat(patch).median]
+                rgb = probe_median(actual, px, py)
                 tolerance = probe.get("tolerance", 24)
                 wanted = probe["rgb"]
-                source_patch = expected.crop((max(0, px - 2), max(0, py - 2), min(expected.width, px + 3), min(expected.height, py + 3)))
-                source_rgb = [round(value) for value in ImageStat.Stat(source_patch).median]
+                source_rgb = probe_median(expected, px, py)
                 if max(abs(a - b) for a, b in zip(source_rgb, wanted)) > tolerance:
                     raise ValueError("The original SVG does not satisfy its declared semantic probe: " + probe["id"])
                 # White holes/background remain a meaningful geometric

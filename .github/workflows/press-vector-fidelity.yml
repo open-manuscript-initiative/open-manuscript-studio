@@ -13,7 +13,8 @@ jobs:
       - name: Install independent PDF inspection tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates ghostscript poppler-data poppler-utils python3-pypdf python3-pil fonts-urw-base35
+          # Pillow/LittleCMS remains required by the real press worker; the pixel oracle uses NumPy/PyPNG.
+          apt-get install -y --no-install-recommends git ca-certificates ghostscript poppler-data poppler-utils python3-pypdf python3-pil python3-numpy python3-png fonts-urw-base35
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

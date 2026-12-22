@@ -47,8 +47,14 @@ felhasználói fontot, változó fontot vagy összetett írásrendszert.
 
 ## Telepítés és futtatás
 
-Node 24, a repó `npm ci` függőségei, Python 3 és Poppler szükséges. A Python
-tesztfüggőségek külön környezetbe telepíthetők:
+Node 24, a repó `npm ci` függőségei, Python 3.12 vagy újabb és Poppler szükséges. A Python
+tesztfüggőségek külön környezetbe telepíthetők. A képi oracle a
+CVE-2026-137940 miatt már nem használ Pillow-t: csak a Chromium és Poppler
+korlátozott méretű, 8 bites RGB/RGBA PNG-kimenetét olvassa a PyPNG-vel, a
+pixelműveleteket NumPy végzi. A Lanczos-3 átméretezés, a kétpixeles
+geometriai tolerancia és a színküszöbértékek változatlanok. Ez a
+módosítás nem érinti a nyomdai színkonverzió külön Pillow/LittleCMS
+függőségét:
 
 ```bash
 python3 -m venv .venv-pdf-vector
