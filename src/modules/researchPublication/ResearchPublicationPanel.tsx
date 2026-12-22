@@ -1,3 +1,4 @@
+import { KeyComparisonPanel } from './KeyComparisonPanel';
 import type { OutputDifference } from './outputDifference';
 import { ChartPreview } from '../../components/ChartPreview';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -331,6 +332,10 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
       <p>{t[result.status]}</p>
       {result.status === 'differentOutput' && result.difference && <DifferenceSummary t={t} difference={result.difference} />}
     </div>}
+    {result?.status === 'differentOutput' && result.difference?.kind === 'matrix' && (
+      result.difference.byKey ? <KeyComparisonPanel t={t} comparison={result.difference.byKey} />
+        : <p className="research-publication-hint">{t.keyUnavailable}</p>
+    )}
     {reopen && <div className="research-publication-actions">
       <button type="button" disabled={busy} onClick={() => open(() => reopen(createSource))}>{t.reopen}</button>
     </div>}

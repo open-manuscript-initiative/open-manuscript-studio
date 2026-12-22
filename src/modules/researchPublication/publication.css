@@ -56,3 +56,9 @@
   width: 100%;
   box-sizing: border-box;
 }
+.research-key-comparison { min-width: 0; }
+.research-key-comparison > summary { cursor: pointer; font-weight: 600; }
+.research-publication .research-key-comparison > * + * { margin-block-start: .55rem; }
+.research-key-comparison fieldset { min-inline-size: 0; }
+.research-key-comparison table { table-layout: fixed; font-variant-numeric: tabular-nums; }
+.research-key-comparison th:last-child { width: 40%; }

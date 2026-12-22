@@ -58,6 +58,19 @@ headings. Comparison is positional, so a moved row may affect several cells.
 The report displays no values from the supplied file. Malformed structures
 and byte differences with identical decoded values remain mismatches.
 
+For a matrix mismatch with the same ordered column labels and units, expand
+**Compare rows by key**. Select one or more public columns that identify a
+row together, such as place and year. The comparison preserves JSON types,
+case, whitespace and leading zeros. A null, blank or duplicate key on either
+side stops pairing and identifies the first affected public row on that side.
+
+The list gives the approved and saved row numbers and changed column numbers,
+ten entries per page. Insertions and removals do not affect the ordering of
+shared keys. A row whose rank among shared keys changed can also have changed
+cells. Editing a key counts as one removal and one addition. The key choice
+is local to this comparison and clears when either file is replaced. Matching
+rows by key never changes byte verification or enables selection reuse.
+
 After an exact match, **Start a new review with this selection** rechecks
 the source and copies only the verified row and column choices, in order.
 Reviewers can adjust them before a new preview and explicit approval.
