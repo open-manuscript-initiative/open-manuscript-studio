@@ -1,0 +1,284 @@
+import { isGraphWorkspace, type GraphWorkspace } from '../genealogy/model';
+import { GRAPH_RESOURCE_TYPE, validateResearchProject, type ResearchProjectFile } from '../genealogy/projectFile';
+import { calculate, csv } from '../mechanics/model';
+import { mechanicsSelection, parseMechanicsProject, projectWorkspace, type MechanicsProject } from '../mechanics/project';
+
+export const publicationProfile = 'urn:omi:profile:project-resource-publication-review:0.1.0';
+export const metadataProfile = 'urn:omi:profile:project-metadata-publication-review:0.1.0';
+export const metadataFields = ['title', 'description', 'language', 'keywords'] as const;
+type MetadataField = typeof metadataFields[number];
+export const publicationLimits = { nodes: 1000, edges: 2000, columns: 24, rows: 500 } as const;
+const sourceLimit = 8 * 1024 * 1024, outputLimit = 256 * 1024, decisionLimit = 128 * 1024;
+const encoder = new TextEncoder();
+const tableType = 'org.example.result-table';
+type Resource = { resourceId: string; resourceType: string; schemaVersion: string; mediaType: string };
+export type GraphChoice = { id: string; includeLabel: boolean };
+export type GraphSelection = { kind: 'graph'; nodes: GraphChoice[]; edges: GraphChoice[] };
+export type TableSelection = { kind: 'result-table'; columns: string[]; rows: string[] };
+export type MetadataSelection = { kind: 'metadata'; fields: MetadataField[] };
+export type PublicationSelection = GraphSelection | TableSelection | MetadataSelection;
+type Cell = string | number | boolean | null;
+type Column = { id: string; label: string; unit: string };
+type Row = { id: string; values: Record<string, Cell> };
+type Table = { columns: Column[]; rows: Row[] };
+type Base = Readonly<{ projectId: string; sourceText: string }>;
+type ResourceBase = Base & { resource: Readonly<Resource> };
+export type PublicationSource = (ResourceBase & { kind: 'graph'; graph: GraphWorkspace }) |
+  (ResourceBase & { kind: 'result-table'; table: Table }) |
+  (Base & { kind: 'metadata'; metadata: Partial<Record<MetadataField, unknown>> });
+export type PublicGraph = {
+  kind: 'graph';
+  nodes: { id: string; kind: string; label?: string }[];
+  edges: { id: string; from: string; to: string; kind: string; directed: boolean; pedigree: string; certainty: string; label?: string }[];
+};
+export type PublicTable = { kind: 'result-table'; columns: { label: string; unit: string }[]; rows: Cell[][] };
+export type PublicProjection = PublicGraph | PublicTable;
+type PublicArtifact = { format: 'omi-public-project-resource'; version: '0.1.0'; projection: PublicProjection };
+type ResourceDecision = {
+  profile: typeof publicationProfile; projectId: string; sourceSha256: string; outputSha256: string;
+  audience: 'public'; disposition: 'approve'; resource: Resource; selection: GraphSelection | TableSelection;
+};
+type MetadataDecision = {
+  profile: typeof metadataProfile; projectId: string; sourceSha256: string; outputSha256: string;
+  audience: 'public'; disposition: 'approve'; fields: MetadataField[];
+};
+export type Review = Readonly<{ source: PublicationSource; sourceText: string; selectionText: string; outputText: string;
+  sourceSha256: string; outputSha256: string; sizeBytes: number }>;
+const fail = (): never => { throw new Error('publication-review'); };
+const ref = (value: string) => typeof value === 'string' && value.length > 0 && value.length <= 256;
+const text = (value: string, max: number) => typeof value === 'string' && Array.from(value).length <= max
+  && Array.from(value).every(character => {
+    const code = character.charCodeAt(0);
+    return code >= 32 && code !== 127;
+  }) && !/:\/{2}|(?:^|\s)\/\/|\b(?:www\.|mailto:|file:|data:)/iu.test(value);
+const own = (value: object, key: string) => Object.hasOwn(value, key);
+const exact = (value: object, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => own(value, key));
+const validJsonString = (value: string) => !/[\uD800-\uDFFF]/u.test(value) && Array.from(value).length <= 1000000;
+function encode(value: unknown, limit: number) {
+  const serialized = JSON.stringify(value, (key, member: unknown) => {
+    if (typeof member === 'number' && (!Number.isFinite(member) || (Number.isInteger(member) && !Number.isSafeInteger(member)))) fail();
+    if (!validJsonString(key) || (typeof member === 'string' && !validJsonString(member))) fail();
+    if (member && typeof member === 'object' &&
+      (Array.isArray(member) ? member.length > 100000 : Object.keys(member).length > 10000)) fail();
+    return member;
+  }, 2);
+  if (!serialized || encoder.encode(serialized).length > limit) fail();
+  const stack: [unknown, number][] = [[JSON.parse(serialized), 0]];
+  while (stack.length) {
+    const [item, depth] = stack.pop()!;
+    if (item && typeof item === 'object') {
+      if (depth >= 64) fail();
+      for (const child of Object.values(item)) stack.push([child, depth + 1]);
+    }
+  }
+  return serialized;
+}
+async function sha256(value: string) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+function descriptor(resource: Resource): Resource {
+  return { resourceId: resource.resourceId, resourceType: resource.resourceType,
+    schemaVersion: resource.schemaVersion, mediaType: resource.mediaType };
+}
+
+// The fixed source bytes represent the current validated portable project,
+// not a remotely attested save or an authentication of the editorial decision.
+export function graphPublicationSource(project: ResearchProjectFile): PublicationSource {
+  validateResearchProject(project);
+  const resource = project.resources.find(r => r.resourceType === GRAPH_RESOURCE_TYPE && r.schemaVersion === 'omi-research-graph/1')!;
+  const graph = resource.inline;
+  if (!isGraphWorkspace(graph) || graph.edges.some(edge => edge.from === edge.to)) return fail();
+  return { kind: 'graph', projectId: project.projectId, resource: descriptor(resource),
+    sourceText: encode(project, sourceLimit), graph: structuredClone(graph) };
+}
+
+function metadataSource(project: ResearchProjectFile | MechanicsProject): PublicationSource {
+  const sourceText = encode(project, sourceLimit);
+  const metadata = Object.fromEntries(metadataFields.filter(field => own(project, field))
+    .map(field => [field, project[field]]));
+  return { kind: 'metadata', projectId: project.projectId, sourceText, metadata };
+}
+export function graphMetadataPublicationSource(project: ResearchProjectFile): PublicationSource {
+  validateResearchProject(project);
+  return metadataSource(project);
+}
+export function mechanicsMetadataPublicationSource(project: MechanicsProject): PublicationSource {
+  return metadataSource(parseMechanicsProject(encode(project, sourceLimit)));
+}
+
+// The mechanics CSV is a fixed machine-generated, unquoted result matrix,
+// never arbitrary imported CSV. Preserve every numeric token exactly in the
+// resulting JSON, and represent empty cells as null rather than zero.
+export function resultTableFromMechanicsCsv(raw: string): Table {
+  if (encoder.encode(raw).length > outputLimit) return fail();
+  const lines = raw.split(/\r?\n/), headings = lines.shift()?.split(',') ?? [];
+  if (!headings.length || headings.length > 64 || new Set(headings).size !== headings.length ||
+    !headings.every(heading => /^[A-Za-z][A-Za-z0-9_]*$/.test(heading)) || !lines.length || lines.length > 1000) return fail();
+  const units = new Set(['m', 'mm', 'mm2', 'mm3', 'mm4', 'kN', 'kNm', 'MPa', 'MPaPerMm',
+    'rad', 'deg', 'Hz', 'J', 'GPa', 'micro', 'microPerK', 'K', 'perM']);
+  const columns = headings.map((heading, i) => {
+    const cut = heading.lastIndexOf('_');
+    const hasUnit = cut > 0 && units.has(heading.slice(cut + 1));
+    return { id: 'column-' + (i + 1), label: hasUnit ? heading.slice(0, cut) : heading, unit: hasUnit ? heading.slice(cut + 1) : '' };
+  });
+  const rows = lines.map((line, i) => {
+    const values = line.split(',');
+    if (values.length !== columns.length) return fail();
+    return { id: 'row-' + (i + 1), values: Object.fromEntries(values.map((value, j) => {
+      let cell: Cell = null;
+      if (value) {
+        if (headings[j] === 'kind' || headings[j] === 'model') {
+          if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(value)) return fail();
+          cell = value;
+        } else {
+          const numeric = Number(value);
+          if (!Number.isFinite(numeric) || (Number.isInteger(numeric) && !Number.isSafeInteger(numeric)) ||
+            JSON.stringify(numeric) !== value) return fail();
+          cell = numeric;
+        }
+      }
+      return [columns[j].id, cell];
+    })) };
+  });
+  return { columns, rows };
+}
+
+// The result snapshot is temporary and includes the original private project
+// only in the review source. It never mutates the selected project's storage.
+export function mechanicsPublicationSource(project: MechanicsProject): PublicationSource {
+  const validated = parseMechanicsProject(encode(project, sourceLimit));
+  const workspace = projectWorkspace(validated);
+  const study = workspace.cases.find(item => item.id === workspace.selected)!;
+  const table = resultTableFromMechanicsCsv(csv(calculate(study)));
+  const resource = { resourceId: 'urn:omi:temporary:reviewed-result-table', resourceType: tableType,
+    schemaVersion: '1', mediaType: 'application/json' };
+  if (validated.resources.some(item => item.resourceId === resource.resourceId)) return fail();
+  const source = { ...validated, resources: [...validated.resources, { ...resource,
+    inline: { ...table, sourceResource: mechanicsSelection(validated), sourceCaseId: study.id } }] };
+  return { kind: 'result-table', projectId: validated.projectId, resource, sourceText: encode(source, sourceLimit), table };
+}
+function distinct(ids: string[], max: number, allowEmpty = false) {
+  if ((!allowEmpty && !ids.length) || ids.length > max || !ids.every(ref) || new Set(ids).size !== ids.length) fail();
+}
+export function emptySelection(source: PublicationSource): PublicationSelection {
+  return source.kind === 'graph' ? { kind: 'graph', nodes: [], edges: [] } :
+    source.kind === 'result-table' ? { kind: 'result-table', columns: [], rows: [] } : { kind: 'metadata', fields: [] };
+}
+// Deselecting a node narrows the edge selection, never adds endpoints.
+export function toggleGraphNode(selection: GraphSelection, graph: GraphWorkspace, id: string, checked: boolean): GraphSelection {
+  const nodes = checked ? [...selection.nodes.filter(item => item.id !== id), { id, includeLabel: false }]
+    : selection.nodes.filter(item => item.id !== id);
+  const ids = new Set(nodes.map(item => item.id));
+  const allowed = new Set(graph.edges.filter(edge => ids.has(edge.from) && ids.has(edge.to)).map(edge => edge.id));
+  return { ...selection, nodes, edges: selection.edges.filter(edge => allowed.has(edge.id)) };
+}
+function graphProjection(graph: GraphWorkspace, selection: GraphSelection): PublicGraph {
+  if (!exact(selection, ['kind', 'nodes', 'edges']) || !selection.nodes.every(item => exact(item, ['id', 'includeLabel'])) ||
+      !selection.edges.every(item => exact(item, ['id', 'includeLabel']))) return fail();
+  distinct(selection.nodes.map(item => item.id), publicationLimits.nodes);
+  distinct(selection.edges.map(item => item.id), publicationLimits.edges, true);
+  if (!isGraphWorkspace(graph) || graph.edges.some(edge => edge.from === edge.to)) return fail();
+  const nodeMap = new Map(graph.nodes.map(node => [node.id, node]));
+  const edgeMap = new Map(graph.edges.map(edge => [edge.id, edge]));
+  const ids = new Map<string, string>();
+  const nodes = selection.nodes.map((item, index) => {
+    const node = nodeMap.get(item.id);
+    if (!node || typeof item.includeLabel !== 'boolean' || (item.includeLabel && !text(node.label, 1000))) return fail();
+    const id = 'n' + (index + 1);
+    ids.set(item.id, id);
+    return { id, kind: node.kind, ...(item.includeLabel ? { label: node.label } : {}) };
+  });
+  const edges = selection.edges.map((item, index) => {
+    const edge = edgeMap.get(item.id);
+    if (!edge || typeof item.includeLabel !== 'boolean' || (item.includeLabel && !text(edge.label, 1000))) return fail();
+    const from = ids.get(edge.from), to = ids.get(edge.to);
+    if (!from || !to) return fail();
+    return { id: 'e' + (index + 1), from, to, kind: edge.kind, directed: edge.directed,
+      pedigree: edge.pedigree, certainty: edge.certainty, ...(item.includeLabel ? { label: edge.label } : {}) };
+  });
+  return { kind: 'graph', nodes, edges };
+}
+function tableProjection(table: Table, selection: TableSelection): PublicTable {
+  if (!exact(selection, ['kind', 'columns', 'rows'])) return fail();
+  distinct(selection.columns, publicationLimits.columns);
+  distinct(selection.rows, publicationLimits.rows);
+  const cm = new Map(table.columns.map(column => [column.id, column]));
+  const rm = new Map(table.rows.map(row => [row.id, row]));
+  if (cm.size !== table.columns.length || rm.size !== table.rows.length) return fail();
+  const columns = selection.columns.map(id => {
+    const column = cm.get(id);
+    if (!column || !text(column.label, 200) || !column.label.trim() || !text(column.unit, 64)) return fail();
+    return { label: column.label, unit: column.unit };
+  });
+  const rows = selection.rows.map(id => {
+    const row = rm.get(id);
+    if (!row) return fail();
+    return selection.columns.map(column => {
+      if (!own(row.values, column)) return fail();
+      const value = row.values[column];
+      if (!(value === null || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+        || (typeof value === 'string' && text(value, 500)))) return fail();
+      return value;
+    });
+  });
+  return { kind: 'result-table', columns, rows };
+}
+function metadataProjection(project: Record<string, unknown>, selection: MetadataSelection) {
+  if (!exact(selection, ['kind', 'fields']) || !selection.fields.every(field => metadataFields.includes(field))) return fail();
+  distinct(selection.fields, metadataFields.length);
+  const metadata = Object.fromEntries(selection.fields.map(field => {
+    if (!own(project, field)) return fail();
+    const value = project[field];
+    const nonempty = (item: unknown, limit: number): item is string =>
+      typeof item === 'string' && !!item.trim() && text(item, limit);
+    const valid = field === 'title' ? nonempty(value, 1000) : field === 'description' ? nonempty(value, 4000) :
+      field === 'language' ? typeof value === 'string' && /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}$/.test(value) :
+      Array.isArray(value) && value.length > 0 && value.length <= 32 && value.every(item => nonempty(item, 200));
+    if (!valid) return fail();
+    return [field, value];
+  }));
+  return encode({ format: 'omi-public-project-metadata', version: '0.1.0', metadata }, 64 * 1024);
+}
+function materialize(source: PublicationSource, selection: PublicationSelection): string {
+  // Always derive from the exact serialized source, not the mutable UI list.
+  const parsed = JSON.parse(source.sourceText) as Record<string, unknown> & { projectId: string; resources: (Resource & { inline: unknown })[] };
+  if (parsed.projectId !== source.projectId) return fail();
+  if (source.kind === 'metadata') return selection.kind === 'metadata' ? metadataProjection(parsed, selection) : fail();
+  const resource = parsed.resources.find(item => item.resourceId === source.resource.resourceId);
+  if (!resource || parsed.projectId !== source.projectId ||
+    JSON.stringify(descriptor(resource)) !== JSON.stringify(source.resource)) return fail();
+  let projection: PublicProjection;
+  if (source.kind === 'graph' && selection.kind === 'graph' && resource.resourceType === GRAPH_RESOURCE_TYPE &&
+    resource.schemaVersion === 'omi-research-graph/1' && resource.mediaType === 'application/json' && isGraphWorkspace(resource.inline)) {
+    projection = graphProjection(resource.inline, selection);
+  } else if (source.kind === 'result-table' && selection.kind === 'result-table' &&
+    resource.resourceType === tableType && resource.schemaVersion === '1' && resource.mediaType === 'application/json') {
+    projection = tableProjection(resource.inline as Table, selection);
+  } else return fail();
+  const artifact: PublicArtifact = { format: 'omi-public-project-resource', version: '0.1.0', projection };
+  return encode(artifact, outputLimit);
+}
+
+export async function previewPublication(source: PublicationSource, selection: PublicationSelection): Promise<Review> {
+  const selectionText = encode(selection, decisionLimit);
+  const outputText = materialize(source, JSON.parse(selectionText) as PublicationSelection);
+  const [sourceSha256, outputSha256] = await Promise.all([sha256(source.sourceText), sha256(outputText)]);
+  return Object.freeze({ source, sourceText: source.sourceText, selectionText, outputText, sourceSha256, outputSha256, sizeBytes: encoder.encode(outputText).length });
+}
+// The same decision shape is accepted by the independent SPEC-360 reference
+// reviewer. This is a local explicit consent record, not a signature.
+export function approvePublication(review: Review, source: PublicationSource, selection: PublicationSelection, consent: boolean) {
+  if (!consent || review.source !== source || review.sourceText !== source.sourceText || review.selectionText !== encode(selection, decisionLimit) ||
+      review.outputText !== materialize(source, selection)) return fail();
+  const binding = { projectId: source.projectId, sourceSha256: review.sourceSha256,
+    outputSha256: review.outputSha256, audience: 'public' as const, disposition: 'approve' as const };
+  const reviewed = JSON.parse(review.selectionText) as PublicationSelection;
+  let decision: ResourceDecision | MetadataDecision;
+  if (source.kind === 'metadata' && reviewed.kind === 'metadata')
+    decision = { profile: metadataProfile, ...binding, fields: reviewed.fields };
+  else if (source.kind !== 'metadata' && reviewed.kind !== 'metadata')
+    decision = { profile: publicationProfile, ...binding, resource: { ...source.resource }, selection: reviewed };
+  else return fail();
+  return { outputText: review.outputText, decisionText: encode(decision, source.kind === 'metadata' ? 8 * 1024 : decisionLimit) };
+}

@@ -1,3 +1,4 @@
+import './research-publication.test.ts';
 import { createHash } from 'node:crypto';
 import { checkedReceipt, confirmProjectWrite, receiptLimit, reviewProjectReceipt } from '../src/modules/genealogy/projectReadback.ts';
 import assert from 'node:assert/strict';

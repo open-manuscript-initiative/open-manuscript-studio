@@ -162,6 +162,40 @@ for (const width of [1440, 390]) {
     expect(
       Buffer.from(data.imports[0].originalBase64, 'base64').toString('utf8'),
     ).toBe(gedcom);
+    // SPEC-360 reviewed export: start with no implicit selection, preview the
+    // exact public bytes, require approval and invalidate on selection change.
+    const publication = tree.locator('.research-publication');
+    await publication.getByRole('button', { name: 'Prepare public export', exact: true }).click();
+    const prepare = publication.getByRole('button', { name: 'Preview exact output', exact: true });
+    await expect(prepare).toBeDisabled();
+    await publication.getByRole('checkbox', { name: 'János Varga edited', exact: true }).check();
+    await publication.getByRole('checkbox', { name: 'Include label in public output: János Varga edited', exact: true }).check();
+    await prepare.click();
+    const saveApproved = publication.getByRole('button', { name: 'Save approved public JSON', exact: true });
+    const exactOutput = publication.locator('pre');
+    await expect(exactOutput).toBeVisible();
+    await expect(saveApproved).toBeDisabled();
+    const projected = (await exactOutput.textContent())!;
+    expect(JSON.parse(projected)).toEqual({ format: 'omi-public-project-resource', version: '0.1.0',
+      projection: { kind: 'graph', nodes: [{ id: 'n1', kind: 'person', label: 'János Varga edited' }], edges: [] } });
+    expect(projected).not.toContain('Synthetic opaque data');
+    expect(projected).not.toContain('synthetic-family.ged');
+    await publication.getByRole('checkbox', { name: 'I reviewed this exact output, including identifying data, and approve it for public release.', exact: true }).check();
+    const publishedFile = page.waitForEvent('download');
+    await saveApproved.click();
+    expect(await readFile((await (await publishedFile).path())!, 'utf8')).toBe(projected);
+    await publication.getByRole('checkbox', { name: 'Anna Varga', exact: true }).check();
+    await expect(exactOutput).toHaveCount(0);
+    await expect(saveApproved).toHaveCount(0);
+    await prepare.click();
+    await expect(exactOutput).toBeVisible();
+    await publication.getByRole('checkbox', { name: 'I reviewed this exact output, including identifying data, and approve it for public release.', exact: true }).check();
+    // A private project edit invalidates even a selected public slice.
+    await tree.getByLabel('Notes', { exact: true }).fill('Synthetic private note after approval');
+    await tree.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(saveApproved).toHaveCount(0);
+    await expect(publication.getByRole('alert')).toContainText('project or selection changed');
+    await publication.getByRole('button', { name: 'Close review', exact: true }).click();
     const overflow = await tree.evaluate((el) => ({
       width: el.clientWidth,
       scroll: el.scrollWidth,
