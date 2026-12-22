@@ -10,19 +10,30 @@ jobs:
   press-production:
     runs-on: ubuntu-latest
     # Trixie supplies Ghostscript 10.05+; Ubuntu 24.04's 10.02 is too old for this target.
-    container: public.ecr.aws/docker/library/debian:trixie-slim
+    defaults:
+      run:
+        shell: bash scripts/press-ci-container.sh {0}
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Check registry fallback and failure propagation
+        shell: bash
+        run: bash tests/press-ci-container.test.sh
+      - name: Start Debian print environment
+        id: print-env
+        shell: bash
+        run: bash scripts/press-ci-container.sh start trixie-slim
       - name: Install isolated print test tools
         run: |
           apt-get update
           # Pillow/LittleCMS remains required by the real press worker; the pixel oracle uses NumPy/PyPNG.
           apt-get install -y --no-install-recommends ca-certificates git ghostscript poppler-utils python3-pypdf python3-pil python3-numpy python3-png fonts-urw-base35
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix server ci --ignore-scripts --no-audit --no-fund
       - name: Test PDF object, pixel-oracle and print-source regression controls
@@ -39,30 +50,36 @@ jobs:
       - name: Create generated specimen directory
         run: mkdir -p "$GITHUB_WORKSPACE/press-test-output"
       - name: Produce actual PDF/X-4 and PDF/X-1a artifacts with embedded fonts, ICC, boxes and spot plate
-        working-directory: server
         env:
           OMI_RUN_PRESS_SMOKE: '1'
           PRINT_PYTHON_BIN: /usr/bin/python3
           OMI_PRESS_TEST_OUTPUT_DIR: ${{ github.workspace }}/press-test-output
-        run: node --import tsx --test src/services/pressPdf.test.ts src/services/pressPdfWorker.test.ts
-      - uses: actions/upload-artifact@v4
+        run: |
+          cd server
+          node --import tsx --test src/services/pressPdf.test.ts src/services/pressPdfWorker.test.ts
+      - uses: actions/upload-artifact@v7
         with:
           name: generated-press-specimens
           path: press-test-output/*.pdf
           if-no-files-found: error
           retention-days: 7
+      - name: Remove Debian print environment
+        if: always() && steps.print-env.outcome == 'success'
+        shell: bash
+        run: bash scripts/press-ci-container.sh stop
+
   independent-generated-press-check:
     needs: press-production
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: |
           python -m pip install --only-binary=:all: --require-hashes -r scripts/pdfx-preflight-requirements.lock
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: generated-press-specimens
           path: generated-press-specimens
@@ -77,7 +94,7 @@ jobs:
             done
           done
           exit "$failed"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: independent-generated-press-reports
@@ -88,32 +105,43 @@ jobs:
   long-issue-preview:
     name: Long issue preview and delivery
     runs-on: ubuntu-latest
-    container: public.ecr.aws/docker/library/debian:trixie
+    defaults:
+      run:
+        shell: bash scripts/press-ci-container.sh {0}
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Start Debian print environment
+        id: print-env
+        shell: bash
+        run: bash scripts/press-ci-container.sh start trixie
       - name: Install print and text verification tools
         run: |
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates ghostscript poppler-data poppler-utils python3-pypdf unzip fonts-urw-base35
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
       - run: |
           npm ci
           npm --prefix server ci
           DATABASE_URL=postgresql://test@127.0.0.1/unused IDENTITY_DATABASE_URL=postgresql://test@127.0.0.1/unused npm --prefix server run build
-          npm install --global @vivliostyle/cli@11.0.4
+          npm install --global --prefix /usr/local @vivliostyle/cli@11.0.4
           npx playwright install --with-deps chromium
-          node scripts/prepare-vivliostyle-ci-browser.mjs
+          GITHUB_ENV="$RUNNER_TEMP/press-browser.env" node scripts/prepare-vivliostyle-ci-browser.mjs
       - name: Cancel, retry, inspect all notes and compare the delivered PDF
-        shell: bash
+        id: drill
         env:
           OMI_LONG_PRESS_DRILL: '1'
           PRINT_PYTHON_BIN: /usr/bin/python3
           PRINT_ICC_PRINTER_CMYK: /usr/share/color/icc/ghostscript/default_cmyk.icc
         run: |
+          IFS= read -r browser < "$RUNNER_TEMP/press-browser.env"
+          [[ "$browser" == VIVLIOSTYLE_EXECUTABLE_BROWSER=/* ]]
+          export VIVLIOSTYLE_EXECUTABLE_BROWSER="${browser#*=}"
           export PRINT_ICC_PRINTER_CMYK_SHA256="$(sha256sum "$PRINT_ICC_PRINTER_CMYK" | cut -d' ' -f1)"
           # Only this synthetic drill invokes the wrapper. Production subprocess output stays private.
           export PRINT_PYTHON_BIN="$RUNNER_TEMP/omi-test-print-python"
@@ -129,10 +157,14 @@ jobs:
           chmod +x "$PRINT_PYTHON_BIN"
           npx playwright test e2e/print-production.spec.ts --project=desktop-chromium --workers=1 --retries=0 --reporter=list -g 'long issue preview'
       - name: Show synthetic worker failure
-        if: failure()
+        if: failure() && steps.drill.outcome == 'failure'
         run: if [ -f "$RUNNER_TEMP/press-test-error.txt" ]; then cat "$RUNNER_TEMP/press-test-error.txt"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: long-issue-delivery-${{ github.run_attempt }}
           path: test-results/**/long-issue.json
           if-no-files-found: error
+      - name: Remove Debian print environment
+        if: always() && steps.print-env.outcome == 'success'
+        shell: bash
+        run: bash scripts/press-ci-container.sh stop
