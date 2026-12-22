@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { compareResult, runDigest, sourceDigest, type SourceUnit } from '../src/editor/codeDocument.ts';
+import { linkedResultBinding } from '../src/components/code/linkedPublication.ts';
+import { runRecord } from '../src/model/runRecord.ts';
 import { createGraphWorkspace, newGraphNode, newGraphEdge } from '../src/modules/genealogy/model.ts';
 import { createResearchProjectFile } from '../src/modules/genealogy/projectFile.ts';
 import { createMechanicsProject } from '../src/modules/mechanics/project.ts';
@@ -346,4 +349,90 @@ test('SPEC-360: invalid chart axes, ordering, missing numbers and unusable secto
   for (const columns of [['column-2'], ['column-2', 'column-1'], ['column-1']])
     await assert.rejects(previewPublication(chart('line', '1'), { ...codeSlice, columns }));
   await assert.rejects(previewPublication(chart('line', '1'), { ...codeSlice, rows: ['row-2', 'row-1'] }));
+});
+
+const origin = { manuscriptId: 'private-manuscript', sourceId: 'private-source' };
+const base = hash('entry');
+function linkedFixture() {
+  const run = runRecord('python', 'private-entry.py', base);
+  return { id: 'private-result', linked: true, status: 'current', data: {
+    kind: 'table' as const, cells: structuredClone(codeCells), headerRows: 1,
+    sourceCodeBlockId: origin.sourceId, sourceCodeDigest: base, sourceCodeRun: run,
+  } };
+}
+
+test('SPEC-360: a stored result needs a current dependency check and a consistent applied run', () => {
+  const item = linkedFixture();
+  const bind = (value: Parameters<typeof linkedResultBinding>[1]) => linkedResultBinding(origin, value, 'python', base);
+  assert.ok(bind(item));
+  for (const status of ['missingSource', 'unverified', 'outdated', undefined]) assert.equal(bind({ ...item, status }), undefined);
+  assert.equal(bind({ ...item, linked: false }), undefined);
+  assert.equal(bind({ ...item, id: origin.sourceId }), undefined);
+  assert.equal(linkedResultBinding(origin, item, 'sql', base), undefined);
+  assert.equal(linkedResultBinding(origin, item, 'python', hash('draft')), undefined);
+  const run = item.data.sourceCodeRun;
+  for (const change of [{ sourceCodeBlockId: 'another' }, { sourceCodeDigest: 'linked:' + base },
+    { sourceCodeDigest: hash('other') }, { sourceCodeInputs: [''] }, { sourceCodeRun: undefined },
+    { sourceCodeRun: { ...run, runtime: 'unknown' } }, { sourceCodeRun: { ...run, digest: hash('another') } }]) {
+    assert.equal(bind({ ...item, data: { ...item.data, ...change } }), undefined);
+  }
+});
+
+test('SPEC-360: stored tables and charts bind document, blocks, run, dependencies and omitted cells privately', async () => {
+  for (const kind of ['table', 'chart'] as const) {
+    const item = linkedFixture();
+    const data = { ...item.data, kind, chartType: 'bar' as const, sourceCodeInputs: ['private-input'],
+      sourceCodeDigest: hash('resolved files'), sourceCodeRun: { ...item.data.sourceCodeRun,
+        inputs: [{ path: 'private-path', digest: hash('input') }], parameters: 'private-params' } };
+    const stored = { ...item, data };
+    function source(recorded?: string, value = stored, context = origin) {
+      const binding = linkedResultBinding(context, value, 'python', base);
+      assert.ok(binding);
+      return codePublicationSource(value.data, binding, recorded);
+    }
+    const { output, evidence, record } = await savedPair(source(), codeSlice);
+    assert.doesNotMatch(await output.text(), /private-|SENSITIVE|excluded/);
+    assert.doesNotMatch(record, /private-(manuscript|source|result|entry|input|path|params)/);
+    assert.equal(await verifyPublication(output, evidence, source), 'match');
+    const changed = (value = stored, context = origin) =>
+      verifyPublication(output, evidence, recorded => source(recorded, value, context));
+    assert.equal(await changed(stored, { ...origin, manuscriptId: 'other' }), 'differentSource');
+    assert.equal(await changed({ ...stored, id: 'other' }), 'differentSource');
+    assert.equal(await changed({ ...stored, data: { ...data, sourceCodeBlockId: 'other' } },
+      { ...origin, sourceId: 'other' }), 'differentSource');
+    for (const delta of [{ sourceCodeDigest: hash('new') }, { sourceCodeInputs: ['other'] },
+      { sourceCodeRun: { ...data.sourceCodeRun, parameters: 'changed' } }]) {
+      assert.equal(await changed({ ...stored, data: { ...data, ...delta } }), 'differentSource');
+    }
+    data.cells[2][2] = 'other private note';
+    assert.equal(await changed(), 'differentSource');
+  }
+});
+
+test('SPEC-360: a changed or ambiguous import blocks stored publication but an unrelated edit does not', () => {
+  const files: SourceUnit[] = [
+    { id: origin.sourceId, name: 'main.py', language: 'python', source: 'import totals' },
+    { id: 'dependency', name: 'totals.py', language: 'python', source: 'count = 12' },
+    { id: 'other', name: 'other.py', language: 'python', source: '' },
+  ];
+  const digest = sourceDigest('python', files[0].source);
+  const keys = ['totals.py'];
+  const item = linkedFixture();
+  const data = { ...item.data, sourceCodeInputs: keys, sourceCodeDigest: runDigest(digest, keys, files),
+    sourceCodeRun: runRecord('python', 'main.py', digest, keys, files) };
+  function binding() {
+    const status = compareResult(data, runDigest(digest, data.sourceCodeInputs, files));
+    return linkedResultBinding(origin, { ...item, data, status }, 'python', digest);
+  }
+  const initial = binding();
+  assert.ok(initial);
+  files[2].source = 'other = 1';
+  assert.equal(binding(), initial);
+  files[1].source = 'count = 13';
+  assert.equal(binding(), undefined);
+  files[1].source = 'count = 12';
+  files[2].name = 'totals.py';
+  assert.equal(binding(), undefined);
+  files.splice(1);
+  assert.equal(binding(), undefined);
 });

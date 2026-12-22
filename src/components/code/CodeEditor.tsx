@@ -1085,7 +1085,9 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
               }} />}
           {outdated > 0 && <div className="code-outdated" role="status">{copy.changedCode} ({outdated})</div>}
           {preview?.sourceId && preview.targets.length > 0 &&
-            <ResultLinks locale={locale} targets={preview.targets} onChange={changeLink} busy={busy} />}
+            <ResultLinks key={preview.sourceId} locale={locale} targets={preview.targets} onChange={changeLink} busy={busy}
+              language={language} digest={digest} preferredId={target?.preferredId}
+              publication={current && !busy && !draft && !otherDrafts && !invalidPath ? preview.publication : undefined} />}
           {selection && <ActionPanel key={revision} lang={lang} files={actionFiles} workspace={workspace} selection={selection}
             locate={(anchor, head) => {
               const editor = view.current;

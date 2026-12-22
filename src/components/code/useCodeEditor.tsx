@@ -1,5 +1,6 @@
 import type { FindOptions } from '../../model/projectSearch';
-import { activeSharedResults } from './beforePublication';
+import type { LinkedPublication } from './linkedPublication';
+import { activeSharedResults, hasLocalResultsOwner, subscribeResultsOwner } from './beforePublication';
 import { sharedWritable } from './sharedResults';
 import { createContext, lazy, Suspense, useState } from 'react';
 import { useStudioStore } from '../../app/useStudioStore';
@@ -19,6 +20,7 @@ export type CodeTarget = null | {
   project: boolean;
   sourceId?: string;
   preferredId?: string;
+  publication?: LinkedPublication;
   // A new Project file needs an identity for preview checks before it is stored.
   newSource?: { id: string; name?: string; entryId?: string };
   // Transient output carried across an explicit editor navigation, never serialized.
@@ -61,8 +63,31 @@ function captureTarget(append = false): CodeTarget {
   const { $from, $to } = snapshot.selection;
   if (!append && (!$from.depth || !$to.depth) && !selectedVisual(snapshot)) return null;
   const results = canInsertVisual() ? refreshTargets(snapshot) : undefined;
+  const sourceId = append ? undefined : selectedSourceId(snapshot);
+  // A replaced owner or remote update can precede the editor transaction.
+  // Expire the open review immediately, including while a save dialog is up.
+  let expired = false;
   return {
-    block, project, sourceId: append ? undefined : selectedSourceId(snapshot), canInsertVisual: results !== undefined,
+    block, project, sourceId, canInsertVisual: results !== undefined,
+    publication: sourceId && results?.some(item => item.linked) ? {
+      manuscriptId: id, sourceId,
+      current: () => !expired && available() === true && canInsertVisual() && editor.state.doc === snapshot.doc &&
+        (shared ? activeSharedResults(id) === shared && sharedWritable(shared) &&
+          !shared.provider.hasUnsyncedChanges : hasLocalResultsOwner(id)),
+      subscribe(notify) {
+        const expire = () => { expired = true; notify(); };
+        const unsubscribe = [useStudioStore.subscribe(notify), useFormattingStore.subscribe(notify), subscribeResultsOwner(expire)];
+        editor.on('transaction', notify);
+        editor.on('destroy', notify);
+        shared?.document.on('update', expire);
+        return () => {
+          unsubscribe.forEach(stop => stop());
+          editor.off('transaction', notify);
+          editor.off('destroy', notify);
+          shared?.document.off('update', expire);
+        };
+      },
+    } : undefined,
     newSource: append ? { id: crypto.randomUUID() } : undefined,
     workspace: project && block?.attrs.language !== 'output' ? {
       doc: snapshot.doc, results,

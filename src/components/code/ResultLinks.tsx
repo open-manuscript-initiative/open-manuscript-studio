@@ -1,6 +1,7 @@
 import { computation } from '../../i18n/computation';
 import { validRun } from '../../model/runRecord';
-import { useState } from 'react';
+import { lazy, Suspense, useState, useSyncExternalStore } from 'react';
+import { linkedResultBinding, type LinkedPublication } from './linkedPublication';
 import { Link2, Unlink2 } from 'lucide-react';
 import type { RefreshTarget } from '../../editor/codeDocument';
 import type { DataVisual } from '../../model/refreshVisualData';
@@ -34,19 +35,45 @@ export function ResultOptions({ targets, locale }: Props) {
   ));
 }
 
-export function ResultLinks({ targets, locale, onChange, busy }: Props & {
+const Review = lazy(() => import('./CodeResultReview'));
+
+interface ReviewProps {
+  language: string;
+  digest?: string;
+  publication?: LinkedPublication;
+}
+
+function StoredResult({ item, locale, publication, language, digest }: ReviewProps & {
+  item: RefreshTarget; locale: string; publication: LinkedPublication;
+}) {
+  const copy = codeEditorCopy(locale);
+  const current = useSyncExternalStore(publication.subscribe, publication.current);
+  if (!current) return <p role="status">{copy.stale}</p>;
+  const binding = linkedResultBinding(publication, item, language, digest);
+  if (!binding) return <p>{copy.refreshStored}</p>;
+  return <>
+    <p>{copy.storedResult}</p>
+    <Suspense fallback={<span role="status">…</span>}>
+      <Review locale={locale} visual={item.data} runText={() => binding} current={publication.current} />
+    </Suspense>
+  </>;
+}
+
+export function ResultLinks({ targets, locale, onChange, busy, preferredId, ...review }: Props & ReviewProps & {
+  preferredId?: string;
   onChange: (id: string, enabled: boolean) => void;
   busy: boolean;
 }) {
   const copy = codeEditorCopy(locale);
-  const [id, setId] = useState('');
+  const [id, setId] = useState(preferredId ?? '');
+  const [expanded, setExpanded] = useState(false);
   const linked = targets.filter(item => item.linked);
   const item = targets.find(target => target.id === id) ?? linked[0] ?? targets[0];
   if (!item) return null;
   const run = item.data.sourceCodeRun;
   const calc = computation(locale);
   const Icon = item.linked ? Unlink2 : Link2;
-  return <details className="code-links">
+  return <details className="code-links" onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>{copy.links} ({linked.length})</summary>
     <div className="code-tools">
       <select aria-label={copy.chooseLink} value={item.id} onChange={event => setId(event.target.value)}>
@@ -57,6 +84,11 @@ export function ResultLinks({ targets, locale, onChange, busy }: Props & {
         {item.linked ? copy.unlink : item.data.sourceCodeBlockId ? copy.relink : copy.link}
       </button>
     </div>
+    {expanded && item.linked && <div className="code-result-actions">
+      {review.publication
+        ? <StoredResult key={item.id} {...review} publication={review.publication} item={item} locale={locale} />
+        : <p>{copy.resolveStored}</p>}
+    </div>}
     {validRun(run) && <details className="code-run-record">
       <summary>{calc.record}</summary>
       <p>{calc.engine} · {run.runtime} · {run.at}</p>
