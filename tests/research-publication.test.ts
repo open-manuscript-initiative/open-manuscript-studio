@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { previewChart, previewPage, previewSize } from '../src/modules/researchPublication/previewPage.ts';
 import { keyComparison } from '../src/modules/researchPublication/keyComparison.ts';
 import { compareResult, runDigest, sourceDigest, type SourceUnit } from '../src/editor/codeDocument.ts';
 import { linkedResultBinding } from '../src/components/code/linkedPublication.ts';
@@ -605,4 +606,61 @@ test('SPEC-360: keyed diagnostics cover the complete public row limit without ex
   assert.equal(result.modified, 500);
   assert.deepEqual(result.changes[499], { approved: 500, saved: 500, reordered: false, columns: [3] });
   assert.doesNotMatch(JSON.stringify(result), /private-|untrusted/);
+});
+
+test('SPEC-360: the preview reaches row 500, searches only exported cells and keeps public positions', async () => {
+  const cells = [['Name', 'Count', 'Private'], ['Skipped', '0', 'hidden'],
+    ...Array.from({ length: 500 }, (_, i) => [i % 2 ? 'Ősz' : 'Tavasz', String(i + 1), 'hidden'])];
+  const source = codePublicationSource({ kind: 'table', headerRows: 1, cells }, 'PRIVATE PROGRAM');
+  const review = await previewPublication(source, { ...codeSlice, rows: cells.slice(2).map((_, i) => 'row-' + (i + 2)) });
+  const { projection } = JSON.parse(review.outputText);
+  const size = previewSize(projection);
+  const last = previewPage(projection.rows, '', 12, size);
+  assert.equal(last.pages, 13);
+  assert.equal(last.items.length, 20);
+  assert.deepEqual(last.items.at(-1), { index: 499, value: ['Ősz', '500'] });
+  const matches = previewPage(projection.rows, ' O\u030BSZ ', 6, size);
+  assert.equal(matches.count, 250);
+  assert.equal(matches.items[0].index, 481);
+  for (const q of ['hidden', 'skipped', 'PRIVATE PROGRAM']) assert.equal(previewPage(projection.rows, q, 0, size).count, 0);
+  assert.equal(JSON.stringify(projection), JSON.stringify(JSON.parse(review.outputText).projection));
+});
+
+test('SPEC-360: graph search includes public edge fields but excludes withheld labels', async () => {
+  const review = await previewPublication(graphPublicationSource(graphFixture()), graphSelection);
+  const { projection } = JSON.parse(review.outputText);
+  const size = previewSize(projection);
+  assert.equal(previewPage(projection.nodes, 'Márton', 0, size).count, 0);
+  assert.equal(previewPage(projection.nodes, 'ÁGNES', 0, size).items[0].index, 1);
+  assert.equal(previewPage(projection.edges, 'adopted', 0, size).count, 1);
+  assert.equal(previewPage(projection.edges, 'szülő', 0, size).count, 0);
+  const edges = Array.from({ length: 2000 }, (_, i) => ({ id: 'e' + (i + 1) }));
+  assert.equal(previewPage(edges, '', 99, size).items.at(-1)?.value.id, 'e2000');
+});
+
+test('SPEC-360: paged charts use visible rows and sector shares keep the full denominator', () => {
+  const columns = [{ label: 'Name', unit: '' }, { label: 'Count', unit: '' }];
+  for (const chartType of ['pie', 'donut', 'bar'] as const) {
+    const rows = Array.from({ length: 13 }, (_, i) => ['A', i === 12 ? '0,5' : '1']);
+    const chart = { kind: 'result-chart' as const, chartType, columns, rows };
+    const size = previewSize(chart);
+    const last = previewPage(rows, '', 1, size);
+    const { data: { cells }, grouped } = previewChart(chart, last.items, 'Other');
+    if (chartType === 'bar') {
+      assert.equal(grouped, false);
+      assert.deepEqual(cells.slice(1), [['A', '0,5']]);
+      const blank = { ...chart, rows: rows.map(row => ['', row[1]]) };
+      assert.equal(previewChart(blank, previewPage(blank.rows, '', 1, size).items, 'Other').data.cells[1][0], '13');
+    } else {
+      assert.equal(grouped, true);
+      assert.deepEqual(cells.at(-1), ['Other', '9']);
+      const filtered = previewPage(rows, '0,5', 0, size);
+      const { data } = previewChart(chart, filtered.items, 'Other');
+      assert.deepEqual(data.cells.slice(1), [['A', '0.5'], ['Other', '12']]);
+      assert.equal(rows[12][1], '0,5');
+      const large = { ...chart, rows: [['A', '1e308'], ['B', '1e308'], ['C', '1e308']] };
+      assert.deepEqual(previewChart(large, previewPage(large.rows, 'B', 0, size).items, 'Other').data.cells.slice(1),
+        [['B', '1'], ['Other', '2']]);
+    }
+  }
 });

@@ -1,4 +1,9 @@
 const en = {
+  findPreview: 'Search preview', page: 'Page', noMatches: 'No matches.',
+  previewFilterHint: 'Search only filters this view. The export still contains all selected records.',
+  otherRows: 'Other rows',
+  sectorHint: 'The last legend entry combines all selected rows outside this page. Shares use the full selection.',
+  chartPageHint: 'The chart shows only the rows on this page. Its scale can change between pages.',
   byKey: 'Compare rows by key', keyColumns: 'Key columns',
   keyHint: 'Choose one or more columns that together identify each row. A changed key counts as one removal and one addition.',
   keyScope: 'Order is compared among shared keys. A row can move and change. This comparison cannot approve a file or restore a selection.',
@@ -50,6 +55,11 @@ const en = {
   clear: 'Clear selection',
 };
 const hu: typeof en = {
+  findPreview: 'Keresés az előnézetben', page: 'Oldal', noMatches: 'Nincs találat.',
+  previewFilterHint: 'A keresés csak az előnézetet szűri. A mentett fájl minden kijelölt rekordot tartalmaz.',
+  otherRows: 'Többi sor',
+  sectorHint: 'A jelmagyarázat utolsó eleme az ezen az oldalon kívüli összes kijelölt sor összege. Az arányok a teljes kijelölésre vonatkoznak.',
+  chartPageHint: 'A diagram az aktuális oldal sorait mutatja. A lépték oldalanként változhat.',
   byKey: 'Sorok összehasonlítása kulcs alapján', keyColumns: 'Kulcsoszlopok',
   keyHint: 'Válasszon egy vagy több oszlopot, amelyek együtt egyértelműen azonosítják a sorokat. A kulcs változása egy törölt és egy új sorként jelenik meg.',
   keyScope: 'A sorrendet a közös kulcsok között vizsgáljuk. Egy sor helye és tartalma egyszerre is változhat. Az összehasonlítás nem ad jóváhagyást és nem állítja vissza a kijelölést.',
@@ -101,6 +111,11 @@ const hu: typeof en = {
   clear: 'Kijelölés törlése',
 };
 const de: typeof en = {
+  findPreview: 'Vorschau durchsuchen', page: 'Seite', noMatches: 'Keine Treffer.',
+  previewFilterHint: 'Die Suche filtert nur diese Ansicht. Der Export enthält weiterhin alle ausgewählten Datensätze.',
+  otherRows: 'Übrige Zeilen',
+  sectorHint: 'Der letzte Legendeneintrag fasst alle ausgewählten Zeilen außerhalb dieser Seite zusammen. Die Anteile beziehen sich auf die gesamte Auswahl.',
+  chartPageHint: 'Das Diagramm zeigt nur die Zeilen dieser Seite. Der Maßstab kann je nach Seite variieren.',
   byKey: 'Zeilen nach Schlüssel vergleichen', keyColumns: 'Schlüsselspalten',
   keyHint: 'Wählen Sie eine oder mehrere Spalten, die jede Zeile eindeutig identifizieren. Ein geänderter Schlüssel zählt als eine entfernte und eine neue Zeile.',
   keyScope: 'Die Reihenfolge wird für gemeinsame Schlüssel verglichen. Eine Zeile kann verschoben und geändert sein. Der Vergleich erteilt keine Freigabe und stellt keine Auswahl wieder her.',
