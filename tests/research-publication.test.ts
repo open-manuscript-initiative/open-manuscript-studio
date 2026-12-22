@@ -192,3 +192,22 @@ test('SPEC-360: metadata of the current mechanics project does not disclose the 
   assert.ok(!review.outputText.includes('private-case'));
   assert.ok(!review.outputText.includes('SYNTHETIC'));
 });
+
+test('SPEC-360: reviewed metadata rejects every C0/DEL character and URL marker without excluding Unicode text', async () => {
+  const project = graphFixture();
+  const selection = { kind: 'metadata', fields: ['description'] } as const;
+  const chosen = { kind: selection.kind, fields: [...selection.fields] };
+  for (const code of [...Array.from({ length: 32 }, (_, i) => i), 127]) {
+    project.description = 'before' + String.fromCharCode(code) + 'after';
+    const source = graphMetadataPublicationSource(project);
+    await assert.rejects(() => previewPublication(source, chosen), 'Control character ' + code);
+  }
+  for (const value of ['https://private.invalid', '//private.invalid', 'see //private.invalid',
+    'www.private.invalid', 'MAILTO:private@example.invalid', 'file:private', 'data:private']) {
+    project.description = value;
+    await assert.rejects(() => previewPublication(graphMetadataPublicationSource(project), chosen), value);
+  }
+  project.description = 'Árvíztűrő tükörfúrógép — 研究 🔎';
+  const review = await previewPublication(graphMetadataPublicationSource(project), chosen);
+  assert.equal(JSON.parse(review.outputText).metadata.description, project.description);
+});

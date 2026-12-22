@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
 import {
@@ -173,15 +173,17 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const generation = useRef(0), mounted = useRef(false);
+  // Invalidate the latest pending operation, not just the operation at mount.
+  const invalidatePending = useCallback(() => { generation.current++; }, []);
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; generation.current++; };
-  }, []);
+    return () => { mounted.current = false; invalidatePending(); };
+  }, [invalidatePending]);
   function current(token: number) {
     return mounted.current && token === generation.current && isCurrent();
   }
   function change(next: PublicationSelection) {
-    generation.current++;
+    invalidatePending();
     setSelection(next); setReview(undefined); setApproved(false); setError(''); setMessage(''); setBusy(false);
   }
   const canPreview = selection.kind === 'graph' ? selection.nodes.length > 0 :

@@ -47,7 +47,10 @@ export type Review = Readonly<{ source: PublicationSource; sourceText: string; s
 const fail = (): never => { throw new Error('publication-review'); };
 const ref = (value: string) => typeof value === 'string' && value.length > 0 && value.length <= 256;
 const text = (value: string, max: number) => typeof value === 'string' && Array.from(value).length <= max
-  && !/[\u0000-\u001f\u007f]/u.test(value) && !/[:][\/]{2}|(?:^|\s)\/\/|\b(?:www\.|mailto:|file:|data:)/iu.test(value);
+  && Array.from(value).every(character => {
+    const code = character.charCodeAt(0);
+    return code >= 32 && code !== 127;
+  }) && !/:\/{2}|(?:^|\s)\/\/|\b(?:www\.|mailto:|file:|data:)/iu.test(value);
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 const exact = (value: object, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => own(value, key));
 const validJsonString = (value: string) => !/[\uD800-\uDFFF]/u.test(value) && Array.from(value).length <= 1000000;
