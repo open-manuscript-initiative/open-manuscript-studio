@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createGraphWorkspace, newGraphNode, mergeGraphs } from '../src/modules/genealogy/model.ts';
-import { createResearchProjectFile, parseResearchProjectFile, researchProjectGraph } from '../src/modules/genealogy/projectFile.ts';
+import { createResearchProjectFile, parseResearchProjectFile, parseLinkedResearchProjectFile, serializeLinkedResearchProjectFile, researchProjectGraph } from '../src/modules/genealogy/projectFile.ts';
 import { createGraphStore } from '../src/modules/genealogy/workspaceStore.ts';
 const golden = () => JSON.parse(readFileSync(new URL('../src/schemas/fixtures/research-project-0.1.json', import.meta.url), 'utf8'));
 const now='2026-11-15T08:00:00.000Z';
@@ -28,6 +28,25 @@ test('prototype and bare graph are explicit migration inputs; original prototype
   assert.equal((result.extensions as Record<string,{source:string}>)['https://openmanuscript.org/extensions/research-project-migration/1'].source,source);
   assert.equal(parseResearchProjectFile(JSON.stringify(graph),now).projectId,graph.projectId);
   const canonical=parseResearchProjectFile(JSON.stringify(result));assert.deepEqual(canonical,result);
+});
+
+test('linked project reads and writes require an unambiguous canonical file, without implicit migration', () => {
+  const base = golden();
+  const valid = JSON.stringify(base, null, 2);
+  assert.deepEqual(parseLinkedResearchProjectFile(valid + '\n'), base);
+  assert.deepEqual(parseLinkedResearchProjectFile(serializeLinkedResearchProjectFile(base)), base);
+  const graph = createGraphWorkspace();
+  const legacy = JSON.stringify({format:'org.omi.research-project',version:1,projectId:graph.projectId,title:graph.title,
+    resources:[{id:'org.omi.genealogy-graph',schema:graph.schema,data:graph}]});
+  // The explicit import path remains available, retaining the original.
+  assert.equal(parseResearchProjectFile(legacy, now).projectId, graph.projectId);
+  assert.equal(parseResearchProjectFile(JSON.stringify(graph), now).format, 'omi-research-project');
+  for (const raw of [legacy, JSON.stringify(graph), '{"format":"ignored",' + valid.slice(1),
+    '{"opaque":{"x":1,"\\u0078":2},' + valid.slice(1),
+    '{"opaque":9007199254740993,' + valid.slice(1), '{"opaque":1e999,' + valid.slice(1)])
+    assert.throws(() => parseLinkedResearchProjectFile(raw), /linked-project-invalid/);
+  for (const opaque of [Number.NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
+    assert.throws(() => serializeLinkedResearchProjectFile({ ...base, opaque }), /linked-project-invalid/);
 });
 
 test('invalid versions, timestamps, duplicate IDs, ambiguous/unresolved resources and unsupported graph schema are rejected without mutating source', () => {

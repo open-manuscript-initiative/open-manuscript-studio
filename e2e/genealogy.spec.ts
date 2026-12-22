@@ -510,6 +510,32 @@ test('write receipts track the linked bytes across reload and never certify read
   expect(errors).toEqual([]);
 });
 
+test('ambiguous linked file stops automatic writes and can be disconnected without losing local edits', async ({ page }) => {
+  const { tree, button, name } = await createLinkedFile(page);
+  const external = await page.evaluate(async () => {
+    const handle = await (await navigator.storage.getDirectory()).getFileHandle('family.json');
+    const text = await (await handle.getFile()).text();
+    const ambiguous = '{"opaque":{"a":1,"a":2},' + text.slice(1);
+    const writer = await handle.createWritable();
+    await writer.write(ambiguous);
+    await writer.close();
+    return ambiguous;
+  });
+  await name.fill('Anna local edit');
+  await button('Save').click();
+  await expect(tree.getByText(/not a supported, unambiguous canonical OMI research project/)).toBeVisible();
+  await expect(tree.locator('.graph-receipt')).toHaveCount(0);
+  await expect(name).toHaveValue('Anna local edit');
+  await button('Disconnect cloud file').click();
+  await expect(tree.getByText('Saved on this device', { exact: true })).toBeVisible();
+  await expect(button('Disconnect cloud file')).toHaveCount(0);
+  await expect(name).toHaveValue('Anna local edit');
+  expect(await page.evaluate(async () => {
+    const handle = await (await navigator.storage.getDirectory()).getFileHandle('family.json');
+    return (await handle.getFile()).text();
+  })).toEqual(external);
+});
+
 test('same JSON with a changed final byte after writing cannot advance the common base', async ({ page }) => {
   const { tree, button, name } = await createLinkedFile(page);
   await page.evaluate(() => {

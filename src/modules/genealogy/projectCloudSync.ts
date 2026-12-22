@@ -3,7 +3,7 @@ import { sha256Hex } from '../../model/assets';
 import { graphReviewLimit, reviewGraphMerge, type Choices } from './mergeResearchGraph';
 import { graphStore } from './workspaceStore';
 import { checkedReceipt, confirmProjectWrite, type ProjectReceipt } from './projectReadback';
-import { MAX_RESEARCH_PROJECT_BYTES, parseResearchProjectFile, type ResearchProjectFile } from './projectFile';
+import { MAX_RESEARCH_PROJECT_BYTES, parseLinkedResearchProjectFile, serializeLinkedResearchProjectFile, type ResearchProjectFile } from './projectFile';
 
 export type ProjectCloudSyncStatus =
   | 'disconnected'
@@ -157,9 +157,9 @@ export async function createSyncedProjectFile(
   if (prior?.length) {
     // Refuse unrecognized files. Even formatting changes count as a different
     // file, and consent to overwrite one revision cannot cover another.
-    parseResearchProjectFile(decode(prior));
+    parseLinkedResearchProjectFile(decode(prior));
     const revision = await sha256Hex(prior);
-    if (revision !== await sha256Hex(new TextEncoder().encode(serialize(project))) && !confirmOverwrite?.())
+    if (revision !== await sha256Hex(new TextEncoder().encode(serializeLinkedResearchProjectFile(project))) && !confirmOverwrite?.())
       return false;
     if (revision !== await sha256Hex(await readBytes(target))) throw new Error('stale');
   }
@@ -325,7 +325,10 @@ export async function disconnectProjectCloudSync(key: string): Promise<void> {
   await graphStore.flush(key);
   if (value.stored && value.snapshot.status !== 'conflict') await syncLocal(value);
   if (value.snapshot.status === 'conflict') return;
-  if (value.snapshot.status === 'error') throw new Error(value.snapshot.error || 'Cloud synchronization failed.');
+  // An invalid linked file cannot be synchronized. Explicit disconnect is
+  // the recovery path; retain the local project and leave those bytes alone.
+  if (value.snapshot.status === 'error' && value.snapshot.error !== 'linked-project-invalid')
+    throw new Error(value.snapshot.error || 'Cloud synchronization failed.');
   if (value.timer) clearTimeout(value.timer);
   if (value.poll) clearInterval(value.poll);
   value.stopStore?.();
@@ -572,14 +575,14 @@ function decode(bytes: Uint8Array) {
 
 async function inspectTarget(target: SyncTarget, expected?: Uint8Array): Promise<Observation> {
   const bytes = await readBytes(target);
-  const project = parseResearchProjectFile(decode(bytes));
+  const project = parseLinkedResearchProjectFile(decode(bytes));
   const receipt = expected && await confirmProjectWrite(expected, bytes);
   const revision = receipt?.sha256 ?? await sha256Hex(bytes);
   return { project, digest: await digestProject(project), revision, size: bytes.length, receipt };
 }
 
 async function writeChecked(target: SyncTarget, project: ResearchProjectFile) {
-  const text = serialize(project);
+  const text = serializeLinkedResearchProjectFile(project);
   const expected = new TextEncoder().encode(text);
   if (expected.length > MAX_RESEARCH_PROJECT_BYTES) throw new Error('readback');
   await writeTarget(target, text);
@@ -631,10 +634,6 @@ async function hasReadWritePermission(target: SyncTarget): Promise<boolean> {
 
 async function digestProject(project: ResearchProjectFile): Promise<string> {
   return sha256Hex(new TextEncoder().encode(JSON.stringify(project)));
-}
-
-function serialize(project: ResearchProjectFile): string {
-  return `${JSON.stringify(project, null, 2)}\n`;
 }
 
 async function saveStoredTarget(key: string, value: StoredTarget): Promise<void> {

@@ -211,3 +211,14 @@ test('SPEC-360: reviewed metadata rejects every C0/DEL character and URL marker 
   const review = await previewPublication(graphMetadataPublicationSource(project), chosen);
   assert.equal(JSON.parse(review.outputText).metadata.description, project.description);
 });
+
+test('SPEC-360: the resource projection refuses identifiers outside the reference profile without blocking metadata or edits', async () => {
+  const project = graphFixture();
+  project.resources[0].resourceId = '😀'.repeat(129);
+  const before = JSON.stringify(project);
+  const source = graphPublicationSource(project);
+  await assert.rejects(() => previewPublication(source, graphSelection));
+  const metadata = await previewPublication(graphMetadataPublicationSource(project), { kind: 'metadata', fields: ['title'] });
+  assert.equal(JSON.parse(metadata.outputText).metadata.title, project.title);
+  assert.equal(JSON.stringify(project), before);
+});

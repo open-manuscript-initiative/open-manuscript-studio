@@ -8,7 +8,7 @@ export function parseReviewJson(raw: string): unknown {
     else if (!quoted && raw[i] === ':') members++;
   }
   const parsed: unknown = JSON.parse(raw, (_, value) => {
-    if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('copy');
+    if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)))) throw new Error('copy');
     if (value && typeof value === 'object' && !Array.isArray(value)) members -= Object.keys(value).length;
     return value;
   });
