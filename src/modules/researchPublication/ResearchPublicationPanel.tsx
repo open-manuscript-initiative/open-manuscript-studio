@@ -1,6 +1,6 @@
 import { KeyComparisonPanel } from './KeyComparisonPanel';
 import type { OutputDifference } from './outputDifference';
-import { ChartPreview } from '../../components/ChartPreview';
+import { ProjectionPreview } from './ProjectionPreview';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
@@ -159,25 +159,7 @@ function ArtifactPreview({ review, t }: { review: Review; t: PublicationCopy }) 
   const projection = artifact.projection;
   return <div className="research-publication-preview">
     <h3>{t.previewHeading}</h3>
-    {projection?.kind === 'graph' ? <>
-      <p>{t.nodes}: {projection.nodes.length} · {t.edges}: {projection.edges.length}</p>
-      <ul className="research-publication-summary">{projection.nodes.slice(0, 20).map(node =>
-        <li key={node.id}>{node.id} · {node.kind} · {node.label ?? t.omitted}</li>)}</ul>
-      <ul className="research-publication-summary">{projection.edges.slice(0, 20).map(edge =>
-        <li key={edge.id}>{edge.from}{edge.directed ? ' → ' : ' — '}{edge.to} · {edge.kind} · {edge.pedigree} · {edge.certainty} · {edge.label ?? t.omitted}</li>)}</ul>
-    </> : projection?.kind === 'result-table' || projection?.kind === 'result-chart' ? <>
-      {projection.kind === 'result-chart' && <ChartPreview emptyLabel={t.failed} data={{
-        kind: 'chart', chartType: projection.chartType,
-        cells: [projection.columns.map(column => column.label), ...projection.rows.map(row => row.map(String))],
-      }} />}
-      <p>{t.rows}: {projection.rows.length} · {t.columns}: {projection.columns.length}</p>
-      <div className="research-publication-table"><table>
-        <thead><tr>{projection.columns.map((column, i) => <th key={i} scope="col">
-          {column.label}{column.unit && ' [' + column.unit + ']'}</th>)}</tr></thead>
-        <tbody>{projection.rows.slice(0, 40).map((row, i) => <tr key={i}>{row.map((cell, j) =>
-          <td key={j}>{cell === null ? 'null' : String(cell)}</td>)}</tr>)}</tbody>
-      </table></div>
-    </> : null}
+    {projection && <ProjectionPreview key={review.outputSha256} projection={projection} t={t} />}
     <details open><summary>{t.exact} · {review.sizeBytes} B</summary><pre tabIndex={0}>{review.outputText}</pre></details>
     <p>SHA-256 · <code>{review.outputSha256}</code></p>
   </div>;
