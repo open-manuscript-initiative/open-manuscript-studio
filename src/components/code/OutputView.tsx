@@ -1,3 +1,4 @@
+import { CodeOutputActions } from './CodeOutputActions';
 import { useMemo, useState } from 'react';
 import { ChartNoAxesCombined, FileOutput, Table2 } from 'lucide-react';
 import type { CodeLanguage, CodeOutput } from '../../editor/codeDocument';
@@ -12,6 +13,7 @@ import { chartLabels, chartResult, readDataOutput, tableResult } from './visualO
 
 interface Props {
   output: string;
+  runText?: () => string;
   language: CodeLanguage;
   locale: string;
   copy: ReturnType<typeof codeEditorCopy>;
@@ -19,7 +21,7 @@ interface Props {
   destination?: CodeTarget;
 }
 
-export function OutputView({ output, language, locale, copy, insert, destination }: Props) {
+export function OutputView({ output, runText, language, locale, copy, insert, destination }: Props) {
   const canInsertVisual = destination?.canInsertVisual;
   const targets = destination?.targets ?? [];
   const visual = useMemo(() => getVisualElementsCopy(locale), [locale]);
@@ -94,6 +96,9 @@ export function OutputView({ output, language, locale, copy, insert, destination
         </>}
         {result?.caption && <small>{result.caption}</small>}
       </div>}
+    <CodeOutputActions locale={locale} output={output} runText={runText}
+      current={destination?.workspace?.current}
+      visual={result && incoming && typeof incoming !== 'string' ? incoming : undefined} />
     {insert && target && canInsertVisual && result && incoming && (
       <div className="code-output-actions">
         {destination?.block && <button type="button" onClick={() => insert(incoming, true, target.id)}>

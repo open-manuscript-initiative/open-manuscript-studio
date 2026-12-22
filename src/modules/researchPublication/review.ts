@@ -1,3 +1,6 @@
+import type { OmiChartBlockData, OmiChartType, OmiTableBlockData } from '../../types/omi';
+import { strictChartNumber } from '../../model/visualBlocks';
+import { sha256HexSync } from '../../model/stateDigest';
 import { parseReviewJson } from '../genealogy/parseReviewJson';
 import { isGraphWorkspace, type GraphWorkspace } from '../genealogy/model';
 import { GRAPH_RESOURCE_TYPE, validateResearchProject, type ResearchProjectFile } from '../genealogy/projectFile';
@@ -11,6 +14,7 @@ type MetadataField = typeof metadataFields[number];
 export const publicationLimits = { nodes: 1000, edges: 2000, columns: 24, rows: 500 } as const;
 const sourceLimit = 8 * 1024 * 1024, outputLimit = 256 * 1024, decisionLimit = 128 * 1024;
 const encoder = new TextEncoder();
+const chartTypeId = 'org.example.result-chart';
 const tableType = 'org.example.result-table';
 type Resource = { resourceId: string; resourceType: string; schemaVersion: string; mediaType: string };
 export type GraphChoice = { id: string; includeLabel: boolean };
@@ -21,7 +25,7 @@ export type PublicationSelection = GraphSelection | TableSelection | MetadataSel
 type Cell = string | number | boolean | null;
 type Column = { id: string; label: string; unit: string };
 type Row = { id: string; values: Record<string, Cell> };
-type Table = { columns: Column[]; rows: Row[] };
+type Table = { chartType?: OmiChartType; columns: Column[]; rows: Row[] };
 type Base = Readonly<{ projectId: string; sourceText: string }>;
 type ResourceBase = Base & { resource: Readonly<Resource> };
 export type PublicationSource = (ResourceBase & { kind: 'graph'; graph: GraphWorkspace }) |
@@ -33,7 +37,8 @@ export type PublicGraph = {
   edges: { id: string; from: string; to: string; kind: string; directed: boolean; pedigree: string; certainty: string; label?: string }[];
 };
 export type PublicTable = { kind: 'result-table'; columns: { label: string; unit: string }[]; rows: Cell[][] };
-export type PublicProjection = PublicGraph | PublicTable;
+type PublicChart = Omit<PublicTable, 'kind'> & { kind: 'result-chart'; chartType: OmiChartType };
+export type PublicProjection = PublicGraph | PublicTable | PublicChart;
 type PublicArtifact = { format: 'omi-public-project-resource'; version: '0.1.0'; projection: PublicProjection };
 type ResourceDecision = {
   profile: typeof publicationProfile; projectId: string; sourceSha256: string; outputSha256: string;
@@ -159,6 +164,37 @@ export function mechanicsPublicationSource(project: MechanicsProject): Publicati
     inline: { ...table, sourceResource: mechanicsSelection(validated), sourceCaseId: study.id } }] };
   return { kind: 'result-table', projectId: validated.projectId, resource, sourceText: encode(source, sourceLimit), table };
 }
+// Capture only the current result matrix. Neither the source program nor the
+// raw console stream is embedded in the evidence. The digest binds both.
+export function codePublicationSource(result: OmiChartBlockData | OmiTableBlockData, runText: string,
+  recorded?: string): PublicationSource {
+  const { cells } = result;
+  const header = result.kind === 'chart' || result.headerRows === 1;
+  const width = cells[0]?.length ?? 0;
+  if (!runText || width < 1 || width > 64 || cells.length <= Number(header) || cells.length > 1000 + Number(header)
+    || cells.some(row => row.length !== width || row.some(cell => typeof cell !== 'string'))
+    || (result.kind === 'table' && ![0, 1].includes(result.headerRows ?? 0))) return fail();
+  const columns = cells[0].map((heading, i) => ({
+    id: 'column-' + (i + 1), label: header && heading.trim() ? heading : String(i + 1), unit: '',
+  }));
+  const rows = cells.slice(Number(header)).map((row, i) => ({
+    id: 'row-' + (i + 1), values: Object.fromEntries(columns.map((column, j) => [column.id, row[j]])),
+  }));
+  const table: Table = result.kind === 'chart' ? { chartType: result.chartType, columns, rows } : { columns, rows };
+  const digest = sha256HexSync(encoder.encode(runText));
+  const projectId = 'urn:omi:code-run:' + digest;
+  const resource = { resourceId: 'urn:omi:temporary:code-result', resourceType: result.kind === 'chart' ? chartTypeId : tableType,
+    schemaVersion: '1', mediaType: 'application/json' };
+  // Only the envelope creation time comes from prior evidence on readback.
+  // Rebuild every data field and the digest from the current successful run.
+  const at: unknown = recorded === undefined ? new Date().toISOString()
+    : (parseReviewJson(recorded) as { createdAt?: unknown }).createdAt;
+  if (typeof at !== 'string' || at.length !== 24 || new Date(at).toISOString() !== at) return fail();
+  const snapshot = { format: 'omi-research-project', version: '0.1.0', projectId,
+    title: 'Code result', createdAt: at, updatedAt: at, resources: [{ ...resource, inline: table }] };
+  return { kind: 'result-table', projectId, resource, sourceText: encode(snapshot, sourceLimit), table };
+}
+
 function distinct(ids: string[], max: number, allowEmpty = false) {
   if ((!allowEmpty && !ids.length) || ids.length > max || !ids.every(ref) || new Set(ids).size !== ids.length) fail();
 }
@@ -225,6 +261,32 @@ function tableProjection(table: Table, selection: TableSelection): PublicTable {
   });
   return { kind: 'result-table', columns, rows };
 }
+function chartProjection(table: Table, selection: TableSelection): PublicChart {
+  const type = table.chartType;
+  if (!type || !['bar', 'horizontal-bar', 'stacked-bar', 'stacked-100', 'line', 'area', 'pie', 'donut', 'scatter', 'radar'].includes(type)
+      || selection.columns[0] !== table.columns[0]?.id || selection.columns.length < 2) return fail();
+  const { columns, rows } = tableProjection(table, selection);
+  const ordered = (items: { id: string }[], ids: string[]) => {
+    const chosen = new Set(ids);
+    return items.filter(item => chosen.has(item.id)).every((item, index) => ids[index] === item.id);
+  };
+  if (!ordered(table.columns, selection.columns) || !ordered(table.rows, selection.rows)) return fail();
+  const pie = type === 'pie' || type === 'donut';
+  if ((pie && columns.length !== 2) || (type === 'scatter' && columns.length !== 3)) return fail();
+  let positive = false;
+  for (const row of rows) {
+    if (typeof row[0] !== 'string') return fail();
+    for (const cell of row.slice(1)) {
+      if (typeof cell !== 'string' || (cell.includes(',') && !/^[+-]?\d+,\d{1,2}$/.test(cell.trim()))) return fail();
+      const n = strictChartNumber(cell);
+      if (n === undefined || (pie && n < 0)) return fail();
+      if (n > 0) positive = true;
+    }
+  }
+  if (pie && !positive) return fail();
+  return { kind: 'result-chart', chartType: type, columns, rows };
+}
+
 function metadataProjection(project: Record<string, unknown>, selection: MetadataSelection) {
   if (!exact(selection, ['kind', 'fields']) || !selection.fields.every(field => metadataFields.includes(field))) return fail();
   distinct(selection.fields, metadataFields.length);
@@ -259,6 +321,9 @@ function materialize(source: PublicationSource, selection: PublicationSelection)
   } else if (source.kind === 'result-table' && selection.kind === 'result-table' &&
     resource.resourceType === tableType && resource.schemaVersion === '1' && resource.mediaType === 'application/json') {
     projection = tableProjection(resource.inline as Table, selection);
+  } else if (source.kind === 'result-table' && selection.kind === 'result-table' &&
+    resource.resourceType === chartTypeId && resource.schemaVersion === '1' && resource.mediaType === 'application/json') {
+    projection = chartProjection(resource.inline as Table, selection);
   } else return fail();
   const artifact: PublicArtifact = { format: 'omi-public-project-resource', version: '0.1.0', projection };
   return encode(artifact, outputLimit);
@@ -302,8 +367,8 @@ export type Verification = 'match' | 'differentSource' | 'differentOutput' | 'in
 
 // Only a fresh source supplied by the open workspace is used to calculate the
 // projection. Never load a project or run a calculation from the evidence file.
-export async function verifyPublication(output: Blob, evidence: Blob, createSource: () => PublicationSource,
-  createMetadataSource: () => PublicationSource): Promise<Verification> {
+export async function verifyPublication(output: Blob, evidence: Blob, createSource: (recorded?: string) => PublicationSource,
+  createMetadataSource?: () => PublicationSource): Promise<Verification> {
   if (output.size > outputLimit || evidence.size > evidenceLimit) return 'tooLarge';
   if (!output.size || !evidence.size) return 'invalidEvidence';
   const decode = (bytes: ArrayBuffer) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -319,7 +384,10 @@ export async function verifyPublication(output: Blob, evidence: Blob, createSour
         decision.audience !== 'public' || decision.disposition !== 'approve') return 'invalidEvidence';
     let source: PublicationSource;
     try {
-      source = decision.profile === metadataProfile ? createMetadataSource() : createSource();
+      if (decision.profile === metadataProfile) {
+        if (!createMetadataSource) return 'invalidEvidence';
+        source = createMetadataSource();
+      } else source = createSource(record.sourceText);
     } catch { return 'unavailable'; }
     if (record.sourceText !== source.sourceText || decision.projectId !== source.projectId) return 'differentSource';
     const selection: PublicationSelection = decision.profile === metadataProfile

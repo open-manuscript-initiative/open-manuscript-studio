@@ -1,3 +1,4 @@
+import { ChartPreview } from '../../components/ChartPreview';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
@@ -12,8 +13,8 @@ type Props = {
   locale: string;
   revision: object;
   disabled?: boolean;
-  createSource: () => PublicationSource;
-  createMetadataSource: () => PublicationSource;
+  createSource: (recorded?: string) => PublicationSource;
+  createMetadataSource?: () => PublicationSource;
   isCurrent: (revision: object) => boolean;
   guardDestination?: (destination?: string) => void;
 };
@@ -39,7 +40,8 @@ export function ResearchPublicationPanel({ locale, revision, disabled, createSou
   return <section className="research-publication">
     <div className="research-publication-actions">
       <button type="button" disabled={disabled || active} onClick={() => open(createSource)}>{t.open}</button>
-      <button type="button" disabled={disabled || active} onClick={() => open(createMetadataSource)}>{t.openMetadata}</button>
+      {createMetadataSource && <button type="button" disabled={disabled || active}
+        onClick={() => open(createMetadataSource)}>{t.openMetadata}</button>}
       <button type="button" disabled={disabled || active} onClick={() => { close(); setVerification({ revision }); }}>{t.verify}</button>
       {(opened || verification) && <button type="button" onClick={close}>{t.close}</button>}
     </div>
@@ -131,18 +133,20 @@ function TableChoices({ source, selection, change, t }: {
     table.columns.slice(0, 5).map(column => String(row.values[column.id] ?? '—')).join(' · ') }));
   const chosenColumns = new Set(selection.columns), chosenRows = new Set(selection.rows);
   return <>
-    <p>{t.tableHint}</p>
-    <Choices title={t.columns} items={columns} count={chosenColumns.size} t={t}>{item =>
+    <p>{table.chartType ? t.chartHint : t.tableHint}</p>
+    <Choices title={t.columns} items={distinguish(columns)} count={chosenColumns.size} t={t}>{item =>
       <label className="research-publication-check">
         <input type="checkbox" checked={chosenColumns.has(item.id)} disabled={!chosenColumns.has(item.id) && chosenColumns.size >= publicationLimits.columns}
           onChange={event => change({ ...selection, columns: event.target.checked
-            ? [...selection.columns, item.id] : selection.columns.filter(id => id !== item.id) })} />{item.label}
+            ? table.chartType ? columns.filter(column => chosenColumns.has(column.id) || column.id === item.id).map(column => column.id)
+              : [...selection.columns, item.id] : selection.columns.filter(id => id !== item.id) })} />{item.label}
       </label>}</Choices>
     <Choices title={t.rows} items={rows} count={chosenRows.size} t={t}>{item =>
       <label className="research-publication-check">
         <input type="checkbox" checked={chosenRows.has(item.id)} disabled={!chosenRows.has(item.id) && chosenRows.size >= publicationLimits.rows}
           onChange={event => change({ ...selection, rows: event.target.checked
-            ? [...selection.rows, item.id] : selection.rows.filter(id => id !== item.id) })} />{item.label}
+            ? table.chartType ? rows.filter(row => chosenRows.has(row.id) || row.id === item.id).map(row => row.id)
+              : [...selection.rows, item.id] : selection.rows.filter(id => id !== item.id) })} />{item.label}
       </label>}</Choices>
   </>;
 }
@@ -157,7 +161,11 @@ function ArtifactPreview({ review, t }: { review: Review; t: PublicationCopy }) 
         <li key={node.id}>{node.id} · {node.kind} · {node.label ?? t.omitted}</li>)}</ul>
       <ul className="research-publication-summary">{projection.edges.slice(0, 20).map(edge =>
         <li key={edge.id}>{edge.from}{edge.directed ? ' → ' : ' — '}{edge.to} · {edge.kind} · {edge.pedigree} · {edge.certainty} · {edge.label ?? t.omitted}</li>)}</ul>
-    </> : projection?.kind === 'result-table' ? <>
+    </> : projection?.kind === 'result-table' || projection?.kind === 'result-chart' ? <>
+      {projection.kind === 'result-chart' && <ChartPreview emptyLabel={t.failed} data={{
+        kind: 'chart', chartType: projection.chartType,
+        cells: [projection.columns.map(column => column.label), ...projection.rows.map(row => row.map(String))],
+      }} />}
       <p>{t.rows}: {projection.rows.length} · {t.columns}: {projection.columns.length}</p>
       <div className="research-publication-table"><table>
         <thead><tr>{projection.columns.map((column, i) => <th key={i} scope="col">
@@ -194,6 +202,9 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     invalidatePending();
     setSelection(next); setReview(undefined); setApproved(false); setError(''); setMessage(''); setBusy(false);
   }
+  const chart = source.kind === 'result-table' && source.table.chartType;
+  const chartReady = !chart || (selection.kind === 'result-table' && selection.columns[0] === 'column-1'
+    && (chart === 'scatter' ? selection.columns.length === 3 : selection.columns.length >= 2));
   const canPreview = selection.kind === 'graph' ? selection.nodes.length > 0 :
     selection.kind === 'result-table' ? selection.rows.length > 0 && selection.columns.length > 0 : selection.fields.length > 0;
   async function prepare() {
@@ -242,7 +253,7 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     </fieldset>}
     <div className="research-publication-actions">
       <button type="button" onClick={() => change(emptySelection(source))}>{t.clear}</button>
-      <button type="button" disabled={!canPreview || busy} onClick={() => void prepare()}>{busy && !review ? t.preparing : t.preview}</button>
+      <button type="button" disabled={!canPreview || !chartReady || busy} onClick={() => void prepare()}>{busy && !review ? t.preparing : t.preview}</button>
     </div>
     {review && <>
       <ArtifactPreview review={review} t={t} />
@@ -264,7 +275,7 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
 
 function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource }: {
   t: PublicationCopy; isCurrent: () => boolean;
-  createSource: () => PublicationSource; createMetadataSource: () => PublicationSource;
+  createSource: (recorded?: string) => PublicationSource; createMetadataSource?: () => PublicationSource;
 }) {
   const [output, setOutput] = useState<File>();
   const [evidence, setEvidence] = useState<File>();

@@ -672,3 +672,18 @@
   .omi-code-editor .code-rail button { min-width: 2.5rem; }
   .omi-code-editor .code-files { flex: none; }
 }
+
+.omi-code-editor .code-result-actions { flex: none; min-width: 0; padding: 4px 12px; }
+.omi-code-editor .code-result-actions .code-output-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.omi-code-editor .code-result-actions .research-publication { margin-block: 8px; background: white; }
+.omi-code-editor .code-result-actions .research-publication button {
+  margin: 0;
+  background: #e8f4ee;
+  color: #185e52;
+  border-radius: 5px;
+  padding: 6px 10px;
+}
+.omi-code-editor .code-result-actions button:disabled { opacity: .55; cursor: default; }
+.omi-code-editor .code-result-actions .research-publication button:enabled:hover { background: #d3eae3; }
+.omi-code-editor .code-result-actions .omi-chart-svg { display: block; width: 100%; max-height: 32dvh; }
+.omi-code-editor .code-result-actions .research-publication-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }

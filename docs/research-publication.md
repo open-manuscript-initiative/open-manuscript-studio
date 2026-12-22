@@ -67,8 +67,28 @@ type into the durable project or make it a general Studio import format.
 The fixed machine-generated result matrix is converted only if numeric tokens
 can be retained exactly. This is not a solver assessment or a claim that the
 result can be used without its methodology or appropriate professional review.
-Code-editor result tables and chart blocks in a manuscript are not connected
-to this portable-project profile yet.
+
+## Code editor results
+
+Successful runs can save the full, unfiltered console output as local text.
+The optional **Publish and verify** panel is available on a table or chart
+in the active entry file, including standalone runs. Resolve other drafts
+first. Plain text, editing, local execution and insertion remain independent.
+
+A temporary inline project binds the language, program, project files in run
+order, input keys and raw output by digest. Private evidence retains the
+complete result matrix. Keep it private. Readback reuses only the recorded
+envelope time and rebuilds all data from the current run. A matching rerun
+can be checked without restoring approval. This checks the selected Studio
+cell strings, not the correctness of a calculation or the fidelity of parsing
+the original console text.
+
+Tables use the existing result-table profile. Charts keep selected rows and
+columns in source order and require the first label column plus numeric series.
+The public JSON carries the chart type and data, excluding titles, captions,
+styles, formulas, source and run identifiers. Function plots export sampled
+values only. A JSON chart is a data projection, not a rendered image.
+Existing manuscript blocks are not silently published.
 
 The resource review profile also bounds each project/resource identifier to
 256 UTF-16 code units. A project outside this narrower profile can remain

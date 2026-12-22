@@ -1,4 +1,5 @@
 const en = {
+  chartHint: 'Select the first column for labels, at least one series and the rows to publish. Scatter charts require both X and Y. Source order is retained. Only the chart type and selected data are exported.',
   verify: 'Verify saved export', publicFile: 'Public JSON file', privateFile: 'Private review evidence (JSON)',
   verifyHint: 'Choose both files from the same review. They stay on this device. Verification does not grant approval or authenticate the reviewer.',
   compare: 'Compare with current project', checking: 'Comparing…',
@@ -30,6 +31,7 @@ const en = {
   clear: 'Clear selection',
 };
 const hu: typeof en = {
+  chartHint: 'Jelölje ki az első oszlopot a feliratokhoz, legalább egy adatsort és a közlendő sorokat. Pontdiagramhoz az X és az Y oszlop is szükséges. Csak a diagram típusa és a kijelölt adatok kerülnek a fájlba, az eredeti sorrendben.',
   verify: 'Mentett export ellenőrzése', publicFile: 'Nyilvános JSON-fájl', privateFile: 'Privát ellenőrzési bizonyíték (JSON)',
   verifyHint: 'Válassza ki az egy ellenőrzéshez tartozó két fájlt. Mindkettő az eszközön marad. Az összevetés nem ad új jóváhagyást és nem igazolja a jóváhagyó személyazonosságát.',
   compare: 'Összevetés az aktuális projekttel', checking: 'Összevetés folyamatban…',
@@ -61,6 +63,7 @@ const hu: typeof en = {
   clear: 'Kijelölés törlése',
 };
 const de: typeof en = {
+  chartHint: 'Wählen Sie die erste Spalte für Beschriftungen, mindestens eine Datenreihe und die Zeilen. Punktdiagramme benötigen X und Y. Nur der Diagrammtyp und die ausgewählten Daten in Originalreihenfolge werden exportiert.',
   verify: 'Gespeicherten Export prüfen', publicFile: 'Öffentliche JSON-Datei', privateFile: 'Privater Prüfnachweis (JSON)',
   verifyHint: 'Beide Dateien derselben Prüfung auswählen. Sie bleiben auf diesem Gerät. Der Vergleich erteilt keine Freigabe und bestätigt keine Identität.',
   compare: 'Mit aktuellem Projekt vergleichen', checking: 'Vergleich läuft…',

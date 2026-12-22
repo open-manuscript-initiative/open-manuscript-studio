@@ -268,7 +268,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     preview, outdated > 0, project, !otherDrafts && (sourceId || appendId) && doc.length ? {
       label: appendId ? copy.addAndReview : draft ? copy.applyAndReview : copy.openAndReview,
       open: reviewAtEntry,
-    } : undefined);
+    } : undefined, !busy && !invalidPath && !otherDrafts);
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
