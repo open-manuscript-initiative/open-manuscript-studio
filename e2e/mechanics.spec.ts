@@ -67,6 +67,26 @@ test('mechanics recalculates loads, isolates cases and inserts only reviewed res
   await panel.getByLabel('Fy [kN]').fill('-8,5');
   await expect(panel.locator('output')).toContainText('12.75 kN·m');
   await panel.getByLabel('Source or calculation reference').fill('Statics notebook 5');
+  const publication = panel.locator('.research-publication');
+  await publication.getByRole('button', { name: 'Prepare public export', exact: true }).click();
+  const prepare = publication.getByRole('button', { name: 'Preview exact output', exact: true });
+  await expect(prepare).toBeDisabled();
+  await publication.getByRole('checkbox', { name: 'x [m]', exact: true }).check();
+  await publication.getByRole('checkbox', { name: 'Fy [kN]', exact: true }).check();
+  await publication.getByRole('checkbox', { name: /^1 · reaction/ }).check();
+  await prepare.click();
+  const publicSave = publication.getByRole('button', { name: 'Save approved public JSON', exact: true });
+  await expect(publicSave).toBeDisabled();
+  const previewText = (await publication.locator('pre').textContent())!;
+  expect(JSON.parse(previewText).projection).toEqual({ kind: 'result-table',
+    columns: [{ label: 'x', unit: 'm' }, { label: 'Fy', unit: 'kN' }], rows: [[0, 4.25]] });
+  expect(previewText).not.toContain('Statics notebook 5');
+  await publication.getByRole('checkbox', { name: 'I reviewed this exact output, including identifying data, and approve it for public release.', exact: true }).check();
+  const publicFile = page.waitForEvent('download');
+  await publicSave.click();
+  expect(await readFile((await (await publicFile).path())!, 'utf8')).toBe(previewText);
+  await publication.getByRole('button', { name: 'Close review', exact: true }).click();
+
   await panel.getByRole('combobox', { name: 'Model', exact: true }).selectOption('truss');
   await panel.getByRole('button', { name: /New case/ }).click();
   await expect(panel.locator('output')).toContainText('Compression');

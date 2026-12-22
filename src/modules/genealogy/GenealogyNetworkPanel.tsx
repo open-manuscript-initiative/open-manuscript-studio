@@ -1,4 +1,7 @@
 import { ProjectReceiptCheck } from './ProjectReceiptCheck';
+import { ResearchPublicationPanel } from '../researchPublication/ResearchPublicationPanel';
+import { graphMetadataPublicationSource, graphPublicationSource } from '../researchPublication/review';
+import { graphStore } from './workspaceStore';
 import { getStudioPlatform } from '../../mobile/platform/platform';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -50,6 +53,7 @@ import {
   createSyncedProjectFile,
   disconnectProjectCloudSync,
   getProjectCloudSyncSnapshot,
+  guardProjectPublicationDestination,
   holdProjectDraft,
   prepareReceiptExport,
   reauthorizeProjectCloudFile,
@@ -632,6 +636,17 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
           </div>
         )}
       </fieldset>
+      {!active && <ResearchPublicationPanel locale={locale} revision={project}
+        disabled={cannotResolve || !['disconnected', 'synced'].includes(cloudSnapshot.status)}
+        createSource={() => graphPublicationSource(project)}
+        createMetadataSource={() => graphMetadataPublicationSource(project)}
+        guardDestination={destination => guardProjectPublicationDestination(storageKey, destination)}
+        isCurrent={revision => {
+          const latest = graphStore.snapshot(storageKey);
+          const cloud = getProjectCloudSyncSnapshot(storageKey);
+          return latest.project === revision && latest.status === 'saved' && !cloud.hasDraft &&
+            (cloud.status === 'disconnected' || cloud.status === 'synced');
+        }} />}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       <fieldset disabled={status === 'loading'} className="genealogy-controls">

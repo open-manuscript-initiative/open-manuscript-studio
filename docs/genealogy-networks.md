@@ -45,6 +45,14 @@ its figure under **Edit network in**.
 Edits update the figure and its embedded graph together. Each inserted figure has
 its own block identity and retains its manuscript dimensions.
 
+## Reviewed public export
+
+Use [reviewed research publication](research-publication.md) to explicitly
+select project metadata, entities and individual relationships, inspect the
+exact projected JSON and approve it before saving. The full editable project,
+raw sources, notes and unrelated records are not included in that public file.
+The ordinary exchange and editable exports above retain their original scope.
+
 ## Gephi exchange
 
 On Android, open **Relationship networks** and use the file field under

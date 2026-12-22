@@ -1,0 +1,71 @@
+# Reviewed research publication (OMI-SPEC-360)
+
+The family-tree, relationship-network and mechanics workspaces offer
+**Prepare public export** and **Prepare public metadata export** separately from
+the existing full project, exchange-format and diagram downloads. The new
+workflow is local and materializes separate JSON; it does not upload data to a
+website, send a project to the application server, or publish a manuscript.
+
+1. Open a validated, locally saved project. A graph with unsaved drafts or an
+   unresolved cloud conflict cannot be reviewed. Resolve the project first.
+2. Select metadata fields, graph entities and relationships, or mechanics result
+   rows and columns. Initially nothing is selected. Graph labels have separate
+   per-record inclusion controls; relationships require both selected endpoints.
+3. Choose **Preview exact output**. Inspect the complete JSON text, the
+   structured preview and the output SHA-256. Only the displayed artifact is the
+   candidate for release; review identifying text and relationship topology.
+4. Explicitly approve the exact preview, then choose **Save approved public
+   JSON**. The download or native save dialog receives those exact bytes.
+   Selection changes, project updates, closing the review and project switching
+   invalidate outstanding approval or make a pending export fail its guard.
+5. The separate **Save private review evidence** action asks for confirmation
+   before saving a private file with the exact source and decision strings
+   (`sourceText`, `decisionText`). Never publish or share that file. No
+   private evidence is automatically appended to the public file.
+
+The existing full backup/CSV/GraphML/GEXF/SVG downloads and manuscript insertion
+are unchanged. Their data scope is different, and a public JSON review does not
+approve those other outputs. The embedded-manuscript network is not reviewed
+as a portable project by this workflow.
+
+## Reference compatibility and scope
+
+The producer targets the independent reference profiles in [OMI #421](https://github.com/open-manuscript-initiative/omi/pull/421)
+(metadata) and [OMI #422](https://github.com/open-manuscript-initiative/omi/pull/422)
+(graph and result table). Its private decision binds the current project ID,
+exact SHA-256 digests of the source and artifact, audience, and selection, plus
+the exact resource identity for a resource projection. JSON is serialized once
+for the preview and the same exact string is used for download. In the native
+save dialog the currentness guard runs again before the write. A native linked project cannot be used as the publication or evidence destination.
+
+For an independent review, extract the private evidence's `sourceText` and
+`decisionText` strings as UTF-8 bytes without adding a newline or reformatting,
+and use the public file bytes as the proposed output with the appropriate
+reference verifier. The review record is a local declaration, not a signature,
+identity assertion, legal authorization or remote publication receipt.
+
+Mechanics uses the selected case's existing calculator output as an ephemeral
+`org.example.result-table` snapshot. The private snapshot contains the original
+project and result resource, but the public artifact contains only selected
+column headings, units and cells. It does not persist the experimental resource
+type into the durable project or make it a general Studio import format.
+The fixed machine-generated result matrix is converted only if numeric tokens
+can be retained exactly. This is not a solver assessment or a claim that the
+result can be used without its methodology or appropriate professional review.
+Code-editor result tables and chart blocks in a manuscript are not connected
+to this portable-project profile yet.
+
+Reference graph and result-table profiles support bounded selections (1,000
+entities, 2,000 edges, 24 columns, 500 result rows) and bounded input/decision/
+artifact bytes. Source graph topology and labels may still identify people;
+selecting a record is not proof of permission to disclose it. Recognizable URL
+forms in selected text are rejected, but the check cannot detect every secret
+or identify all sensitive data. This workflow does not claim anonymization,
+authorization enforcement of an external publishing service, or full
+SPEC-360 conformance.
+
+The UI supplies Hungarian, German and English copy with English fallback.
+The project observation suite includes the synthetic publication model tests.
+The existing desktop Chromium family-tree regression now exercises the
+selection, preview, approval and exact download at both desktop and narrow
+viewport widths.

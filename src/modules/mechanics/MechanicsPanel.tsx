@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ResearchPublicationPanel } from '../researchPublication/ResearchPublicationPanel';
+import { mechanicsMetadataPublicationSource, mechanicsPublicationSource } from '../researchPublication/review';
 import {
   downloadWorkspaceFile,
   downloadWorkspaceJson,
@@ -531,6 +533,10 @@ function MechanicsWorkspace({ locale, storageKey }: { locale: string; storageKey
         </div>
         <div className="mechanics-output">
           <Results key={study.id} study={study} t={t} file={file} add={full ? undefined : add} />
+          <ResearchPublicationPanel locale={locale} revision={project} disabled={blocked || failed}
+            createSource={() => mechanicsPublicationSource(project)}
+            createMetadataSource={() => mechanicsMetadataPublicationSource(project)}
+            isCurrent={revision => active.current && projectRef.current === revision && !blocked && !failed} />
         </div>
       </div>
       <p>

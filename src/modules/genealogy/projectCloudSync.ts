@@ -96,6 +96,13 @@ function publish(value: Manager, snapshot: ProjectCloudSyncSnapshot): void {
   value.listeners.forEach((listener) => listener());
 }
 
+// Public projections and private review evidence must never replace a linked
+// portable project in the native save dialog.
+export function guardProjectPublicationDestination(key: string, destination?: string): void {
+  const target = manager(key).stored?.target;
+  if (destination && target?.kind === 'native' && target.uri === destination) throw new Error('project');
+}
+
 export function getProjectCloudSyncSnapshot(key: string): ProjectCloudSyncSnapshot {
   return manager(key).snapshot;
 }
