@@ -1,13 +1,16 @@
+import type { OutputDifference } from './outputDifference';
 import { ChartPreview } from '../../components/ChartPreview';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
 import {
-  approvePublication, privateEvidenceText, verifyPublication, type Verification, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
+  approvePublication, privateEvidenceText, inspectPublication, type VerificationReport, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
   type GraphChoice, type GraphSelection, type PublicationSelection, type PublicationSource,
   type PublicProjection, type Review, type TableSelection,
 } from './review';
 import './publication.css';
+
+type OpenReview = { source: PublicationSource; selection?: TableSelection };
 
 type Props = {
   locale: string;
@@ -20,37 +23,37 @@ type Props = {
 };
 export function ResearchPublicationPanel({ locale, revision, disabled, createSource, createMetadataSource, isCurrent, guardDestination }: Props) {
   const t = publicationCopy(locale);
-  const [opened, setOpened] = useState<{ revision: object; source: PublicationSource }>();
+  const [opened, setOpened] = useState<OpenReview & { revision: object }>();
   const [error, setError] = useState(false);
   const [verification, setVerification] = useState<{ revision: object }>();
   const current = opened?.revision === revision && !disabled;
   const checking = verification?.revision === revision && !disabled;
   const active = current || checking;
   function close() { setOpened(undefined); setVerification(undefined); setError(false); }
-  function open(factory: () => PublicationSource) {
+  function open(factory: () => OpenReview) {
     close();
     try {
       if (disabled || !isCurrent(revision)) throw Error();
-      const source = factory();
+      const next = factory();
       if (!isCurrent(revision)) throw Error();
-      setOpened({ revision, source });
+      setOpened({ revision, ...next });
       setError(false);
     } catch { setOpened(undefined); setError(true); }
   }
   return <section className="research-publication">
     <div className="research-publication-actions">
-      <button type="button" disabled={disabled || active} onClick={() => open(createSource)}>{t.open}</button>
+      <button type="button" disabled={disabled || active} onClick={() => open(() => ({ source: createSource() }))}>{t.open}</button>
       {createMetadataSource && <button type="button" disabled={disabled || active}
-        onClick={() => open(createMetadataSource)}>{t.openMetadata}</button>}
+        onClick={() => open(() => ({ source: createMetadataSource() }))}>{t.openMetadata}</button>}
       <button type="button" disabled={disabled || active} onClick={() => { close(); setVerification({ revision }); }}>{t.verify}</button>
       {(opened || verification) && <button type="button" onClick={close}>{t.close}</button>}
     </div>
     {!checking && <p className="research-publication-hint">{t.hint}</p>}
     {verification && checking && <SavedExportCheck t={t} createSource={createSource} createMetadataSource={createMetadataSource}
-      isCurrent={() => isCurrent(verification.revision)} />}
+      open={open} isCurrent={() => isCurrent(verification.revision)} />}
     {error && <p role="alert">{t.unavailable}</p>}
     {(opened || verification) && !active && <p role="alert">{t.stale}</p>}
-    {opened && current && <ReviewEditor source={opened.source} t={t}
+    {opened && current && <ReviewEditor source={opened.source} initial={opened.selection} t={t}
       isCurrent={() => isCurrent(opened.revision)} guardDestination={guardDestination} />}
   </section>;
 }
@@ -178,11 +181,12 @@ function ArtifactPreview({ review, t }: { review: Review; t: PublicationCopy }) 
     <p>SHA-256 · <code>{review.outputSha256}</code></p>
   </div>;
 }
-function ReviewEditor({ source, isCurrent, t, guardDestination }: {
+function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
+  initial?: TableSelection;
   source: PublicationSource; isCurrent: () => boolean; t: PublicationCopy;
   guardDestination?: (destination?: string) => void;
 }) {
-  const [selection, setSelection] = useState<PublicationSelection>(() => emptySelection(source));
+  const [selection, setSelection] = useState<PublicationSelection>(() => initial ?? emptySelection(source));
   const [review, setReview] = useState<Review>();
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -241,6 +245,7 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     } finally { if (mounted.current && token === generation.current) setBusy(false); }
   }
   return <div className="research-publication-editor">
+    {selection === initial && !review && <p className="research-publication-hint">{t.reused}</p>}
     {source.kind === 'graph' && selection.kind === 'graph' && <GraphChoices source={source} selection={selection} change={change} t={t} />}
     {source.kind === 'result-table' && selection.kind === 'result-table' && <TableChoices source={source} selection={selection} change={change} t={t} />}
     {source.kind === 'metadata' && selection.kind === 'metadata' && <fieldset className="research-publication-choices">
@@ -273,22 +278,40 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
   </div>;
 }
 
-function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource }: {
+function DifferenceSummary({ t, difference }: { t: PublicationCopy; difference: OutputDifference }) {
+  if (difference.kind !== 'matrix') return <p>{t[difference.kind]}</p>;
+  const { chartTypeChanged, headings, expectedRows, actualRows, expectedColumns, actualColumns, changedCells, positions } = difference;
+  return <ul className="research-publication-summary">
+    {chartTypeChanged && <li>{t.chartChanged}</li>}
+    {(expectedRows !== actualRows || expectedColumns !== actualColumns) && <li>{t.dimensions} · {' '}
+      {expectedRows} × {expectedColumns} → {actualRows} × {actualColumns}</li>}
+    {headings.length > 0 && <li>{t.headings} · {headings.join(', ')}</li>}
+    {changedCells > 0 && <li>{t.cellsChanged} · {changedCells}
+      <p>{t.positions}</p>
+      <ul>{positions.map(({ row, column }) =>
+        <li key={row + '-' + column}>{t.row} {row} · {t.column} {column}</li>)}</ul>
+    </li>}
+  </ul>;
+}
+
+function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, open }: {
+  open: (factory: () => OpenReview) => void;
   t: PublicationCopy; isCurrent: () => boolean;
   createSource: (recorded?: string) => PublicationSource; createMetadataSource?: () => PublicationSource;
 }) {
   const [output, setOutput] = useState<File>();
   const [evidence, setEvidence] = useState<File>();
-  const [result, setResult] = useState<Verification | 'stale'>();
+  const [result, setResult] = useState<VerificationReport | { status: 'stale' }>();
+  const reopen = result?.status === 'match' ? result.reopen : undefined;
   const [busy, setBusy] = useState(false);
   async function check() {
     if (!output || !evidence || busy) return;
-    if (!isCurrent()) { setResult('stale'); return; }
+    if (!isCurrent()) { setResult({ status: 'stale' }); return; }
     setResult(undefined);
     setBusy(true);
     try {
-      const outcome = await verifyPublication(output, evidence, createSource, createMetadataSource);
-      setResult(isCurrent() ? outcome : 'stale');
+      const outcome = await inspectPublication(output, evidence, createSource, createMetadataSource);
+      setResult(isCurrent() ? outcome : { status: 'stale' });
     } finally { setBusy(false); }
   }
   return <div className="research-publication-editor">
@@ -304,6 +327,12 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource }: 
     <div className="research-publication-actions">
       <button type="button" disabled={busy || !output || !evidence} onClick={() => void check()}>{busy ? t.checking : t.compare}</button>
     </div>
-    {result && <p role={result === 'match' ? 'status' : 'alert'}>{t[result]}</p>}
+    {result && <div role={result.status === 'match' ? 'status' : 'alert'}>
+      <p>{t[result.status]}</p>
+      {result.status === 'differentOutput' && result.difference && <DifferenceSummary t={t} difference={result.difference} />}
+    </div>}
+    {reopen && <div className="research-publication-actions">
+      <button type="button" disabled={busy} onClick={() => open(() => reopen(createSource))}>{t.reopen}</button>
+    </div>}
   </div>;
 }

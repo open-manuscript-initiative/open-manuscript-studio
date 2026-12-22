@@ -9,7 +9,7 @@ import { createResearchProjectFile } from '../src/modules/genealogy/projectFile.
 import { createMechanicsProject } from '../src/modules/mechanics/project.ts';
 import { example, presets } from '../src/modules/mechanics/model.ts';
 import {
-  codePublicationSource, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
+  codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
   approvePublication, emptySelection, graphMetadataPublicationSource, graphPublicationSource, mechanicsMetadataPublicationSource, mechanicsPublicationSource, previewPublication,
   resultTableFromMechanicsCsv, toggleGraphNode, type GraphSelection, type TableSelection,
 } from '../src/modules/researchPublication/review.ts';
@@ -435,4 +435,96 @@ test('SPEC-360: a changed or ambiguous import blocks stored publication but an u
   assert.equal(binding(), undefined);
   files.splice(1);
   assert.equal(binding(), undefined);
+});
+
+test('SPEC-360: mismatch diagnostics use public positions only and never disclose supplied contents', async () => {
+  const visual = { kind: 'chart' as const, chartType: 'bar' as const, cells: codeCells };
+  const create = (recorded?: string) => codePublicationSource(visual, 'run', recorded);
+  const { output, evidence } = await savedPair(create(), { ...codeSlice, rows: ['row-2'] });
+  const changed = JSON.parse(await output.text());
+  changed.projection.chartType = 'area';
+  changed.projection.columns[1].unit = 'PRIVATE';
+  changed.projection.columns[0].label = 'REPLACED';
+  changed.projection.rows[0][1] = 'UNTRUSTED';
+  changed.projection.rows.push(['extra', '7']);
+  const report = await inspectPublication(new Blob([JSON.stringify(changed)]), evidence, create);
+  assert.deepEqual(report, { status: 'differentOutput', difference: { kind: 'matrix', chartTypeChanged: true,
+    expectedRows: 1, actualRows: 2, expectedColumns: 2, actualColumns: 2, headings: [1, 2],
+    changedCells: 1, positions: [{ row: 1, column: 2 }] } });
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE|UNTRUSTED|REPLACED|SENSITIVE/);
+});
+
+test('SPEC-360: count every overlapping change, bound the sample and distinguish missing columns', async () => {
+  const cells = Array.from({ length: 12 }, (_, i) => [String(i), '0']);
+  const create = (recorded?: string) => codePublicationSource({ kind: 'table', headerRows: 0, cells }, 'run', recorded);
+  const { output, evidence } = await savedPair(create(), { ...codeSlice, rows: cells.map((_, i) => 'row-' + (i + 1)) });
+  const changed = JSON.parse(await output.text());
+  changed.projection.columns.pop();
+  changed.projection.rows = cells.map(([value]) => [Number(value)]);
+  const result = await inspectPublication(new Blob([JSON.stringify(changed)]), evidence, create);
+  assert.ok(result.status === 'differentOutput' && result.difference?.kind === 'matrix');
+  assert.equal(result.difference.changedCells, 12);
+  assert.equal(result.difference.actualColumns, 1);
+  assert.equal(result.difference.positions.length, 10);
+  assert.deepEqual(result.difference.positions[9], { row: 10, column: 1 });
+});
+
+test('SPEC-360: reformatting, ambiguous JSON and unsupported structures never unlock a review', async () => {
+  const create = (recorded?: string) => codePublicationSource({ kind: 'table', headerRows: 1, cells: codeCells }, 'run', recorded);
+  const { output, evidence } = await savedPair(create(), codeSlice);
+  const raw = await output.text();
+  for (const formatted of [raw + '\n', '\ufeff' + raw, JSON.stringify(JSON.parse(raw))]) {
+    assert.deepEqual(await inspectPublication(new Blob([formatted]), evidence, create),
+      { status: 'differentOutput', difference: { kind: 'encoding' } });
+  }
+  const parsed = JSON.parse(raw);
+  const withRows = (rows: unknown[]) => JSON.stringify({ ...parsed, projection: { ...parsed.projection, rows } });
+  for (const invalid of [Uint8Array.of(255), '{', 'null', '[]', '{"version":"0.1.0",' + raw.slice(1),
+    JSON.stringify({ ...parsed, extra: true }), withRows([['short']]), withRows([[null, {}]]),
+    withRows(Array(501).fill(['1', '2'])), raw.replace('result-table', 'graph')]) {
+    assert.deepEqual(await inspectPublication(new Blob([invalid]), evidence, create),
+      { status: 'differentOutput', difference: { kind: 'structure' } });
+  }
+  const corrupted = new Blob([(await evidence.text()).replace('approve', 'reject')]);
+  assert.deepEqual(await inspectPublication(new Blob([raw + ' ']), corrupted, create), { status: 'invalidEvidence' });
+});
+
+test('SPEC-360: an exact match offers a fresh editable selection, with no preview or consent and a second source check', async () => {
+  for (const kind of ['table', 'chart'] as const) {
+    const visual = { kind, headerRows: 1, chartType: 'line' as const, cells: structuredClone(codeCells) };
+    const create = (recorded?: string) => codePublicationSource(visual, 'run', recorded);
+    const selection = kind === 'table' ? { ...codeSlice, columns: [...codeSlice.columns].reverse() } : codeSlice;
+    const { output, evidence } = await savedPair(create(), selection);
+    const result = await inspectPublication(output, evidence, create);
+    assert.ok(result.status === 'match' && result.reopen);
+    const reopen = result.reopen;
+    const next = reopen(create);
+    assert.deepEqual(Object.keys(next).sort(), ['selection', 'source']);
+    assert.deepEqual(next.selection, selection);
+    const preview = await previewPublication(next.source, next.selection);
+    assert.equal(preview.outputText, await output.text());
+    assert.throws(() => approvePublication(preview, next.source, next.selection, false));
+    next.selection.rows.length = 0;
+    assert.deepEqual(reopen(create).selection, selection);
+    assert.throws(() => reopen(recorded => codePublicationSource(visual, 'other run', recorded)));
+    visual.cells[2][2] = 'changed omitted data';
+    assert.throws(() => reopen(create));
+    assert.deepEqual(await inspectPublication(output, evidence, create), { status: 'differentSource' });
+  }
+});
+
+test('SPEC-360: graph and metadata checks stay status-only, mechanics tables support a new review', async () => {
+  const graph = graphFixture(), mechanics = mechanicsFixture();
+  const resource = () => graphPublicationSource(graph), metadata = () => graphMetadataPublicationSource(graph);
+  for (const { output, evidence } of [await savedPair(resource(), graphSelection),
+    await savedPair(metadata(), { kind: 'metadata', fields: ['title'] })]) {
+    assert.deepEqual(await inspectPublication(output, evidence, resource, metadata), { status: 'match' });
+    assert.deepEqual(await inspectPublication(new Blob([output, ' ']), evidence, resource, metadata), { status: 'differentOutput' });
+  }
+  const create = () => mechanicsPublicationSource(mechanics);
+  const selection: TableSelection = { kind: 'result-table', columns: ['column-1'], rows: ['row-1'] };
+  const { output, evidence } = await savedPair(create(), selection);
+  const report = await inspectPublication(output, evidence, create);
+  assert.ok(report.status === 'match' && report.reopen);
+  assert.deepEqual(report.reopen(create).selection, selection);
 });

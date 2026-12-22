@@ -514,6 +514,21 @@ szükség van frissítésre. Piszkozat esetén előbb alkalmazd vagy vesd el a
 változtatásokat. Másik eredmény választásakor vagy a lista bezárásakor a
 jóváhagyás megszűnik.
 
+### Eltérések és a kijelölés újbóli használata
+
+Ha a privát bizonyíték egyezik az aktuális forrással, de a nyilvános fájl
+eltér, az ellenőrzés jelzi a diagramtípus, a méret és az oszlopfejlécek
+változását. A közös tartományban megszámolja az eltérő cellákat, és megadja
+az első tíz helyét. A számozás a **nyilvános kimenetben** 1-től indul.
+Ha csak a kézirat ötödik adatsorát választottad ki, az a kimenet első sora.
+A fejlécet külön ellenőrzi. Az eltérések listájában a fájlból származó
+cellatartalmak nem jelennek meg. A JSON újraformázása is eltérésnek számít.
+
+Teljes egyezéskor válaszd az **Új ellenőrzés indítása ezzel a kijelöléssel**
+gombot, ha újra felhasználnád a sorokat és oszlopokat. Módosíthatod a
+kijelölést, majd készíts új előnézetet és hagyd jóvá a kimenetet.
+A szokásos új export továbbra is üres kijelöléssel indul.
+
 ### Teljesítménymérés
 
 Az eszköztár stopperóra gombja vagy a parancspaletta **Teljesítménymérés** parancsa a kiválasztott indítófájlt egyszer futtatja. A kimenet felett látható az eltelt idő és a WebAssembly-futtató által lefoglalt lineáris memória. Az időbe a munkaszálon belüli előkészítés és a mérés többletköltsége is beleszámít. A motor letöltését a Stúdió a mérés előtt végzi. A memóriaméret a vendég környezet teljes foglalása, így a program saját adatain kívül az értelmező és könyvtárai is benne vannak.
