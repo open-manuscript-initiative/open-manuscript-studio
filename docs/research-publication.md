@@ -38,11 +38,26 @@ the exact resource identity for a resource projection. JSON is serialized once
 for the preview and the same exact string is used for download. In the native
 save dialog the currentness guard runs again before the write. A native linked project cannot be used as the publication or evidence destination.
 
-For an independent review, extract the private evidence's `sourceText` and
-`decisionText` strings as UTF-8 bytes without adding a newline or reformatting,
-and use the public file bytes as the proposed output with the appropriate
-reference verifier. The review record is a local declaration, not a signature,
-identity assertion, legal authorization or remote publication receipt.
+## Verify a saved export
+
+Open the same saved project revision and, for mechanics, select the reviewed
+case. Choose **Verify saved export**, select the public JSON and the separate
+private review evidence, then choose **Compare with current project**.
+The Studio checks the exact source snapshot, rebuilds the recorded selection
+and compares the original Studio decision and public bytes. Even a change to
+an omitted private note can invalidate a review. Keep both files unchanged.
+A mismatch calls for checking the files and project revision or making a
+fresh review. Verification neither imports the private data into the project
+nor restores approval. Both files stay on the device.
+
+An independent OMI reviewer can instead verify the pair against the snapshot
+inside the evidence. To use the individual profile verifiers, extract
+`sourceText` and `decisionText` as UTF-8 bytes without adding a newline or
+reformatting, and supply the public file bytes as the proposed output.
+A matching local record cannot authenticate a reviewer, establish legal
+authorization or prove remote publication.
+
+## Profile limits
 
 Mechanics uses the selected case's existing calculator output as an ephemeral
 `org.example.result-table` snapshot. The private snapshot contains the original
@@ -71,5 +86,5 @@ SPEC-360 conformance.
 The UI supplies Hungarian, German and English copy with English fallback.
 The project observation suite includes the synthetic publication model tests.
 The existing desktop Chromium family-tree regression now exercises the
-selection, preview, approval and exact download at both desktop and narrow
-viewport widths.
+selection, preview, approval, exact downloads and verification of saved
+files at both desktop and narrow viewport widths.

@@ -1,3 +1,4 @@
+import { parseReviewJson } from '../genealogy/parseReviewJson';
 import { isGraphWorkspace, type GraphWorkspace } from '../genealogy/model';
 import { GRAPH_RESOURCE_TYPE, validateResearchProject, type ResearchProjectFile } from '../genealogy/projectFile';
 import { calculate, csv } from '../mechanics/model';
@@ -274,6 +275,11 @@ export async function previewPublication(source: PublicationSource, selection: P
 export function approvePublication(review: Review, source: PublicationSource, selection: PublicationSelection, consent: boolean) {
   if (!consent || review.source !== source || review.sourceText !== source.sourceText || review.selectionText !== encode(selection, decisionLimit) ||
       review.outputText !== materialize(source, selection)) return fail();
+  return { outputText: review.outputText, decisionText: decisionFor(review) };
+}
+
+function decisionFor(review: Review) {
+  const { source } = review;
   const binding = { projectId: source.projectId, sourceSha256: review.sourceSha256,
     outputSha256: review.outputSha256, audience: 'public' as const, disposition: 'approve' as const };
   const reviewed = JSON.parse(review.selectionText) as PublicationSelection;
@@ -283,5 +289,48 @@ export function approvePublication(review: Review, source: PublicationSource, se
   else if (source.kind !== 'metadata' && reviewed.kind !== 'metadata')
     decision = { profile: publicationProfile, ...binding, resource: { ...source.resource }, selection: reviewed };
   else return fail();
-  return { outputText: review.outputText, decisionText: encode(decision, source.kind === 'metadata' ? 8 * 1024 : decisionLimit) };
+  return encode(decision, source.kind === 'metadata' ? 8 * 1024 : decisionLimit);
+}
+
+// JSON string escaping can more than double the size of the private snapshot.
+export const evidenceLimit = 2 * (sourceLimit + decisionLimit) + 1024;
+export function privateEvidenceText(sourceText: string, decisionText: string): string {
+  return JSON.stringify({ format: 'omi-private-publication-review', version: '0.1.0', sourceText, decisionText }, null, 2);
+}
+
+export type Verification = 'match' | 'differentSource' | 'differentOutput' | 'invalidEvidence' | 'tooLarge' | 'unavailable';
+
+// Only a fresh source supplied by the open workspace is used to calculate the
+// projection. Never load a project or run a calculation from the evidence file.
+export async function verifyPublication(output: Blob, evidence: Blob, createSource: () => PublicationSource,
+  createMetadataSource: () => PublicationSource): Promise<Verification> {
+  if (output.size > outputLimit || evidence.size > evidenceLimit) return 'tooLarge';
+  if (!output.size || !evidence.size) return 'invalidEvidence';
+  const decode = (bytes: ArrayBuffer) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  try {
+    const record = parseReviewJson(decode(await evidence.arrayBuffer())) as Record<string, unknown>;
+    if (!exact(record, ['format', 'version', 'sourceText', 'decisionText']) ||
+        record.format !== 'omi-private-publication-review' || record.version !== '0.1.0' ||
+        typeof record.sourceText !== 'string' || typeof record.decisionText !== 'string') return 'invalidEvidence';
+    if (encoder.encode(record.sourceText).length > sourceLimit ||
+        encoder.encode(record.decisionText).length > decisionLimit) return 'tooLarge';
+    const decision = parseReviewJson(record.decisionText) as ResourceDecision | MetadataDecision;
+    if ((decision.profile !== metadataProfile && decision.profile !== publicationProfile) ||
+        decision.audience !== 'public' || decision.disposition !== 'approve') return 'invalidEvidence';
+    let source: PublicationSource;
+    try {
+      source = decision.profile === metadataProfile ? createMetadataSource() : createSource();
+    } catch { return 'unavailable'; }
+    if (record.sourceText !== source.sourceText || decision.projectId !== source.projectId) return 'differentSource';
+    const selection: PublicationSelection = decision.profile === metadataProfile
+      ? { kind: 'metadata', fields: decision.fields } : decision.selection;
+    const rebuilt = await previewPublication(source, selection);
+    // Compare the entire original Studio decision including the descriptor,
+    // profile, selection and both recomputed digests. Never restore consent.
+    if (record.decisionText !== decisionFor(rebuilt)) return 'invalidEvidence';
+    const expected = encoder.encode(rebuilt.outputText);
+    if (expected.length !== output.size) return 'differentOutput';
+    const actual = new Uint8Array(await output.arrayBuffer());
+    return actual.length === expected.length && expected.every((byte, i) => byte === actual[i]) ? 'match' : 'differentOutput';
+  } catch { return 'invalidEvidence'; }
 }

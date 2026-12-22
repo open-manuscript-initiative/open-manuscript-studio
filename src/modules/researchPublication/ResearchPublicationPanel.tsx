@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from '
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
 import {
-  approvePublication, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
+  approvePublication, privateEvidenceText, verifyPublication, type Verification, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
   type GraphChoice, type GraphSelection, type PublicationSelection, type PublicationSource,
   type PublicProjection, type Review, type TableSelection,
 } from './review';
@@ -21,8 +21,13 @@ export function ResearchPublicationPanel({ locale, revision, disabled, createSou
   const t = publicationCopy(locale);
   const [opened, setOpened] = useState<{ revision: object; source: PublicationSource }>();
   const [error, setError] = useState(false);
+  const [verification, setVerification] = useState<{ revision: object }>();
   const current = opened?.revision === revision && !disabled;
+  const checking = verification?.revision === revision && !disabled;
+  const active = current || checking;
+  function close() { setOpened(undefined); setVerification(undefined); setError(false); }
   function open(factory: () => PublicationSource) {
+    close();
     try {
       if (disabled || !isCurrent(revision)) throw Error();
       const source = factory();
@@ -33,13 +38,16 @@ export function ResearchPublicationPanel({ locale, revision, disabled, createSou
   }
   return <section className="research-publication">
     <div className="research-publication-actions">
-      <button type="button" disabled={disabled || current} onClick={() => open(createSource)}>{t.open}</button>
-      <button type="button" disabled={disabled || current} onClick={() => open(createMetadataSource)}>{t.openMetadata}</button>
-      {opened && <button type="button" onClick={() => setOpened(undefined)}>{t.close}</button>}
+      <button type="button" disabled={disabled || active} onClick={() => open(createSource)}>{t.open}</button>
+      <button type="button" disabled={disabled || active} onClick={() => open(createMetadataSource)}>{t.openMetadata}</button>
+      <button type="button" disabled={disabled || active} onClick={() => { close(); setVerification({ revision }); }}>{t.verify}</button>
+      {(opened || verification) && <button type="button" onClick={close}>{t.close}</button>}
     </div>
-    <p className="research-publication-hint">{t.hint}</p>
+    {!checking && <p className="research-publication-hint">{t.hint}</p>}
+    {verification && checking && <SavedExportCheck t={t} createSource={createSource} createMetadataSource={createMetadataSource}
+      isCurrent={() => isCurrent(verification.revision)} />}
     {error && <p role="alert">{t.unavailable}</p>}
-    {opened && !current && <p role="alert">{t.stale}</p>}
+    {(opened || verification) && !active && <p role="alert">{t.stale}</p>}
     {opened && current && <ReviewEditor source={opened.source} t={t}
       isCurrent={() => isCurrent(opened.revision)} guardDestination={guardDestination} />}
   </section>;
@@ -210,10 +218,7 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     try {
       assertCurrent();
       const artifact = approvePublication(review, source, selection, approved);
-      const data = privateEvidence ? JSON.stringify({
-        format: 'omi-private-publication-review', version: '0.1.0', sourceText: source.sourceText,
-        decisionText: artifact.decisionText,
-      }, null, 2) : artifact.outputText;
+      const data = privateEvidence ? privateEvidenceText(source.sourceText, artifact.decisionText) : artifact.outputText;
       const saved = await saveExportBlob(new Blob([data], { type: 'application/json;charset=utf-8' }),
         privateEvidence ? 'PRIVATE-research-review.json' : source.kind === 'metadata' ? 'research-metadata.json' : 'research-publication.json', assertCurrent);
       if (current(token) && saved.saved) setMessage(privateEvidence ? t.privateSaved : t.saved);
@@ -254,5 +259,40 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     </>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
+  </div>;
+}
+
+function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource }: {
+  t: PublicationCopy; isCurrent: () => boolean;
+  createSource: () => PublicationSource; createMetadataSource: () => PublicationSource;
+}) {
+  const [output, setOutput] = useState<File>();
+  const [evidence, setEvidence] = useState<File>();
+  const [result, setResult] = useState<Verification | 'stale'>();
+  const [busy, setBusy] = useState(false);
+  async function check() {
+    if (!output || !evidence || busy) return;
+    if (!isCurrent()) { setResult('stale'); return; }
+    setResult(undefined);
+    setBusy(true);
+    try {
+      const outcome = await verifyPublication(output, evidence, createSource, createMetadataSource);
+      setResult(isCurrent() ? outcome : 'stale');
+    } finally { setBusy(false); }
+  }
+  return <div className="research-publication-editor">
+    <p className="research-publication-hint">{t.verifyHint}</p>
+    <label className="research-publication-file">{t.publicFile}
+      <input type="file" accept=".json,application/json" disabled={busy}
+        onChange={event => { setOutput(event.target.files?.[0]); setResult(undefined); }} />
+    </label>
+    <label className="research-publication-file">{t.privateFile}
+      <input type="file" accept=".json,application/json" disabled={busy}
+        onChange={event => { setEvidence(event.target.files?.[0]); setResult(undefined); }} />
+    </label>
+    <div className="research-publication-actions">
+      <button type="button" disabled={busy || !output || !evidence} onClick={() => void check()}>{busy ? t.checking : t.compare}</button>
+    </div>
+    {result && <p role={result === 'match' ? 'status' : 'alert'}>{t[result]}</p>}
   </div>;
 }

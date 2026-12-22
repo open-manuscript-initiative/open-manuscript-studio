@@ -45,3 +45,14 @@
   font-size: .8rem;
 }
 .research-publication-summary { max-height: 10rem; overflow: auto; padding-inline-start: 1.3rem; }
+.research-publication-file {
+  display: grid;
+  min-width: 0;
+  gap: .25rem;
+}
+.research-publication .research-publication-file input {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+}

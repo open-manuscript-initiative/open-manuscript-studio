@@ -1,4 +1,12 @@
 const en = {
+  verify: 'Verify saved export', publicFile: 'Public JSON file', privateFile: 'Private review evidence (JSON)',
+  verifyHint: 'Choose both files from the same review. They stay on this device. Verification does not grant approval or authenticate the reviewer.',
+  compare: 'Compare with current project', checking: 'Comparing…',
+  match: 'The saved output matches the recorded selection and the current project byte for byte.',
+  differentSource: 'The evidence belongs to a different project or revision. Open the reviewed version and try again.',
+  differentOutput: 'The public file differs from the reviewed output. Check the file or prepare a new export.',
+  invalidEvidence: 'Cannot verify this pair. Check the private evidence, the approval and the selected files.',
+  tooLarge: 'A file exceeds the review size limit.',
   open: 'Prepare public export',
   openMetadata: 'Prepare public metadata export',
   metadata: 'Project metadata', title: 'Title', description: 'Description', language: 'Language', keywords: 'Keywords',
@@ -22,6 +30,14 @@ const en = {
   clear: 'Clear selection',
 };
 const hu: typeof en = {
+  verify: 'Mentett export ellenőrzése', publicFile: 'Nyilvános JSON-fájl', privateFile: 'Privát ellenőrzési bizonyíték (JSON)',
+  verifyHint: 'Válassza ki az egy ellenőrzéshez tartozó két fájlt. Mindkettő az eszközön marad. Az összevetés nem ad új jóváhagyást és nem igazolja a jóváhagyó személyazonosságát.',
+  compare: 'Összevetés az aktuális projekttel', checking: 'Összevetés folyamatban…',
+  match: 'A mentett fájl bájtról bájtra egyezik az aktuális projektből a rögzített kijelöléssel előállított kimenettel.',
+  differentSource: 'A bizonyíték másik projekthez vagy projektváltozathoz tartozik. Nyissa meg az ellenőrzött változatot.',
+  differentOutput: 'A nyilvános fájl eltér a jóváhagyott kimenettől. Ellenőrizze a fájlt, vagy készítsen új exportot.',
+  invalidEvidence: 'Az egyezés nem igazolható. Ellenőrizze a privát bizonyítékot, a jóváhagyást és a fájlpárt.',
+  tooLarge: 'A fájl meghaladja az ellenőrzés méretkorlátját.',
   open: 'Nyilvános export előkészítése',
   openMetadata: 'Nyilvános metaadat-export előkészítése',
   metadata: 'Projektmetaadatok', title: 'Cím', description: 'Leírás', language: 'Nyelv', keywords: 'Kulcsszavak',
@@ -45,6 +61,14 @@ const hu: typeof en = {
   clear: 'Kijelölés törlése',
 };
 const de: typeof en = {
+  verify: 'Gespeicherten Export prüfen', publicFile: 'Öffentliche JSON-Datei', privateFile: 'Privater Prüfnachweis (JSON)',
+  verifyHint: 'Beide Dateien derselben Prüfung auswählen. Sie bleiben auf diesem Gerät. Der Vergleich erteilt keine Freigabe und bestätigt keine Identität.',
+  compare: 'Mit aktuellem Projekt vergleichen', checking: 'Vergleich läuft…',
+  match: 'Die Datei stimmt bytegenau mit der gespeicherten Auswahl aus dem aktuellen Projekt überein.',
+  differentSource: 'Der Nachweis gehört zu einem anderen Projekt oder Stand. Öffnen Sie die geprüfte Version.',
+  differentOutput: 'Die öffentliche Datei weicht von der freigegebenen Ausgabe ab. Datei prüfen oder erneut exportieren.',
+  invalidEvidence: 'Kein Nachweis möglich. Prüfen Sie Freigabe, Nachweis und Dateiauswahl.',
+  tooLarge: 'Eine Datei überschreitet das Größenlimit der Prüfung.',
   open: 'Öffentlichen Export vorbereiten',
   openMetadata: 'Öffentlichen Metadatenexport vorbereiten',
   metadata: 'Projektmetadaten', title: 'Titel', description: 'Beschreibung', language: 'Sprache', keywords: 'Schlagwörter',
