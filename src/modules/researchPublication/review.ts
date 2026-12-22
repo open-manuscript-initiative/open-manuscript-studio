@@ -245,6 +245,9 @@ function materialize(source: PublicationSource, selection: PublicationSelection)
   const parsed = JSON.parse(source.sourceText) as Record<string, unknown> & { projectId: string; resources: (Resource & { inline: unknown })[] };
   if (parsed.projectId !== source.projectId) return fail();
   if (source.kind === 'metadata') return selection.kind === 'metadata' ? metadataProjection(parsed, selection) : fail();
+  // Match the independent resource-review profile's bounded identifiers.
+  // The envelope can accept some Unicode IDs outside this narrower profile.
+  if (!ref(source.projectId) || !Object.values(source.resource).every(ref)) return fail();
   const resource = parsed.resources.find(item => item.resourceId === source.resource.resourceId);
   if (!resource || parsed.projectId !== source.projectId ||
     JSON.stringify(descriptor(resource)) !== JSON.stringify(source.resource)) return fail();

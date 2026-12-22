@@ -55,6 +55,10 @@ result can be used without its methodology or appropriate professional review.
 Code-editor result tables and chart blocks in a manuscript are not connected
 to this portable-project profile yet.
 
+The resource review profile also bounds each project/resource identifier to
+256 UTF-16 code units. A project outside this narrower profile can remain
+editable and use eligible metadata export; its resource projection is refused.
+
 Reference graph and result-table profiles support bounded selections (1,000
 entities, 2,000 edges, 24 columns, 500 result rows) and bounded input/decision/
 artifact bytes. Source graph topology and labels may still identify people;

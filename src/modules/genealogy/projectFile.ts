@@ -1,4 +1,5 @@
 import validateEnvelope from '../../schemas/generated/researchProject.js';
+import { parseReviewJson } from './parseReviewJson';
 import { GraphError, GRAPH_SCHEMA, isGraphWorkspace, newResearchProjectId, type GraphWorkspace } from './model';
 
 export const RESEARCH_PROJECT_FORMAT = 'omi-research-project' as const;
@@ -75,4 +76,29 @@ export function parseResearchProjectFile(raw: string, now = new Date().toISOStri
   }
   validateResearchProject(value);
   return structuredClone(value);
+}
+
+// Linked files are write targets, not migration inputs. A read must not invent
+// an identity or discard ambiguous/unrepresentable members before a later write.
+export function parseLinkedResearchProjectFile(raw: string): ResearchProjectFile {
+  try {
+    if (new TextEncoder().encode(raw).byteLength > MAX_RESEARCH_PROJECT_BYTES) throw new GraphError('limit');
+    const value = parseReviewJson(raw);
+    validateResearchProject(value);
+    return value;
+  } catch {
+    throw new Error('linked-project-invalid');
+  }
+}
+
+// Validate the candidate before opening the writer. JSON.stringify would
+// otherwise silently turn a non-finite value into null.
+export function serializeLinkedResearchProjectFile(project: ResearchProjectFile): string {
+  const text = JSON.stringify(project, (_, value: unknown) => {
+    if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))))
+      throw new Error('linked-project-invalid');
+    return value;
+  }, 2) + '\n';
+  parseLinkedResearchProjectFile(text);
+  return text;
 }

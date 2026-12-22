@@ -130,7 +130,7 @@ revision check, leaving a narrow race for truly simultaneous writes; avoid
 editing the same project on multiple devices at once. Provider-specific direct
 OAuth adapters with compare-and-swap and provider-confirmed receipts remain
 future work. A local cache write alone never claims provider confirmation.
-Reviewed searchable public projections are also not implemented.
+At this November checkpoint, reviewed searchable public projections were not implemented. See the 22 December refinement below.
 
 ## Alternatives, acceptance and revisit
 
@@ -172,3 +172,94 @@ version, operation, placement and build; local recovery is not a cloud receipt.
 This adapter still accepts exactly one mechanics resource and inline JSON only.
 External provider conflicts, path members and independently verified durability
 remain separate capabilities.
+
+## Linked graph review and public projection — 2026-12-22
+
+Status: source implementation merged in Studio #1591–1599 and #1601 and
+OMI #405, #407–418, #421–422; the additional linked-file validation and
+publication-profile identifier guard in this reconciliation require CI.
+These are bounded experimental operations under SPEC-360 Draft 0.3.0
+and do not change the accepted project ownership target.
+
+**Concurrent graph operations (ADR-005/006/008/013/036).**
+[Graph review](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/32a30d18417408a3cac2c57ccf9b9ddb329cbd90)
+requires the last verified common ancestor and the two current candidates.
+It combines independent changes, requests decisions on disputed records,
+fields and supported list items, validates graph integrity and stages a
+single undoable project edit only after explicit Apply and sync.
+Recheck the file's actual byte revision before writing; if either copy
+changes, keep the candidates and require new review. When ancestry,
+identity, unrelated resources, or the supported merge subset differ,
+offer only explicit whole-copy resolution. The selected file remains
+authoritative for its location. The OS/browser adapter has no atomic
+provider compare-and-swap; it cannot guarantee a truly concurrent write
+or remote durability. Linked reads and proposed writes must be canonical,
+unambiguous inline project JSON; reject duplicate members, non-finite
+numbers and unsafe integers before writing. Legacy inputs remain explicit
+imports into a new canonical copy, and an invalid linked file can be
+disconnected without rewriting it or dropping local edits. Parsed JSON
+semantics are supported; arbitrary original numeric lexemes and formatting
+are not a lossless byte round trip.
+
+**Review state (ADR-005/008/013/017/036).**
+[Checkpoint 0.1.0](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/184e2fabcd19e827056f54133e0b6e4225ae5de5)
+is a private auxiliary artifact, not a project resource, manuscript
+extension, authentication or merge authorization. Its
+[OMI schema](https://github.com/open-manuscript-initiative/omi/blob/6755afe3e3d05e7460464925f5f95f7222405a6c/static/schemas/graph-review-checkpoint-0.1.schema.json)
+is pinned with digest verification. Base/device/linked snapshot fingerprints
+and source-line mode bind choices and undo/redo history (at most 4,096
+conflicts, 1,024 retained actions, 512 KiB). Import validates the complete
+checkpoint before replacing local review state. Review of earlier answers
+requires unchanged questions and explicit selection; the same file does not
+identify a reviewer. [Autosave](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/7e19e75b50d5bcc076a148707b4409e2f16fd052)
+is a separate IndexedDB device cache scoped to account/workspace, panel,
+comparison and mode, with revision-checked transactions, seven-day expiry
+(cleanup on eligible review), explicit resume/delete and no automatic replay.
+It can be evicted and is not durable authority. An optional exported remote
+copy is a full private project and must remain separate from the checkpoint
+and be retained only intentionally. No implicit manuscript mutation.
+
+**Write evidence (ADR-006/013/019/036).**
+[Linked readback](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/f87112317400b19bef849db7e5939ff01214552f)
+compares all persisted bytes before advancing the verified base. The
+private `urn:omi:profile:linked-project-readback:0.1.0` receipt binds
+`placement: selected-file`, byte size and SHA-256; it carries no path or
+payload. A read-only open, imported receipt or local cache save does not
+create a receipt. A prior receipt can be checked against a selected file
+and independently retained copy without restoring either. A mismatch
+can be a legitimate newer revision. This proves neither provider upload
+completion, authorship, freshness, nor permission.
+
+**Reviewed public projection (ADR-008/009/017/019/021/022/036).**
+[Studio #1601](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/1729138333566a06146d439180ebd09cf0796353)
+implements the experimental OMI [metadata](https://github.com/open-manuscript-initiative/omi/commit/996ffffa4cfd13101a9afa6a508d2f2f12ae63d0)
+and [resource](https://github.com/open-manuscript-initiative/omi/commit/ff4a8cd2c453963557ce81a54cdeb7e7d1fcff8f)
+review profiles at 0.1.0. Default selection is empty; separately select
+metadata (title, description, language, keywords), graph records/labels and
+edges with selected endpoints, or mechanics result table rows/columns.
+Review the complete exact JSON and approve its SHA-256, bound to the exact
+private source and project/resource selection. Source or selection change,
+project switch and closing the review invalidate approval. Save only the
+approved artifact bytes; private source, internal IDs, notes, raw imports,
+credentials and opaque peers are not copied automatically. The result-table
+resource `org.example.result-table` exists only in temporary review source
+bytes. The private evidence file carries the complete source and decision;
+save it separately after warning, never include it in public output.
+Resource identities outside the narrower reference profile are rejected
+for this projection only. Neither this review nor a receipt proves
+identity, legal authorization, anonymization, solver accuracy or external
+publication. The public JSON is a candidate for deliberate disclosure;
+search index, static site hosting/update, access controls and withdrawal
+are still future work. Existing full backups and manuscript insertion
+are independent operations; all manuscript parts remain editable.
+
+**Acceptance and revisit.** Maintain pinned experimental source/schema and
+cross-reader fixtures; test privacy exclusions, stale/scope changes,
+duplicate/invalid files, recoverability, native save and linked-write
+currentness, exact-byte verification, separate private/public output and
+independent reference reviewer interoperability. No core manuscript,
+container, project envelope, database, API-v1, PKP connector or mandatory
+E02 change. The advisory SPEC observation workflow and reference suites
+are not release evidence substitutes. Revisit before provider CAS,
+archive/member support, new resource versions, shared decision authority,
+additional output profiles, public hosting/access change or Stable promotion.

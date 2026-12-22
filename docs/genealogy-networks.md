@@ -347,6 +347,14 @@ freshness, upload completion or remote provider durability.
 
 ### Linked project limits
 
+Link only a canonical OMI research project. A file containing a legacy/bare graph,
+duplicate JSON members, non-finite numbers or unsafe integers cannot be used
+for automatic synchronization. Import older projects explicitly using the
+normal import workflow, keep the original and save a new canonical file.
+If the linked file becomes invalid, synchronization stops without overwriting
+it; disconnect the invalid link and keep editing the local project. If you
+need the original numeric lexemes or formatting, keep the original file.
+
 For projects up to 8 MiB of serialized JSON, Studio keeps the last verified
 base with the file binding in local IndexedDB. Disconnecting removes that
 binding and its base. Older connections need a successful synchronization

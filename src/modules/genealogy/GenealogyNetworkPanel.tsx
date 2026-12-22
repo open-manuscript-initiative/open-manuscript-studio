@@ -313,7 +313,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
     try {
       const remote = await connectSyncedProjectFile(storageKey, () => window.confirm(t.cloudReplaceConfirm));
       if (remote) openProject(remote);
-    } catch (e) { setError(e instanceof Error ? e.message : t.cloudError); }
+    } catch (e) { setError(e instanceof Error && e.message === 'linked-project-invalid' ? t.linkedProjectInvalid : e instanceof Error ? e.message : t.cloudError); }
     finally { setBusy(false); }
   }
   async function createCloudProject() {
@@ -321,7 +321,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
     try { await createSyncedProjectFile(storageKey, project, () => window.confirm(t.cloudOverwriteConfirm)); }
     catch (e) {
       const message = e instanceof Error ? e.message : t.cloudError;
-      setError(message === 'readback' ? t.readbackError : message === 'stale' ? t.mergeStale : message);
+      setError(message === 'linked-project-invalid' ? t.linkedProjectInvalid : message === 'readback' ? t.readbackError : message === 'stale' ? t.mergeStale : message);
     }
     finally { setBusy(false); }
   }
@@ -486,7 +486,7 @@ function NetworkEditor({ locale = 'en', storageKey, mode, active }: PanelProps &
         </details>}
         <ProjectReceiptCheck key={storageKey} storageKey={storageKey} snapshot={cloudSnapshot} t={t} />
         {cloudSnapshot.error && <p role="alert">{cloudSnapshot.error === 'stale' ? t.mergeStale :
-          cloudSnapshot.error === 'readback' ? t.readbackError : cloudSnapshot.error}</p>}
+          cloudSnapshot.error === 'readback' ? t.readbackError : cloudSnapshot.error === 'linked-project-invalid' ? t.linkedProjectInvalid : cloudSnapshot.error}</p>}
         {cloudSnapshot.status === 'conflict' && <>
           {unsavedDraft && <p role="alert">{t.mergeDraft}</p>}
           <GraphMergePanel mode={mode} storageKey={storageKey} snapshot={cloudSnapshot} t={t}
