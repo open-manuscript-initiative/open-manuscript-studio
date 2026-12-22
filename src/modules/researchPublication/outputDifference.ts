@@ -1,10 +1,12 @@
 import { parseReviewJson } from '../genealogy/parseReviewJson';
+import { keyComparison, type KeyComparison } from './keyComparison';
 import type { PublicProjection } from './review';
 
 type Matrix = Exclude<PublicProjection, { kind: 'graph' }>;
 export type OutputDifference = { kind: 'structure' } | { kind: 'encoding' } | {
   kind: 'matrix';
   chartTypeChanged: boolean;
+  byKey?: KeyComparison;
   expectedRows: number;
   actualRows: number;
   expectedColumns: number;
@@ -59,6 +61,9 @@ export function outputDifference(expected: Matrix, actual: Uint8Array,
   const expectedRows = expected.rows.length, expectedColumns = expected.columns.length;
   if (!chartTypeChanged && !headings.length && !changedCells && expectedRows === rows.length &&
       expectedColumns === columns.length) return { kind: 'encoding' };
+  // Never infer column correspondence from headings in the supplied file.
+  const comparable = !headings.length && expectedColumns === columns.length;
   return { kind: 'matrix', chartTypeChanged, headings, changedCells, positions,
+    ...(comparable ? { byKey: keyComparison(expected.columns, expected.rows, rows) } : {}),
     expectedRows, actualRows: rows.length, expectedColumns, actualColumns: columns.length };
 }

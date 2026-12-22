@@ -638,8 +638,15 @@ test('hidden source remains editable and linked while exported HTML contains onl
   await compare.click();
   await expect(links.getByRole('alert')).toContainText('Row 1 · Column 2');
   await expect(links.getByRole('alert')).not.toContainText('UNTRUSTED');
+  const byKey = links.locator('.research-key-comparison');
+  await byKey.getByText('Compare rows by key', { exact: true }).click();
+  await byKey.getByRole('checkbox', { name: '1 · Category' }).check();
+  await expect(byKey.getByRole('status')).toContainText('Modified 1');
+  await expect(byKey.getByRole('cell', { name: 'Changed columns 2' })).toBeVisible();
+  await expect(byKey).not.toContainText('UNTRUSTED');
   await expect(reopen).toHaveCount(0);
   await publicFile.setInputFiles({ name: 'public.json', mimeType: 'application/json', buffer: Buffer.from(json) });
+  await expect(byKey).toHaveCount(0);
   await compare.click();
   await reopen.click();
   await expect(links.getByRole('checkbox', { checked: true })).toHaveCount(3);

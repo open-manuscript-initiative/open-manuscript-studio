@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { keyComparison } from '../src/modules/researchPublication/keyComparison.ts';
 import { compareResult, runDigest, sourceDigest, type SourceUnit } from '../src/editor/codeDocument.ts';
 import { linkedResultBinding } from '../src/components/code/linkedPublication.ts';
 import { runRecord } from '../src/model/runRecord.ts';
@@ -527,4 +528,81 @@ test('SPEC-360: graph and metadata checks stay status-only, mechanics tables sup
   const report = await inspectPublication(output, evidence, create);
   assert.ok(report.status === 'match' && report.reopen);
   assert.deepEqual(report.reopen(create).selection, selection);
+});
+
+test('SPEC-360: a key separates a reordered row from a changed value without unlocking review', async () => {
+  for (const kind of ['table', 'chart'] as const) {
+    const visual = { kind, headerRows: 1, chartType: 'bar' as const, cells: codeCells };
+    const create = (recorded?: string) => codePublicationSource(visual, 'run', recorded);
+    const { output, evidence } = await savedPair(create(), { ...codeSlice, rows: ['row-1', 'row-2'] });
+    const parsed = JSON.parse(await output.text());
+    parsed.projection.rows.reverse();
+    const check = () => inspectPublication(new Blob([JSON.stringify(parsed)]), evidence, create);
+    const reordered = await check();
+    assert.ok(reordered.status === 'differentOutput' && reordered.difference?.kind === 'matrix');
+    assert.equal(reordered.difference.changedCells, 4);
+    const byKey = reordered.difference.byKey;
+    assert.ok(byKey);
+    assert.deepEqual(byKey.labels, ['Year', 'Count']);
+    assert.deepEqual(byKey.compare([0]), { kind: 'compared', added: 0, removed: 0, reordered: 2, modified: 0,
+      changes: [{ approved: 2, saved: 1, reordered: true, columns: [] },
+        { approved: 1, saved: 2, reordered: true, columns: [] }] });
+    assert.ok(!('reopen' in reordered));
+    parsed.projection.rows[0][1] = 'UNTRUSTED';
+    const changed = await check();
+    assert.ok(changed.status === 'differentOutput' && changed.difference?.kind === 'matrix' && changed.difference.byKey);
+    const report = changed.difference.byKey.compare([0]);
+    assert.ok(report.kind === 'compared');
+    assert.equal(report.modified, 1);
+    assert.deepEqual(report.changes[0], { approved: 2, saved: 1, reordered: true, columns: [2] });
+    assert.doesNotMatch(JSON.stringify([changed, report]), /1700|1701|UNTRUSTED|SENSITIVE|excluded/);
+    parsed.projection.columns[1].unit = 'changed';
+    const incompatible = await check();
+    assert.ok(incompatible.status === 'differentOutput' && incompatible.difference?.kind === 'matrix');
+    assert.equal(incompatible.difference.byKey, undefined);
+  }
+});
+
+const keyHeadings = ['Place', 'Year', 'Total'].map(label => ({ label, unit: '' }));
+
+test('SPEC-360: composite keys reject ambiguity and preserve boundaries, types and leading zeros', () => {
+  const rows = [['A|B', 'C', '1'], ['A', 'B|C', '2'], ['A', '01', '3'], ['A', '1', '4'],
+    ['A', 1, '5'], ['A', false, '6'], ['A', 0, '7'], ['A', '1 ', '8']];
+  const match = keyComparison(keyHeadings, rows, [...rows].reverse());
+  assert.deepEqual(match.compare([0]), { kind: 'duplicate', side: 'approved', row: 3 });
+  const result = match.compare([0, 1]);
+  assert.ok(result.kind === 'compared');
+  assert.equal(result.modified, 0);
+  assert.equal(result.reordered, rows.length);
+  for (const key of [[], [3], [-1], [1, 1], [0.5]]) assert.throws(() => match.compare(key));
+  for (const value of [' ', '', null]) {
+    const invalid = [...rows, ['A', value, '9']];
+    assert.deepEqual(keyComparison(keyHeadings, rows, invalid).compare([0, 1]),
+      { kind: 'blank', side: 'saved', row: 9 });
+    assert.deepEqual(keyComparison(keyHeadings, invalid, rows).compare([0, 1]),
+      { kind: 'blank', side: 'approved', row: 9 });
+  }
+  assert.deepEqual(keyComparison(keyHeadings, rows, [...rows, rows[1]]).compare([0, 1]),
+    { kind: 'duplicate', side: 'saved', row: 9 });
+});
+
+test('SPEC-360: inserts and removals shift positions without reordering shared keys', () => {
+  const before = [['A', '01', '1'], ['A', '02', '2'], ['A', '03', '3']];
+  const after = [['B', '01', '1'], before[0], ['A', '02', '7']];
+  assert.deepEqual(keyComparison(keyHeadings, before, after).compare([0, 1]), {
+    kind: 'compared', added: 1, removed: 1, reordered: 0, modified: 1,
+    changes: [{ saved: 1, reordered: false, columns: [] },
+      { approved: 2, saved: 3, reordered: false, columns: [3] },
+      { approved: 3, reordered: false, columns: [] }],
+  });
+});
+
+test('SPEC-360: keyed diagnostics cover the complete public row limit without exposing cell values', () => {
+  const before = Array.from({ length: 500 }, (_, i) => ['private-' + i, 'year', '10']);
+  const after = before.map(([id, year]) => [id, year, 'untrusted']);
+  const result = keyComparison(keyHeadings, before, after).compare([0]);
+  assert.ok(result.kind === 'compared');
+  assert.equal(result.modified, 500);
+  assert.deepEqual(result.changes[499], { approved: 500, saved: 500, reordered: false, columns: [3] });
+  assert.doesNotMatch(JSON.stringify(result), /private-|untrusted/);
 });

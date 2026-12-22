@@ -524,6 +524,20 @@ Ha csak a kézirat ötödik adatsorát választottad ki, az a kimenet első sora
 A fejlécet külön ellenőrzi. Az eltérések listájában a fájlból származó
 cellatartalmak nem jelennek meg. A JSON újraformázása is eltérésnek számít.
 
+Ha a feliratok, a mértékegységek és az oszlopok sorrendje egyezik,
+nyisd meg a **Sorok összehasonlítása kulcs alapján** részt. Jelöld ki a sor
+azonosítóját. Ha egy település több évben is szerepel, a **Település** és
+az **Év** oszlopot együtt válaszd ki. Üres vagy ismétlődő kulcsnál a
+Stúdió megmutatja, melyik fájl melyik sorában talált hibát.
+
+A táblázat egymás mellett mutatja a jóváhagyott és a mentett kimenet
+sorszámait, valamint a módosított oszlopok sorszámait.
+A listát tízesével lapozhatod. A sorrend vizsgálatakor csak a mindkét
+változatban szereplő sorok számítanak. Egy új sor beszúrása ezért önmagában
+nem jelenti a többi átrendezését. Egy sor egyszerre lehet átrendezett és
+módosított. Ha maga a kulcs változott, a régi sor töröltként, az új
+hozzáadottként jelenik meg. Másik fájl kiválasztása törli a kulcskijelölést.
+
 Teljes egyezéskor válaszd az **Új ellenőrzés indítása ezzel a kijelöléssel**
 gombot, ha újra felhasználnád a sorokat és oszlopokat. Módosíthatod a
 kijelölést, majd készíts új előnézetet és hagyd jóvá a kimenetet.
