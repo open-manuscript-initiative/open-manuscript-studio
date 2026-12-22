@@ -1,3 +1,4 @@
+import { outputDifference, type OutputDifference } from './outputDifference';
 import type { OmiChartBlockData, OmiChartType, OmiTableBlockData } from '../../types/omi';
 import { strictChartNumber } from '../../model/visualBlocks';
 import { sha256HexSync } from '../../model/stateDigest';
@@ -365,40 +366,68 @@ export function privateEvidenceText(sourceText: string, decisionText: string): s
 
 export type Verification = 'match' | 'differentSource' | 'differentOutput' | 'invalidEvidence' | 'tooLarge' | 'unavailable';
 
+type Reopen = (createSource: (recorded?: string) => PublicationSource) => {
+  source: Extract<PublicationSource, { kind: 'result-table' }>; selection: TableSelection;
+};
+export type VerificationReport =
+  | { status: Exclude<Verification, 'match' | 'differentOutput'> }
+  | { status: 'differentOutput'; difference?: OutputDifference }
+  | { status: 'match'; reopen?: Reopen };
+
+// Keep only locally reconstructed strings in memory. A new review starts with
+// a fresh workspace source and an editable selection, never an old approval.
+function verifiedSelection(snapshot: string, selectionText: string): Reopen {
+  return createSource => {
+    const source = createSource(snapshot);
+    if (source.kind !== 'result-table' || source.sourceText !== snapshot) return fail();
+    return { source, selection: JSON.parse(selectionText) as TableSelection };
+  };
+}
+
 // Only a fresh source supplied by the open workspace is used to calculate the
 // projection. Never load a project or run a calculation from the evidence file.
-export async function verifyPublication(output: Blob, evidence: Blob, createSource: (recorded?: string) => PublicationSource,
-  createMetadataSource?: () => PublicationSource): Promise<Verification> {
-  if (output.size > outputLimit || evidence.size > evidenceLimit) return 'tooLarge';
-  if (!output.size || !evidence.size) return 'invalidEvidence';
+export async function inspectPublication(output: Blob, evidence: Blob, createSource: (recorded?: string) => PublicationSource,
+  createMetadataSource?: () => PublicationSource): Promise<VerificationReport> {
+  if (output.size > outputLimit || evidence.size > evidenceLimit) return { status: 'tooLarge' };
+  if (!output.size || !evidence.size) return { status: 'invalidEvidence' };
   const decode = (bytes: ArrayBuffer) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   try {
     const record = parseReviewJson(decode(await evidence.arrayBuffer())) as Record<string, unknown>;
     if (!exact(record, ['format', 'version', 'sourceText', 'decisionText']) ||
         record.format !== 'omi-private-publication-review' || record.version !== '0.1.0' ||
-        typeof record.sourceText !== 'string' || typeof record.decisionText !== 'string') return 'invalidEvidence';
+        typeof record.sourceText !== 'string' || typeof record.decisionText !== 'string') return { status: 'invalidEvidence' };
     if (encoder.encode(record.sourceText).length > sourceLimit ||
-        encoder.encode(record.decisionText).length > decisionLimit) return 'tooLarge';
+        encoder.encode(record.decisionText).length > decisionLimit) return { status: 'tooLarge' };
     const decision = parseReviewJson(record.decisionText) as ResourceDecision | MetadataDecision;
     if ((decision.profile !== metadataProfile && decision.profile !== publicationProfile) ||
-        decision.audience !== 'public' || decision.disposition !== 'approve') return 'invalidEvidence';
+        decision.audience !== 'public' || decision.disposition !== 'approve') return { status: 'invalidEvidence' };
     let source: PublicationSource;
     try {
       if (decision.profile === metadataProfile) {
-        if (!createMetadataSource) return 'invalidEvidence';
+        if (!createMetadataSource) return { status: 'invalidEvidence' };
         source = createMetadataSource();
       } else source = createSource(record.sourceText);
-    } catch { return 'unavailable'; }
-    if (record.sourceText !== source.sourceText || decision.projectId !== source.projectId) return 'differentSource';
+    } catch { return { status: 'unavailable' }; }
+    if (record.sourceText !== source.sourceText || decision.projectId !== source.projectId) return { status: 'differentSource' };
     const selection: PublicationSelection = decision.profile === metadataProfile
       ? { kind: 'metadata', fields: decision.fields } : decision.selection;
     const rebuilt = await previewPublication(source, selection);
     // Compare the entire original Studio decision including the descriptor,
     // profile, selection and both recomputed digests. Never restore consent.
-    if (record.decisionText !== decisionFor(rebuilt)) return 'invalidEvidence';
+    if (record.decisionText !== decisionFor(rebuilt)) return { status: 'invalidEvidence' };
     const expected = encoder.encode(rebuilt.outputText);
-    if (expected.length !== output.size) return 'differentOutput';
     const actual = new Uint8Array(await output.arrayBuffer());
-    return actual.length === expected.length && expected.every((byte, i) => byte === actual[i]) ? 'match' : 'differentOutput';
-  } catch { return 'invalidEvidence'; }
+    if (expected.length !== output.size || actual.length !== expected.length || !expected.every((byte, i) => byte === actual[i])) {
+      if (source.kind !== 'result-table') return { status: 'differentOutput' };
+      const projection = (JSON.parse(rebuilt.outputText) as PublicArtifact).projection;
+      if (projection.kind === 'graph') return { status: 'differentOutput' };
+      return { status: 'differentOutput', difference: outputDifference(projection, actual, publicationLimits) };
+    }
+    if (source.kind !== 'result-table' || selection.kind !== 'result-table') return { status: 'match' };
+    return { status: 'match', reopen: verifiedSelection(rebuilt.sourceText, rebuilt.selectionText) };
+  } catch { return { status: 'invalidEvidence' }; }
+}
+
+export async function verifyPublication(...args: Parameters<typeof inspectPublication>): Promise<Verification> {
+  return (await inspectPublication(...args)).status;
 }

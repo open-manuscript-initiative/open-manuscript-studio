@@ -50,6 +50,19 @@ A mismatch calls for checking the files and project revision or making a
 fresh review. Verification neither imports the private data into the project
 nor restores approval. Both files stay on the device.
 
+For a table or chart with a valid decision and current source, a byte
+mismatch can also show changed dimensions, chart type, heading or unit
+positions, and a count of changed cells in the overlapping area. The first
+ten positions use one-based **public** row and column numbers, excluding
+headings. Comparison is positional, so a moved row may affect several cells.
+The report displays no values from the supplied file. Malformed structures
+and byte differences with identical decoded values remain mismatches.
+
+After an exact match, **Start a new review with this selection** rechecks
+the source and copies only the verified row and column choices, in order.
+Reviewers can adjust them before a new preview and explicit approval.
+Ordinary exports start empty. Graph and metadata verification stay unchanged.
+
 An independent OMI reviewer can instead verify the pair against the snapshot
 inside the evidence. To use the individual profile verifiers, extract
 `sourceText` and `decisionText` as UTF-8 bytes without adding a newline or
