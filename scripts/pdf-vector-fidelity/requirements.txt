@@ -1,4 +1,4 @@
 # Isolated, reproducible test dependencies; not production PDF worker changes.
-pypdf==6.21.4
+pypdf==7.2.0
 numpy==2.5.5
 pypng==0.20220715.0
