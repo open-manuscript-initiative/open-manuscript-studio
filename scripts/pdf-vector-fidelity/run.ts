@@ -39,7 +39,7 @@ Local: Studio's actual renderVivliostylePdfLocally; VIVLIOSTYLE_BIN / VIVLIOSTYL
        VIVLIOSTYLE_EXECUTABLE_BROWSER supported as in the workstation.
 Press: actual buildPressHtml + executePressPdf; configure PRINT_ICC_PRINTER_CMYK and
        PRINT_ICC_PRINTER_CMYK_SHA256. No implicit profile, renderer or server fallback.
-Python: PDF_VECTOR_PYTHON (default python3); pypdf and Pillow required; Poppler for pixels.
+Python: PDF_VECTOR_PYTHON (default python3); pypdf, NumPy and PyPNG required; Poppler for pixels.
 The JSON retains missing dependencies as unverified, even without --strict.
 Only synthetic fixture data is processed; no Studio account or remote provider is used.`);
   process.exit(0);
