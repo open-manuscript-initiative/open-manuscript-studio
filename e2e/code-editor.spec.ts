@@ -316,6 +316,15 @@ test('SQLite rows can be previewed, inserted and edited as a native manuscript t
   const save = panel.getByRole('button', { name: 'Save approved public JSON' });
   await expect(save).toBeDisabled();
   await panel.getByRole('checkbox', { name: /I reviewed this/ }).check();
+  const preview = panel.locator('.research-publication-preview');
+  const search = preview.getByRole('searchbox', { name: /Search preview/ });
+  await search.fill('<b>C</b>');
+  await expect(preview.getByText('No matches.')).toBeVisible();
+  await expect(preview.locator('tbody tr')).toHaveCount(0);
+  await expect(preview.locator('pre')).toContainText('A, B');
+  await search.fill('a, b');
+  await expect(preview.locator('tbody td')).toHaveText(['A, B', '42']);
+  await expect(save).toBeEnabled();
   const download = page.waitForEvent('download');
   await save.click();
   const bytes = await readFile((await (await download).path())!, 'utf8');

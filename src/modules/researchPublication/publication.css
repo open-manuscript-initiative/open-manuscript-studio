@@ -62,3 +62,14 @@
 .research-key-comparison fieldset { min-inline-size: 0; }
 .research-key-comparison table { table-layout: fixed; font-variant-numeric: tabular-nums; }
 .research-key-comparison th:last-child { width: 40%; }
+
+.research-preview-records {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: .45rem;
+}
+.research-preview-records :is(label, input, select, svg) { max-width: 100%; box-sizing: border-box; }
+.research-preview-records label { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.research-preview-records .research-publication-summary { margin: 0; padding-inline-start: 3.5rem; }
+.research-preview-records td { white-space: pre-wrap; }

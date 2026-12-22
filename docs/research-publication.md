@@ -38,6 +38,23 @@ the exact resource identity for a resource projection. JSON is serialized once
 for the preview and the same exact string is used for download. In the native
 save dialog the currentness guard runs again before the write. A native linked project cannot be used as the publication or evidence destination.
 
+## Review all selected records
+
+Use the page selector or search the public output before approving it.
+Row numbers refer to positions in the public file and stay fixed when
+filtering. Graph entities and relationships have separate searches and
+page controls. Searches match public field values, including public IDs.
+They cannot find private notes, omitted labels or unselected cells.
+
+The chart follows the visible table rows. Pie and donut charts group all
+other selected rows into the last legend entry so the denominator stays
+fixed. Other charts can change scale between pages. The additional sector
+exists only in the preview.
+
+Search and paging leave the exact JSON, digest and approval unchanged.
+Saving includes every selected record, even when the search has no matches.
+To publish fewer records, change the selection and approve a new preview.
+
 ## Verify a saved export
 
 Open the same saved project revision and, for mechanics, select the reviewed

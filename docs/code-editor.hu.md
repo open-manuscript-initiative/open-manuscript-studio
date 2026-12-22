@@ -514,6 +514,20 @@ szükség van frissítésre. Piszkozat esetén előbb alkalmazd vagy vesd el a
 változtatásokat. Másik eredmény választásakor vagy a lista bezárásakor a
 jóváhagyás megszűnik.
 
+### Keresés a nyilvános előnézetben
+
+Jóváhagyás előtt az előnézetben bármelyik oldalra ugorhatsz. A **Keresés az
+előnézetben** mező a kijelölt sorok nyilvános celláiban keres. A sorszám
+a mentendő fájlon belüli helyet jelöli, és keresés közben is megmarad.
+
+A kör- és gyűrűdiagramon a **Többi sor** az éppen nem látható kijelölt
+sorok összege, így az arányok a teljes kijelölésre vonatkoznak. A többi
+diagram az aktuális oldal adatait ábrázolja, ezért a lépték változhat.
+
+A jóváhagyás és a mentés a teljes előnézeti JSON-ra vonatkozik. Ha csak a
+találatokat szeretnéd közzétenni, módosítsd a kijelölést, majd készíts új
+előnézetet és hagyd jóvá.
+
 ### Eltérések és a kijelölés újbóli használata
 
 Ha a privát bizonyíték egyezik az aktuális forrással, de a nyilvános fájl
