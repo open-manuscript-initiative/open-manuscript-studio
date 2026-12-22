@@ -41,7 +41,7 @@ export function CodeOutputActions({ output, locale, visual, runText, current }: 
     finally { setBusy(false); }
   }
   return <section className="code-result-actions">
-    <div className="code-output-actions">
+    <div className="code-export-actions">
       <button type="button" disabled={busy} onClick={() => void saveText()}>{save}</button>
       {visual && runText && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{publish}</button>}
     </div>
