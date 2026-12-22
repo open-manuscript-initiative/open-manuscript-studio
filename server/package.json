@@ -65,6 +65,7 @@
     "typescript": "^5.9.0"
   },
   "overrides": {
-    "deepmerge-ts": "8.0.2"
+    "deepmerge-ts": "8.0.2",
+    "mysql2": "3.25.0"
   }
 }
