@@ -130,6 +130,12 @@ test('local execution supports five languages without submitting source or rende
     await expect(output.locator(ext === 'sql' ? 'table' : 'pre')).toContainText(result);
     await expect(output.locator('b')).toHaveCount(0);
     await expect(output.getByRole('button', { name: /Insert/ })).toHaveCount(0);
+    if (ext === 'ts') {
+      await expect(output.getByRole('button', { name: 'Publish and verify' })).toHaveCount(0);
+      const downloaded = page.waitForEvent('download');
+      await output.getByRole('button', { name: 'Save full output (.txt)', exact: true }).click();
+      expect((await readFile((await (await downloaded).path())!, 'utf8')).trim()).toBe('42');
+    }
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
   await button.click();
@@ -297,7 +303,31 @@ test('SQLite rows can be previewed, inserted and edited as a native manuscript t
   await expect(result.locator('td')).toHaveText(['A, B', '42', '<b>C</b>', '15']);
   await result.getByLabel('Output format').selectOption('chart');
   await expect(result.locator('svg[data-chart-type="bar"]')).toBeVisible();
+  await result.getByRole('button', { name: 'Publish and verify' }).click();
+  const panel = result.locator('.research-publication');
+  await panel.getByRole('button', { name: 'Prepare public export', exact: true }).click();
+  await panel.getByRole('checkbox', { name: 'Total', exact: true }).check();
+  await panel.getByRole('checkbox', { name: /1 · A, B · 42/ }).check();
+  const prepare = panel.getByRole('button', { name: 'Preview exact output' });
+  await expect(prepare).toBeDisabled();
+  await panel.getByRole('checkbox', { name: 'Name', exact: true }).check();
+  await prepare.click();
+  await expect(panel.locator('svg[data-chart-type="bar"]')).toBeVisible();
+  const save = panel.getByRole('button', { name: 'Save approved public JSON' });
+  await expect(save).toBeDisabled();
+  await panel.getByRole('checkbox', { name: /I reviewed this/ }).check();
+  const download = page.waitForEvent('download');
+  await save.click();
+  const bytes = await readFile((await (await download).path())!, 'utf8');
+  expect(JSON.parse(bytes).projection).toEqual({ kind: 'result-chart', chartType: 'bar',
+    columns: [{ label: 'Name', unit: '' }, { label: 'Total', unit: '' }], rows: [['A, B', '42']] });
+  expect(bytes).not.toContain('SELECT');
+  expect(bytes).not.toContain('<b>C</b>');
   await result.getByLabel('Output format').selectOption('table');
+  await expect(save).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Prepare public export', exact: true }).click();
+  await expect(panel.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await result.getByRole('button', { name: 'Publish and verify' }).click();
   await result.getByRole('button', { name: 'Insert table', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const table = editor.locator('.omi-visual-block--table');

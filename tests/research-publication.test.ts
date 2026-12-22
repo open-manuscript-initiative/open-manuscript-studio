@@ -6,6 +6,7 @@ import { createResearchProjectFile } from '../src/modules/genealogy/projectFile.
 import { createMechanicsProject } from '../src/modules/mechanics/project.ts';
 import { example, presets } from '../src/modules/mechanics/model.ts';
 import {
+  codePublicationSource, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
   approvePublication, emptySelection, graphMetadataPublicationSource, graphPublicationSource, mechanicsMetadataPublicationSource, mechanicsPublicationSource, previewPublication,
   resultTableFromMechanicsCsv, toggleGraphNode, type GraphSelection, type TableSelection,
 } from '../src/modules/researchPublication/review.ts';
@@ -64,6 +65,7 @@ test('SPEC-360: the exact graph preview excludes unselected nodes, edges, source
 
 test('SPEC-360: exact approval is mandatory; a changed source, changed selection or unchecked consent cannot export', async () => {
   const project = graphFixture(), source = graphPublicationSource(project);
+  assert.equal(source.kind, 'graph');
   const review = await previewPublication(source, graphSelection);
   assert.throws(() => approvePublication(review, source, graphSelection, false));
   const otherSelection = structuredClone(graphSelection);
@@ -221,4 +223,127 @@ test('SPEC-360: the resource projection refuses identifiers outside the referenc
   const metadata = await previewPublication(graphMetadataPublicationSource(project), { kind: 'metadata', fields: ['title'] });
   assert.equal(JSON.parse(metadata.outputText).metadata.title, project.title);
   assert.equal(JSON.stringify(project), before);
+});
+
+async function savedPair(source: PublicationSource, selection: PublicationSelection) {
+  const preview = await previewPublication(source, selection);
+  const approved = approvePublication(preview, source, selection, true);
+  const record = privateEvidenceText(source.sourceText, approved.decisionText);
+  return { output: new Blob([approved.outputText]), evidence: new Blob([record]), record, approved };
+}
+
+test('SPEC-360: saved pairs verify against the active graph, mechanics and both metadata sources', async () => {
+  const graph = graphFixture(), mechanics = mechanicsFixture();
+  const graphSource = () => graphPublicationSource(graph), graphMeta = () => graphMetadataPublicationSource(graph);
+  const tableSource = () => mechanicsPublicationSource(mechanics), tableMeta = () => mechanicsMetadataPublicationSource(mechanics);
+  for (const [resource, metadata] of [[graphSource, graphMeta], [tableSource, tableMeta]]) {
+    const source = resource();
+    const pairs = [
+      await savedPair(source, source.kind === 'graph' ? graphSelection : { kind: 'result-table', columns: ['column-1'], rows: ['row-1'] }),
+      await savedPair(metadata(), { kind: 'metadata', fields: ['title'] }),
+    ];
+    for (const { output, evidence } of pairs) {
+      assert.equal(await verifyPublication(output, evidence, resource, metadata), 'match');
+      assert.equal(await verifyPublication(new Blob([output, '\n']), evidence, resource, metadata), 'differentOutput');
+      assert.equal(await verifyPublication(new Blob(['\ufeff', output]), evidence, resource, metadata), 'differentOutput');
+      assert.equal(await verifyPublication(output, evidence, () => { throw Error(); }, () => { throw Error(); }), 'unavailable');
+    }
+    assert.equal(await verifyPublication(pairs[0].output, pairs[1].evidence, resource, metadata), 'differentOutput');
+  }
+});
+
+test('SPEC-360: a private edit invalidates even an unchanged public projection', async () => {
+  const project = graphFixture();
+  const resource = () => graphPublicationSource(project), metadata = () => graphMetadataPublicationSource(project);
+  const { output, evidence } = await savedPair(resource(), graphSelection);
+  (project.resources[1].inline as { secret: string }).secret = 'revised';
+  assert.equal(await verifyPublication(output, evidence, resource, metadata), 'differentSource');
+  const next = await savedPair(resource(), graphSelection);
+  assert.equal(await output.text(), await next.output.text());
+});
+
+test('SPEC-360: malformed, ambiguous or forged evidence cannot validate a modified projection', async () => {
+  const project = graphFixture();
+  const resource = () => graphPublicationSource(project), metadata = () => graphMetadataPublicationSource(project);
+  const { output, evidence, record, approved } = await savedPair(resource(), graphSelection);
+  const decision = JSON.parse(approved.decisionText);
+  const fake = approved.outputText.replace('Ágnes', 'Magda');
+  const amend = (change: object) => new Blob([privateEvidenceText(resource().sourceText,
+    JSON.stringify({ ...decision, ...change }, null, 2))]);
+  const cases = [
+    new Blob(['{"version":"0.1.0",' + record.slice(1)]), new Blob(['{"extra":true,' + record.slice(1)]),
+    new Blob([record.replace('0.1.0', '0.2.0')]), new Blob([Uint8Array.of(255)]), new Blob(['\ufeff', evidence]),
+    new Blob([privateEvidenceText(resource().sourceText, '{"audience":"public",' + approved.decisionText.slice(1))]),
+    amend({ disposition: 'reject' }), amend({ audience: 'private' }), amend({ profile: 'unsupported' }),
+    amend({ sourceSha256: '0'.repeat(64) }), amend({ resource: { ...decision.resource, resourceId: 'other' } }),
+    amend({ selection: { ...decision.selection, nodes: [] } }), amend({ extra: true }),
+  ];
+  for (const candidate of cases) assert.equal(await verifyPublication(output, candidate, resource, metadata), 'invalidEvidence');
+  assert.equal(await verifyPublication(new Blob([fake]), amend({ outputSha256: hash(fake) }), resource, metadata), 'invalidEvidence');
+  assert.equal(await verifyPublication(evidence, output, resource, metadata), 'invalidEvidence');
+  assert.equal(await verifyPublication(new Blob([fake]), evidence, resource, metadata), 'differentOutput');
+});
+
+test('SPEC-360: file limits apply before the first read', async () => {
+  const tooBig = { size: evidenceLimit + 1, arrayBuffer() { assert.fail('unexpected read'); } } as unknown as Blob;
+  const never = (): never => assert.fail('unexpected source access');
+  assert.equal(await verifyPublication(tooBig, new Blob(['x']), never, never), 'tooLarge');
+  assert.equal(await verifyPublication(new Blob(['x']), tooBig, never, never), 'tooLarge');
+});
+
+const codeSlice: TableSelection = { kind: 'result-table', columns: ['column-1', 'column-2'], rows: ['row-1'] };
+const codeCells = [['Year', 'Count', 'Private notes'], ['1700', '001.20', 'SENSITIVE'], ['1701', '8', 'excluded']];
+
+test('SPEC-360: code tables retain exact displayed strings and bind unselected data, program and run', async () => {
+  const visual = { kind: 'table' as const, cells: structuredClone(codeCells), headerRows: 1 };
+  let run = 'PRIVATE PROGRAM';
+  const create = (recorded?: string) => codePublicationSource(visual, run, recorded);
+  const source = create();
+  assert.deepEqual(emptySelection(source), { kind: 'result-table', columns: [], rows: [] });
+  const { output, evidence, record } = await savedPair(source, codeSlice);
+  assert.ok(!record.includes(run));
+  const text = await output.text();
+  assert.deepEqual(JSON.parse(text).projection, { kind: 'result-table',
+    columns: [{ label: 'Year', unit: '' }, { label: 'Count', unit: '' }], rows: [['1700', '001.20']] });
+  assert.equal(await verifyPublication(output, evidence, create), 'match');
+  run += ' changed';
+  assert.equal(await verifyPublication(output, evidence, create), 'differentSource');
+  run = 'PRIVATE PROGRAM';
+  visual.cells[2][2] = 'new private note';
+  assert.equal(await verifyPublication(output, evidence, create), 'differentSource');
+  const raw = codePublicationSource({ kind: 'table', headerRows: 0, cells: [['001', '']] }, run);
+  assert.deepEqual(JSON.parse((await previewPublication(raw, codeSlice)).outputText).projection.rows, [['001', '']]);
+  assert.throws(() => codePublicationSource({ ...visual, cells: [['a'], ['b', 'c']] }, run));
+  assert.throws(() => codePublicationSource({ ...visual, cells: Array(1002).fill(['a']) }, run));
+});
+
+test('SPEC-360: all ten chart types rebuild only selected labels and values without executable content', async () => {
+  for (const chartType of ['line', 'area', 'bar', 'horizontal-bar', 'stacked-bar', 'stacked-100', 'pie', 'donut', 'scatter', 'radar'] as const) {
+    const scatter = chartType === 'scatter';
+    const visual = { kind: 'chart' as const, chartType, title: 'Private title', caption: 'Private caption',
+      cells: scatter ? [['Point', 'X', 'Y'], ['A', '1', '2']] : codeCells };
+    const source = (recorded?: string) => codePublicationSource(visual, 'PRIVATE PROGRAM', recorded);
+    const selection = scatter ? { ...codeSlice, columns: [...codeSlice.columns, 'column-3'] } : codeSlice;
+    const { output, evidence } = await savedPair(source(), selection);
+    const text = await output.text();
+    const projection = JSON.parse(text).projection;
+    assert.equal(projection.kind, 'result-chart');
+    assert.equal(projection.chartType, chartType);
+    assert.deepEqual(projection.rows, scatter ? [['A', '1', '2']] : [['1700', '001.20']]);
+    assert.doesNotMatch(text, /1701|Private|SENSITIVE|PROGRAM|sourceSha256/);
+    assert.equal(await verifyPublication(output, evidence, source), 'match');
+    assert.equal(await verifyPublication(new Blob([text, ' ']), evidence, source), 'differentOutput');
+    assert.equal(await verifyPublication(output, evidence, recorded =>
+      codePublicationSource({ ...visual, chartType: chartType === 'bar' ? 'line' : 'bar' }, 'PRIVATE PROGRAM', recorded)), 'differentSource');
+  }
+});
+
+test('SPEC-360: invalid chart axes, ordering, missing numbers and unusable sectors fail before approval', async () => {
+  const chart = (chartType: 'pie' | 'line' | 'scatter', n: string) =>
+    codePublicationSource({ kind: 'chart', chartType, cells: [['Year', 'Count'], ['A', n], ['B', '2']] }, 'run');
+  for (const value of ['0', '-1', '', 'NaN', '1e999']) await assert.rejects(previewPublication(chart('pie', value), codeSlice));
+  await assert.rejects(previewPublication(chart('scatter', '1'), codeSlice));
+  for (const columns of [['column-2'], ['column-2', 'column-1'], ['column-1']])
+    await assert.rejects(previewPublication(chart('line', '1'), { ...codeSlice, columns }));
+  await assert.rejects(previewPublication(chart('line', '1'), { ...codeSlice, rows: ['row-2', 'row-1'] }));
 });

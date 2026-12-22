@@ -1,8 +1,9 @@
+import { ChartPreview } from '../../components/ChartPreview';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
 import {
-  approvePublication, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
+  approvePublication, privateEvidenceText, verifyPublication, type Verification, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
   type GraphChoice, type GraphSelection, type PublicationSelection, type PublicationSource,
   type PublicProjection, type Review, type TableSelection,
 } from './review';
@@ -12,8 +13,8 @@ type Props = {
   locale: string;
   revision: object;
   disabled?: boolean;
-  createSource: () => PublicationSource;
-  createMetadataSource: () => PublicationSource;
+  createSource: (recorded?: string) => PublicationSource;
+  createMetadataSource?: () => PublicationSource;
   isCurrent: (revision: object) => boolean;
   guardDestination?: (destination?: string) => void;
 };
@@ -21,8 +22,13 @@ export function ResearchPublicationPanel({ locale, revision, disabled, createSou
   const t = publicationCopy(locale);
   const [opened, setOpened] = useState<{ revision: object; source: PublicationSource }>();
   const [error, setError] = useState(false);
+  const [verification, setVerification] = useState<{ revision: object }>();
   const current = opened?.revision === revision && !disabled;
+  const checking = verification?.revision === revision && !disabled;
+  const active = current || checking;
+  function close() { setOpened(undefined); setVerification(undefined); setError(false); }
   function open(factory: () => PublicationSource) {
+    close();
     try {
       if (disabled || !isCurrent(revision)) throw Error();
       const source = factory();
@@ -33,13 +39,17 @@ export function ResearchPublicationPanel({ locale, revision, disabled, createSou
   }
   return <section className="research-publication">
     <div className="research-publication-actions">
-      <button type="button" disabled={disabled || current} onClick={() => open(createSource)}>{t.open}</button>
-      <button type="button" disabled={disabled || current} onClick={() => open(createMetadataSource)}>{t.openMetadata}</button>
-      {opened && <button type="button" onClick={() => setOpened(undefined)}>{t.close}</button>}
+      <button type="button" disabled={disabled || active} onClick={() => open(createSource)}>{t.open}</button>
+      {createMetadataSource && <button type="button" disabled={disabled || active}
+        onClick={() => open(createMetadataSource)}>{t.openMetadata}</button>}
+      <button type="button" disabled={disabled || active} onClick={() => { close(); setVerification({ revision }); }}>{t.verify}</button>
+      {(opened || verification) && <button type="button" onClick={close}>{t.close}</button>}
     </div>
-    <p className="research-publication-hint">{t.hint}</p>
+    {!checking && <p className="research-publication-hint">{t.hint}</p>}
+    {verification && checking && <SavedExportCheck t={t} createSource={createSource} createMetadataSource={createMetadataSource}
+      isCurrent={() => isCurrent(verification.revision)} />}
     {error && <p role="alert">{t.unavailable}</p>}
-    {opened && !current && <p role="alert">{t.stale}</p>}
+    {(opened || verification) && !active && <p role="alert">{t.stale}</p>}
     {opened && current && <ReviewEditor source={opened.source} t={t}
       isCurrent={() => isCurrent(opened.revision)} guardDestination={guardDestination} />}
   </section>;
@@ -123,18 +133,20 @@ function TableChoices({ source, selection, change, t }: {
     table.columns.slice(0, 5).map(column => String(row.values[column.id] ?? '—')).join(' · ') }));
   const chosenColumns = new Set(selection.columns), chosenRows = new Set(selection.rows);
   return <>
-    <p>{t.tableHint}</p>
-    <Choices title={t.columns} items={columns} count={chosenColumns.size} t={t}>{item =>
+    <p>{table.chartType ? t.chartHint : t.tableHint}</p>
+    <Choices title={t.columns} items={distinguish(columns)} count={chosenColumns.size} t={t}>{item =>
       <label className="research-publication-check">
         <input type="checkbox" checked={chosenColumns.has(item.id)} disabled={!chosenColumns.has(item.id) && chosenColumns.size >= publicationLimits.columns}
           onChange={event => change({ ...selection, columns: event.target.checked
-            ? [...selection.columns, item.id] : selection.columns.filter(id => id !== item.id) })} />{item.label}
+            ? table.chartType ? columns.filter(column => chosenColumns.has(column.id) || column.id === item.id).map(column => column.id)
+              : [...selection.columns, item.id] : selection.columns.filter(id => id !== item.id) })} />{item.label}
       </label>}</Choices>
     <Choices title={t.rows} items={rows} count={chosenRows.size} t={t}>{item =>
       <label className="research-publication-check">
         <input type="checkbox" checked={chosenRows.has(item.id)} disabled={!chosenRows.has(item.id) && chosenRows.size >= publicationLimits.rows}
           onChange={event => change({ ...selection, rows: event.target.checked
-            ? [...selection.rows, item.id] : selection.rows.filter(id => id !== item.id) })} />{item.label}
+            ? table.chartType ? rows.filter(row => chosenRows.has(row.id) || row.id === item.id).map(row => row.id)
+              : [...selection.rows, item.id] : selection.rows.filter(id => id !== item.id) })} />{item.label}
       </label>}</Choices>
   </>;
 }
@@ -149,7 +161,11 @@ function ArtifactPreview({ review, t }: { review: Review; t: PublicationCopy }) 
         <li key={node.id}>{node.id} · {node.kind} · {node.label ?? t.omitted}</li>)}</ul>
       <ul className="research-publication-summary">{projection.edges.slice(0, 20).map(edge =>
         <li key={edge.id}>{edge.from}{edge.directed ? ' → ' : ' — '}{edge.to} · {edge.kind} · {edge.pedigree} · {edge.certainty} · {edge.label ?? t.omitted}</li>)}</ul>
-    </> : projection?.kind === 'result-table' ? <>
+    </> : projection?.kind === 'result-table' || projection?.kind === 'result-chart' ? <>
+      {projection.kind === 'result-chart' && <ChartPreview emptyLabel={t.failed} data={{
+        kind: 'chart', chartType: projection.chartType,
+        cells: [projection.columns.map(column => column.label), ...projection.rows.map(row => row.map(String))],
+      }} />}
       <p>{t.rows}: {projection.rows.length} · {t.columns}: {projection.columns.length}</p>
       <div className="research-publication-table"><table>
         <thead><tr>{projection.columns.map((column, i) => <th key={i} scope="col">
@@ -186,6 +202,9 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     invalidatePending();
     setSelection(next); setReview(undefined); setApproved(false); setError(''); setMessage(''); setBusy(false);
   }
+  const chart = source.kind === 'result-table' && source.table.chartType;
+  const chartReady = !chart || (selection.kind === 'result-table' && selection.columns[0] === 'column-1'
+    && (chart === 'scatter' ? selection.columns.length === 3 : selection.columns.length >= 2));
   const canPreview = selection.kind === 'graph' ? selection.nodes.length > 0 :
     selection.kind === 'result-table' ? selection.rows.length > 0 && selection.columns.length > 0 : selection.fields.length > 0;
   async function prepare() {
@@ -210,10 +229,7 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     try {
       assertCurrent();
       const artifact = approvePublication(review, source, selection, approved);
-      const data = privateEvidence ? JSON.stringify({
-        format: 'omi-private-publication-review', version: '0.1.0', sourceText: source.sourceText,
-        decisionText: artifact.decisionText,
-      }, null, 2) : artifact.outputText;
+      const data = privateEvidence ? privateEvidenceText(source.sourceText, artifact.decisionText) : artifact.outputText;
       const saved = await saveExportBlob(new Blob([data], { type: 'application/json;charset=utf-8' }),
         privateEvidence ? 'PRIVATE-research-review.json' : source.kind === 'metadata' ? 'research-metadata.json' : 'research-publication.json', assertCurrent);
       if (current(token) && saved.saved) setMessage(privateEvidence ? t.privateSaved : t.saved);
@@ -237,7 +253,7 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     </fieldset>}
     <div className="research-publication-actions">
       <button type="button" onClick={() => change(emptySelection(source))}>{t.clear}</button>
-      <button type="button" disabled={!canPreview || busy} onClick={() => void prepare()}>{busy && !review ? t.preparing : t.preview}</button>
+      <button type="button" disabled={!canPreview || !chartReady || busy} onClick={() => void prepare()}>{busy && !review ? t.preparing : t.preview}</button>
     </div>
     {review && <>
       <ArtifactPreview review={review} t={t} />
@@ -254,5 +270,40 @@ function ReviewEditor({ source, isCurrent, t, guardDestination }: {
     </>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
+  </div>;
+}
+
+function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource }: {
+  t: PublicationCopy; isCurrent: () => boolean;
+  createSource: (recorded?: string) => PublicationSource; createMetadataSource?: () => PublicationSource;
+}) {
+  const [output, setOutput] = useState<File>();
+  const [evidence, setEvidence] = useState<File>();
+  const [result, setResult] = useState<Verification | 'stale'>();
+  const [busy, setBusy] = useState(false);
+  async function check() {
+    if (!output || !evidence || busy) return;
+    if (!isCurrent()) { setResult('stale'); return; }
+    setResult(undefined);
+    setBusy(true);
+    try {
+      const outcome = await verifyPublication(output, evidence, createSource, createMetadataSource);
+      setResult(isCurrent() ? outcome : 'stale');
+    } finally { setBusy(false); }
+  }
+  return <div className="research-publication-editor">
+    <p className="research-publication-hint">{t.verifyHint}</p>
+    <label className="research-publication-file">{t.publicFile}
+      <input type="file" accept=".json,application/json" disabled={busy}
+        onChange={event => { setOutput(event.target.files?.[0]); setResult(undefined); }} />
+    </label>
+    <label className="research-publication-file">{t.privateFile}
+      <input type="file" accept=".json,application/json" disabled={busy}
+        onChange={event => { setEvidence(event.target.files?.[0]); setResult(undefined); }} />
+    </label>
+    <div className="research-publication-actions">
+      <button type="button" disabled={busy || !output || !evidence} onClick={() => void check()}>{busy ? t.checking : t.compare}</button>
+    </div>
+    {result && <p role={result === 'match' ? 'status' : 'alert'}>{t[result]}</p>}
   </div>;
 }

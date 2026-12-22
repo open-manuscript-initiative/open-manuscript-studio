@@ -467,6 +467,33 @@ A nyelvlistában a ▶ jel mutatja, melyik nyelv futtatható. Önálló fájlban
 
 A futtatás önmagában nem változtatja meg a kéziratot. A fájl megnyitása, a kód beszúrása és az exportálás sem indítja el a programot.
 
+### Szöveges mentés és választható közzététel (OMI-SPEC-360)
+
+Általános programozáshoz elég az önálló szerkesztő. Például futtasd a
+`print(6 * 7)` Python-kódot, majd válaszd a **Teljes kimenet mentése (.txt)**
+gombot. Ezzel a sikeres futás teljes szöveges kimenetét mented, a privát
+adatokat is beleértve. Ehhez kéziratra és publikálási jóváhagyásra sincs szükség.
+
+Ha a futás eredményét táblázatként vagy diagramként jeleníted meg,
+a **Közzététel és ellenőrzés** gombbal külön nyilvános JSON-fájlt készíthetsz.
+A többfájlos projektben a tényleges indítófájlból dolgozz. A többi fájl
+függőben lévő módosításait előbb rendezd.
+
+1. Indítsd el a nyilvános export előkészítését. Kezdetben minden kijelölés üres.
+2. Válassz sorokat és oszlopokat. Diagramnál jelöld ki az első oszlopot
+   a feliratokhoz, valamint legalább egy adatsort. Pontdiagramnál mindkét
+   koordináta szükséges. A diagram megtartja az eredeti sorrendet.
+3. Ellenőrizd az előnézetet és a teljes JSON-t. A diagram típusa és a
+   kiválasztott cellák kerülnek a fájlba. A cím, a képaláírás, a képlet,
+   a program és a formázás kimarad. A kijelölt cellákban lehet személyes adat.
+4. Hagyd jóvá a pontos kimenetet és mentsd el. A későbbi összevetéshez mentsd
+   külön a privát bizonyítékot is. Ez a teljes eredménymátrixot és a futás
+   lenyomatát tartalmazza. Tartsd a saját eszközödön.
+5. A **Mentett export ellenőrzése** művelethez válaszd ki mindkét fájlt.
+   Új futás után ugyanazt a forrást, projektfájlokat, kimenetet és megjelenítési
+   módot használd. Az ellenőrzés nem futtatja a fájl tartalmát, és nem ad új
+   jóváhagyást. Ha változtattál a programon, készíts friss exportot.
+
 ### Teljesítménymérés
 
 Az eszköztár stopperóra gombja vagy a parancspaletta **Teljesítménymérés** parancsa a kiválasztott indítófájlt egyszer futtatja. A kimenet felett látható az eltelt idő és a WebAssembly-futtató által lefoglalt lineáris memória. Az időbe a munkaszálon belüli előkészítés és a mérés többletköltsége is beleszámít. A motor letöltését a Stúdió a mérés előtt végzi. A memóriaméret a vendég környezet teljes foglalása, így a program saját adatain kívül az értelmező és könyvtárai is benne vannak.

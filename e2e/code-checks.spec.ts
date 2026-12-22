@@ -357,6 +357,8 @@ test('project result tracks a Python helper and only refreshes the table after c
   await expect(output.locator('table')).toContainText('42', { timeout: 15000 });
   await expect(output).toContainText('The current file is a dependency');
   await expect(output.locator('.code-output-actions, .code-destination')).toHaveCount(0);
+  await expect(output.getByRole('button', { name: 'Save full output (.txt)', exact: true })).toBeVisible();
+  await expect(output.getByRole('button', { name: 'Publish and verify', exact: true })).toHaveCount(0);
   await expect(cell).toHaveValue('41');
   await expect(marker).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Update code block' }).click();
@@ -402,6 +404,8 @@ test('run a chosen entry against an unsaved transitive JSON dependency without r
   await expect(output).toContainText('outside the dependency chain');
   await expect(output.locator('.code-run-preview button')).toHaveCount(0);
   await expect(output.locator('.code-output-actions')).toHaveCount(0);
+  await expect(output.getByRole('button', { name: 'Save full output (.txt)', exact: true })).toBeVisible();
+  await expect(output.getByRole('button', { name: 'Publish and verify', exact: true })).toHaveCount(0);
   await entry.selectOption('');
   await expect(output).toHaveCount(0);
   await expect(run).toBeDisabled();
@@ -428,6 +432,8 @@ test('changing the entry cancels a running program and restores normal draft act
   await code.press('Control+Enter');
   await expect(output.locator('pre')).toHaveText('ready');
   await expect(output.locator('.code-output-actions')).toBeVisible();
+  await expect(output.getByRole('button', { name: 'Save full output (.txt)', exact: true })).toBeVisible();
+  await expect(output.getByRole('button', { name: 'Insert output', exact: true })).toBeVisible();
 });
 
 test('apply a dependency and review its existing result in the entry file without running twice', async ({ page }) => {

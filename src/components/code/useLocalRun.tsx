@@ -28,6 +28,7 @@ export function useLocalRun(
   locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) => void,
   destination?: CodeTarget, rerun = false, files?: SourceUnit[],
   review?: { label: string; open: (sources: SourceUnit[], output: string, inputs: string[]) => void },
+  allowPublication = true,
 ) {
   // Keep the draft first for editing and result links. Only the worker snapshot
   // is reordered. Choose by block ID so a rename cannot redirect a run.
@@ -156,6 +157,8 @@ export function useLocalRun(
         {!!result.inputs?.length && <small className="code-run-inputs">{copy.runInputs} · {result.inputs.join(', ')}</small>}
         {result.status === 'done' && result.output.trim()
           ? <OutputView output={result.output} language={language} locale={locale} copy={copy}
+              runText={!preview && allowPublication ? () => JSON.stringify([language, doc.toString(),
+                project?.map(file => [file.name, file.language, file.source]), result.inputs ?? [], result.output]) : undefined}
               insert={!preview && insertOutput ? (output, both, id, link) => insertOutput(output, both, id, link, result.inputs) : undefined}
               destination={preview ? undefined : destination} />
           : result.output && <pre tabIndex={0}>{result.output}</pre>}
