@@ -347,6 +347,8 @@
 .omi-code-editor .code-data-options small { flex-basis: 100%; color: #355761; }
 .omi-code-editor .code-data-preview [role=alert] { color: #862238; }
 .omi-code-editor .code-links { background: #faf8f6; border-bottom: 1px solid #e1e4e6; }
+.omi-code-editor .code-links[open] { flex: none; max-height: 48dvh; overflow: auto; }
+.omi-code-editor .code-links .code-result-actions > p { margin: 4px 0; overflow-wrap: anywhere; }
 .omi-code-editor .code-links summary { padding: 5px 16px; cursor: pointer; color: #6d2130; }
 .omi-code-editor .code-links .code-tools { border: 0; padding-block-start: 2px; }
 .omi-code-editor .code-links .code-tools select { min-width: 0; max-width: 100%; }

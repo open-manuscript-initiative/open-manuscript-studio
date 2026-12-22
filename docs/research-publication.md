@@ -88,7 +88,26 @@ columns in source order and require the first label column plus numeric series.
 The public JSON carries the chart type and data, excluding titles, captions,
 styles, formulas, source and run identifiers. Function plots export sampled
 values only. A JSON chart is a data projection, not a rendered image.
-Existing manuscript blocks are not silently published.
+
+### Stored manuscript results
+
+Open the source block and expand **Linked results**. Choose the stored
+table or chart to review its plain cell values, including manual edits.
+No program runs. This uses the same selection, preview, approval and JSON
+profiles as the live output. A matching pair confirms the reviewed data
+and selection only. It cannot establish how the values were calculated.
+
+Use **Verify saved export** on the same linked result. A separate digest
+binds the manuscript, source and result IDs, applied run record, dependency
+keys and digest, and header or chart interpretation. Neither file includes
+the raw binding. The private file contains all cells, including omitted data.
+Live-run and stored-result evidence are deliberately distinct.
+
+Apply or discard drafts first. Manual links, missing run records, stale
+dependencies and inconsistent runs require an explicit refresh. Switching
+results, collapsing the list or editing the source clears the review.
+Document and editing permissions are checked again at delivery, including
+after a native save dialog.
 
 The resource review profile also bounds each project/resource identifier to
 256 UTF-16 code units. A project outside this narrower profile can remain

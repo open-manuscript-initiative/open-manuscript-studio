@@ -494,6 +494,26 @@ függőben lévő módosításait előbb rendezd.
    módot használd. Az ellenőrzés nem futtatja a fájl tartalmát, és nem ad új
    jóváhagyást. Ha változtattál a programon, készíts friss exportot.
 
+### Kéziratba beszúrt eredmény közzététele
+
+Nyisd meg a táblázathoz vagy diagramhoz kapcsolt kódblokkot, majd a
+**Kapcsolt eredmények** listában válaszd ki a kívánt eredményt. A Stúdió
+a kéziratban tárolt cellákat mutatja, a kézi javításokkal együtt. A rejtett
+forrás rejtve marad. A kód nem fut le újra.
+
+A nyilvános exporthoz jelöld ki a sorokat és az oszlopokat, nézd át az
+előnézetet és a JSON-t, majd hagyd jóvá a mentést. Az ellenőrzéshez ugyanitt,
+ugyanazon a kéziratbeli eredményen nyisd meg a két mentett fájlt. A privát
+bizonyíték a kihagyott cellákat is tartalmazza. A futtatóablakból készített
+exportot a futtatóablakban ellenőrizd.
+
+Ha a kód vagy egy felhasznált fájl változott, illetve csak kézzel kapcsoltad
+össze a blokkokat, futtasd a kódot, és a frissítés előtt hasonlítsd össze
+az eredményt a kézi javításokkal. Régi, futási adatok nélküli blokknál is
+szükség van frissítésre. Piszkozat esetén előbb alkalmazd vagy vesd el a
+változtatásokat. Másik eredmény választásakor vagy a lista bezárásakor a
+jóváhagyás megszűnik.
+
 ### Teljesítménymérés
 
 Az eszköztár stopperóra gombja vagy a parancspaletta **Teljesítménymérés** parancsa a kiválasztott indítófájlt egyszer futtatja. A kimenet felett látható az eltelt idő és a WebAssembly-futtató által lefoglalt lineáris memória. Az időbe a munkaszálon belüli előkészítés és a mérés többletköltsége is beleszámít. A motor letöltését a Stúdió a mérés előtt végzi. A memóriaméret a vendég környezet teljes foglalása, így a program saját adatain kívül az értelmező és könyvtárai is benne vannak.
