@@ -1,0 +1,42 @@
+name: iOS WebKit UI smoke
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-webkit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  webkit:
+    name: iPhone / iPad WebKit smoke (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install WebKit and system dependencies
+        run: npx playwright install --with-deps webkit
+      - name: Verify iPhone and iPad browser profiles
+        run: npx playwright test --config=playwright.ios-webkit.config.ts --workers=2 --retries=0
+      - name: Upload browser report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ios-webkit-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 7

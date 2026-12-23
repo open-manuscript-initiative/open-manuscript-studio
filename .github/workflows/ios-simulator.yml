@@ -1,26 +1,21 @@
-name: iOS Simulator Smoke Build
+name: iOS Native Simulator Build
 
+# Native build evidence is separate from the per-PR browser gate.
 on:
-  pull_request:
-    paths:
-      - 'package.json'
-      - 'package-lock.json'
-      - 'src/**'
-      - 'src-tauri/**'
-      - 'tests/**'
-      - '.github/workflows/ios-simulator.yml'
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-simulator-${{ github.event.pull_request.number || github.ref }}
+  group: ios-simulator-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   simulator:
-    name: iPhone / iPad simulator
+    name: Native iOS simulator app build
     runs-on: macos-15
     timeout-minutes: 60
     env:
