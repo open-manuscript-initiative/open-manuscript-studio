@@ -161,6 +161,39 @@ people through their relationships.
 
 ### Independent verification
 
+#### Save a compact private fingerprint
+
+1. Open **Prepare public export** or **Prepare public metadata export** for
+   the same project and resource as the saved pair. In mechanics, select
+   the same case. No selection, preview or approval is required.
+2. Expand **Offline source check**, choose **Save private source fingerprint**
+   and confirm. Save it separately from the public JSON and private evidence.
+3. In the OMI specification repository, run the following command locally.
+
+```sh
+node scripts/review-studio-publication.mjs --check-fingerprint public.json PRIVATE-review.json PRIVATE-source-fingerprint.json
+```
+
+Studio rebuilds the source from the current workspace and checks it again
+before delivery. The file contains a format and version, the UTF-8 byte
+count and SHA-256 digest of the complete review source. It contains no
+project text, selection, identifiers or decision. Keep it private because
+it can link copies of the same source. Saving it does not grant approval.
+
+`SOURCE_FINGERPRINT_MATCH` means the saved pair passed verification and
+the fingerprint agrees with its source. Even an omitted note can affect
+the result. If the check fails, confirm the revision and the three files.
+Do not reformat the fingerprint. Its origin and freshness still matter.
+A fingerprint copied from old evidence cannot establish the current state.
+
+Code tables and charts use a timestamped envelope. For a previous run,
+verify the pair in Studio and choose **Start a new review with this
+selection** before saving the fingerprint. This retains the envelope time
+while rebuilding the data from the current run. Starting an unrelated
+review can change the timestamp even if all displayed cells are identical.
+
+#### Compare the full source bytes
+
 The OMI reference reviewer can verify a pair against the snapshot inside
 the evidence. For an independent check against a current private snapshot,
 run from the OMI specification repository with its dependencies installed.

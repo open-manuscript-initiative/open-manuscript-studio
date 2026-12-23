@@ -75,8 +75,8 @@ function encode(value: unknown, limit: number) {
   }
   return serialized;
 }
-async function sha256(value: string) {
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value));
+async function sha256(value: string | Uint8Array<ArrayBuffer>) {
+  const digest = await crypto.subtle.digest('SHA-256', typeof value === 'string' ? encoder.encode(value) : value);
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 function descriptor(resource: Resource): Resource {
@@ -355,19 +355,36 @@ export type VerificationReport =
   | { status: 'differentOutput'; difference?: OutputDifference }
   | { status: 'match'; reopen: Reopen };
 
-// Capture the locally reconstructed binding. Rebuild the correct kind of
-// source at click time, including the resource descriptor for a project
-// which may contain multiple resources. Never carry over a Review or consent.
-function verifiedSelection(verified: PublicationSource, selectionText: string): Reopen {
-  const { kind, projectId, sourceText } = verified;
-  const resource = kind === 'metadata' ? undefined : JSON.stringify(verified.resource);
-  return (createSource, createMetadataSource) => {
+// Rebuild the correct kind of workspace source at the point of use.
+// Code results reuse only the envelope time. Bind the complete descriptor
+// as one project can contain multiple resources.
+export function bindPublicationSource(expected: PublicationSource) {
+  const { kind, projectId, sourceText } = expected;
+  const resource = kind === 'metadata' ? undefined : JSON.stringify(expected.resource);
+  return (createSource: (recorded?: string) => PublicationSource, createMetadataSource?: () => PublicationSource) => {
     const source = kind === 'metadata' ? createMetadataSource?.() :
       kind === 'result-table' ? createSource(sourceText) : createSource();
     if (!source || source.kind !== kind || source.projectId !== projectId || source.sourceText !== sourceText ||
         (source.kind !== 'metadata' && JSON.stringify(source.resource) !== resource)) return fail();
+    return source;
+  };
+}
+
+// No selection, decision, resource identifiers or source values in this file.
+// Use UTF-8 bytes throughout, including for non-ASCII project text.
+export async function privateSourceFingerprint(source: Pick<PublicationSource, 'sourceText'>) {
+  const bytes = encoder.encode(source.sourceText);
+  if (!bytes.length || bytes.length > sourceLimit) return fail();
+  return JSON.stringify({ format: 'omi-private-source-fingerprint', version: '0.1.0',
+    sourceBytes: bytes.length, sourceSha256: await sha256(bytes) });
+}
+
+function verifiedSelection(verified: PublicationSource, selectionText: string): Reopen {
+  const rebuild = bindPublicationSource(verified);
+  return (createSource, createMetadataSource) => {
+    const source = rebuild(createSource, createMetadataSource);
     const selection = JSON.parse(selectionText) as PublicationSelection;
-    if (selection.kind !== kind) return fail();
+    if (selection.kind !== source.kind) return fail();
     if (selection.kind === 'graph') {
       // Membership and ordering are reusable. Names and relationship
       // labels need a fresh opt-in, even on an identical private snapshot.

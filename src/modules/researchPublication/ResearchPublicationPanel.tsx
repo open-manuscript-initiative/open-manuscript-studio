@@ -6,7 +6,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from '
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
 import {
-  approvePublication, privateEvidenceText, inspectPublication, type VerificationReport, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
+  approvePublication, privateEvidenceText, bindPublicationSource, privateSourceFingerprint, inspectPublication, type VerificationReport, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
   type GraphChoice, type GraphSelection, type PublicationSelection, type PublicationSource,
   type PublicProjection, type Review, type TableSelection,
 } from './review';
@@ -56,6 +56,7 @@ export function ResearchPublicationPanel({ locale, revision, disabled, createSou
     {error && <p role="alert">{t[error]}</p>}
     {(opened || verification) && !active && <p role="alert">{t.stale}</p>}
     {opened && current && <ReviewEditor source={opened.source} initial={opened.selection} t={t}
+      rebuild={() => bindPublicationSource(opened.source)(createSource, createMetadataSource)}
       isCurrent={() => isCurrent(opened.revision)} guardDestination={guardDestination} />}
   </section>;
 }
@@ -181,7 +182,8 @@ function ArtifactPreview({ review, t, keep }: {
     <p>SHA-256 · <code>{review.outputSha256}</code></p>
   </div>;
 }
-function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
+function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination }: {
+  rebuild: () => PublicationSource;
   initial?: PublicationSelection;
   source: PublicationSource; isCurrent: () => boolean; t: PublicationCopy;
   guardDestination?: (destination?: string) => void;
@@ -190,7 +192,8 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
   const [previous, setPrevious] = useState<TableSelection>();
   const [review, setReview] = useState<Review>();
   const [approved, setApproved] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<'preview' | 'save'>();
+  const busy = operation !== undefined;
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const generation = useRef(0), mounted = useRef(false);
@@ -206,7 +209,7 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
   function change(next: PublicationSelection, undo?: TableSelection) {
     invalidatePending();
     setPrevious(undo);
-    setSelection(next); setReview(undefined); setApproved(false); setError(''); setMessage(''); setBusy(false);
+    setSelection(next); setReview(undefined); setApproved(false); setError(''); setMessage(''); setOperation(undefined);
   }
   function batch(rows: string[]) {
     if (selection.kind !== 'result-table') return;
@@ -219,36 +222,53 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
     selection.kind === 'result-table' ? selection.rows.length > 0 && selection.columns.length > 0 : selection.fields.length > 0;
   async function prepare() {
     const token = ++generation.current;
-    setReview(undefined); setApproved(false); setBusy(true); setError(''); setMessage('');
+    setReview(undefined); setApproved(false); setOperation('preview'); setError(''); setMessage('');
     try {
       if (!current(token)) throw Error();
       const next = await previewPublication(source, selection);
       if (current(token)) setReview(next);
       else if (mounted.current && token === generation.current) setError(t.stale);
     } catch { if (mounted.current && token === generation.current) setError(t.failed); }
-    finally { if (mounted.current && token === generation.current) setBusy(false); }
+    finally { if (mounted.current && token === generation.current) setOperation(undefined); }
   }
-  async function save(privateEvidence: boolean) {
-    if (!review || !approved || busy || (privateEvidence && !window.confirm(t.privateWarning))) return;
+  async function save(target: 'public' | 'evidence' | 'fingerprint') {
+    if (busy) return;
+    if (target === 'fingerprint') {
+      if (!window.confirm(t.fingerprintWarning)) return;
+    } else if (target === 'evidence' && !window.confirm(t.privateWarning)) return;
     const token = ++generation.current;
-    setBusy(true); setError(''); setMessage('');
+    setOperation('save'); setError(''); setMessage('');
     const assertCurrent = (destination?: string) => {
       if (!current(token)) throw Error('stale');
       guardDestination?.(destination);
     };
     try {
       assertCurrent();
+      if (target === 'fingerprint') {
+        const data = await privateSourceFingerprint(rebuild());
+        assertCurrent();
+        rebuild();
+        const saved = await saveExportBlob(new Blob([data], { type: 'application/json;charset=utf-8' }),
+          'PRIVATE-source-fingerprint.json', destination => {
+            assertCurrent(destination);
+            // A native destination dialog may have been open for some time.
+            if (destination !== undefined) rebuild();
+          });
+        if (current(token) && saved.saved) setMessage(t.fingerprintSaved);
+        return;
+      }
+      if (!review || !approved) return;
       const artifact = approvePublication(review, source, selection, approved);
-      const data = privateEvidence ? privateEvidenceText(source.sourceText, artifact.decisionText) : artifact.outputText;
+      const data = target === 'evidence' ? privateEvidenceText(source.sourceText, artifact.decisionText) : artifact.outputText;
       const saved = await saveExportBlob(new Blob([data], { type: 'application/json;charset=utf-8' }),
-        privateEvidence ? 'PRIVATE-research-review.json' : source.kind === 'metadata' ? 'research-metadata.json' : 'research-publication.json', assertCurrent);
-      if (current(token) && saved.saved) setMessage(privateEvidence ? t.privateSaved : t.saved);
+        target === 'evidence' ? 'PRIVATE-research-review.json' : source.kind === 'metadata' ? 'research-metadata.json' : 'research-publication.json', assertCurrent);
+      if (current(token) && saved.saved) setMessage(target === 'evidence' ? t.privateSaved : t.saved);
     } catch {
       if (mounted.current && token === generation.current) {
-        setError(current(token) ? t.failed : t.stale);
+        setError(current(token) ? (target === 'fingerprint' ? t.fingerprintFailed : t.failed) : t.stale);
         setApproved(false);
       }
-    } finally { if (mounted.current && token === generation.current) setBusy(false); }
+    } finally { if (mounted.current && token === generation.current) setOperation(undefined); }
   }
   return <div className="research-publication-editor">
     {selection === initial && !review && <p role="status" className="research-publication-hint">
@@ -267,7 +287,7 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
     <div className="research-publication-actions">
       {previous && <button type="button" onClick={() => change(previous)}>{t.undoRows}</button>}
       <button type="button" onClick={() => change(emptySelection(source))}>{t.clear}</button>
-      <button type="button" disabled={!canPreview || !chartReady || busy} onClick={() => void prepare()}>{busy && !review ? t.preparing : t.preview}</button>
+      <button type="button" disabled={!canPreview || !chartReady || busy} onClick={() => void prepare()}>{operation === 'preview' ? t.preparing : t.preview}</button>
     </div>
     {previous && !review && !busy && <p role="status">{t.batchChanged}</p>}
     {review && <>
@@ -280,10 +300,15 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
         }} />{t.approve}
       </label>
       <div className="research-publication-actions">
-        <button type="button" disabled={!approved || busy} onClick={() => void save(false)}>{t.export}</button>
-        <button type="button" disabled={!approved || busy} onClick={() => void save(true)}>{t.savePrivate}</button>
+        <button type="button" disabled={!approved || busy} onClick={() => void save('public')}>{t.export}</button>
+        <button type="button" disabled={!approved || busy} onClick={() => void save('evidence')}>{t.savePrivate}</button>
       </div>
     </>}
+    <details>
+      <summary>{t.fingerprintHeading}</summary>
+      <p className="research-publication-hint">{t.fingerprintHint}</p>
+      <button type="button" disabled={busy} onClick={() => void save('fingerprint')}>{t.saveFingerprint}</button>
+    </details>
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
   </div>;

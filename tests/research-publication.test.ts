@@ -20,7 +20,7 @@ import { createResearchProjectFile } from '../src/modules/genealogy/projectFile.
 import { createMechanicsProject } from '../src/modules/mechanics/project.ts';
 import { example, presets } from '../src/modules/mechanics/model.ts';
 import {
-  codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
+  bindPublicationSource, privateSourceFingerprint, codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
   approvePublication, emptySelection, graphMetadataPublicationSource, graphPublicationSource, mechanicsMetadataPublicationSource, mechanicsPublicationSource, previewPublication,
   resultTableFromMechanicsCsv, toggleGraphNode, type GraphSelection, type TableSelection,
 } from '../src/modules/researchPublication/review.ts';
@@ -983,4 +983,57 @@ test('SPEC-360: graph diagnostics count all changes but bound the public positio
   assert.equal(report.nodes.positions.length, 10);
   baseline.projection.nodes = Array.from({ length: 1001 }, (_, i) => ({ id: 'n' + (i + 1), kind: 'person' }));
   assert.deepEqual(inspect(), { kind: 'structure' });
+});
+
+test('SPEC-360: private fingerprints agree with the reference reviewer for all eight exact UTF-8 sources', async () => {
+  const files = [];
+  for (const { evidence } of await syntheticPublicationPairs()) {
+    const { sourceText } = JSON.parse(evidence);
+    const file = await privateSourceFingerprint({ sourceText });
+    assert.deepEqual(JSON.parse(file), { format: 'omi-private-source-fingerprint', version: '0.1.0',
+      sourceBytes: Buffer.byteLength(sourceText), sourceSha256: hash(sourceText) });
+    assert.ok(Buffer.byteLength(file) <= 256);
+    assert.doesNotMatch(file, /WITHHELD|synthetic|Őrmező|projectId|decision|approval|selection/i);
+    files.push(file);
+  }
+  assert.equal(files[0], files[1]);
+  assert.equal(hash(JSON.stringify(files)), '09ccf477cffbeae0fa03178fa4087068efbf9faf684e00decc60bc1fa73f556f');
+  await assert.rejects(() => privateSourceFingerprint({ sourceText: '' }));
+  await assert.rejects(() => privateSourceFingerprint({ sourceText: 'á'.repeat(4 * 1024 * 1024 + 1) }));
+});
+
+test('SPEC-360: a fingerprint is independent of selection but requires the correct live source', async () => {
+  const project = graphFixture(), resource = () => graphPublicationSource(project);
+  const metadata = () => graphMetadataPublicationSource(project);
+  const graph = bindPublicationSource(resource()), meta = bindPublicationSource(metadata());
+  const original = await privateSourceFingerprint(graph(resource));
+  assert.equal(await privateSourceFingerprint(meta(resource, metadata)), original);
+  assert.throws(() => meta(resource));
+  assert.throws(() => graph(metadata));
+  const preview = await previewPublication(resource(), graphSelection);
+  assert.equal(JSON.parse(original).sourceSha256, preview.sourceSha256);
+  assert.equal(await privateSourceFingerprint(graph(resource)), original);
+  const changed = resource();
+  assert.ok(changed.kind === 'graph');
+  assert.throws(() => graph(() => ({ ...changed, resource: { ...changed.resource, resourceId: 'other' } })));
+  const extension = project.resources.at(-1)!;
+  extension.inline = { secret: 'REPLACED PRIVATE RESOURCE' };
+  assert.throws(() => graph(resource));
+  assert.throws(() => meta(resource, metadata));
+  assert.notEqual(await privateSourceFingerprint(resource()), original);
+  assert.equal((await previewPublication(resource(), graphSelection)).outputText, preview.outputText);
+});
+
+test('SPEC-360: mechanics cases and live code results rebuild before fingerprint delivery', async () => {
+  const project = mechanicsFixture(), calculate = () => mechanicsPublicationSource(project);
+  const source = calculate(), rebuild = bindPublicationSource(source);
+  assert.equal(await privateSourceFingerprint(rebuild(calculate)), await privateSourceFingerprint(source));
+  assert.throws(() => rebuild(() => mechanicsMetadataPublicationSource(project)));
+  const result = { kind: 'table' as const, headerRows: 1, cells: structuredClone(codeCells) };
+  const create = (recorded?: string) => codePublicationSource(result, 'run', recorded);
+  const run = create(JSON.stringify({ createdAt: new Date(now).toISOString() })), refresh = bindPublicationSource(run);
+  assert.equal(await privateSourceFingerprint(refresh(create)), await privateSourceFingerprint(run));
+  assert.throws(() => refresh(recorded => codePublicationSource(result, 'different', recorded)));
+  result.cells[2][2] = 'changed omitted cell';
+  assert.throws(() => refresh(create));
 });

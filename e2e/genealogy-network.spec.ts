@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -168,6 +169,20 @@ for (const width of [1440, 390]) {
     await publication.getByRole('button', { name: 'Prepare public export', exact: true }).click();
     const prepare = publication.getByRole('button', { name: 'Preview exact output', exact: true });
     await expect(prepare).toBeDisabled();
+    await publication.getByText('Offline source check', { exact: true }).click();
+    const fingerprint = publication.getByRole('button', { name: 'Save private source fingerprint', exact: true });
+    page.once('dialog', dialog => dialog.dismiss());
+    await fingerprint.click();
+    await expect(publication.getByRole('status')).toHaveCount(0);
+    page.once('dialog', dialog => dialog.accept());
+    const fingerprintDownload = page.waitForEvent('download');
+    await fingerprint.click();
+    const downloaded = await fingerprintDownload;
+    expect(downloaded.suggestedFilename()).toBe('PRIVATE-source-fingerprint.json');
+    const fingerprintBytes = await readFile((await downloaded.path())!);
+    await expect(prepare).toBeDisabled();
+    await expect(publication.locator('pre')).toHaveCount(0);
+    await publication.getByText('Offline source check', { exact: true }).click();
     await publication.getByRole('checkbox', { name: 'János Varga edited', exact: true }).check();
     await publication.getByRole('checkbox', { name: 'Include label in public output: János Varga edited', exact: true }).check();
     await prepare.click();
@@ -189,6 +204,11 @@ for (const width of [1440, 390]) {
     page.once('dialog', dialog => dialog.accept());
     await publication.getByRole('button', { name: 'Save private review evidence', exact: true }).click();
     const privateBytes = await readFile((await (await privateDownload).path())!);
+    const sourceText = JSON.parse(privateBytes.toString('utf8')).sourceText;
+    expect(fingerprintBytes.toString('utf8')).toBe(JSON.stringify({
+      format: 'omi-private-source-fingerprint', version: '0.1.0',
+      sourceBytes: Buffer.byteLength(sourceText), sourceSha256: createHash('sha256').update(sourceText).digest('hex'),
+    }));
     await publication.getByRole('checkbox', { name: 'Anna Varga', exact: true }).check();
     await expect(exactOutput).toHaveCount(0);
     await expect(saveApproved).toHaveCount(0);
