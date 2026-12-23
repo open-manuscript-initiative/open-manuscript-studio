@@ -61,8 +61,11 @@ function numericCells(raw: string, rows: Matrix['rows']): Map<string, string> {
 function publicCell(value: unknown): value is Matrix['rows'][number][number] {
   return value === null || typeof value === 'boolean' || typeof value === 'number' ||
     (typeof value === 'string' && Array.from(value).length <= 500 &&
-      !/[\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(value) &&
-      !/[:][\/]{2}|(?:^|\s)\/\/|\b(?:www\.|mailto:|file:|data:)/iu.test(value));
+      Array.from(value).every(character => {
+        const code = character.codePointAt(0)!;
+        return code >= 32 && code !== 127 && (code < 0xd800 || code > 0xdfff);
+      }) &&
+      !/:\/{2}|(?:^|\s)\/\/|\b(?:www\.|mailto:|file:|data:)/iu.test(value));
 }
 
 // Diagnostics run only after an exact byte mismatch. Never echo file contents,

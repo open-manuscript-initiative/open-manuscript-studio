@@ -759,6 +759,14 @@ test('SPEC-360: the shared public comparison fixture preserves numeric tokens an
   assert.ok(diagnostic.kind === 'matrix');
   assert.equal(diagnostic.changedCells, 1);
   assert.deepEqual(diagnostic.positions, [{ row: 1, column: 3 }]);
+  for (const cell of ['\u0000', '\u007f', '\ud800', 'https://example.test', 'a'.repeat(501)]) {
+    const invalid = JSON.stringify({ ...envelope, projection: { ...fixture.approved, rows: [['A', 2025, cell]] } });
+    assert.deepEqual(outputDifference(fixture.approved, new TextEncoder().encode(invalid), { rows: 500, columns: 24 }),
+      { kind: 'structure' });
+  }
+  const unicode = JSON.stringify({ ...envelope, projection: { ...fixture.approved, rows: [['A', 2025, 'Árvíz 🌍']] } });
+  const unicodeDifference = outputDifference(fixture.approved, new TextEncoder().encode(unicode), { rows: 500, columns: 24 });
+  assert.ok(unicodeDifference.kind === 'matrix' && unicodeDifference.byKey);
   const chart = { ...fixture.approved, kind: 'result-chart', chartType: 'line' };
   const changedChart = JSON.stringify({ ...envelope, projection: { ...chart, chartType: 'bar' } });
   const changed = outputDifference(chart, new TextEncoder().encode(changedChart), { rows: 500, columns: 24 });
