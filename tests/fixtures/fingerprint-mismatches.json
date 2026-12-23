@@ -1,0 +1,117 @@
+[
+  {
+    "name": "empty",
+    "file": "",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "truncated",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "wrong kind",
+    "file": "{\"format\":\"other\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "unknown version",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"1.0.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "extra field",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\",\"extra\":\"WITHHELD\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "duplicate",
+    "file": "{\"version\":\"0.1.0\",\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "escaped duplicate",
+    "file": "{\"vers\\u0069on\":\"0.1.0\",\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "missing field",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "invalid digest",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"DF9A89EBD965CB49D0B292C5B283E154E920E7A5F2F8203ADECCE835476D62DA\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "short digest",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"1234\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "zero",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":0,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "over limit",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":8388609,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "fraction",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1.5,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "string length",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":\"1084\",\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "INVALID_FINGERPRINT"
+  },
+  {
+    "name": "newline",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}\n",
+    "reason": "NONCANONICAL_FINGERPRINT"
+  },
+  {
+    "name": "BOM",
+    "file": "\ufeff{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "NONCANONICAL_FINGERPRINT"
+  },
+  {
+    "name": "order",
+    "file": "{\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\",\"sourceBytes\":1084,\"version\":\"0.1.0\",\"format\":\"omi-private-source-fingerprint\"}",
+    "reason": "NONCANONICAL_FINGERPRINT"
+  },
+  {
+    "name": "escape",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"vers\\u0069on\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "NONCANONICAL_FINGERPRINT"
+  },
+  {
+    "name": "number spelling",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084.0,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "NONCANONICAL_FINGERPRINT"
+  },
+  {
+    "name": "format before length",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1085,\"sourceSha256\":\"b2a666982763bea8824e390ac457fd3a41c87b58228eae2ca62ecba8ef3c14da\"}\n",
+    "reason": "NONCANONICAL_FINGERPRINT"
+  },
+  {
+    "name": "longer source",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1085,\"sourceSha256\":\"b2a666982763bea8824e390ac457fd3a41c87b58228eae2ca62ecba8ef3c14da\"}",
+    "reason": "SOURCE_LENGTH_DIFFERS"
+  },
+  {
+    "name": "UTF-16 count",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1074,\"sourceSha256\":\"df9a89ebd965cb49d0b292c5b283e154e920e7a5f2f8203adecce835476d62da\"}",
+    "reason": "SOURCE_LENGTH_DIFFERS"
+  },
+  {
+    "name": "same size private edit",
+    "file": "{\"format\":\"omi-private-source-fingerprint\",\"version\":\"0.1.0\",\"sourceBytes\":1084,\"sourceSha256\":\"ee48cb2c6572d798568054f12cc518173fe5cb9f87abbb8efa6952aea0ce3ece\"}",
+    "reason": "SOURCE_DIGEST_DIFFERS"
+  }
+]

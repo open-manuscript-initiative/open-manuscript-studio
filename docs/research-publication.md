@@ -226,6 +226,23 @@ command is
 node scripts/review-studio-publication.mjs --check-source-fingerprint PRIVATE-current-source.json PRIVATE-source-fingerprint.json
 ```
 
+#### Resolve a fingerprint mismatch
+
+Both the standalone check and the optional third file in **Verify saved
+export** use the same diagnostics. Follow the first applicable message.
+
+| Message | What to check |
+| --- | --- |
+| Unsupported fingerprint | Choose the original compact fingerprint JSON. A project, a public export and private review evidence are different files. |
+| Different formatting | Use the original download. Opening and saving JSON in a text editor can change a newline, encoding or field order. Other differences may also exist. |
+| Different byte count | Check the project revision, resource and mechanics case. The count covers the full private source in UTF-8. |
+| Same byte count, different digest | Compare the revisions locally, including unselected fields and private notes. Replacing a name with one of equal length can produce this result. |
+
+These messages do not reveal file contents, counts or digests. They cannot
+tell which file changed. An unreadable or oversized file has its own error.
+If the workspace changes during the read, reopen the review and repeat the
+check. A failed comparison never enables selection reuse.
+
 #### Compare the full source bytes
 
 The OMI reference reviewer can verify a pair against the snapshot inside

@@ -20,7 +20,7 @@ import { createResearchProjectFile } from '../src/modules/genealogy/projectFile.
 import { createMechanicsProject } from '../src/modules/mechanics/project.ts';
 import { example, presets } from '../src/modules/mechanics/model.ts';
 import {
-  bindPublicationSource, privateSourceFingerprint, checkSourceFingerprint, codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
+  bindPublicationSource, privateSourceFingerprint, checkSourceFingerprint, inspectSourceFingerprint, codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
   approvePublication, emptySelection, graphMetadataPublicationSource, graphPublicationSource, mechanicsMetadataPublicationSource, mechanicsPublicationSource, previewPublication,
   resultTableFromMechanicsCsv, toggleGraphNode, type GraphSelection, type TableSelection,
 } from '../src/modules/researchPublication/review.ts';
@@ -1077,7 +1077,7 @@ test('SPEC-360: requesting a third file preserves the pair checks and requires a
     assert.ok(report.status === 'match');
     assert.equal(report.reopen(create, meta).source.sourceText, source.sourceText);
     assert.deepEqual(await inspectPublication(output, evidence, create, meta, new Blob([file, '\n'])),
-      { status: 'fingerprintMismatch' });
+      { status: 'fingerprintMismatch', reason: 'NONCANONICAL_FINGERPRINT' });
     assert.equal(await verifyPublication(output, evidence, create, meta, new Blob()), 'fingerprintMismatch');
     assert.equal(await verifyPublication(output, evidence, create, meta), 'match');
     assert.equal(await verifyPublication(new Blob([output, ' ']), evidence, create, meta, file), 'differentOutput');
@@ -1111,4 +1111,39 @@ test('SPEC-360: failed reads, oversized files and workspace edits during fingerp
   assert.equal(await checkSourceFingerprint(changing, create), 'recheckFailed');
   project.resources.at(-1)!.inline = { secret: 'SYNTHETIC PRIVATE RESOURCE' };
   assert.deepEqual(await inspectPublication(output, evidence, create, undefined, changing), { status: 'differentSource' });
+});
+
+test('SPEC-360: shared mismatch reasons never expose file data or allow reuse', async () => {
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/fingerprint-mismatches.json', import.meta.url), 'utf8'));
+  assert.equal(hash(JSON.stringify(cases)), '84f8d49027f48f49324133d1e8e7c04dcf4025ec9718cff0984dd4739ef7a7db');
+  const pair = (await syntheticPublicationPairs()).find(item => item.name === 'graph')!;
+  const project = JSON.parse(JSON.parse(pair.evidence).sourceText);
+  const create = () => graphPublicationSource(project);
+  const output = new Blob([pair.output]), evidence = new Blob([pair.evidence]);
+  for (const { name, file, reason } of cases) {
+    const fingerprint = new Blob([file]);
+    const expected = { status: 'fingerprintMismatch', reason };
+    assert.deepEqual(await inspectSourceFingerprint(fingerprint, create), expected, name);
+    assert.deepEqual(await inspectPublication(output, evidence, create, undefined, fingerprint), expected, name);
+    assert.equal(await checkSourceFingerprint(fingerprint, create), 'fingerprintMismatch');
+    assert.equal(await verifyPublication(output, evidence, create, undefined, fingerprint), 'fingerprintMismatch');
+  }
+  const invalid = new Blob([new Uint8Array([255])]);
+  assert.deepEqual(await inspectSourceFingerprint(invalid, create),
+    { status: 'fingerprintMismatch', reason: 'INVALID_FINGERPRINT' });
+  assert.equal((await inspectPublication(new Blob([output, ' ']), evidence, create, undefined, invalid)).status, 'differentOutput');
+});
+
+test('SPEC-360: a workspace change during a failed comparison takes precedence over the file diagnosis', async () => {
+  const project = graphFixture(), create = () => graphPublicationSource(project);
+  const { output, evidence } = await savedPair(create(), graphSelection);
+  class ChangedDuringRead extends Blob {
+    override async arrayBuffer() {
+      project.title += ' edited';
+      return super.arrayBuffer();
+    }
+  }
+  const file = new ChangedDuringRead(['WITHHELD']);
+  assert.deepEqual(await inspectPublication(output, evidence, create, undefined, file), { status: 'differentSource' });
+  assert.deepEqual(await inspectSourceFingerprint(file, create), { status: 'recheckFailed' });
 });

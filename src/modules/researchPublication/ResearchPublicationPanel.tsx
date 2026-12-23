@@ -6,7 +6,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from '
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
 import {
-  approvePublication, privateEvidenceText, bindPublicationSource, privateSourceFingerprint, checkSourceFingerprint,
+  approvePublication, privateEvidenceText, bindPublicationSource, privateSourceFingerprint, inspectSourceFingerprint,
   inspectPublication, type VerificationReport, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
   type GraphChoice, type GraphSelection, type PublicationSelection, type PublicationSource,
   type PublicProjection, type Review, type TableSelection,
@@ -238,12 +238,12 @@ function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination
     const token = ++generation.current;
     setOperation('check'); setError(''); setMessage('');
     try {
-      const result = await checkSourceFingerprint(fingerprint, rebuild);
+      const result = await inspectSourceFingerprint(fingerprint, rebuild);
       if (!mounted.current || token !== generation.current) return;
-      if (!current(token) || result === 'recheckFailed') {
+      if (!current(token) || result.status === 'recheckFailed') {
         setReview(undefined); setApproved(false); setError(t.recheckFailed);
-      } else if (result === 'fingerprintMatch') setMessage(t.fingerprintMatch);
-      else setError(t[result]);
+      } else if (result.status === 'fingerprintMatch') setMessage(t.fingerprintMatch);
+      else setError(result.status === 'fingerprintMismatch' ? t.fingerprintReasons[result.reason] : t[result.status]);
     } finally { if (mounted.current && token === generation.current) setOperation(undefined); }
   }
   async function save(target: 'public' | 'evidence' | 'fingerprint') {
@@ -382,7 +382,7 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
       <button type="button" disabled={busy || !ready} onClick={() => void check()}>{busy ? t.checking : t.compare}</button>
     </div>
     {result && <div role={result.status === 'match' ? 'status' : 'alert'}>
-      <p>{t[result.status]}</p>
+      <p>{result.status === 'fingerprintMismatch' ? t.fingerprintReasons[result.reason] : t[result.status]}</p>
       {result.status === 'match' && requireFingerprint && <p>{t.pairFingerprintMatch}</p>}
       {result.status === 'differentOutput' && result.difference && <DifferenceSummary t={t} difference={result.difference} />}
     </div>}

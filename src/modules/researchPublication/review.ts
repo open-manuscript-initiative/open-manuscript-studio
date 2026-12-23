@@ -345,7 +345,11 @@ export function privateEvidenceText(sourceText: string, decisionText: string): s
 }
 
 const fingerprintLimit = 256;
-type FingerprintError = 'fingerprintMismatch' | 'fingerprintTooLarge' | 'fingerprintUnreadable';
+type FingerprintReason = 'INVALID_FINGERPRINT' | 'NONCANONICAL_FINGERPRINT' | 'SOURCE_LENGTH_DIFFERS' | 'SOURCE_DIGEST_DIFFERS';
+type FingerprintFailure =
+  | { status: 'fingerprintMismatch'; reason: FingerprintReason }
+  | { status: 'fingerprintTooLarge' | 'fingerprintUnreadable' };
+type FingerprintError = FingerprintFailure['status'];
 export type Verification = FingerprintError | 'match' | 'differentSource' | 'differentOutput' | 'invalidEvidence' | 'tooLarge' | 'unavailable';
 
 type Reopen = (
@@ -353,7 +357,8 @@ type Reopen = (
   createMetadataSource?: () => PublicationSource,
 ) => { source: PublicationSource; selection: PublicationSelection };
 export type VerificationReport =
-  | { status: Exclude<Verification, 'match' | 'differentOutput'> }
+  | FingerprintFailure
+  | { status: Exclude<Verification, 'match' | 'differentOutput' | FingerprintError> }
   | { status: 'differentOutput'; difference?: OutputDifference }
   | { status: 'match'; reopen: Reopen };
 
@@ -384,28 +389,54 @@ function fingerprintText(sourceBytes: number, sourceSha256: string) {
   return JSON.stringify({ format: 'omi-private-source-fingerprint', version: '0.1.0', sourceBytes, sourceSha256 });
 }
 
-// Compare the compact bytes directly. Parsing or trimming would accept
-// representations the independent reference checker rejects.
-async function compareFingerprint(file: Blob, text: string): Promise<FingerprintError | 'fingerprintMatch'> {
-  if (file.size > fingerprintLimit) return 'fingerprintTooLarge';
+// Interpret the bounded input only to explain a failed byte comparison.
+// A reformatted or ambiguous file can never become a match through parsing.
+function fingerprintReason(bytes: Uint8Array, expectedLength: number): FingerprintReason {
   try {
-    const expected = encoder.encode(text);
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const value = parseReviewJson(text) as Record<string, unknown>;
+    if (!exact(value, ['format', 'version', 'sourceBytes', 'sourceSha256']) ||
+        value.format !== 'omi-private-source-fingerprint' || value.version !== '0.1.0' ||
+        typeof value.sourceBytes !== 'number' || !Number.isInteger(value.sourceBytes) ||
+        value.sourceBytes < 1 || value.sourceBytes > sourceLimit ||
+        typeof value.sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sourceSha256)) return 'INVALID_FINGERPRINT';
+    const canonical = fingerprintText(value.sourceBytes, value.sourceSha256);
+    // Canonical files are ASCII. Counting bytes also detects a stripped UTF-8 BOM.
+    if (canonical !== text || canonical.length !== bytes.length) return 'NONCANONICAL_FINGERPRINT';
+    return value.sourceBytes !== expectedLength ? 'SOURCE_LENGTH_DIFFERS' : 'SOURCE_DIGEST_DIFFERS';
+  } catch { return 'INVALID_FINGERPRINT'; }
+}
+
+type FingerprintReport = FingerprintFailure | { status: 'fingerprintMatch' } | { status: 'recheckFailed' };
+
+async function compareFingerprint(file: Blob, sourceBytes: number, sourceSha256: string):
+  Promise<FingerprintFailure | { status: 'fingerprintMatch' }> {
+  if (file.size > fingerprintLimit) return { status: 'fingerprintTooLarge' };
+  try {
+    const expected = encoder.encode(fingerprintText(sourceBytes, sourceSha256));
     const actual = new Uint8Array(await file.arrayBuffer());
-    if (actual.length !== file.size) return 'fingerprintUnreadable';
-    return expected.length === actual.length && expected.every((byte, i) => byte === actual[i])
-      ? 'fingerprintMatch' : 'fingerprintMismatch';
-  } catch { return 'fingerprintUnreadable'; }
+    if (actual.length !== file.size) return { status: 'fingerprintUnreadable' };
+    if (expected.length === actual.length && expected.every((byte, i) => byte === actual[i]))
+      return { status: 'fingerprintMatch' };
+    return { status: 'fingerprintMismatch', reason: fingerprintReason(actual, sourceBytes) };
+  } catch { return { status: 'fingerprintUnreadable' }; }
 }
 
 // The source-only path never opens a saved selection or returns a Review.
-export async function checkSourceFingerprint(file: Blob, rebuild: () => PublicationSource) {
-  if (file.size > fingerprintLimit) return 'fingerprintTooLarge';
+export async function inspectSourceFingerprint(file: Blob, rebuild: () => PublicationSource): Promise<FingerprintReport> {
+  if (file.size > fingerprintLimit) return { status: 'fingerprintTooLarge' };
   try {
     const source = rebuild();
-    const result = await compareFingerprint(file, await privateSourceFingerprint(source));
-    if (rebuild().sourceText !== source.sourceText) return 'recheckFailed';
+    const bytes = encoder.encode(source.sourceText);
+    if (!bytes.length || bytes.length > sourceLimit) return { status: 'recheckFailed' };
+    const result = await compareFingerprint(file, bytes.length, await sha256(bytes));
+    if (rebuild().sourceText !== source.sourceText) return { status: 'recheckFailed' };
     return result;
-  } catch { return 'recheckFailed'; }
+  } catch { return { status: 'recheckFailed' }; }
+}
+
+export async function checkSourceFingerprint(file: Blob, rebuild: () => PublicationSource) {
+  return (await inspectSourceFingerprint(file, rebuild)).status;
 }
 
 function verifiedSelection(verified: PublicationSource, selectionText: string): Reopen {
@@ -466,12 +497,11 @@ export async function inspectPublication(output: Blob, evidence: Blob, createSou
       return { status: 'differentOutput', difference: outputDifference(projection, actual, publicationLimits) };
     }
     if (fingerprint) {
-      const expectedFile = fingerprintText(encoder.encode(rebuilt.sourceText).length, rebuilt.sourceSha256);
-      const result = await compareFingerprint(fingerprint, expectedFile);
-      if (result !== 'fingerprintMatch') return { status: result };
+      const result = await compareFingerprint(fingerprint, encoder.encode(rebuilt.sourceText).length, rebuilt.sourceSha256);
       // The workspace can change while the third file is being read.
       try { bindPublicationSource(source)(createSource, createMetadataSource); }
       catch { return { status: 'differentSource' }; }
+      if (result.status !== 'fingerprintMatch') return result;
     }
     return { status: 'match', reopen: verifiedSelection(source, rebuilt.selectionText) };
   } catch { return { status: 'invalidEvidence' }; }
