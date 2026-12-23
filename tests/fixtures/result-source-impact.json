@@ -1,0 +1,16 @@
+[
+  { "pair": "table", "edits": [[1, 3, "PRIVATE"]], "kind": "unchanged" },
+  { "pair": "line", "edits": [[2, 2, "PRIVATE"]], "kind": "unchanged" },
+  { "pair": "table", "edits": [[2, 1, "2.00"]], "kind": "matrix", "positions": [[1, 1]] },
+  { "pair": "table", "edits": [[0, 0, "PRIVATE LABEL"], [1, 0, "PRIVATE CELL"]], "kind": "matrix", "headings": [0], "positions": [[0, 0]] },
+  { "pair": "line", "edits": [[0, 1, "PRIVATE LABEL"]], "kind": "matrix", "headings": [1] },
+  { "pair": "line", "edits": [], "chartType": "area", "kind": "matrix", "chartTypeChanged": true },
+  { "pair": "scatter", "edits": [[1, 2, "3.0"], [2, 1, "2"]], "kind": "matrix", "positions": [[0, 2], [1, 1]] },
+  { "pair": "pie", "edits": [[2, 1, "0"]], "kind": "matrix", "positions": [[1, 1]] },
+  { "pair": "donut", "edits": [[1, 1, "0"], [2, 1, "0"]], "kind": "unavailable" },
+  { "pair": "pie", "edits": [[1, 1, "-1"]], "kind": "unavailable" },
+  { "pair": "line", "edits": [[1, 1, "1e999"]], "kind": "unavailable" },
+  { "pair": "table", "edits": [[1, 1, "https://private.invalid"]], "kind": "unavailable" },
+  { "pair": "line", "edits": [], "chartType": "scatter", "kind": "unavailable" },
+  { "pair": "table", "edits": [], "removeLast": true, "kind": "unavailable" }
+]

@@ -1,3 +1,4 @@
+import validateEnvelope from '../../schemas/generated/researchProject.js';
 import { metadataFields, metadataLimit, outputLimit, publicMetadataValue, publicText as text, publicationLimits, type MetadataField } from './publicValues';
 import { recordDifference } from './recordDifference';
 import { outputDifference, type OutputDifference } from './outputDifference';
@@ -357,7 +358,7 @@ type Reopen = (
   createMetadataSource?: () => PublicationSource,
 ) => { source: PublicationSource; selection: PublicationSelection };
 type SourceImpact = { kind: 'unchanged' } | { kind: 'unavailable' } |
-  Extract<OutputDifference, { kind: 'graph' | 'metadata' }>;
+  Extract<OutputDifference, { kind: 'graph' | 'metadata' | 'matrix' }>;
 export type VerificationReport =
   | FingerprintFailure
   | { status: Exclude<Verification, 'match' | 'differentOutput' | 'differentSource' | FingerprintError> }
@@ -458,15 +459,45 @@ function verifiedSelection(verified: PublicationSource, selectionText: string): 
   };
 }
 
+// Read a bounded result snapshot as data only. Never recalculate from the
+// evidence or feed historical project data back into the open workspace.
+function recordedResult(project: ResearchProjectFile, sourceText: string,
+  current: Extract<PublicationSource, { kind: 'result-table' }>): PublicationSource | undefined {
+  if (!validateEnvelope(project) || project.projectId !== current.projectId ||
+      project.resources.some(item => item.path !== undefined) ||
+      new Set(project.resources.map(item => item.resourceId)).size !== project.resources.length ||
+      encode(project, sourceLimit) !== sourceText) return;
+  const resource = project.resources.find(item => item.resourceId === current.resource.resourceId);
+  if (!resource || JSON.stringify(descriptor(resource)) !== JSON.stringify(current.resource)) return;
+  const table = resource.inline as Table & { sourceResource?: unknown; sourceCaseId?: string };
+  if (!Array.isArray(table?.columns) || table.columns.length > 64 ||
+      !Array.isArray(table.rows) || table.rows.length > 1000 ||
+      !table.columns.every(column => ref(column.id)) ||
+      !table.rows.every(row => ref(row.id) && row.values && typeof row.values === 'object' && !Array.isArray(row.values))) return;
+  if (resource.resourceId === 'urn:omi:temporary:reviewed-result-table') {
+    const original = parseMechanicsProject(JSON.stringify({ ...project, resources: project.resources.filter(item => item !== resource) }));
+    const live = JSON.parse(current.sourceText) as ResearchProjectFile;
+    const result = live.resources.find(item => item.resourceId === resource.resourceId)?.inline as typeof table;
+    if (table.sourceCaseId !== projectWorkspace(original).selected || table.sourceCaseId !== result.sourceCaseId ||
+        JSON.stringify(table.sourceResource) !== JSON.stringify(mechanicsSelection(original)) ||
+        JSON.stringify(table.sourceResource) !== JSON.stringify(result.sourceResource)) return;
+  } else if (resource.resourceId !== 'urn:omi:temporary:code-result' || project.resources.length !== 1) return;
+  return { kind: 'result-table', projectId: project.projectId, resource: descriptor(resource), sourceText, table };
+}
+
 // Verify the historical pair in memory before measuring the same selection
 // on a new revision. Never install a project, execute a result or return a
 // preview, approval or reusable selection from the evidence.
 async function sourceImpact(output: Blob, sourceText: string, decisionText: string, selection: PublicationSelection,
   current: PublicationSource): Promise<SourceImpact | undefined> {
-  if (current.kind === 'result-table' || current.kind !== selection.kind) return;
+  if (current.kind !== selection.kind) return;
   const project = parseReviewJson(sourceText) as ResearchProjectFile;
   let previous: PublicationSource;
-  if (current.kind === 'graph') previous = graphPublicationSource(project);
+  if (current.kind === 'result-table') {
+    const recorded = recordedResult(project, sourceText, current);
+    if (!recorded) return;
+    previous = recorded;
+  } else if (current.kind === 'graph') previous = graphPublicationSource(project);
   else if (project.resources.some(item => item.resourceType === GRAPH_RESOURCE_TYPE))
     previous = graphMetadataPublicationSource(project);
   else previous = metadataSource(parseMechanicsProject(sourceText));
@@ -480,6 +511,12 @@ async function sourceImpact(output: Blob, sourceText: string, decisionText: stri
   try {
     const next = materialize(current, selection);
     if (next === baseline.outputText) return { kind: 'unchanged' };
+    if (current.kind === 'result-table') {
+      const { projection } = JSON.parse(baseline.outputText) as PublicArtifact;
+      if (projection.kind === 'graph') return;
+      const difference = outputDifference(projection, encoder.encode(next), publicationLimits, 'impact');
+      return difference.kind === 'matrix' ? difference : { kind: 'unavailable' };
+    }
     const difference = recordDifference(baseline.outputText, encoder.encode(next));
     return difference.kind === 'metadata' || difference.kind === 'graph' ? difference : { kind: 'unavailable' };
   } catch { return { kind: 'unavailable' }; }
@@ -514,7 +551,7 @@ export async function inspectPublication(output: Blob, evidence: Blob, createSou
       ? { kind: 'metadata', fields: decision.fields } : decision.selection;
     if (record.sourceText !== source.sourceText) {
       // A required fingerprint cannot be bypassed through a comparison.
-      if (fingerprint || source.kind === 'result-table') return { status: 'differentSource' };
+      if (fingerprint) return { status: 'differentSource' };
       const impact = await sourceImpact(output, record.sourceText, record.decisionText, selection, source);
       if (!impact) return { status: 'differentSource' };
       try { bindPublicationSource(source)(createSource, createMetadataSource); }
