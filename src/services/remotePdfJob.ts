@@ -1,4 +1,5 @@
 import { readBoundedResponseBlob } from './boundedResponseBlob';
+import { readComputeJsonRecord } from './computeJsonRecord';
 import { PDF_COMPUTE_PROFILE, PdfComputeError, verifiedPdfProvider, type PdfJobBinding, type PdfRenderResult } from './pdfComputeProvider';
 import { PROBE_BODY, PROBE_CAPABILITIES, PROBE_DOCUMENT, PROBE_PATH, PROBE_TOKEN,
   type ProbeReceipt } from './pdfProviderProtocol';
@@ -113,20 +114,11 @@ async function request(url: string, method: 'GET' | 'PUT' | 'DELETE' | 'HEAD', s
 
 async function json(response: Response, signal: AbortSignal, reason: 'capability' | 'integrity') {
   try {
-    if (response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-      throw new RemotePdfError(reason);
-    }
-    const blob = await readBoundedResponseBlob(response, 4096, signal);
-    const raw = new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer());
-    const data: unknown = JSON.parse(raw);
-    if (data && typeof data === 'object' && !Array.isArray(data)) {
-      // All capability and job records use comma-free scalar fields. An
-      // additional separator would let JSON.parse silently hide a duplicate.
-      if (raw.split(',').length !== Object.keys(data).length) throw new RemotePdfError(reason);
-      return data as Record<string, unknown>;
-    }
-  } catch { stop(response); }
-  throw new RemotePdfError(reason);
+    return await readComputeJsonRecord(response, 4096, signal);
+  } catch {
+    stop(response);
+    throw new RemotePdfError(reason);
+  }
 }
 
 async function receipt(response: Response, signal: AbortSignal, binding: PdfJobBinding, expected: string, previous?: Omit<ProbeReceipt, 'protocol'>) {

@@ -223,6 +223,7 @@ const computeErrors = {
   COMPUTE_REQUEST_INVALID: [400, 'Invalid compute request headers.'],
   COMPUTE_PROFILE_UNSUPPORTED: [422, 'Unsupported compute profile or operation.'],
   COMPUTE_INPUT_MISMATCH: [422, 'Compute input digest mismatch.'],
+  COMPUTE_ENVELOPE_INVALID: [400, 'Invalid compute request envelope.'],
   COMPUTE_OUTPUT_INVALID: [503, 'Invalid compute output or renderer identity.'],
 } as const;
 
@@ -245,6 +246,47 @@ function computeBinding(req: IncomingMessage) {
       typeof input !== 'string' || !/^[a-f0-9]{64}$/.test(input)) return 'COMPUTE_REQUEST_INVALID';
   if (req.method !== 'POST' || req.url !== '/render/pdf' || profile !== computeProfile) return 'COMPUTE_PROFILE_UNSUPPORTED';
   return { job, input };
+}
+
+// render-pdf/1 has exactly two string members in canonical wire order.
+// Decode strictly, then scan each string token separately. Never parse an
+// untrusted object (which would discard duplicate members). The closing
+// delimiter must follow the second string immediately; no extra member,
+// whitespace, BOM, or trailing data is accepted. Keep legacy requests
+// separate from this negotiated contract.
+function validateComputeEnvelope(input: Buffer): boolean {
+  try {
+    const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input);
+    let at = 0;
+    function consume(token: string): void {
+      if (!raw.startsWith(token, at)) throw new Error('Invalid envelope');
+      at += token.length;
+    }
+    function readString(): string {
+      const start = at;
+      consume('"');
+      while (at < raw.length) {
+        const c = raw.charCodeAt(at++);
+        if (c === 92) at++; // Skip an escape; JSON.parse checks its syntax.
+        else if (c === 34) {
+          const literal = raw.slice(start, at);
+          const value: unknown = JSON.parse(literal);
+          if (typeof value !== 'string' || value.length === 0 || JSON.stringify(value) !== literal) {
+            throw new Error('Invalid string');
+          }
+          return value;
+        }
+      }
+      throw new Error('Unterminated string');
+    }
+    consume('{"html":');
+    const html = readString();
+    if (Buffer.byteLength(html, 'utf8') > MAX_VIVLIOSTYLE_HTML_BYTES) return false;
+    consume(',"fileName":');
+    readString();
+    consume('}');
+    return at === raw.length;
+  } catch { return false; }
 }
 
 function computeOutputDigest(result: WorkstationJobResult): string | undefined {
@@ -502,6 +544,12 @@ export function createWorkstationProcessor(origin: string, secret: string, disco
       chunks.length = 0;
       if (binding && createHash('sha256').update(input).digest('hex') !== binding.input) {
         rejectCompute(res, 'COMPUTE_INPUT_MISMATCH'); return;
+      }
+      if (binding) {
+        // Strict UTF-8 decoding, token parsing and canonical comparison
+        // require temporary strings. Budget them before allocating.
+        if (!admits(resources, size * 8)) { rejectResource(res); return; }
+        if (!validateComputeEnvelope(input)) { rejectCompute(res, 'COMPUTE_ENVELOPE_INVALID'); return; }
       }
       if (path === '/validate/press-connection') {
         const { parsePressValidationConnectionRequest } = await import('../services/pressValidationConnection.js');

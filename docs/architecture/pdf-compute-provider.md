@@ -59,7 +59,13 @@ metadata and does not select a filesystem destination.
 | `Content-Length` | Actual request size | Actual PDF size, at most 96 MiB |
 
 The worker rejects partial, duplicate, unexpected or misrouted compute fields.
-It hashes the raw input before execution. The only successful response is
+It hashes the raw input before execution. For the negotiated profile, it then
+strictly decodes UTF-8 and accepts only the compact two-string envelope in
+canonical order, with nonempty HTML and filename and the decoded HTML byte
+ceiling. It scans string tokens without parsing an untrusted JSON object, so
+duplicate members (including escaped names), extra fields, BOM and trailing
+data cannot reach execution. Temporary parser strings receive an admission
+budget; legacy unbound requests retain their existing contract. The only successful response is
 HTTP 200 with a binary PDF. Both ends check the PDF signature and terminal
 EOF marker. The client checks the echoed fields, pinned renderer, media type
 and exact length. It reserves verification memory before filling a single
@@ -80,6 +86,7 @@ delivery limits apply within a 20-minute overall client deadline.
 | 400 | `COMPUTE_REQUEST_INVALID` | Invalid or incomplete compute headers |
 | 422 | `COMPUTE_PROFILE_UNSUPPORTED` | Unsupported profile, method or route |
 | 422 | `COMPUTE_INPUT_MISMATCH` | Input bytes do not match the request digest |
+| 400 | `COMPUTE_ENVELOPE_INVALID` | Invalid strict UTF-8, closed canonical envelope or HTML byte ceiling |
 | 503 | `COMPUTE_OUTPUT_INVALID` | Unexpected renderer, media type, size or PDF framing |
 
 The worker retains existing authorization, admission and resource errors.
@@ -105,10 +112,12 @@ A dishonest processor could manufacture both an artifact and its digest.
 ## Interoperability and further work
 
 [OMI-SPEC-311](https://openmanuscript.org/docs/specifications/open-compute-interface/)
-is Reserved / Exploratory, without an accepted normative version.
+is Draft 0.1.0. This updated paired workstation receiver addresses its local
+REQ-OCI-032–033 envelope checks; remote discovery and receipt parsers remain
+separate. No full SPEC-311 conformance or Stable promotion is asserted.
 [ADR-039](adr-039-open-compute.md) separates Studio authorization, direct
 provider execution, rendering evidence and publication. Keep the existing
-wire tokens; no 311 conformance or Stable promotion follows from reservation.
+wire tokens; no broader conformance follows from a single profile test.
 
 [LCC-13b](external-pdf-probe.md) adds an independent HTTPS provider and
 asynchronous job lifecycle for a fixed two-page test. Its diagnostic

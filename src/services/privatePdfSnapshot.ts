@@ -5,7 +5,8 @@ import { publicationProvenanceBudget, utf8ByteLength } from './publicationProven
 import { RemotePdfError } from './remotePdfJob';
 import { captureServerComputeIdentity } from './serverComputePolicy';
 import { getStudioApiBaseUrl } from './studioServer';
-import { readBoundedJsonBody, validationSha256 } from './validationResponse';
+import { validationSha256 } from './validationResponse';
+import { readComputeJsonRecord } from './computeJsonRecord';
 
 type Approval = {
   userId: string; origin: string; region: string; job: string; input: string; proof: string; approved: true;
@@ -27,9 +28,7 @@ export async function pdfAccess(signal: AbortSignal, request: { kind: 'personal'
       void response.body?.cancel().catch(() => {});
       throw new RemotePdfError(response.status === 401 || response.status === 403 ? 'authorization' : 'unavailable');
     }
-    const value = await readBoundedJsonBody(response, 1024, bounded);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RemotePdfError('authorization');
-    return value as Record<string, unknown>;
+    return await readComputeJsonRecord(response, 1024, bounded);
   } catch (error) {
     if (error instanceof RemotePdfError) throw error;
     throw new RemotePdfError(signal.aborted ? 'cancelled' : bounded.aborted ? 'timeout' : 'unavailable');

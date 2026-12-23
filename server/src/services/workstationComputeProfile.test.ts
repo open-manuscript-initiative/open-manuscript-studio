@@ -20,10 +20,11 @@ const result = {
 
 interface Reply { status: number; headers: IncomingHttpHeaders; body: Buffer }
 
-async function workstation(t: TestContext, execute: Parameters<typeof createWorkstationProcessor>[4]) {
+async function workstation(t: TestContext, execute: Parameters<typeof createWorkstationProcessor>[4],
+    availableBytes = () => 1024 * 1024 * 1024) {
   const code = 'a'.repeat(64);
   const server = createWorkstationProcessor(origin, code, undefined,
-    { reserveBytes: 128 * 1024 * 1024, availableBytes: () => 1024 * 1024 * 1024 }, execute);
+    { reserveBytes: 128 * 1024 * 1024, availableBytes }, execute);
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve); });
   t.after(() => {
     server.closeAllConnections();
@@ -142,4 +143,67 @@ test('only a bounded binary PDF from the pinned renderer receives a success rece
   const send = await workstation(t, async () => invalid[index++] ?? result);
   for (let i = 0; i < invalid.length; i++) expectError(await send(binding), 503, 'COMPUTE_OUTPUT_INVALID');
   assert.equal((await send(binding)).status, 200);
+});
+
+test('bound local render rejects invalid UTF-8 and noncanonical or ambiguous envelopes before execution', async t => {
+  let calls = 0;
+  let received: Buffer | undefined;
+  const send = await workstation(t, async (_path, _query, bytes) => {
+    calls++;
+    received = bytes;
+    return result;
+  });
+  const invalid = [
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), input]),
+    Buffer.concat([Buffer.from('{"html":"'), Buffer.from([0xc3, 0x28]), Buffer.from('","fileName":"minta.pdf"}')]),
+    Buffer.from('{"html":"first","html":"last","fileName":"minta.pdf"}'),
+    Buffer.from('{"html":"first","h\\u0074ml":"last","fileName":"minta.pdf"}'),
+    Buffer.from('{"html":"test","fileName":"minta.pdf","fileName":"other.pdf"}'),
+    Buffer.from('{"html":"test","fileName":"minta.pdf","extra":1e999}'),
+    Buffer.from('{"html":{"nested":1},"fileName":"minta.pdf"}'),
+    Buffer.from('{"html":"test","fileName":null}'),
+    Buffer.from('{"html":"test"}'),
+    Buffer.from('{"html":"","fileName":"minta.pdf"}'),
+    Buffer.from('{"html":"test","fileName":""}'),
+    Buffer.from('{"fileName":"minta.pdf","html":"test"}'),
+    Buffer.from('{"html":"test", "fileName":"minta.pdf"}'),
+    Buffer.from('{"html":"\\q","fileName":"minta.pdf"}'),
+    Buffer.from('{"html":"\\u0074est","fileName":"minta.pdf"}'),
+    Buffer.concat([input, Buffer.from('\n')]),
+    Buffer.from('[]'),
+  ];
+  for (const body of invalid) {
+    expectError(await send({ ...binding, 'x-omi-compute-input': sha256(body) }, '/render/pdf', 'POST', body),
+      400, 'COMPUTE_ENVELOPE_INVALID');
+  }
+  assert.equal(calls, 0);
+  // A quoted member-looking sequence inside HTML is data, not a second key.
+  const body = Buffer.from(JSON.stringify({ html: '<p>Árvíz 🌍 "fileName":"not a key" \\ \r\n</p>', fileName: 'minta.pdf' }));
+  assert.equal((await send({ ...binding, 'x-omi-compute-input': sha256(body) }, '/render/pdf', 'POST', body)).status, 200);
+  assert.equal(calls, 1);
+  assert.deepEqual(received, body);
+});
+
+test('bound local render enforces decoded UTF-8 HTML bytes before invoking the renderer', async t => {
+  let calls = 0;
+  const send = await workstation(t, async () => { calls++; return result; });
+  // Only 24 Mi characters, but more than the 48 MiB HTML UTF-8 ceiling.
+  const oversized = Buffer.from(JSON.stringify({ html: 'é'.repeat(24 * 1024 * 1024 + 1), fileName: 'minta.pdf' }));
+  expectError(await send({ ...binding, 'x-omi-compute-input': sha256(oversized) }, '/render/pdf', 'POST', oversized),
+    400, 'COMPUTE_ENVELOPE_INVALID');
+  assert.equal(calls, 0);
+  assert.equal((await send(binding)).status, 200);
+  assert.equal(calls, 1);
+});
+
+test('bound local render budgets strict parsing before allocating temporary strings', async t => {
+  let calls = 0;
+  const send = await workstation(t, async () => { calls++; return result; }, () => 133 * 1024 * 1024);
+  const larger = Buffer.from(JSON.stringify({ html: 'a'.repeat(1024 * 1024), fileName: 'minta.pdf' }));
+  const denied = await send({ ...binding, 'x-omi-compute-input': sha256(larger) }, '/render/pdf', 'POST', larger);
+  assert.equal(denied.status, 503);
+  assert.equal(JSON.parse(denied.body.toString()).error.code, 'WORKSTATION_LOW_MEMORY');
+  assert.equal(calls, 0);
+  assert.equal((await send(binding)).status, 200);
+  assert.equal(calls, 1);
 });
