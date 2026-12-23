@@ -848,9 +848,12 @@ test('SPEC-360: shared metadata and graph comparison cases use only closed publi
         else assert.ok(html.includes(t.structure));
       }
     }
+    const envelope = JSON.parse(output);
+    // Duplicate member names cannot be represented by a JavaScript object.
+    const duplicate = '{"vers\\u0069on":"0.1.0",' + JSON.stringify(envelope).slice(1);
     for (const invalid of [Buffer.from('null'), Buffer.from([255]), Buffer.from('{"version":1,"version":2}'),
-      Buffer.from(output.replace('"version"', '"vers\\u0069on":"0.1.0","version"')),
-      Buffer.from(output.replace('0.1.0', '0.2.0')), Buffer.from(output.replace('{', '{"notes":1,'))])
+      Buffer.from(duplicate), Buffer.from(JSON.stringify({ ...envelope, version: '0.2.0' })),
+      Buffer.from(JSON.stringify({ ...envelope, notes: 1 }))])
       assert.deepEqual(recordDifference(output, invalid), { kind: 'structure' });
   }
 });
