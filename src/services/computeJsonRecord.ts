@@ -16,9 +16,10 @@ export async function readComputeJsonRecord(response: Response, maxBytes: number
   signal.throwIfAborted();
 
   // Sticky matching avoids skipping invalid characters. Strings are matched
-  // as complete JSON literals; punctuation inside them is just data.
+  // as complete JSON literals; punctuation inside them is just data. The
+  // scalar JSON.parse below validates raw control characters in the token.
   const space = /[ \t\r\n]*/y;
-  const literal = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+  const literal = /"(?:[^"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
   let at = 0;
   function fail(): never { throw new Error('Invalid compute record.'); }
   function skipSpace() {

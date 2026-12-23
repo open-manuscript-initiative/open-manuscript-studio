@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { discoverPdfProbe, PdfProbeError, type ProbeProgress } from '../src/services/externalPdfProbe.ts';
 import { PROBE_BODY, PROBE_CAPABILITIES, PROBE_PATH, PROBE_PROTOCOL, PROBE_MAX_BYTES } from '../src/services/pdfProviderProtocol.ts';
+import { readComputeJsonRecord } from '../src/services/computeJsonRecord.ts';
 import { publicationProvenanceBudget } from '../src/services/publicationProvenanceBudget.ts';
 
 const origin = 'https://probe.example.test:8443';
@@ -354,4 +355,12 @@ test('strict compute records reject BOM, malformed UTF-8, nested values and non-
     await assert.rejects(session.run(options()), { reason: 'integrity', cleanupConfirmed: true });
     assert.deepEqual(calls, ['capabilities', 'submit', 'delete']);
   }
+});
+
+test('compute record tokens accept escaped controls but refuse unescaped JSON controls', async () => {
+  const signal = new AbortController().signal;
+  const response = (raw: string) => new Response(raw, { headers: { 'Content-Type': 'application/json' } });
+  assert.deepEqual(await readComputeJsonRecord(response(JSON.stringify({ value: 'a\tb,c' })), 4096, signal), { value: 'a\tb,c' });
+  await assert.rejects(readComputeJsonRecord(response('{"value":"a\tb,c"}'), 4096, signal));
+  await assert.rejects(readComputeJsonRecord(response('{"va\nlue":"x"}'), 4096, signal));
 });
