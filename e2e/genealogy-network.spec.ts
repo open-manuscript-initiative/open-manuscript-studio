@@ -210,14 +210,24 @@ for (const width of [1440, 390]) {
     await expect(publication.getByRole('status')).toContainText('matches the recorded selection');
     await expect(publication).not.toContainText('Synthetic opaque data');
     await expect(saveApproved).toHaveCount(0);
+    const reuseSelection = publication.getByRole('button', { name: 'Start a new review with this selection', exact: true });
+    await expect(reuseSelection).toBeVisible();
     await output.setInputFiles({ ...publicInput, buffer: Buffer.concat([publicBytes, Buffer.from('\n')]) });
     await expect(publication.getByRole('status')).toHaveCount(0);
     await compare.click();
     await expect(publication.getByRole('alert')).toContainText('differs from the reviewed output');
-    await publication.getByRole('button', { name: 'Close review', exact: true }).click();
-    await publication.getByRole('button', { name: 'Prepare public export', exact: true }).click();
-    await publication.getByRole('checkbox', { name: 'János Varga edited', exact: true }).check();
+    await expect(reuseSelection).toHaveCount(0);
+    await output.setInputFiles(publicInput);
+    await compare.click();
+    await reuseSelection.click();
+    await expect(publication.getByRole('checkbox', { name: 'János Varga edited', exact: true })).toBeChecked();
+    await expect(publication.getByRole('checkbox', { name: 'Anna Varga', exact: true })).not.toBeChecked();
+    await expect(publication.getByRole('checkbox', { name: 'Include label in public output: János Varga edited', exact: true })).not.toBeChecked();
+    await expect(exactOutput).toHaveCount(0);
+    await expect(saveApproved).toHaveCount(0);
     await prepare.click();
+    await expect(exactOutput).toBeVisible();
+    await expect(exactOutput).not.toContainText('János Varga edited');
     await expect(saveApproved).toBeDisabled();
     await publication.getByRole('checkbox', { name: 'I reviewed this exact output, including identifying data, and approve it for public release.', exact: true }).check();
     // A private project edit invalidates even a selected public slice.
@@ -231,6 +241,7 @@ for (const width of [1440, 390]) {
     await evidence.setInputFiles(privateInput);
     await compare.click();
     await expect(publication.getByRole('alert')).toContainText('different project or revision');
+    await expect(reuseSelection).toHaveCount(0);
     await publication.getByRole('button', { name: 'Close review', exact: true }).click();
     const overflow = await tree.evaluate((el) => ({
       width: el.clientWidth,

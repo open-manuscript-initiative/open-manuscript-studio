@@ -346,21 +346,35 @@ export function privateEvidenceText(sourceText: string, decisionText: string): s
 
 export type Verification = 'match' | 'differentSource' | 'differentOutput' | 'invalidEvidence' | 'tooLarge' | 'unavailable';
 
-type Reopen = (createSource: (recorded?: string) => PublicationSource) => {
-  source: Extract<PublicationSource, { kind: 'result-table' }>; selection: TableSelection;
-};
+type Reopen = (
+  createSource: (recorded?: string) => PublicationSource,
+  createMetadataSource?: () => PublicationSource,
+) => { source: PublicationSource; selection: PublicationSelection };
 export type VerificationReport =
   | { status: Exclude<Verification, 'match' | 'differentOutput'> }
   | { status: 'differentOutput'; difference?: OutputDifference }
-  | { status: 'match'; reopen?: Reopen };
+  | { status: 'match'; reopen: Reopen };
 
-// Keep only locally reconstructed strings in memory. A new review starts with
-// a fresh workspace source and an editable selection, never an old approval.
-function verifiedSelection(snapshot: string, selectionText: string): Reopen {
-  return createSource => {
-    const source = createSource(snapshot);
-    if (source.kind !== 'result-table' || source.sourceText !== snapshot) return fail();
-    return { source, selection: JSON.parse(selectionText) as TableSelection };
+// Capture the locally reconstructed binding. Rebuild the correct kind of
+// source at click time, including the resource descriptor for a project
+// which may contain multiple resources. Never carry over a Review or consent.
+function verifiedSelection(verified: PublicationSource, selectionText: string): Reopen {
+  const { kind, projectId, sourceText } = verified;
+  const resource = kind === 'metadata' ? undefined : JSON.stringify(verified.resource);
+  return (createSource, createMetadataSource) => {
+    const source = kind === 'metadata' ? createMetadataSource?.() :
+      kind === 'result-table' ? createSource(sourceText) : createSource();
+    if (!source || source.kind !== kind || source.projectId !== projectId || source.sourceText !== sourceText ||
+        (source.kind !== 'metadata' && JSON.stringify(source.resource) !== resource)) return fail();
+    const selection = JSON.parse(selectionText) as PublicationSelection;
+    if (selection.kind !== kind) return fail();
+    if (selection.kind === 'graph') {
+      // Membership and ordering are reusable. Names and relationship
+      // labels need a fresh opt-in, even on an identical private snapshot.
+      for (const item of selection.nodes) item.includeLabel = false;
+      for (const item of selection.edges) item.includeLabel = false;
+    }
+    return { source, selection };
   };
 }
 
@@ -395,6 +409,7 @@ export async function inspectPublication(output: Blob, evidence: Blob, createSou
     // Compare the entire original Studio decision including the descriptor,
     // profile, selection and both recomputed digests. Never restore consent.
     if (record.decisionText !== decisionFor(rebuilt)) return { status: 'invalidEvidence' };
+    const reopen = verifiedSelection(source, rebuilt.selectionText);
     const expected = encoder.encode(rebuilt.outputText);
     const actual = new Uint8Array(await output.arrayBuffer());
     if (expected.length !== output.size || actual.length !== expected.length || !expected.every((byte, i) => byte === actual[i])) {
@@ -404,8 +419,7 @@ export async function inspectPublication(output: Blob, evidence: Blob, createSou
       if (projection.kind === 'graph') return { status: 'differentOutput' };
       return { status: 'differentOutput', difference: outputDifference(projection, actual, publicationLimits) };
     }
-    if (source.kind !== 'result-table' || selection.kind !== 'result-table') return { status: 'match' };
-    return { status: 'match', reopen: verifiedSelection(rebuilt.sourceText, rebuilt.selectionText) };
+    return { status: 'match', reopen };
   } catch { return { status: 'invalidEvidence' }; }
 }
 
