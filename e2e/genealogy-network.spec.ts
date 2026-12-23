@@ -184,6 +184,10 @@ for (const width of [1440, 390]) {
     const checkSource = publication.getByRole('button', { name: 'Check fingerprint against current source', exact: true });
     const compact = { name: 'fingerprint.json', mimeType: 'application/json', buffer: fingerprintBytes };
     await expect(checkSource).toBeDisabled();
+    await fingerprintFile.setInputFiles({ ...compact, buffer: Buffer.from('{"private":"WITHHELD"}') });
+    await checkSource.click();
+    await expect(publication.getByRole('alert')).toContainText('not a supported source fingerprint');
+    await expect(publication.getByRole('alert')).not.toContainText('WITHHELD');
     await fingerprintFile.setInputFiles(compact);
     await checkSource.click();
     await expect(publication.getByRole('status')).toContainText('only the source');
@@ -246,7 +250,16 @@ for (const width of [1440, 390]) {
     await expect(compare).toBeDisabled();
     await fingerprintFile.setInputFiles({ ...compact, buffer: Buffer.concat([fingerprintBytes, Buffer.from(' ')]) });
     await compare.click();
-    await expect(publication.getByRole('alert')).toContainText('fingerprint differs');
+    await expect(publication.getByRole('alert')).toContainText('different formatting');
+    const changed = JSON.parse(fingerprintBytes.toString('utf8'));
+    changed.sourceSha256 = '0'.repeat(64);
+    await fingerprintFile.setInputFiles({ ...compact, buffer: Buffer.from(JSON.stringify(changed)) });
+    await compare.click();
+    await expect(publication.getByRole('alert')).toContainText('same byte count');
+    changed.sourceBytes++;
+    await fingerprintFile.setInputFiles({ ...compact, buffer: Buffer.from(JSON.stringify(changed)) });
+    await compare.click();
+    await expect(publication.getByRole('alert')).toContainText('byte count differs');
     await expect(reuseSelection).toHaveCount(0);
     await fingerprintFile.setInputFiles(compact);
     await compare.click();
