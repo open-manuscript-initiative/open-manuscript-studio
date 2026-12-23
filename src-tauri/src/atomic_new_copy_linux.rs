@@ -2,7 +2,7 @@
 //! The destination is chosen in a fresh native dialog, not supplied by IPC.
 //! O_TMPFILE has no recoverable directory entry until linkat succeeds.
 
-use super::{invalid, AtomicCopyReceipt, MAX_COPY_BYTES};
+use super::{invalid, AtomicCopyReceipt, CopyKind};
 use std::{
     ffi::CString,
     fs::{self, File, OpenOptions},
@@ -22,13 +22,17 @@ pub(super) struct PreparedCopy {
 
 impl PreparedCopy {
     pub(super) fn prepare(target: &Path, bytes: &[u8]) -> io::Result<Self> {
-        if bytes.is_empty() || bytes.len() > MAX_COPY_BYTES || !target.is_absolute() {
-            return Err(invalid("Invalid manuscript copy size or destination"));
+        Self::prepare_with_kind(target, bytes, CopyKind::Manuscript)
+    }
+
+    pub(super) fn prepare_with_kind(target: &Path, bytes: &[u8], kind: CopyKind) -> io::Result<Self> {
+        if bytes.is_empty() || bytes.len() > kind.max_bytes() || !target.is_absolute() {
+            return Err(invalid("Invalid copy size or destination"));
         }
         let name = target.file_name().ok_or_else(|| invalid("Missing file name"))?;
         let text_name = name.to_str().ok_or_else(|| invalid("Unsupported file name"))?;
-        if !text_name.to_ascii_lowercase().ends_with(".omi.json") {
-            return Err(invalid("Choose a new file name ending in .omi.json"));
+        if !text_name.to_ascii_lowercase().ends_with(kind.suffix()) {
+            return Err(invalid("Choose a new file name using the indicated copy suffix"));
         }
         let name = CString::new(name.as_bytes()).map_err(|_| invalid("Invalid file name"))?;
         let parent = fs::canonicalize(target.parent().ok_or_else(|| invalid("Missing parent"))?)?;

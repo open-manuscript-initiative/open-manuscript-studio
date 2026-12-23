@@ -76,3 +76,18 @@ export async function prepareVerifiedProjectBackup(backup: Uint8Array, receipt: 
     return;
   }
 }
+
+// Tauri JSON transport must reproduce the verified UTF-8 bytes exactly,
+// including a leading BOM, non-ASCII characters and every line ending.
+export async function serializeProjectRescueTransport(blob: Blob): Promise<{
+  serialized: string; sizeBytes: number; expectedSha256: string;
+}> {
+  if (!blob.size || blob.size > MAX_RESEARCH_PROJECT_BYTES) throw new Error('Invalid project rescue size');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const serialized = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  parseLinkedResearchProjectFile(serialized.replace(/^\uFEFF/, ''));
+  const roundtrip = new TextEncoder().encode(serialized);
+  if (roundtrip.length !== bytes.length || !roundtrip.every((value, i) => value === bytes[i]))
+    throw new Error('Project rescue transport changed verified bytes');
+  return { serialized, sizeBytes: bytes.length, expectedSha256: await sha256Hex(bytes) };
+}

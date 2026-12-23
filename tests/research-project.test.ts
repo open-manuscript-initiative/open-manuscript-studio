@@ -1,6 +1,6 @@
 import './research-publication.test.ts';
 import { createHash } from 'node:crypto';
-import { checkedReceipt, confirmProjectWrite, prepareVerifiedProjectBackup, receiptLimit, reviewProjectReceipt } from '../src/modules/genealogy/projectReadback.ts';
+import { checkedReceipt, confirmProjectWrite, prepareVerifiedProjectBackup, serializeProjectRescueTransport, receiptLimit, reviewProjectReceipt } from '../src/modules/genealogy/projectReadback.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -166,6 +166,12 @@ test('a separate rescue copy requires both a byte-matching receipt and a strictl
   source.fill(0); // prepared download cannot be altered through the input buffer
   const recovered = Buffer.from(await rescue.arrayBuffer());
   assert.deepEqual(recovered, valid);
+  const transport = await serializeProjectRescueTransport(rescue);
+  assert.deepEqual(Buffer.from(transport.serialized, 'utf8'), valid);
+  assert.equal(transport.sizeBytes, valid.length);
+  assert.equal(transport.expectedSha256, createHash('sha256').update(valid).digest('hex'));
+  await assert.rejects(serializeProjectRescueTransport(new Blob(['{}'])));
+  await assert.rejects(serializeProjectRescueTransport(new Blob([new Uint8Array([255])])));
   assert.deepEqual(primary, primaryBefore);
   assert.deepEqual(parseLinkedResearchProjectFile(new TextDecoder('utf-8', { fatal: true }).decode(recovered)), golden());
   assert.equal(await prepareVerifiedProjectBackup(primary, record), undefined);

@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { GraphCopy } from './copy';
 import { readLinkedProjectBytes, type ProjectCloudSyncSnapshot } from './projectCloudSync';
 import { MAX_RESEARCH_PROJECT_BYTES } from './projectFile';
-import { prepareVerifiedProjectBackup, receiptLimit, reviewProjectReceipt } from './projectReadback';
+import { prepareVerifiedProjectBackup, receiptLimit, reviewProjectReceipt, serializeProjectRescueTransport } from './projectReadback';
 import { downloadBlobInBrowser } from '../../services/browserBlobDownload';
-import { isNativeStudio } from '../../services/nativeManuscriptFile';
+import { isDesktopAtomicCopyAvailable, isNativeStudio, type AtomicNewCopyReceipt } from '../../services/nativeManuscriptFile';
 
 interface Props {
   storageKey: string;
@@ -38,6 +38,14 @@ function ReceiptInputs({ storageKey, snapshot, t }: Props) {
   const current = result?.link && result.link !== snapshot ? undefined : result;
   const check = current?.check;
   const [deliveryError, setDeliveryError] = useState(false);
+  const [deliveryMessage, setDeliveryMessage] = useState('');
+  const [savingRescue, setSavingRescue] = useState(false);
+  const liveResult = useRef(current);
+  useLayoutEffect(() => {
+    liveResult.current = current;
+    return () => { liveResult.current = undefined; };
+  }, [current]);
+  const nativeDesktop = isNativeStudio() && isDesktopAtomicCopyAvailable();
   const messages = {
     RECEIPT_MATCH: t.receiptMatch, ORIGINAL_MATCH: t.receiptBoth, FILE_MISMATCH: t.receiptDifferent,
     ORIGINAL_MISMATCH: t.receiptPrimary, ORIGINAL_ONLY_MATCH: t.receiptBackup, NEITHER_MATCH: t.receiptNeither,
@@ -49,12 +57,14 @@ function ReceiptInputs({ storageKey, snapshot, t }: Props) {
     request.current++;
     setResult(undefined);
     setDeliveryError(false);
+    setDeliveryMessage('');
   }
 
   async function verify() {
     if (!receipt || (manual ? !project : !canReadLink)) return;
     const id = ++request.current;
     setDeliveryError(false);
+    setDeliveryMessage('');
     function show(value: Check, rescue?: Blob) {
       if (request.current === id) setResult({ check: value, link: manual ? undefined : snapshot, rescue });
     }
@@ -73,6 +83,32 @@ function ReceiptInputs({ storageKey, snapshot, t }: Props) {
     } catch (e) {
       show({ code: e instanceof Error && e.message === 'readback' ? 'RESOURCE_LIMIT' : 'READ_ERROR' });
     }
+  }
+
+  async function deliverRescue() {
+    if (!current?.rescue || savingRescue) return;
+    setDeliveryError(false);
+    setDeliveryMessage('');
+    if (!isNativeStudio()) {
+      try { downloadBlobInBrowser(current.rescue, 'OMI-project-rescue.json'); }
+      catch { setDeliveryError(true); }
+      return;
+    }
+    if (!nativeDesktop) return;
+    const captured = current;
+    const generation = request.current;
+    setSavingRescue(true);
+    try {
+      const payload = await serializeProjectRescueTransport(current.rescue);
+      const { invoke } = await import('@tauri-apps/api/core');
+      if (request.current !== generation || liveResult.current !== captured) return;
+      const saved = await invoke<AtomicNewCopyReceipt | null>('save_verified_project_rescue', payload);
+      if (saved && liveResult.current === captured && request.current === generation) {
+        setDeliveryMessage(saved.directorySynced && saved.locationCurrent ? t.receiptRescueSaved : t.receiptRescueWarning);
+      }
+    } catch {
+      if (liveResult.current === captured && request.current === generation) setDeliveryError(true);
+    } finally { setSavingRescue(false); }
   }
 
   function picker(label: string, setFile: (value?: File) => void) {
@@ -96,19 +132,15 @@ function ReceiptInputs({ storageKey, snapshot, t }: Props) {
       <strong>{messages[check.code]}</strong>
       {'sha256' in check && <p>{t.receiptProject} · {check.sizeBytes} B · SHA-256 <code>{check.sha256}</code></p>}
       {check.code === 'ORIGINAL_ONLY_MATCH' && !current?.rescue && <p>{t.receiptRescueInvalid}</p>}
-      {deliveryError && <p>{t.receiptError}</p>}
+      {deliveryError && <p>{t.receiptRescueError}</p>}
+      {deliveryMessage && <p>{deliveryMessage}</p>}
     </>}</div>
-    {current?.rescue && isNativeStudio() && <p>{t.receiptRescueBrowser}</p>}
-    {current?.rescue && !isNativeStudio() && <>
-      <p>{t.receiptRescueScope}</p>
-      <button type="button" onClick={() => {
-        setDeliveryError(false);
-        try {
-          // Blob was independently validated and is immutable. A changed input,
-          // link snapshot or closed panel removes this action before any download.
-          downloadBlobInBrowser(current.rescue!, 'OMI-project-rescue.json');
-        } catch { setDeliveryError(true); }
-      }}>{t.receiptRescueDownload}</button>
+    {current?.rescue && isNativeStudio() && !nativeDesktop && <p>{t.receiptRescueBrowser}</p>}
+    {current?.rescue && (!isNativeStudio() || nativeDesktop) && <>
+      <p>{nativeDesktop ? t.receiptRescueNativeScope : t.receiptRescueScope}</p>
+      <button type="button" disabled={savingRescue} onClick={() => void deliverRescue()}>
+        {nativeDesktop ? t.receiptRescueSave : t.receiptRescueDownload}
+      </button>
     </>}
   </div>;
 }

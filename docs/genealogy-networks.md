@@ -339,8 +339,15 @@ project validation. It downloads the exact verified bytes as
 changing the binding or writing to the linked file. Keep the original and the
 receipt; reopen the separate copy explicitly and recheck its receipt after
 download. A matching receipt alone does not establish structural readability,
-freshness, successful download or remote durability. Installed native editions
-retain read-only comparison; safe native new-copy delivery is a separate gate.
+freshness, successful download or remote durability. Installed Windows, Linux and macOS editions also offer **Save separate rescue
+copy**, using a dedicated native dialog and an unused `.omi-project.json` name.
+The native command checks the exact transport size and SHA-256 before opening
+the picker, stages and reads back the bytes before atomically publishing a new
+name, and has no direct-write fallback. Existing names (including the linked
+file) are refused. Unsupported filesystems fail safely. A location or directory
+durability warning must not be interpreted as a verified durable save. Android
+and iOS retain read-only comparison: provider new-copy semantics and physical
+device verification remain separate gates.
 
 The result describes the last read. Repeat the check after external changes.
 Changing an input, closing the section or changing the linked snapshot clears

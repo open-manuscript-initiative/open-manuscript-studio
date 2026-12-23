@@ -16,6 +16,7 @@
     "allow-check-for-update",
     "allow-install-update",
     "allow-save-atomic-new-copy",
+    "allow-save-verified-project-rescue",
     "allow-save-manuscript-atomically"
   ]
 }
