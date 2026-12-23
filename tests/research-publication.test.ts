@@ -416,7 +416,13 @@ test('SPEC-360: stored tables and charts bind document, blocks, run, dependencie
       assert.equal(await changed({ ...stored, data: { ...data, ...delta } }), 'differentSource');
     }
     data.cells[2][2] = 'other private note';
-    assert.equal(await changed(), 'differentSource');
+    assert.deepEqual(await inspectPublication(output, evidence, source), { status: 'differentSource', impact: { kind: 'unchanged' } });
+    data.cells[1][1] = '25';
+    const report = await inspectPublication(output, evidence, source);
+    assert.ok(report.status === 'differentSource' && report.impact?.kind === 'matrix');
+    assert.deepEqual(report.impact.positions, [{ row: 1, column: 2 }]);
+    data.cells[0][1] = 'Different linked header';
+    assert.deepEqual(await inspectPublication(output, evidence, source), { status: 'differentSource' });
   }
 });
 
@@ -521,7 +527,7 @@ test('SPEC-360: an exact match offers a fresh editable selection, with no previe
     assert.throws(() => reopen(recorded => codePublicationSource(visual, 'other run', recorded)));
     visual.cells[2][2] = 'changed omitted data';
     assert.throws(() => reopen(create));
-    assert.deepEqual(await inspectPublication(output, evidence, create), { status: 'differentSource' });
+    assert.deepEqual(await inspectPublication(output, evidence, create), { status: 'differentSource', impact: { kind: 'unchanged' } });
   }
 });
 
@@ -1232,4 +1238,80 @@ test('SPEC-360: no impact report for a bad pair, different project or concurrent
   }
   assert.deepEqual(await inspectPublication(new UpdatingOutput([output]), evidence, create), noReport);
   assert.deepEqual(await inspectPublication(output, evidence, () => ({ ...create(), projectId: 'other' })), noReport);
+});
+
+test('SPEC-360: shared result edits compare recorded positions without labels, key access or approval', async () => {
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/result-source-impact.json', import.meta.url), 'utf8'));
+  const pairs = await syntheticPublicationPairs();
+  for (const sample of cases) {
+    const pair = pairs.find(item => item.name === sample.pair)!;
+    const cells = [['Place', 'X', 'Y', 'Notes'], ['A', '1,25', '3', 'WITHHELD'], ['B', '002.00', '4', 'WITHHELD']];
+    for (const [r, c, value] of sample.edits) cells[r][c] = value;
+    if (sample.removeLast) cells.pop();
+    const create = (recorded?: string) => codePublicationSource(sample.pair === 'table'
+      ? { kind: 'table', headerRows: 1, cells }
+      : { kind: 'chart', chartType: sample.chartType ?? sample.pair, cells }, 'synthetic-run', recorded);
+    const output = new Blob([pair.output]), evidence = new Blob([pair.evidence]);
+    const report = await inspectPublication(output, evidence, create);
+    assert.ok(report.status === 'differentSource' && report.impact && !('reopen' in report));
+    assert.equal(report.impact.kind, sample.kind, sample.pair);
+    if (report.impact.kind === 'matrix') {
+      const expected = (sample.positions ?? []).map(([row, column]: number[]) => ({ row: row + 1, column: column + 1 }));
+      assert.deepEqual(report.impact.positions, expected);
+      assert.equal(report.impact.changedCells, expected.length);
+      assert.deepEqual(report.impact.headings, (sample.headings ?? []).map((column: number) => column + 1));
+      assert.equal(report.impact.chartTypeChanged, !!sample.chartTypeChanged);
+      assert.ok(!('byKey' in report.impact));
+      for (const locale of ['hu', 'en', 'de']) {
+        const html = renderToStaticMarkup(createElement(DifferenceSummary, { t: publicationCopy(locale), difference: report.impact }));
+        assert.doesNotMatch(html, /PRIVATE|WITHHELD|synthetic|Place|002\.00|1,25/);
+      }
+    }
+    assert.doesNotMatch(JSON.stringify(report), /PRIVATE|WITHHELD|synthetic|Place|002\.00|1,25/);
+    assert.deepEqual(await inspectPublication(output, evidence, create, undefined, new Blob(['{}'])), { status: 'differentSource' });
+  }
+});
+
+test('SPEC-360: mechanics impact detects recalculated cells only within the same case', async () => {
+  const study = example('space', 'case-1', 'First');
+  const other = example('space', 'case-2', 'Second');
+  let selected = study.id;
+  const create = () => mechanicsPublicationSource(createMechanicsProject({ selected, cases: [study, other] }, 'mechanics', 'Example', now));
+  const { output, evidence } = await savedPair(create(), codeSlice);
+  const check = () => inspectPublication(output, evidence, create);
+  study.source = 'PRIVATE EDIT';
+  assert.deepEqual(await check(), { status: 'differentSource', impact: { kind: 'unchanged' } });
+  study.tables[1][0][4] = '-12';
+  const changed = await check();
+  assert.ok(changed.status === 'differentSource' && changed.impact?.kind === 'matrix');
+  assert.deepEqual(changed.impact.positions, [{ row: 1, column: 2 }]);
+  selected = other.id;
+  assert.deepEqual(await check(), { status: 'differentSource' });
+});
+
+test('SPEC-360: result impact bounds cell details and rejects altered pairs, run changes and concurrent edits', async () => {
+  const cells = [['Key', 'Value'], ...Array.from({ length: 12 }, (_, i) => [String(i), '10'])];
+  let run = 'original run';
+  const create = (recorded?: string) => codePublicationSource({ kind: 'table', headerRows: 1, cells }, run, recorded);
+  const selection = { ...codeSlice, rows: cells.slice(1).map((_, i) => 'row-' + (i + 1)) };
+  const { output, evidence, record } = await savedPair(create(), selection);
+  cells.slice(1).forEach(row => { row[1] = 'PRIVATE'; });
+  const result = await inspectPublication(output, evidence, create);
+  assert.ok(result.status === 'differentSource' && result.impact?.kind === 'matrix');
+  assert.equal(result.impact.changedCells, 12);
+  assert.equal(result.impact.positions.length, 10);
+  assert.deepEqual(result.impact.positions[9], { row: 10, column: 2 });
+  const noReport = { status: 'differentSource' };
+  assert.deepEqual(await inspectPublication(new Blob([output, ' ']), evidence, create), noReport);
+  assert.deepEqual(await inspectPublication(output, new Blob([record.replace('approve', 'reject')]), create),
+    { status: 'invalidEvidence' });
+  class UpdatingOutput extends Blob {
+    override async arrayBuffer() {
+      cells[1][1] = 'ANOTHER EDIT';
+      return super.arrayBuffer();
+    }
+  }
+  assert.deepEqual(await inspectPublication(new UpdatingOutput([output]), evidence, create), noReport);
+  run = 'different run';
+  assert.deepEqual(await inspectPublication(output, evidence, create), noReport);
 });

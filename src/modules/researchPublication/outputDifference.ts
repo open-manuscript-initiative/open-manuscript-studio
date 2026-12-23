@@ -70,7 +70,7 @@ function publicCell(value: unknown): value is Matrix['rows'][number][number] {
 // Diagnostics run only after an exact byte mismatch. Never echo file contents,
 // use a supplied label as a key or interpret a change as approval.
 export function outputDifference(expected: Matrix, actual: Uint8Array,
-  limits: { rows: number; columns: number }): OutputDifference {
+  limits: { rows: number; columns: number }, mode: 'saved' | 'impact' = 'saved'): OutputDifference {
   const structure = { kind: 'structure' } as const;
   let file: unknown, raw: string;
   try {
@@ -118,6 +118,7 @@ export function outputDifference(expected: Matrix, actual: Uint8Array,
   const chartIssue = chart && comparable ? chartRowIssue(expected.chartType, rows) : undefined;
   return { kind: 'matrix', chartTypeChanged, headings, changedCells, positions,
     ...(chartIssue ? { chartIssue } : {}),
-    ...(comparable && !chartIssue ? { byKey: keyComparison(expected.columns, expected.rows, rows, actualNumbers) } : {}),
+    // An impact report must never hold the key labels or a closure over the live cells.
+    ...(mode === 'saved' && comparable && !chartIssue ? { byKey: keyComparison(expected.columns, expected.rows, rows, actualNumbers) } : {}),
     expectedRows, actualRows: rows.length, expectedColumns, actualColumns: columns.length };
 }

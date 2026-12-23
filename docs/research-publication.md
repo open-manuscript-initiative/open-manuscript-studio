@@ -105,11 +105,10 @@ public file and private evidence. Leave **Also require a matching source
 fingerprint** off for this comparison. With that option enabled, a source
 mismatch stops verification before any impact report.
 
-For a family tree, relationship network or project metadata, Studio first
-checks the historical pair in memory. If the project ID matches, it compares
-the original selection with the same fields or records in the current
-revision. It never loads the old project into the workspace or runs a
-calculation. Tables and charts are outside this comparison.
+Studio checks the historical pair in memory. If the project ID matches, it
+compares the original selection with the same fields, records or result
+positions in the current revision. Studio never loads the old project into
+the workspace or runs a calculation from the evidence.
 
 - Changing an omitted note can leave the selected public data unchanged.
 - Editing a selected title or label changes the public data. The report
@@ -124,7 +123,27 @@ In all three cases the source check still fails. Start a fresh review,
 select the data again and approve the new preview before publishing.
 The independent OMI checker offers the same comparison with
 `--source-impact public.json PRIVATE-review.json PRIVATE-current-source.json`
-and numbers graph positions from zero.
+and numbers graph and matrix positions from zero.
+
+#### Changes to a table or chart
+
+For a result from the same run or linked manuscript block, a manual edit
+to a selected cell changes the public data. Editing only an omitted
+column can leave it unchanged. Studio reports the number of changed cells
+and up to ten positions in selection order, starting at 1. It also flags
+changes to column labels, units and chart type when the binding still
+matches. Values and labels stay out of the report.
+
+Positions describe the selected output. Inserting a row can shift later
+records. The comparison preserves exact cell strings, so `2.00` and `2`
+are different. A missing selection or invalid chart prevents comparison.
+For matching by key, compare two public exports instead.
+
+Studio rebuilds mechanics results from the open project and requires
+the same source resource and case. A different run binding, linked block
+or mechanics case stops comparison. In a linked block the binding also
+includes the header and chart type. A change to either therefore requires
+a fresh review without a detailed report.
 
 ### Family trees, relationship networks and project metadata
 
