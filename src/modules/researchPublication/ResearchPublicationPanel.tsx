@@ -387,8 +387,9 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
     </div>
     {result && <div role={result.status === 'match' ? 'status' : 'alert'}>
       {impact ? <>
-        <p>{impact.kind === 'unchanged' ? t.impactSame : impact.kind === 'unavailable' ? t.impactUnavailable : t.impactChanged}</p>
-        {impact.kind === 'matrix' && <p>{t.impactMatrix}</p>}
+        {!(impact.kind === 'matrix' && impact.rowOrderOnly) &&
+          <p>{impact.kind === 'unchanged' ? t.impactSame : impact.kind === 'unavailable' ? t.impactUnavailable : t.impactChanged}</p>}
+        {impact.kind === 'matrix' && !impact.rowOrderOnly && <p>{t.impactMatrix}</p>}
         {(impact.kind === 'graph' || impact.kind === 'metadata' || impact.kind === 'matrix') &&
           <DifferenceSummary t={{ ...t, graphPositions: t.impactPositions }} difference={impact} />}
         <p>{t.impactReview}</p>

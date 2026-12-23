@@ -1344,3 +1344,58 @@ test('SPEC-360: exporting a private source does not reuse a stale workspace or e
   project.title = 'Another revision';
   assert.throws(snapshot);
 });
+
+test('SPEC-350/360: row-order-v1 checks selected tuples without restoring consent', async () => {
+  const fixture = readFileSync(new URL('./fixtures/row-order-v1.json', import.meta.url));
+  const cases = JSON.parse(fixture.toString());
+  assert.equal(cases.length, 10);
+  const pairs = await syntheticPublicationPairs();
+  const external = process.env.OMI_COMPARE_ROW_ORDER === '1';
+  const reader = external ? await import(new URL('../../omi/scripts/review-studio-publication.mjs', import.meta.url).href) : undefined;
+  if (external) assert.deepEqual(fixture,
+    readFileSync(new URL('../../omi/tests/project-publication/row-order-v1.json', import.meta.url)));
+  for (const sample of cases) {
+    const pair = pairs.find(p => p.name === sample.pair)!;
+    const cells = [['Place', 'X', 'Y', 'Notes'], ['B', '002.00', '4', 'WITHHELD'], ['A', '1,25', '3', 'WITHHELD']];
+    for (const [r, c, value] of sample.edits) cells[r][c] = value;
+    const create = (recorded?: string) => codePublicationSource(sample.pair === 'table'
+      ? { kind: 'table', headerRows: 1, cells }
+      : { kind: 'chart', chartType: sample.chartType ?? sample.pair, cells }, 'synthetic-run', recorded);
+    const report = await inspectPublication(new Blob([pair.output]), new Blob([pair.evidence]), create);
+    assert.ok(report.status === 'differentSource' && report.impact?.kind === 'matrix' && !('reopen' in report));
+    const impact = report.impact;
+    assert.equal(impact.rowOrderOnly, sample.orderOnly ? true : undefined);
+    assert.ok(impact.changedCells > 0 && !('byKey' in impact));
+    if (reader) {
+      const current = privateReviewSource(create(JSON.parse(pair.evidence).sourceText));
+      const result = reader.compareStudioSourceImpact(Buffer.from(pair.output), Buffer.from(pair.evidence), current);
+      assert.deepEqual(result, { outcome: 'compared-within-scope', code: 'SOURCE_IMPACT', sourceChanged: true,
+        approvalGranted: false, impact: { kind: 'matrix', chartTypeChanged: impact.chartTypeChanged,
+          headings: impact.headings.map(c => c - 1), changedCells: impact.changedCells,
+          positions: impact.positions.map(({ row, column }) => ({ row: row - 1, column: column - 1 })),
+          ...(sample.orderOnly ? { rowOrderOnly: true } : {}) } });
+    }
+    for (const locale of ['hu', 'en', 'de']) {
+      const t = publicationCopy(locale);
+      const html = renderToStaticMarkup(createElement(DifferenceSummary, { t, difference: impact }));
+      assert.equal(html.includes(t.rowOrderOnly), sample.orderOnly);
+      assert.equal(html.includes('<details>'), sample.orderOnly);
+      assert.doesNotMatch(html + JSON.stringify(report), /PRIVATE|WITHHELD|synthetic|Place|002\.00|1,25/);
+    }
+  }
+});
+
+test('SPEC-360: row order preserves duplicate counts and exact numeric tokens', () => {
+  const before = { kind: 'result-table' as const, columns: [{ label: 'Count', unit: '' }],
+    rows: [[1], [1], [2], [null]] };
+  const changed = (rows: string) => {
+    const file = JSON.stringify({ format: 'omi-public-project-resource', version: '0.1.0',
+      projection: { ...before, rows: 'ROWS' } }).replace('"ROWS"', rows);
+    const diff = outputDifference(before, new TextEncoder().encode(file), { rows: 10, columns: 2 }, 'impact');
+    assert.ok(diff.kind === 'matrix');
+    return diff.rowOrderOnly;
+  };
+  assert.equal(changed('[[null],[2],[1],[1]]'), true);
+  for (const rows of ['[[null],[2],[1],[2]]', '[[null],[2],[1]]', '[[null],[2],[1.0],[1]]',
+    '[[null],[2],["1"],[1]]', '[[null],[2],[1.00000000000000001],[1]]']) assert.equal(changed(rows), undefined);
+});

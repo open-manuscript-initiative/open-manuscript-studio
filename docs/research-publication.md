@@ -137,6 +137,15 @@ matches. Values and labels stay out of the report.
 Positions describe the selected output. Inserting a row can shift later
 records. The comparison preserves exact cell strings, so `2.00` and `2`
 are different. A missing selection or invalid chart prevents comparison.
+If the same complete selected rows occur equally often in a different
+order, Studio says that only their order changed. Expand the details to
+see which positions differ. A change to a heading, unit or chart type
+prevents this message. So does swapping just the years while keeping
+the corresponding names fixed. The OMI reader returns `rowOrderOnly: true`
+for the same case under `--source-impact`. Check the chart again, especially
+when the order determines how a line connects points. Omitted data can
+still have changed. The previous approval remains invalid.
+
 For matching by key, compare two public exports instead.
 
 Studio rebuilds mechanics results from the open project and requires
@@ -440,3 +449,14 @@ rejected decisions and private markers. The report in
 outcomes. Only that report is retained by this job. The website distinguishes
 this partial SPEC-350 self-assessment of SPEC-360 publication behavior from
 the local suites. No production project or external provider is exercised.
+
+The distinct **Compare selected row order with OMI v1** step runs when
+OMI supplies the matching synthetic fixture. To reproduce it with the
+sibling OMI checkout above, run:
+
+```sh
+OMI_COMPARE_ROW_ORDER=1 node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/research-publication.test.ts
+```
+
+The two copies of `row-order-v1.json` must match exactly. A missing
+reference on an older OMI branch yields a skipped CI step, never a pass.

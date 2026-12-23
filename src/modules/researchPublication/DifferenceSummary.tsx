@@ -20,7 +20,7 @@ export function DifferenceSummary({ t, difference }: { t: PublicationCopy; diffe
   </>;
   if (difference.kind !== 'matrix') return <p>{t[difference.kind]}</p>;
   const { chartIssue, chartTypeChanged, headings, expectedRows, actualRows, expectedColumns, actualColumns, changedCells, positions } = difference;
-  return <ul className="research-publication-summary">
+  const summary = <ul className="research-publication-summary">
     {chartTypeChanged && <li>{t.chartChanged}</li>}
     {chartIssue && <li>{t[chartIssue.kind]}
       {'row' in chartIssue && <> · {t.row} {chartIssue.row} · {t.column} {chartIssue.column}</>}
@@ -34,4 +34,9 @@ export function DifferenceSummary({ t, difference }: { t: PublicationCopy; diffe
         <li key={row + '-' + column}>{t.row} {row} · {t.column} {column}</li>)}</ul>
     </li>}
   </ul>;
+  if (!difference.rowOrderOnly) return summary;
+  return <>
+    <p><strong>{t.rowOrderOnly}</strong> {t.rowOrderHint}</p>
+    <details><summary>{t.rowOrderDetails}</summary>{summary}</details>
+  </>;
 }

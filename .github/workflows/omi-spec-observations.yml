@@ -178,6 +178,13 @@ jobs:
       - name: Verify 63 synthetic publication checks
         working-directory: studio
         run: node --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs scripts/check-publication-exchange.mjs
+      # Earlier OMI revisions have no v1 cases. Keep that absence visible.
+      - name: Compare selected row order with OMI v1
+        if: hashFiles('omi/tests/project-publication/row-order-v1.json') != ''
+        working-directory: studio
+        env:
+          OMI_COMPARE_ROW_ORDER: '1'
+        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/research-publication.test.ts
       - name: Retain only the scoped exchange report
         if: always()
         uses: actions/upload-artifact@v4
