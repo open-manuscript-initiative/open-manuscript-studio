@@ -127,8 +127,69 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  publication-reference:
+    name: Resolve OMI publication reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      sha: ${{ steps.reference.outputs.sha }}
+    steps:
+      - id: reference
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote --exit-code https://github.com/open-manuscript-initiative/omi.git refs/heads/main | cut -f1)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  publication-exchange:
+    # The public feed accepts this fixed profile and full reference revision.
+    name: 'SPEC-350/360 publication exchange v1 @ ${{ needs.publication-reference.outputs.sha }}'
+    needs: publication-reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: studio
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: open-manuscript-initiative/omi
+          ref: refs/heads/main
+          path: omi
+          persist-credentials: false
+      # Use the resolved revision only as an assertion. Fail before installation
+      # if OMI main moved while the exchange job was queued.
+      - name: Confirm both revisions before installing dependencies
+        env:
+          OMI_SHA: ${{ needs.publication-reference.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C studio rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C omi rev-parse HEAD)" = "$OMI_SHA"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install locked dependencies without lifecycle scripts
+        run: |
+          npm ci --prefix studio --ignore-scripts --no-audit --no-fund
+          npm ci --prefix omi --ignore-scripts --no-audit --no-fund
+      - name: Verify 63 synthetic publication checks
+        working-directory: studio
+        run: node --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs scripts/check-publication-exchange.mjs
+      - name: Retain only the scoped exchange report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: publication-exchange-${{ github.run_attempt }}
+          path: studio/.generated/publication-exchange.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+
   notify:
-    needs: observations
+    needs: [observations, publication-exchange]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'open-manuscript-initiative/open-manuscript-studio'
     runs-on: ubuntu-latest
     timeout-minutes: 3

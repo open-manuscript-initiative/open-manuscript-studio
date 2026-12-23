@@ -170,6 +170,10 @@ for (const width of [1440, 390]) {
     const prepare = publication.getByRole('button', { name: 'Preview exact output', exact: true });
     await expect(prepare).toBeDisabled();
     await publication.getByText('Offline source check', { exact: true }).click();
+    const snapshot = publication.getByRole('button', { name: 'Save private review source', exact: true });
+    page.once('dialog', dialog => dialog.dismiss());
+    await snapshot.click();
+    await expect(publication.getByRole('status')).toHaveCount(0);
     const fingerprint = publication.getByRole('button', { name: 'Save private source fingerprint', exact: true });
     page.once('dialog', dialog => dialog.dismiss());
     await fingerprint.click();
@@ -180,6 +184,14 @@ for (const width of [1440, 390]) {
     const downloaded = await fingerprintDownload;
     expect(downloaded.suggestedFilename()).toBe('PRIVATE-source-fingerprint.json');
     const fingerprintBytes = await readFile((await downloaded.path())!);
+    page.once('dialog', dialog => dialog.accept());
+    const sourceDownload = page.waitForEvent('download');
+    await snapshot.click();
+    const sourceFile = await sourceDownload;
+    expect(sourceFile.suggestedFilename()).toBe('PRIVATE-current-source.json');
+    const sourceBytes = await readFile((await sourceFile.path())!);
+    expect(sourceBytes.toString('utf8')).toContain('Synthetic opaque data');
+    await expect(prepare).toBeDisabled();
     const fingerprintFile = publication.getByLabel('Private source fingerprint (JSON)', { exact: true });
     const checkSource = publication.getByRole('button', { name: 'Check fingerprint against current source', exact: true });
     const compact = { name: 'fingerprint.json', mimeType: 'application/json', buffer: fingerprintBytes };
@@ -217,6 +229,7 @@ for (const width of [1440, 390]) {
     await publication.getByRole('button', { name: 'Save private review evidence', exact: true }).click();
     const privateBytes = await readFile((await (await privateDownload).path())!);
     const sourceText = JSON.parse(privateBytes.toString('utf8')).sourceText;
+    expect(sourceBytes.equals(Buffer.from(sourceText, 'utf8'))).toBe(true);
     expect(fingerprintBytes.toString('utf8')).toBe(JSON.stringify({
       format: 'omi-private-source-fingerprint', version: '0.1.0',
       sourceBytes: Buffer.byteLength(sourceText), sourceSha256: createHash('sha256').update(sourceText).digest('hex'),

@@ -6,7 +6,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from '
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
 import {
-  approvePublication, privateEvidenceText, bindPublicationSource, privateSourceFingerprint, inspectSourceFingerprint,
+  approvePublication, privateEvidenceText, bindPublicationSource, privateReviewSource, privateSourceFingerprint, inspectSourceFingerprint,
   inspectPublication, type VerificationReport, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
   type GraphChoice, type GraphSelection, type PublicationSelection, type PublicationSource,
   type PublicProjection, type Review, type TableSelection,
@@ -246,10 +246,10 @@ function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination
       else setError(result.status === 'fingerprintMismatch' ? t.fingerprintReasons[result.reason] : t[result.status]);
     } finally { if (mounted.current && token === generation.current) setOperation(undefined); }
   }
-  async function save(target: 'public' | 'evidence' | 'fingerprint') {
+  async function save(target: 'public' | 'evidence' | 'fingerprint' | 'source') {
     if (busy) return;
-    if (target === 'fingerprint') {
-      if (!window.confirm(t.fingerprintWarning)) return;
+    if (target === 'source' || target === 'fingerprint') {
+      if (!window.confirm(target === 'source' ? t.sourceWarning : t.fingerprintWarning)) return;
     } else if (target === 'evidence' && !window.confirm(t.privateWarning)) return;
     const token = ++generation.current;
     setOperation('save'); setError(''); setMessage('');
@@ -259,17 +259,18 @@ function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination
     };
     try {
       assertCurrent();
-      if (target === 'fingerprint') {
-        const data = await privateSourceFingerprint(rebuild());
+      if (target === 'source' || target === 'fingerprint') {
+        const full = target === 'source';
+        const data = full ? privateReviewSource(rebuild()) : await privateSourceFingerprint(rebuild());
         assertCurrent();
-        rebuild();
+        if (!full) rebuild();
         const saved = await saveExportBlob(new Blob([data], { type: 'application/json;charset=utf-8' }),
-          'PRIVATE-source-fingerprint.json', destination => {
+          full ? 'PRIVATE-current-source.json' : 'PRIVATE-source-fingerprint.json', destination => {
             assertCurrent(destination);
             // A native destination dialog may have been open for some time.
             if (destination !== undefined) rebuild();
           });
-        if (current(token) && saved.saved) setMessage(t.fingerprintSaved);
+        if (current(token) && saved.saved) setMessage(full ? t.sourceSaved : t.fingerprintSaved);
         return;
       }
       if (!review || !approved) return;
@@ -280,7 +281,7 @@ function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination
       if (current(token) && saved.saved) setMessage(target === 'evidence' ? t.privateSaved : t.saved);
     } catch {
       if (mounted.current && token === generation.current) {
-        setError(current(token) ? (target === 'fingerprint' ? t.fingerprintFailed : t.failed) : t.stale);
+        setError(current(token) ? (target === 'source' ? t.sourceFailed : target === 'fingerprint' ? t.fingerprintFailed : t.failed) : t.stale);
         setApproved(false);
       }
     } finally { if (mounted.current && token === generation.current) setOperation(undefined); }
@@ -321,6 +322,8 @@ function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination
     </>}
     <details>
       <summary>{t.fingerprintHeading}</summary>
+      <p className="research-publication-hint">{t.sourceHint}</p>
+      <button type="button" disabled={busy} onClick={() => void save('source')}>{t.saveSource}</button>
       <p className="research-publication-hint">{t.fingerprintHint}</p>
       <button type="button" disabled={busy} onClick={() => void save('fingerprint')}>{t.saveFingerprint}</button>
       <label className="research-publication-file">{t.fingerprintFile}

@@ -10,10 +10,11 @@ import {
 } from '../../src/modules/researchPublication/review.ts';
 
 // Synthetic inputs only. Never accept a project, evidence file or path from a caller.
-export async function syntheticPublicationPairs() {
+export async function syntheticPublicationPairs(observe?: (name: string, source: PublicationSource) => void) {
   const at = '2026-12-23T00:00:00.000Z';
   const pairs: { name: string; output: string; evidence: string }[] = [];
   async function add(name: string, source: PublicationSource, selection: PublicationSelection) {
+    observe?.(name, source);
     const preview = await previewPublication(source, selection);
     const approved = approvePublication(preview, source, selection, true);
     pairs.push({ name, output: approved.outputText, evidence: privateEvidenceText(source.sourceText, approved.decisionText) });

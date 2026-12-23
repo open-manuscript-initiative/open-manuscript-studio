@@ -223,6 +223,27 @@ people through their relationships.
 
 ### Independent verification
 
+#### Save the complete current review source
+
+Open **Prepare public export** or **Prepare public metadata export** and
+expand **Offline source check**. Choose **Save private review source**.
+Confirm only if you can keep `PRIVATE-current-source.json` confidential.
+No selection or approval is needed. The unencrypted snapshot includes
+omitted data such as notes, original imports, other project resources or
+unselected cells. Use the smaller private fingerprint when a digest is enough.
+
+Studio rebuilds the open review source and saves its exact UTF-8 bytes.
+Changing the workspace invalidates the action, including while a native
+file dialog is open. The file contains no new approval. Keep it outside
+public folders, repositories and CI. The snapshot is specific to the
+review source and may include a temporary calculation result.
+
+For an earlier code result, a fresh review can have a different envelope
+timestamp. After an exact match, choose **Start a new review with this
+selection** to preserve that timestamp and rebuild the live data. Otherwise
+use the impact comparison for the same run binding. Never copy the source
+from the old evidence as a substitute for checking the current workspace.
+
 #### Save a compact private fingerprint
 
 1. Open **Prepare public export** or **Prepare public metadata export** for
@@ -298,6 +319,7 @@ run from the OMI specification repository with its dependencies installed.
 
 ```sh
 node scripts/review-studio-publication.mjs --check-current public.json PRIVATE-review.json PRIVATE-current-source.json
+node scripts/review-studio-publication.mjs --source-impact public.json PRIVATE-review.json PRIVATE-current-source.json
 ```
 
 The third input must be the exact UTF-8 bytes of a current Studio review
@@ -397,3 +419,24 @@ in the OMI specification repository. Run that repository's
 independently. Both suites pin the same digest of the compact array and use
 the same 15 saved-chart cases and 24 graph and metadata cases. Review any byte changes before updating the
 fixtures. Never substitute actual research projects or private review files.
+
+### Automated Studio and OMI checks
+
+On pull requests to main, pushes to main and manual observation runs,
+Studio resolves OMI main to a full commit and checks out both repositories
+with read-only access. To repeat the check, place the OMI checkout in
+`../omi`, install the locked dependencies in both repositories and run
+the following from Studio with Node 24.
+
+```sh
+node --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs scripts/check-publication-exchange.mjs
+```
+
+The 63 checks cover six shared fixture files, one byte-for-byte comparison
+of the generated collection, and seven checks per export pair. These cover
+current bytes, fingerprints, omitted and selected edits, altered output,
+rejected decisions and private markers. The report in
+`.generated/publication-exchange.json` records both revisions and individual
+outcomes. Only that report is retained by this job. The website distinguishes
+this partial SPEC-350 self-assessment of SPEC-360 publication behavior from
+the local suites. No production project or external provider is exercised.

@@ -20,7 +20,7 @@ import { createResearchProjectFile } from '../src/modules/genealogy/projectFile.
 import { createMechanicsProject } from '../src/modules/mechanics/project.ts';
 import { example, presets } from '../src/modules/mechanics/model.ts';
 import {
-  bindPublicationSource, privateSourceFingerprint, checkSourceFingerprint, inspectSourceFingerprint, codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
+  bindPublicationSource, privateReviewSource, privateSourceFingerprint, checkSourceFingerprint, inspectSourceFingerprint, codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
   approvePublication, emptySelection, graphMetadataPublicationSource, graphPublicationSource, mechanicsMetadataPublicationSource, mechanicsPublicationSource, previewPublication,
   resultTableFromMechanicsCsv, toggleGraphNode, type GraphSelection, type TableSelection,
 } from '../src/modules/researchPublication/review.ts';
@@ -1314,4 +1314,33 @@ test('SPEC-360: result impact bounds cell details and rejects altered pairs, run
   assert.deepEqual(await inspectPublication(new UpdatingOutput([output]), evidence, create), noReport);
   run = 'different run';
   assert.deepEqual(await inspectPublication(output, evidence, create), noReport);
+});
+
+test('SPEC-360: full private snapshots preserve the live pre-approval bytes in all eight profiles', async () => {
+  const sources = new Map<string, Uint8Array>();
+  const pairs = await syntheticPublicationPairs((name, source) => sources.set(name, privateReviewSource(source)));
+  assert.equal(sources.size, 8);
+  for (const { name, evidence } of pairs) {
+    const bytes = sources.get(name)!;
+    assert.deepEqual(Buffer.from(bytes), Buffer.from(JSON.parse(evidence).sourceText, 'utf8'));
+    const snapshot = JSON.parse(new TextDecoder().decode(bytes));
+    assert.equal(snapshot.format, 'omi-research-project');
+    assert.ok(!('decisionText' in snapshot));
+    assert.ok(!('approvalGranted' in snapshot));
+  }
+  assert.throws(() => privateReviewSource({ sourceText: '' }));
+  assert.throws(() => privateReviewSource({ sourceText: 'ű'.repeat(4 * 1024 * 1024 + 1) }));
+});
+
+test('SPEC-360: exporting a private source does not reuse a stale workspace or expose mutable bytes', () => {
+  const project = graphFixture();
+  const live = () => graphPublicationSource(project);
+  const rebuild = bindPublicationSource(live());
+  const snapshot = () => privateReviewSource(rebuild(live));
+  const first = snapshot();
+  assert.match(new TextDecoder().decode(first), /SYNTHETIC PRIVATE NOTE/);
+  first.fill(0);
+  assert.deepEqual(Buffer.from(snapshot()), Buffer.from(live().sourceText));
+  project.title = 'Another revision';
+  assert.throws(snapshot);
 });
