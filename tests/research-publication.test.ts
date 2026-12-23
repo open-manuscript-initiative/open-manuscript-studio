@@ -515,6 +515,7 @@ test('SPEC-360: an exact match offers a fresh editable selection, with no previe
     const preview = await previewPublication(next.source, next.selection);
     assert.equal(preview.outputText, await output.text());
     assert.throws(() => approvePublication(preview, next.source, next.selection, false));
+    assert.ok(next.selection.kind === 'result-table');
     next.selection.rows.length = 0;
     assert.deepEqual(reopen(create).selection, selection);
     assert.throws(() => reopen(recorded => codePublicationSource(visual, 'other run', recorded)));
@@ -529,7 +530,10 @@ test('SPEC-360: graph and metadata checks keep approval closed, mechanics tables
   const resource = () => graphPublicationSource(graph), metadata = () => graphMetadataPublicationSource(graph);
   for (const { output, evidence } of [await savedPair(resource(), graphSelection),
     await savedPair(metadata(), { kind: 'metadata', fields: ['title'] })]) {
-    assert.deepEqual(await inspectPublication(output, evidence, resource, metadata), { status: 'match' });
+    const checked = await inspectPublication(output, evidence, resource, metadata);
+    assert.ok(checked.status === 'match');
+    assert.equal(typeof checked.reopen, 'function');
+    assert.equal(JSON.stringify(checked), '{"status":"match"}');
     assert.deepEqual(await inspectPublication(new Blob([output, ' ']), evidence, resource, metadata), { status: 'differentOutput', difference: { kind: 'encoding' } });
   }
   const create = () => mechanicsPublicationSource(mechanics);
@@ -538,6 +542,79 @@ test('SPEC-360: graph and metadata checks keep approval closed, mechanics tables
   const report = await inspectPublication(output, evidence, create);
   assert.ok(report.status === 'match' && report.reopen);
   assert.deepEqual(report.reopen(create).selection, selection);
+});
+
+test('SPEC-360: a fresh graph review keeps membership and order but requires new label choices and approval', async () => {
+  const project = graphFixture(), create = () => graphPublicationSource(project);
+  const selected: GraphSelection = { ...graphSelection, edges: [{ id: 'private-edge-1', includeLabel: true }] };
+  const { output, evidence } = await savedPair(create(), selected);
+  const original = await output.text();
+  assert.match(original, /Ágnes/);
+  assert.match(original, /szülő/);
+  const result = await inspectPublication(output, evidence, create);
+  assert.ok(result.status === 'match');
+  const draft = result.reopen(create);
+  assert.deepEqual(Object.keys(draft).sort(), ['selection', 'source']);
+  assert.ok(draft.source.kind === 'graph' && draft.selection.kind === 'graph');
+  assert.deepEqual(draft.selection.nodes, selected.nodes.map(({ id }) => ({ id, includeLabel: false })));
+  assert.deepEqual(draft.selection.edges, selected.edges.map(({ id }) => ({ id, includeLabel: false })));
+  const preview = await previewPublication(draft.source, draft.selection);
+  assert.doesNotMatch(preview.outputText, /label|Ágnes|Márton|szülő|private-|SYNTHETIC/);
+  assert.throws(() => approvePublication(preview, draft.source, draft.selection, false));
+  draft.selection.nodes[1].includeLabel = true;
+  assert.throws(() => approvePublication(preview, draft.source, draft.selection, true));
+  const next = await previewPublication(draft.source, draft.selection);
+  assert.match(next.outputText, /Ágnes/);
+  assert.doesNotMatch(next.outputText, /szülő|Márton/);
+  assert.equal(approvePublication(next, draft.source, draft.selection, true).outputText, next.outputText);
+  const reduced = toggleGraphNode(draft.selection, draft.source.graph, 'private-person-1', false);
+  assert.deepEqual(reduced.edges, []);
+  const again = result.reopen(create);
+  assert.equal((await previewPublication(again.source, again.selection)).outputText, preview.outputText);
+  assert.equal(await output.text(), original);
+});
+
+test('SPEC-360: graph and mechanics metadata reopen through their own current provider and retain field order', async () => {
+  const graph = { ...graphFixture(), language: 'hu', keywords: ['egy', 'kettő'] };
+  const mechanics = { ...mechanicsFixture(), language: 'hu', keywords: ['három'] };
+  const unavailable = (): never => { throw Error('unexpected resource provider'); };
+  for (const meta of [() => graphMetadataPublicationSource(graph), () => mechanicsMetadataPublicationSource(mechanics)]) {
+    const selection: PublicationSelection = { kind: 'metadata', fields: ['keywords', 'title'] };
+    const { output, evidence } = await savedPair(meta(), selection);
+    const report = await inspectPublication(output, evidence, unavailable, meta);
+    assert.ok(report.status === 'match');
+    assert.throws(() => report.reopen(unavailable));
+    const draft = report.reopen(unavailable, meta);
+    assert.deepEqual(Object.keys(draft).sort(), ['selection', 'source']);
+    assert.ok(draft.source.kind === 'metadata' && draft.selection.kind === 'metadata');
+    assert.deepEqual(draft.selection, selection);
+    const preview = await previewPublication(draft.source, draft.selection);
+    assert.equal(preview.outputText, await output.text());
+    assert.throws(() => approvePublication(preview, draft.source, draft.selection, false));
+    draft.selection.fields.pop();
+    assert.deepEqual(report.reopen(unavailable, meta).selection, selection);
+    assert.throws(() => report.reopen(unavailable, () => graphPublicationSource(graph)));
+    assert.throws(() => report.reopen(unavailable, () => ({ ...meta(), projectId: 'other' })));
+  }
+});
+
+test('SPEC-360: recheck the descriptor and private snapshot at selection reuse, including omitted data', async () => {
+  const project = graphFixture();
+  const resource = () => graphPublicationSource(project), metadata = () => graphMetadataPublicationSource(project);
+  const pairs = [await savedPair(resource(), graphSelection), await savedPair(metadata(), { kind: 'metadata', fields: ['title'] })];
+  const reports = await Promise.all(pairs.map(({ output, evidence }) => inspectPublication(output, evidence, resource, metadata)));
+  const graph = reports[0], source = resource();
+  assert.ok(graph.status === 'match' && source.kind === 'graph');
+  assert.throws(() => graph.reopen(metadata));
+  assert.throws(() => graph.reopen(() => ({ ...source, resource: { ...source.resource, resourceId: 'other' } })));
+  assert.throws(() => graph.reopen(() => ({ ...source, projectId: 'other' })));
+  (project.resources[1].inline as { secret: string }).secret = 'revised';
+  for (const [i, report] of reports.entries()) {
+    assert.ok(report.status === 'match');
+    assert.throws(() => report.reopen(resource, metadata));
+    assert.deepEqual(await inspectPublication(pairs[i].output, pairs[i].evidence, resource, metadata), { status: 'differentSource' });
+  }
+  assert.equal((await previewPublication(resource(), graphSelection)).outputText, await pairs[0].output.text());
 });
 
 test('SPEC-360: a key separates a reordered row from a changed value without unlocking review', async () => {

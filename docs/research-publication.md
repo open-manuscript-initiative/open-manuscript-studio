@@ -102,7 +102,7 @@ Numbers belong to the individual export. A person at position 2 may move
 after another person is inserted. Never infer identity from these numbers.
 A missing endpoint, an ancestry cycle or a private field prevents detailed
 comparison. Reports omit names, identifiers and field values. Formatting
-changes still fail the exact byte check. Graph and metadata files cannot
+changes still fail the exact byte check. A difference report cannot
 restore a selection or grant approval.
 
 ### Tables and charts
@@ -138,17 +138,45 @@ cells. Editing a key counts as one removal and one addition. The key choice
 is local to this comparison and clears when either file is replaced. Matching
 rows by key never changes byte verification or enables selection reuse.
 
-After an exact match, **Start a new review with this selection** rechecks
-the source and copies only the verified row and column choices, in order.
-Reviewers can adjust them before a new preview and explicit approval.
-Ordinary exports start empty.
+### Start a fresh review after an exact match
 
-An independent OMI reviewer can instead verify the pair against the snapshot
-inside the evidence. To use the individual profile verifiers, extract
-`sourceText` and `decisionText` as UTF-8 bytes without adding a newline or
-reformatting, and supply the public file bytes as the proposed output.
-A matching local record cannot authenticate a reviewer, establish legal
-authorization or prove remote publication.
+Choose **Start a new review with this selection**. Studio rebuilds the
+source from the open workspace and checks the project ID, source kind,
+complete snapshot and applicable resource descriptor again. If a private
+note or an unselected resource changed after verification, repeat the
+check against the correct revision. Studio never opens a project from
+the private evidence file.
+
+| Export | Editable choices copied into the new review |
+| --- | --- |
+| Family tree or network | Selected entities and relationships in their original order. All label checkboxes start off, including previously published names. |
+| Graph or mechanics metadata | Selected field names in their original order. The current project supplies the values. |
+| Result table or chart | Selected row and column IDs in their original order. |
+
+Check the choices, opt in to any labels you want to disclose, then create
+a new exact preview. Approve that preview before saving either output.
+A new review starts without a preview or consent. Ordinary exports still
+start with an empty selection. Even a graph without names may identify
+people through their relationships.
+
+### Independent verification
+
+The OMI reference reviewer can verify a pair against the snapshot inside
+the evidence. For an independent check against a current private snapshot,
+run from the OMI specification repository with its dependencies installed.
+
+```sh
+node scripts/review-studio-publication.mjs --check-current public.json PRIVATE-review.json PRIVATE-current-source.json
+```
+
+The third input must be the exact UTF-8 bytes of a current Studio review
+source, obtained independently. A portable project with different formatting
+can differ byte for byte. Mechanics results include a temporary result
+resource and code results use a run-specific envelope. Copying the old
+`sourceText` out of the evidence cannot establish freshness. If an independent
+snapshot is unavailable, use **Compare with current project** in Studio.
+Keep both private inputs local. A match cannot authenticate a reviewer,
+establish legal authorization or prove remote publication.
 
 ## Profile limits
 

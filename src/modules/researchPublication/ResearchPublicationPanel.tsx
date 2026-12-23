@@ -12,7 +12,7 @@ import {
 } from './review';
 import './publication.css';
 
-type OpenReview = { source: PublicationSource; selection?: TableSelection };
+type OpenReview = { source: PublicationSource; selection?: PublicationSelection };
 
 type Props = {
   locale: string;
@@ -26,21 +26,21 @@ type Props = {
 export function ResearchPublicationPanel({ locale, revision, disabled, createSource, createMetadataSource, isCurrent, guardDestination }: Props) {
   const t = publicationCopy(locale);
   const [opened, setOpened] = useState<OpenReview & { revision: object }>();
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<'unavailable' | 'recheckFailed'>();
   const [verification, setVerification] = useState<{ revision: object }>();
   const current = opened?.revision === revision && !disabled;
   const checking = verification?.revision === revision && !disabled;
   const active = current || checking;
-  function close() { setOpened(undefined); setVerification(undefined); setError(false); }
-  function open(factory: () => OpenReview) {
+  function close() { setOpened(undefined); setVerification(undefined); setError(undefined); }
+  function open(factory: () => OpenReview, failure: 'unavailable' | 'recheckFailed' = 'unavailable') {
     close();
     try {
       if (disabled || !isCurrent(revision)) throw Error();
       const next = factory();
       if (!isCurrent(revision)) throw Error();
       setOpened({ revision, ...next });
-      setError(false);
-    } catch { setOpened(undefined); setError(true); }
+      setError(undefined);
+    } catch { setOpened(undefined); setError(failure); }
   }
   return <section className="research-publication">
     <div className="research-publication-actions">
@@ -53,7 +53,7 @@ export function ResearchPublicationPanel({ locale, revision, disabled, createSou
     {!checking && <p className="research-publication-hint">{t.hint}</p>}
     {verification && checking && <SavedExportCheck t={t} createSource={createSource} createMetadataSource={createMetadataSource}
       open={open} isCurrent={() => isCurrent(verification.revision)} />}
-    {error && <p role="alert">{t.unavailable}</p>}
+    {error && <p role="alert">{t[error]}</p>}
     {(opened || verification) && !active && <p role="alert">{t.stale}</p>}
     {opened && current && <ReviewEditor source={opened.source} initial={opened.selection} t={t}
       isCurrent={() => isCurrent(opened.revision)} guardDestination={guardDestination} />}
@@ -182,7 +182,7 @@ function ArtifactPreview({ review, t, keep }: {
   </div>;
 }
 function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
-  initial?: TableSelection;
+  initial?: PublicationSelection;
   source: PublicationSource; isCurrent: () => boolean; t: PublicationCopy;
   guardDestination?: (destination?: string) => void;
 }) {
@@ -251,7 +251,9 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
     } finally { if (mounted.current && token === generation.current) setBusy(false); }
   }
   return <div className="research-publication-editor">
-    {selection === initial && !review && <p className="research-publication-hint">{t.reused}</p>}
+    {selection === initial && !review && <p role="status" className="research-publication-hint">
+      {selection.kind === 'graph' ? t.reusedGraph : selection.kind === 'metadata' ? t.reusedMetadata : t.reused}
+    </p>}
     {source.kind === 'graph' && selection.kind === 'graph' && <GraphChoices source={source} selection={selection} change={change} t={t} />}
     {source.kind === 'result-table' && selection.kind === 'result-table' && <TableChoices source={source} selection={selection} change={change} batch={batch} t={t} />}
     {source.kind === 'metadata' && selection.kind === 'metadata' && <fieldset className="research-publication-choices">
@@ -288,7 +290,7 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
 }
 
 function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, open }: {
-  open: (factory: () => OpenReview) => void;
+  open: (factory: () => OpenReview, failure: 'recheckFailed') => void;
   t: PublicationCopy; isCurrent: () => boolean;
   createSource: (recorded?: string) => PublicationSource; createMetadataSource?: () => PublicationSource;
 }) {
@@ -329,7 +331,7 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
         : <p className="research-publication-hint">{result.difference.chartIssue ? t.chartKeyUnavailable : t.keyUnavailable}</p>
     )}
     {reopen && <div className="research-publication-actions">
-      <button type="button" disabled={busy} onClick={() => open(() => reopen(createSource))}>{t.reopen}</button>
+      <button type="button" disabled={busy} onClick={() => open(() => reopen(createSource, createMetadataSource), 'recheckFailed')}>{t.reopen}</button>
     </div>}
   </div>;
 }
