@@ -83,6 +83,21 @@ A mismatch calls for checking the files and project revision or making a
 fresh review. Verification neither imports the private data into the project
 nor restores approval. Both files stay on the device.
 
+### Require a fingerprint when verifying an export
+
+Under **Verify saved export**, select the public JSON and the private
+evidence. Enable **Also require a matching source fingerprint**, select
+the private fingerprint, and choose **Compare with current project**.
+Studio checks the original pair and the current source. It then compares
+the fingerprint and rechecks the source after reading the file.
+
+The third file is mandatory while this option is enabled. Replacing a
+file or changing the option clears the result and the action to reuse
+the selection. If the fingerprint differs, check the project revision
+and the original file. A successful check allows a new review with the
+verified selection. It never restores consent. The two-file workflow
+remains available with the option off.
+
 ### Family trees, relationship networks and project metadata
 
 After the recorded decision and open project pass verification, Studio
@@ -191,6 +206,25 @@ verify the pair in Studio and choose **Start a new review with this
 selection** before saving the fingerprint. This retains the envelope time
 while rebuilding the data from the current run. Starting an unrelated
 review can change the timestamp even if all displayed cells are identical.
+
+#### Check the current source before making a public export
+
+Open **Offline source check** in the review editor, choose **Private
+source fingerprint (JSON)** and select **Check fingerprint against current
+source**. This works even with an empty selection. A match concerns only
+the source. It cannot verify a publication or restore a saved selection.
+
+Use the original fingerprint file (up to 256 bytes). Adding whitespace
+or a final newline changes the file. If the project changes during the
+check, reopen the review. For a saved code result from an earlier review,
+use the three-file verification above to retain its original envelope time.
+
+With a separate exact review source available, the corresponding OMI
+command is
+
+```sh
+node scripts/review-studio-publication.mjs --check-source-fingerprint PRIVATE-current-source.json PRIVATE-source-fingerprint.json
+```
 
 #### Compare the full source bytes
 

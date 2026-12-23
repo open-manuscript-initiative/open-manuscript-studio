@@ -6,7 +6,8 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from '
 import { saveExportBlob } from '../../services/exportFileDelivery';
 import { publicationCopy, type PublicationCopy } from './copy';
 import {
-  approvePublication, privateEvidenceText, bindPublicationSource, privateSourceFingerprint, inspectPublication, type VerificationReport, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
+  approvePublication, privateEvidenceText, bindPublicationSource, privateSourceFingerprint, checkSourceFingerprint,
+  inspectPublication, type VerificationReport, emptySelection, metadataFields, previewPublication, publicationLimits, toggleGraphNode,
   type GraphChoice, type GraphSelection, type PublicationSelection, type PublicationSource,
   type PublicProjection, type Review, type TableSelection,
 } from './review';
@@ -192,7 +193,8 @@ function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination
   const [previous, setPrevious] = useState<TableSelection>();
   const [review, setReview] = useState<Review>();
   const [approved, setApproved] = useState(false);
-  const [operation, setOperation] = useState<'preview' | 'save'>();
+  const [fingerprint, setFingerprint] = useState<File>();
+  const [operation, setOperation] = useState<'preview' | 'save' | 'check'>();
   const busy = operation !== undefined;
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -230,6 +232,19 @@ function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination
       else if (mounted.current && token === generation.current) setError(t.stale);
     } catch { if (mounted.current && token === generation.current) setError(t.failed); }
     finally { if (mounted.current && token === generation.current) setOperation(undefined); }
+  }
+  async function checkFingerprint() {
+    if (!fingerprint || busy) return;
+    const token = ++generation.current;
+    setOperation('check'); setError(''); setMessage('');
+    try {
+      const result = await checkSourceFingerprint(fingerprint, rebuild);
+      if (!mounted.current || token !== generation.current) return;
+      if (!current(token) || result === 'recheckFailed') {
+        setReview(undefined); setApproved(false); setError(t.recheckFailed);
+      } else if (result === 'fingerprintMatch') setMessage(t.fingerprintMatch);
+      else setError(t[result]);
+    } finally { if (mounted.current && token === generation.current) setOperation(undefined); }
   }
   async function save(target: 'public' | 'evidence' | 'fingerprint') {
     if (busy) return;
@@ -308,6 +323,13 @@ function ReviewEditor({ source, initial, rebuild, isCurrent, t, guardDestination
       <summary>{t.fingerprintHeading}</summary>
       <p className="research-publication-hint">{t.fingerprintHint}</p>
       <button type="button" disabled={busy} onClick={() => void save('fingerprint')}>{t.saveFingerprint}</button>
+      <label className="research-publication-file">{t.fingerprintFile}
+        <input type="file" accept=".json,application/json" disabled={busy}
+          onChange={event => { setFingerprint(event.target.files?.[0]); setMessage(''); setError(''); }} />
+      </label>
+      <button type="button" disabled={busy || !fingerprint} onClick={() => void checkFingerprint()}>
+        {operation === 'check' ? t.checking : t.checkFingerprint}
+      </button>
     </details>
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
@@ -321,16 +343,19 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
 }) {
   const [output, setOutput] = useState<File>();
   const [evidence, setEvidence] = useState<File>();
+  const [requireFingerprint, setRequireFingerprint] = useState(false);
+  const [fingerprint, setFingerprint] = useState<File>();
   const [result, setResult] = useState<VerificationReport | { status: 'stale' }>();
   const reopen = result?.status === 'match' ? result.reopen : undefined;
   const [busy, setBusy] = useState(false);
+  const ready = output && evidence && (!requireFingerprint || fingerprint);
   async function check() {
-    if (!output || !evidence || busy) return;
+    if (!ready || busy) return;
     if (!isCurrent()) { setResult({ status: 'stale' }); return; }
     setResult(undefined);
     setBusy(true);
     try {
-      const outcome = await inspectPublication(output, evidence, createSource, createMetadataSource);
+      const outcome = await inspectPublication(output, evidence, createSource, createMetadataSource, requireFingerprint ? fingerprint : undefined);
       setResult(isCurrent() ? outcome : { status: 'stale' });
     } finally { setBusy(false); }
   }
@@ -344,11 +369,21 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
       <input type="file" accept=".json,application/json" disabled={busy}
         onChange={event => { setEvidence(event.target.files?.[0]); setResult(undefined); }} />
     </label>
+    <label className="research-publication-check">
+      <input type="checkbox" checked={requireFingerprint} disabled={busy} onChange={event => {
+        setRequireFingerprint(event.target.checked); setFingerprint(undefined); setResult(undefined);
+      }} />{t.requireFingerprint}
+    </label>
+    {requireFingerprint && <label className="research-publication-file">{t.fingerprintFile}
+      <input type="file" accept=".json,application/json" disabled={busy}
+        onChange={event => { setFingerprint(event.target.files?.[0]); setResult(undefined); }} />
+    </label>}
     <div className="research-publication-actions">
-      <button type="button" disabled={busy || !output || !evidence} onClick={() => void check()}>{busy ? t.checking : t.compare}</button>
+      <button type="button" disabled={busy || !ready} onClick={() => void check()}>{busy ? t.checking : t.compare}</button>
     </div>
     {result && <div role={result.status === 'match' ? 'status' : 'alert'}>
       <p>{t[result.status]}</p>
+      {result.status === 'match' && requireFingerprint && <p>{t.pairFingerprintMatch}</p>}
       {result.status === 'differentOutput' && result.difference && <DifferenceSummary t={t} difference={result.difference} />}
     </div>}
     {result?.status === 'differentOutput' && result.difference?.kind === 'matrix' && (
