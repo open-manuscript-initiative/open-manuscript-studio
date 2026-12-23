@@ -1,0 +1,46 @@
+{
+  "metadata": [
+    { "value": { "title": "UNTRUSTED", "language": "hu-HU", "keywords": ["B", "A"] },
+      "changes": { "added": ["language", "keywords"], "removed": [], "modified": ["title"] } },
+    { "value": { "description": "UNTRUSTED" },
+      "changes": { "added": ["description"], "removed": ["title"], "modified": [] } },
+    { "value": {} },
+    { "value": { "title": "UNTRUSTED", "privateField": "WITHHELD" } },
+    { "value": { "title": "https://example.invalid" } },
+    { "value": { "language": "not valid" } },
+    { "value": { "keywords": ["ok", " "] } },
+    { "value": { "keywords": [] } },
+    { "value": { "title": "\ud800" } },
+    { "value": null }
+  ],
+  "graph": [
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"place","label":"UNTRUSTED"}], "edges": [] },
+      "changes": {
+        "nodes": { "before": 1, "after": 1, "changed": 1, "positions": [{"position":0,"fields":["labelChanged"]}] },
+        "edges": { "before": 0, "after": 0, "changed": 0, "positions": [] }
+      } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"person"},{"id":"n2","kind":"person"}],
+        "edges": [{"id":"e1","kind":"parent","from":"n2","to":"n1","directed":true,"certainty":"probable","pedigree":"birth"}] },
+      "changes": {
+        "nodes": { "before": 1, "after": 2, "changed": 1, "positions": [{"position":0,"fields":["kind","labelRemoved"]}] },
+        "edges": { "before": 0, "after": 1, "changed": 0, "positions": [] }
+      } },
+    { "value": { "kind": "graph", "nodes": [], "edges": [] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"place","notes":"WITHHELD"}], "edges": [] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"unknown"}], "edges": [] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"place","label":"file:WITHHELD"}], "edges": [] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"place","label":null}], "edges": [] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"private-id","kind":"place"}], "edges": [] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"place"},{"id":"n1","kind":"place"}], "edges": [] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"place"}],
+        "edges": [{"id":"e1","kind":"other","from":"n1","to":"n2","directed":false,"certainty":"probable","pedigree":"other"}] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"place"},{"id":"n2","kind":"person"}],
+        "edges": [{"id":"e1","kind":"partner","from":"n1","to":"n2","directed":false,"certainty":"probable","pedigree":"other"}] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"person"},{"id":"n2","kind":"person"}],
+        "edges": [{"id":"e1","kind":"parent","from":"n1","to":"n2","directed":false,"certainty":"probable","pedigree":"birth"}] } },
+    { "value": { "kind": "graph", "nodes": [{"id":"n1","kind":"person"},{"id":"n2","kind":"person"}],
+        "edges": [{"id":"e1","kind":"parent","from":"n1","to":"n2","directed":true,"certainty":"probable","pedigree":"birth"},
+                  {"id":"e2","kind":"parent","from":"n2","to":"n1","directed":true,"certainty":"probable","pedigree":"birth"}] } },
+    { "value": null }
+  ]
+}

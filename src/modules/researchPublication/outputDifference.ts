@@ -1,10 +1,12 @@
+import type { RecordDifference } from './recordDifference';
+import { publicText } from './publicValues';
 import { chartRowIssue } from './chartRows';
 import { parseReviewJson } from '../genealogy/parseReviewJson';
 import { keyComparison, type KeyComparison } from './keyComparison';
 import type { PublicProjection } from './review';
 
 type Matrix = Exclude<PublicProjection, { kind: 'graph' }>;
-export type OutputDifference = { kind: 'structure' } | { kind: 'encoding' } | {
+export type OutputDifference = RecordDifference | {
   kind: 'matrix';
   chartTypeChanged: boolean;
   byKey?: KeyComparison;
@@ -62,12 +64,7 @@ function numericCells(raw: string, rows: Matrix['rows']): Map<string, string> {
 // The independent reviewer applies the same bounded public cell contract.
 function publicCell(value: unknown): value is Matrix['rows'][number][number] {
   return value === null || typeof value === 'boolean' || typeof value === 'number' ||
-    (typeof value === 'string' && Array.from(value).length <= 500 &&
-      Array.from(value).every(character => {
-        const code = character.codePointAt(0)!;
-        return code >= 32 && code !== 127 && (code < 0xd800 || code > 0xdfff);
-      }) &&
-      !/:\/{2}|(?:^|\s)\/\/|\b(?:www\.|mailto:|file:|data:)/iu.test(value));
+    publicText(value, 500);
 }
 
 // Diagnostics run only after an exact byte mismatch. Never echo file contents,
