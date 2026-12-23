@@ -1,0 +1,12 @@
+[
+  { "edit": "private-note", "graph": "unchanged", "metadata": "unchanged" },
+  { "edit": "timestamp", "graph": "unchanged", "metadata": "unchanged" },
+  { "edit": "unselected-description", "graph": "unchanged", "metadata": "unchanged" },
+  { "edit": "selected-label", "graph": "graph", "metadata": "unchanged" },
+  { "edit": "selected-title", "graph": "unchanged", "metadata": "metadata" },
+  { "edit": "title-and-label", "graph": "graph", "metadata": "metadata" },
+  { "edit": "new-resource-id", "graph": "unavailable", "metadata": "unchanged" },
+  { "edit": "new-record-id", "graph": "unavailable", "metadata": "unchanged" },
+  { "edit": "unsafe-label", "graph": "unavailable", "metadata": "unchanged" },
+  { "edit": "unsafe-title", "graph": "unchanged", "metadata": "unavailable" }
+]

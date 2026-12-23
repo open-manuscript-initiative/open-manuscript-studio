@@ -356,9 +356,12 @@ type Reopen = (
   createSource: (recorded?: string) => PublicationSource,
   createMetadataSource?: () => PublicationSource,
 ) => { source: PublicationSource; selection: PublicationSelection };
+type SourceImpact = { kind: 'unchanged' } | { kind: 'unavailable' } |
+  Extract<OutputDifference, { kind: 'graph' | 'metadata' }>;
 export type VerificationReport =
   | FingerprintFailure
-  | { status: Exclude<Verification, 'match' | 'differentOutput' | FingerprintError> }
+  | { status: Exclude<Verification, 'match' | 'differentOutput' | 'differentSource' | FingerprintError> }
+  | { status: 'differentSource'; impact?: SourceImpact }
   | { status: 'differentOutput'; difference?: OutputDifference }
   | { status: 'match'; reopen: Reopen };
 
@@ -455,8 +458,34 @@ function verifiedSelection(verified: PublicationSource, selectionText: string): 
   };
 }
 
-// Only a fresh source supplied by the open workspace is used to calculate the
-// projection. Never load a project or run a calculation from the evidence file.
+// Verify the historical pair in memory before measuring the same selection
+// on a new revision. Never install a project, execute a result or return a
+// preview, approval or reusable selection from the evidence.
+async function sourceImpact(output: Blob, sourceText: string, decisionText: string, selection: PublicationSelection,
+  current: PublicationSource): Promise<SourceImpact | undefined> {
+  if (current.kind === 'result-table' || current.kind !== selection.kind) return;
+  const project = parseReviewJson(sourceText) as ResearchProjectFile;
+  let previous: PublicationSource;
+  if (current.kind === 'graph') previous = graphPublicationSource(project);
+  else if (project.resources.some(item => item.resourceType === GRAPH_RESOURCE_TYPE))
+    previous = graphMetadataPublicationSource(project);
+  else previous = metadataSource(parseMechanicsProject(sourceText));
+  if (previous.sourceText !== sourceText || previous.projectId !== current.projectId) return;
+  const baseline = await previewPublication(previous, selection);
+  if (decisionFor(baseline) !== decisionText || baseline.sizeBytes !== output.size) return;
+  const bytes = new Uint8Array(await output.arrayBuffer());
+  if (bytes.length !== output.size || !encoder.encode(baseline.outputText).every((byte, i) => byte === bytes[i])) return;
+  if (previous.kind === 'graph' && (current.kind !== 'graph' ||
+      JSON.stringify(previous.resource) !== JSON.stringify(current.resource))) return { kind: 'unavailable' };
+  try {
+    const next = materialize(current, selection);
+    if (next === baseline.outputText) return { kind: 'unchanged' };
+    const difference = recordDifference(baseline.outputText, encoder.encode(next));
+    return difference.kind === 'metadata' || difference.kind === 'graph' ? difference : { kind: 'unavailable' };
+  } catch { return { kind: 'unavailable' }; }
+}
+
+// Only a matching live workspace and exact files can offer selection reuse.
 export async function inspectPublication(output: Blob, evidence: Blob, createSource: (recorded?: string) => PublicationSource,
   createMetadataSource?: () => PublicationSource, fingerprint?: Blob): Promise<VerificationReport> {
   if (fingerprint && fingerprint.size > fingerprintLimit) return { status: 'fingerprintTooLarge' };
@@ -480,9 +509,18 @@ export async function inspectPublication(output: Blob, evidence: Blob, createSou
         source = createMetadataSource();
       } else source = createSource(record.sourceText);
     } catch { return { status: 'unavailable' }; }
-    if (record.sourceText !== source.sourceText || decision.projectId !== source.projectId) return { status: 'differentSource' };
+    if (decision.projectId !== source.projectId) return { status: 'differentSource' };
     const selection: PublicationSelection = decision.profile === metadataProfile
       ? { kind: 'metadata', fields: decision.fields } : decision.selection;
+    if (record.sourceText !== source.sourceText) {
+      // A required fingerprint cannot be bypassed through a comparison.
+      if (fingerprint || source.kind === 'result-table') return { status: 'differentSource' };
+      const impact = await sourceImpact(output, record.sourceText, record.decisionText, selection, source);
+      if (!impact) return { status: 'differentSource' };
+      try { bindPublicationSource(source)(createSource, createMetadataSource); }
+      catch { return { status: 'differentSource' }; }
+      return { status: 'differentSource', impact };
+    }
     const rebuilt = await previewPublication(source, selection);
     // Compare the entire original Studio decision including the descriptor,
     // profile, selection and both recomputed digests. Never restore consent.

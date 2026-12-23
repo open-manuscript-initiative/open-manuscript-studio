@@ -347,6 +347,7 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
   const [fingerprint, setFingerprint] = useState<File>();
   const [result, setResult] = useState<VerificationReport | { status: 'stale' }>();
   const reopen = result?.status === 'match' ? result.reopen : undefined;
+  const impact = result?.status === 'differentSource' ? result.impact : undefined;
   const [busy, setBusy] = useState(false);
   const ready = output && evidence && (!requireFingerprint || fingerprint);
   async function check() {
@@ -382,7 +383,12 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
       <button type="button" disabled={busy || !ready} onClick={() => void check()}>{busy ? t.checking : t.compare}</button>
     </div>
     {result && <div role={result.status === 'match' ? 'status' : 'alert'}>
-      <p>{result.status === 'fingerprintMismatch' ? t.fingerprintReasons[result.reason] : t[result.status]}</p>
+      {impact ? <>
+        <p>{impact.kind === 'unchanged' ? t.impactSame : impact.kind === 'unavailable' ? t.impactUnavailable : t.impactChanged}</p>
+        {(impact.kind === 'graph' || impact.kind === 'metadata') &&
+          <DifferenceSummary t={{ ...t, graphPositions: t.impactPositions }} difference={impact} />}
+        <p>{t.impactReview}</p>
+      </> : <p>{result.status === 'fingerprintMismatch' ? t.fingerprintReasons[result.reason] : t[result.status]}</p>}
       {result.status === 'match' && requireFingerprint && <p>{t.pairFingerprintMatch}</p>}
       {result.status === 'differentOutput' && result.difference && <DifferenceSummary t={t} difference={result.difference} />}
     </div>}

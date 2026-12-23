@@ -612,7 +612,7 @@ test('SPEC-360: recheck the descriptor and private snapshot at selection reuse, 
   for (const [i, report] of reports.entries()) {
     assert.ok(report.status === 'match');
     assert.throws(() => report.reopen(resource, metadata));
-    assert.deepEqual(await inspectPublication(pairs[i].output, pairs[i].evidence, resource, metadata), { status: 'differentSource' });
+    assert.deepEqual(await inspectPublication(pairs[i].output, pairs[i].evidence, resource, metadata), { status: 'differentSource', impact: { kind: 'unchanged' } });
   }
   assert.equal((await previewPublication(resource(), graphSelection)).outputText, await pairs[0].output.text());
 });
@@ -1146,4 +1146,90 @@ test('SPEC-360: a workspace change during a failed comparison takes precedence o
   const file = new ChangedDuringRead(['WITHHELD']);
   assert.deepEqual(await inspectPublication(output, evidence, create, undefined, file), { status: 'differentSource' });
   assert.deepEqual(await inspectSourceFingerprint(file, create), { status: 'recheckFailed' });
+});
+
+test('SPEC-360: shared project edits retain a failed source check and report only the impact on the selected data', async () => {
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/source-impact.json', import.meta.url), 'utf8'));
+  const pairs = await syntheticPublicationPairs();
+  for (const sample of cases) for (const kind of ['graph', 'metadata']) {
+    const pair = pairs.find(item => item.name === kind)!;
+    const project = JSON.parse(JSON.parse(pair.evidence).sourceText);
+    const resource = project.resources[0], data = resource.inline, node = data.nodes[0];
+    switch (sample.edit) {
+      case 'private-note': node.notes = 'REVISED PRIVATE'; break;
+      case 'timestamp': project.updatedAt = '2026-12-23T12:00:00.000Z'; break;
+      case 'unselected-description': project.description = 'WITHHELD'; break;
+      case 'selected-label': node.label = 'PRIVATE LABEL'; break;
+      case 'selected-title': project.title = data.title = 'PRIVATE TITLE'; break;
+      case 'title-and-label': project.title = data.title = node.label = 'PRIVATE'; break;
+      case 'new-resource-id': resource.resourceId = 'synthetic-replacement'; break;
+      case 'new-record-id': node.id = 'synthetic-replacement'; break;
+      case 'unsafe-label': node.label = 'https://private.invalid'; break;
+      case 'unsafe-title': project.title = data.title = 'https://private.invalid'; break;
+      default: assert.fail('unknown synthetic edit');
+    }
+    const before = JSON.stringify(project);
+    const output = new Blob([pair.output]), evidence = new Blob([pair.evidence]);
+    const create = () => graphPublicationSource(project), metadata = () => graphMetadataPublicationSource(project);
+    const result = await inspectPublication(output, evidence, create, metadata);
+    assert.ok(result.status === 'differentSource' && result.impact, sample.edit);
+    assert.equal(result.impact.kind, sample[kind], sample.edit);
+    assert.ok(!('reopen' in result));
+    if (result.impact.kind === 'metadata') assert.deepEqual(result.impact.modified, ['title']);
+    if (result.impact.kind === 'graph')
+      assert.deepEqual(result.impact.nodes.positions, [{ position: 1, fields: ['labelChanged'] }]);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE|WITHHELD|synthetic|Őrmező|[a-f0-9]{64}/u);
+    assert.equal(JSON.stringify(project), before);
+    assert.deepEqual(await inspectPublication(output, evidence, create, metadata, new Blob(['invalid'])), { status: 'differentSource' });
+  }
+});
+
+test('SPEC-360: an omitted label and source reordering do not obscure a relationship change', async () => {
+  const project = graphFixture(), create = () => graphPublicationSource(project);
+  const { output, evidence } = await savedPair(create(), graphSelection);
+  const check = () => inspectPublication(output, evidence, create);
+  const source = create();
+  assert.ok(source.kind === 'graph');
+  project.resources[0].inline = source.graph;
+  source.graph.nodes[1].label = 'REVISED PRIVATE';
+  source.graph.nodes.reverse();
+  source.graph.edges[0].label = 'WITHHELD';
+  assert.deepEqual(await check(), { status: 'differentSource', impact: { kind: 'unchanged' } });
+  source.graph.edges[0].certainty = 'documented';
+  const changed = await check();
+  assert.ok(changed.status === 'differentSource' && changed.impact?.kind === 'graph');
+  assert.deepEqual(changed.impact.edges.positions, [{ position: 1, fields: ['certainty'] }]);
+  assert.equal(changed.impact.nodes.changed, 0);
+  source.graph.edges[0].from = 'private-person-3';
+  assert.deepEqual(await check(), { status: 'differentSource', impact: { kind: 'unavailable' } });
+});
+
+test('SPEC-360: selected mechanics metadata can be compared without evaluating results', async () => {
+  const project = mechanicsFixture(), meta = () => mechanicsMetadataPublicationSource(project);
+  const { output, evidence } = await savedPair(meta(), { kind: 'metadata', fields: ['title'] });
+  project.title = 'REVISED PRIVATE';
+  const report = await inspectPublication(output, evidence, () => assert.fail('unexpected calculator'), meta);
+  assert.deepEqual(report, { status: 'differentSource', impact: { kind: 'metadata', added: [], removed: [], modified: ['title'] } });
+});
+
+test('SPEC-360: no impact report for a bad pair, different project or concurrent workspace edit', async () => {
+  const project = graphFixture(), create = () => graphPublicationSource(project);
+  const { output, evidence, record } = await savedPair(create(), graphSelection);
+  project.updatedAt = '2026-12-23T12:00:00Z';
+  const noReport = { status: 'differentSource' };
+  const { sourceText, decisionText } = JSON.parse(record);
+  const amend = (change: object) => new Blob([privateEvidenceText(sourceText,
+    JSON.stringify({ ...JSON.parse(decisionText), ...change }, null, 2))]);
+  assert.deepEqual(await inspectPublication(output, amend({ sourceSha256: '0'.repeat(64) }), create), noReport);
+  assert.deepEqual(await inspectPublication(new Blob([output, ' ']), evidence, create), noReport);
+  const rejected = amend({ disposition: 'reject' });
+  assert.deepEqual(await inspectPublication(output, rejected, create), { status: 'invalidEvidence' });
+  class UpdatingOutput extends Blob {
+    override async arrayBuffer() {
+      project.updatedAt = '2026-12-23T12:01:00Z';
+      return super.arrayBuffer();
+    }
+  }
+  assert.deepEqual(await inspectPublication(new UpdatingOutput([output]), evidence, create), noReport);
+  assert.deepEqual(await inspectPublication(output, evidence, () => ({ ...create(), projectId: 'other' })), noReport);
 });

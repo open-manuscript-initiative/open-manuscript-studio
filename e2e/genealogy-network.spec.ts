@@ -298,7 +298,17 @@ for (const width of [1440, 390]) {
     await output.setInputFiles(publicInput);
     await evidence.setInputFiles(privateInput);
     await compare.click();
-    await expect(publication.getByRole('alert')).toContainText('different project or revision');
+    const impact = publication.getByRole('alert');
+    await expect(impact).toContainText('selected public data is unchanged');
+    await expect(impact).toContainText('original approval applies only to the earlier revision');
+    await expect(impact).not.toContainText('Synthetic private note after approval');
+    await expect(reuseSelection).toHaveCount(0);
+    await requireFingerprint.check();
+    await expect(impact).toHaveCount(0);
+    await fingerprintFile.setInputFiles(compact);
+    await compare.click();
+    await expect(impact).toContainText('different project or revision');
+    await expect(impact).not.toContainText('selected public data is unchanged');
     await expect(reuseSelection).toHaveCount(0);
     await publication.getByRole('button', { name: 'Close review', exact: true }).click();
     const overflow = await tree.evaluate((el) => ({
