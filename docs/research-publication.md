@@ -38,6 +38,15 @@ the exact resource identity for a resource projection. JSON is serialized once
 for the preview and the same exact string is used for download. In the native
 save dialog the currentness guard runs again before the write. A native linked project cannot be used as the publication or evidence destination.
 
+## Select table and chart rows in batches
+
+The source row filter searches the displayed row number and the first five
+cells. **Select matches** and **Deselect matches** apply across pages and
+preserve rows outside the filter. An empty filter matches all rows.
+An addition that would exceed 500 selected rows leaves the selection intact.
+Tables append new rows in source order after existing choices. Charts retain
+source order throughout. Column selection remains explicit.
+
 ## Review all selected records
 
 Use the page selector or search the public output before approving it.
@@ -53,7 +62,14 @@ exists only in the preview.
 
 Search and paging leave the exact JSON, digest and approval unchanged.
 Saving includes every selected record, even when the search has no matches.
-To publish fewer records, change the selection and approve a new preview.
+For a table or chart, **Keep only matching rows** narrows the selection to
+all public matches across pages. This action is available for a nonempty
+proper subset. Pie and donut charts require at least one positive matched
+value. The grouped sector is never a selectable row.
+
+Undo restores the selection before the last batch action until the next
+selection edit. Both a batch change and undo clear the preview and approval.
+Review and approve the new output before saving either file.
 
 ## Verify a saved export
 

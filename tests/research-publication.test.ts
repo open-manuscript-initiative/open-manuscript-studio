@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { previewChart, previewPage, previewSize } from '../src/modules/researchPublication/previewPage.ts';
+import { rowBatch } from '../src/modules/researchPublication/rowSelection.ts';
+import { canKeepRows, previewChart, previewPage, previewSize } from '../src/modules/researchPublication/previewPage.ts';
 import { keyComparison } from '../src/modules/researchPublication/keyComparison.ts';
 import { compareResult, runDigest, sourceDigest, type SourceUnit } from '../src/editor/codeDocument.ts';
 import { linkedResultBinding } from '../src/components/code/linkedPublication.ts';
@@ -662,5 +663,64 @@ test('SPEC-360: paged charts use visible rows and sector shares keep the full de
       assert.deepEqual(previewChart(large, previewPage(large.rows, 'B', 0, size).items, 'Other').data.cells.slice(1),
         [['B', '1'], ['Other', '2']]);
     }
+  }
+});
+
+test('SPEC-360: batch row actions keep manual table order, chart source order and unrelated rows', () => {
+  const rows = ['a', 'b', 'c', 'd'].map(id => ({ id }));
+  const selected = ['d', 'a'];
+  const matches = rows.slice(0, 3);
+  const table = rowBatch(rows, selected, matches, false);
+  assert.deepEqual(table.added, ['d', 'a', 'b', 'c']);
+  assert.deepEqual(table.removed, ['d']);
+  assert.deepEqual(rowBatch(rows, ['a', 'd'], matches, true).added, ['a', 'b', 'c', 'd']);
+  assert.equal(rowBatch(rows, selected, [], false).added, undefined);
+  assert.equal(rowBatch(rows, selected, [], false).removed, undefined);
+  assert.equal(rowBatch(rows, selected, [rows[0]], false).added, undefined);
+  assert.deepEqual(rowBatch(rows, selected, rows, false).removed, []);
+  assert.deepEqual(selected, ['d', 'a']);
+});
+
+test('SPEC-360: batch addition refuses overflow without silently taking the first 500 rows', () => {
+  const rows = Array.from({ length: 501 }, (_, i) => ({ id: 'row-' + i }));
+  for (const chart of [true, false]) {
+    const selected = rows.slice(0, 10).map(row => row.id);
+    const full = rowBatch(rows, selected, rows.slice(5, 500), chart);
+    assert.equal(full.added?.length, 500);
+    assert.equal(full.exceedsLimit, false);
+    const over = rowBatch(rows, selected, rows.slice(5), chart);
+    assert.equal(over.exceedsLimit, true);
+    assert.equal(over.added, undefined);
+    assert.deepEqual(over.removed, selected.slice(0, 5));
+  }
+});
+
+test('SPEC-360: narrowing uses every public match, retains repeated values and requires a fresh approval', async () => {
+  const cells = [['Label', 'Value', 'Private'], ...Array.from({ length: 91 }, (_, i) =>
+    [i % 2 ? 'skip' : 'same', String(i), 'hidden'])];
+  const create = (recorded?: string) => codePublicationSource({ kind: 'table', headerRows: 1, cells }, 'secret', recorded);
+  const source = create();
+  const original = { ...codeSlice, rows: cells.slice(1).map((_, i) => 'row-' + (i + 1)).reverse() };
+  const review = await previewPublication(source, original);
+  const { projection } = JSON.parse(review.outputText);
+  const page = previewPage(projection.rows, 'SAME', 1, 40);
+  assert.equal(page.items.length, 6);
+  assert.equal(previewPage(projection.rows, 'hidden', 0, 40).matches.length, 0);
+  const next = { ...original, rows: page.matches.map(item => original.rows[item.index]) };
+  assert.equal(next.rows.length, 46);
+  assert.throws(() => approvePublication(review, source, next, true));
+  const fresh = await previewPublication(source, next);
+  assert.throws(() => approvePublication(fresh, source, next, false));
+  const { output, evidence } = await savedPair(source, next);
+  assert.deepEqual(JSON.parse(await output.text()).projection.rows,
+    Array.from({ length: 46 }, (_, i) => ['same', String(90 - i * 2)]));
+  assert.equal(await verifyPublication(output, evidence, create), 'match');
+});
+
+test('SPEC-360: a positive remainder cannot validate zero-only sector matches', () => {
+  for (const chartType of ['pie', 'donut', 'bar'] as const) {
+    const chart = { kind: 'result-chart' as const, chartType, columns: [], rows: [['zero', '0'], ['other', '0,5']] };
+    assert.equal(canKeepRows(chart, previewPage(chart.rows, 'zero', 0, 9).matches), chartType === 'bar');
+    assert.equal(canKeepRows(chart, previewPage(chart.rows, 'other', 0, 9).matches), true);
   }
 });

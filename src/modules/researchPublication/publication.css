@@ -73,3 +73,7 @@
 .research-preview-records label { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .research-preview-records .research-publication-summary { margin: 0; padding-inline-start: 3.5rem; }
 .research-preview-records td { white-space: pre-wrap; }
+
+.research-publication-choices { min-inline-size: 0; }
+.research-publication-choices input[type="search"] { max-width: 100%; box-sizing: border-box; }
+.research-publication-actions button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
