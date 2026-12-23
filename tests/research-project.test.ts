@@ -1,6 +1,6 @@
 import './research-publication.test.ts';
 import { createHash } from 'node:crypto';
-import { checkedReceipt, confirmProjectWrite, receiptLimit, reviewProjectReceipt } from '../src/modules/genealogy/projectReadback.ts';
+import { checkedReceipt, confirmProjectWrite, prepareVerifiedProjectBackup, receiptLimit, reviewProjectReceipt } from '../src/modules/genealogy/projectReadback.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -152,4 +152,27 @@ test('rejects invalid receipts including escaped duplicates and oversized data',
   assert.equal((await reviewProjectReceipt(file, Buffer.from(valid.padEnd(receiptLimit)))).code, 'RECEIPT_MATCH');
   assert.equal((await reviewProjectReceipt(file, Buffer.alloc(receiptLimit + 1))).code, 'RESOURCE_LIMIT');
   assert.equal((await reviewProjectReceipt(file, Buffer.from(valid), Buffer.alloc(67108865))).code, 'RESOURCE_LIMIT');
+});
+
+test('a separate rescue copy requires both a byte-matching receipt and a strictly readable project', async () => {
+  const valid = Buffer.from('\ufeff' + JSON.stringify(golden(), null, 2).replaceAll('\n', '\r\n') + '\r\n');
+  const source = Buffer.from(valid);
+  const primary = valid.subarray(0, -20);
+  const primaryBefore = Buffer.from(primary);
+  const record = Buffer.from(JSON.stringify(await confirmProjectWrite(source, source)));
+  assert.equal((await reviewProjectReceipt(primary, record, source)).code, 'ORIGINAL_ONLY_MATCH');
+  const rescue = await prepareVerifiedProjectBackup(source, record);
+  assert.ok(rescue);
+  source.fill(0); // prepared download cannot be altered through the input buffer
+  const recovered = Buffer.from(await rescue.arrayBuffer());
+  assert.deepEqual(recovered, valid);
+  assert.deepEqual(primary, primaryBefore);
+  assert.deepEqual(parseLinkedResearchProjectFile(new TextDecoder('utf-8', { fatal: true }).decode(recovered)), golden());
+  assert.equal(await prepareVerifiedProjectBackup(primary, record), undefined);
+  assert.equal(await prepareVerifiedProjectBackup(valid, Buffer.from('{}')), undefined);
+  for (const invalid of [Buffer.from('{}'), Buffer.from([255]), Buffer.from('{"format":"duplicate",' + JSON.stringify(golden()).slice(1))]) {
+    const badReceipt = Buffer.from(JSON.stringify(await confirmProjectWrite(invalid, invalid)));
+    assert.equal((await reviewProjectReceipt(primary, badReceipt, invalid)).code, 'ORIGINAL_ONLY_MATCH');
+    assert.equal(await prepareVerifiedProjectBackup(invalid, badReceipt), undefined);
+  }
 });

@@ -332,11 +332,20 @@ file. Without a link, choose a file directly. Add an independent copy if
 available (up to 64 MiB per file). Choose **Check files**. If only the
 independent copy matches, preserve it before any recovery. A mismatch can
 also mean a legitimate newer edit. No copy is restored automatically.
+In the browser edition, **Download separate rescue copy** is offered only when
+the independent copy matches the receipt and passes strict UTF-8 and canonical
+project validation. It downloads the exact verified bytes as
+`OMI-project-rescue.json` without opening a project, clearing pending decisions,
+changing the binding or writing to the linked file. Keep the original and the
+receipt; reopen the separate copy explicitly and recheck its receipt after
+download. A matching receipt alone does not establish structural readability,
+freshness, successful download or remote durability. Installed native editions
+retain read-only comparison; safe native new-copy delivery is a separate gate.
 
 The result describes the last read. Repeat the check after external changes.
 Changing an input, closing the section or changing the linked snapshot clears
 the corresponding result. This check creates no write receipt and changes no
-merge choices. It does not validate project structure.
+merge choices. Byte comparison itself does not validate project structure; the separate rescue action does.
 
 In the [offline verifier](https://github.com/open-manuscript-initiative/omi/tree/main/tests/project-graph/visual)
 choose **Mentés ellenőrzése**. Supply the actual saved project file and receipt.

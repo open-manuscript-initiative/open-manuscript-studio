@@ -1,6 +1,6 @@
 import { parseReviewJson } from './parseReviewJson';
 import { sha256Hex } from '../../model/assets';
-import { MAX_RESEARCH_PROJECT_BYTES } from './projectFile';
+import { MAX_RESEARCH_PROJECT_BYTES, parseLinkedResearchProjectFile } from './projectFile';
 
 const profile = 'urn:omi:profile:linked-project-readback:0.1.0';
 
@@ -58,4 +58,21 @@ export async function reviewProjectReceipt(file: Uint8Array, receipt: Uint8Array
   if (!original) return { code: 'RECEIPT_MATCH', sizeBytes, sha256 } as const;
   const same = original.length === sizeBytes && file.every((byte, i) => original[i] === byte);
   return { code: same ? 'ORIGINAL_MATCH' : 'ORIGINAL_MISMATCH', sizeBytes, sha256 } as const;
+}
+
+// A receipt is only a byte-level observation. A rescue copy also has to be a
+// strictly readable canonical project. Capture immutable bytes for a separate
+// download; this function has no file handle, workspace or sync authority.
+export async function prepareVerifiedProjectBackup(backup: Uint8Array, receipt: Uint8Array): Promise<Blob | undefined> {
+  if (!backup.length || backup.length > MAX_RESEARCH_PROJECT_BYTES || receipt.length > receiptLimit) return;
+  const record = parseReceipt(receipt);
+  if (!record || record.sizeBytes !== backup.length) return;
+  const exact = Uint8Array.from(backup);
+  if (await sha256Hex(exact) !== record.sha256) return;
+  try {
+    parseLinkedResearchProjectFile(new TextDecoder('utf-8', { fatal: true }).decode(exact));
+    return new Blob([exact], { type: 'application/json' });
+  } catch {
+    return;
+  }
 }
