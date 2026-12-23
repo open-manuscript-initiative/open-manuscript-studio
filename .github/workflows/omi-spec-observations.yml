@@ -155,25 +155,29 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: open-manuscript-initiative/omi
-          ref: ${{ needs.publication-reference.outputs.sha }}
+          ref: refs/heads/main
           path: omi
           persist-credentials: false
+      # Use the resolved revision only as an assertion. Fail before installation
+      # if OMI main moved while the exchange job was queued.
+      - name: Confirm both revisions before installing dependencies
+        env:
+          OMI_SHA: ${{ needs.publication-reference.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C studio rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C omi rev-parse HEAD)" = "$OMI_SHA"
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Install locked dependencies without lifecycle scripts
         run: |
           npm ci --prefix studio --ignore-scripts --no-audit --no-fund
           npm ci --prefix omi --ignore-scripts --no-audit --no-fund
       - name: Verify 63 synthetic publication checks
         working-directory: studio
-        env:
-          OMI_SHA: ${{ needs.publication-reference.outputs.sha }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C ../omi rev-parse HEAD)" = "$OMI_SHA"
-          node --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs scripts/check-publication-exchange.mjs
+        run: node --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs scripts/check-publication-exchange.mjs
       - name: Retain only the scoped exchange report
         if: always()
         uses: actions/upload-artifact@v4
