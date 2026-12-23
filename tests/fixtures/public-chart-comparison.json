@@ -1,0 +1,17 @@
+[
+  { "chart": "line", "rows": [], "code": "EMPTY_CHART", "issue": { "kind": "emptyChart" } },
+  { "chart": "line", "rows": [[7, "3"]], "code": "INVALID_CHART_LABEL", "issue": { "kind": "invalidChartLabel", "row": 1, "column": 1 } },
+  { "chart": "line", "rows": [["A", 3]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "invalidChartNumber", "row": 1, "column": 2 } },
+  { "chart": "line", "rows": [["A", "3"], ["B", false]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "invalidChartNumber", "row": 2, "column": 2 } },
+  { "chart": "line", "rows": [["A", "1e999"]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "invalidChartNumber", "row": 1, "column": 2 } },
+  { "chart": "line", "rows": [["A", "1,23e2"]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "invalidChartNumber", "row": 1, "column": 2 } },
+  { "chart": "line", "rows": [["A", "1,234"]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "invalidChartNumber", "row": 1, "column": 2 } },
+  { "chart": "scatter", "rows": [["A", "3", null]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "invalidChartNumber", "row": 1, "column": 3 } },
+  { "chart": "scatter", "rows": [["A", "3", "7"], ["B", "4", "UNTRUSTED"]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "invalidChartNumber", "row": 2, "column": 3 } },
+  { "chart": "pie", "rows": [["A", "8"], ["B", "-1"]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "negativeSector", "row": 2, "column": 2 } },
+  { "chart": "donut", "rows": [["A", "0"], ["B", "-0"]], "code": "INVALID_CHART_VALUE", "issue": { "kind": "noPositiveSector" } },
+  { "chart": "line", "rows": [["B", "-1.0e2"], ["A", " +1,25 "]] },
+  { "chart": "scatter", "rows": [["A", ".5", "-3"], ["B", "4", "5."]] },
+  { "chart": "pie", "rows": [["A", "0"], ["B", "0,01"]] },
+  { "chart": "donut", "rows": [["A", "2"], ["B", "0"]] }
+]
