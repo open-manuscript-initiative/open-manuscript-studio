@@ -21,14 +21,62 @@ function fields(value: unknown, keys: string[]): value is Record<string, unknown
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
+// Called after strict JSON parsing and closed-shape validation. Only row
+// cells may contain numbers in this format. Scan JSON string tokens without
+// interpreting their contents; collect numeric tokens in row-major order,
+// independent of object member order, escaping or whitespace.
+function numericCells(raw: string, rows: Matrix['rows']): Map<string, string> {
+  const tokens: string[] = [];
+  const number = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  for (let i = 0; i < raw.length;) {
+    if (raw[i] === '"') {
+      i++;
+      while (i < raw.length) {
+        const c = raw[i++];
+        if (c === '\\') i++;
+        else if (c === '"') break;
+      }
+    } else if (raw[i] === '-' || (raw[i] >= '0' && raw[i] <= '9')) {
+      number.lastIndex = i;
+      const match = number.exec(raw);
+      if (!match) throw Error('Invalid numeric token');
+      tokens.push(match[0]);
+      i = number.lastIndex;
+    } else i++;
+  }
+  const numbers = new Map<string, string>();
+  let index = 0;
+  rows.forEach((row, r) => row.forEach((value, c) => {
+    if (typeof value === 'number') {
+      const token = tokens[index++];
+      if (token === undefined || !Object.is(Number(token), value)) throw Error('Invalid numeric token');
+      numbers.set(r + '/' + c, token);
+    }
+  }));
+  if (index !== tokens.length) throw Error('Invalid numeric token count');
+  return numbers;
+}
+
+// The independent reviewer applies the same bounded public cell contract.
+function publicCell(value: unknown): value is Matrix['rows'][number][number] {
+  return value === null || typeof value === 'boolean' || typeof value === 'number' ||
+    (typeof value === 'string' && Array.from(value).length <= 500 &&
+      Array.from(value).every(character => {
+        const code = character.codePointAt(0)!;
+        return code >= 32 && code !== 127 && (code < 0xd800 || code > 0xdfff);
+      }) &&
+      !/:\/{2}|(?:^|\s)\/\/|\b(?:www\.|mailto:|file:|data:)/iu.test(value));
+}
+
 // Diagnostics run only after an exact byte mismatch. Never echo file contents,
 // use a supplied label as a key or interpret a change as approval.
 export function outputDifference(expected: Matrix, actual: Uint8Array,
   limits: { rows: number; columns: number }): OutputDifference {
   const structure = { kind: 'structure' } as const;
-  let file: unknown;
+  let file: unknown, raw: string;
   try {
-    file = parseReviewJson(new TextDecoder('utf-8', { fatal: true }).decode(actual));
+    raw = new TextDecoder('utf-8', { fatal: true }).decode(actual);
+    file = parseReviewJson(raw);
   } catch { return structure; }
   if (!fields(file, ['format', 'version', 'projection']) || file.format !== 'omi-public-project-resource' ||
       file.version !== '0.1.0') return structure;
@@ -45,13 +93,18 @@ export function outputDifference(expected: Matrix, actual: Uint8Array,
     const original = expected.columns[i];
     if (original && (original.label !== column.label || original.unit !== column.unit)) headings.push(i + 1);
   }
+  if (!rows.every(row => Array.isArray(row) && row.length === columns.length && row.every(publicCell))) return structure;
+  let actualNumbers: Map<string, string>;
+  try { actualNumbers = numericCells(raw, rows); }
+  catch { return structure; }
   const positions: { row: number; column: number }[] = [];
   let changedCells = 0;
   for (const [i, row] of rows.entries()) {
-    if (!Array.isArray(row) || row.length !== columns.length) return structure;
     for (const [j, value] of row.entries()) {
-      if (value !== null && typeof value === 'object') return structure;
-      if (i < expected.rows.length && j < expected.columns.length && !Object.is(expected.rows[i][j], value)) {
+      const original = expected.rows[i]?.[j];
+      const same = typeof original === 'number' && typeof value === 'number'
+        ? JSON.stringify(original) === actualNumbers.get(i + '/' + j) : Object.is(original, value);
+      if (i < expected.rows.length && j < expected.columns.length && !same) {
         changedCells++;
         if (positions.length < 10) positions.push({ row: i + 1, column: j + 1 });
       }
@@ -62,8 +115,8 @@ export function outputDifference(expected: Matrix, actual: Uint8Array,
   if (!chartTypeChanged && !headings.length && !changedCells && expectedRows === rows.length &&
       expectedColumns === columns.length) return { kind: 'encoding' };
   // Never infer column correspondence from headings in the supplied file.
-  const comparable = !headings.length && expectedColumns === columns.length;
+  const comparable = !chartTypeChanged && !headings.length && expectedColumns === columns.length;
   return { kind: 'matrix', chartTypeChanged, headings, changedCells, positions,
-    ...(comparable ? { byKey: keyComparison(expected.columns, expected.rows, rows) } : {}),
+    ...(comparable ? { byKey: keyComparison(expected.columns, expected.rows, rows, actualNumbers) } : {}),
     expectedRows, actualRows: rows.length, expectedColumns, actualColumns: columns.length };
 }
