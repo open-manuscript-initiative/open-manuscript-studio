@@ -1,3 +1,4 @@
+import { syntheticPublicationPairs } from './fixtures/studio-publication-pairs.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -552,14 +553,14 @@ test('SPEC-360: a key separates a reordered row from a changed value without unl
       changes: [{ approved: 2, saved: 1, reordered: true, columns: [] },
         { approved: 1, saved: 2, reordered: true, columns: [] }] });
     assert.ok(!('reopen' in reordered));
-    parsed.projection.rows[0][1] = 'UNTRUSTED';
+    parsed.projection.rows[0][1] = kind === 'table' ? 'UNTRUSTED' : '987.65';
     const changed = await check();
     assert.ok(changed.status === 'differentOutput' && changed.difference?.kind === 'matrix' && changed.difference.byKey);
     const report = changed.difference.byKey.compare([0]);
     assert.ok(report.kind === 'compared');
     assert.equal(report.modified, 1);
     assert.deepEqual(report.changes[0], { approved: 2, saved: 1, reordered: true, columns: [2] });
-    assert.doesNotMatch(JSON.stringify([changed, report]), /1700|1701|UNTRUSTED|SENSITIVE|excluded/);
+    assert.doesNotMatch(JSON.stringify([changed, report]), /1700|1701|987[.]65|UNTRUSTED|SENSITIVE|excluded/);
     parsed.projection.columns[1].unit = 'changed';
     const incompatible = await check();
     assert.ok(incompatible.status === 'differentOutput' && incompatible.difference?.kind === 'matrix');
@@ -772,4 +773,46 @@ test('SPEC-360: the shared public comparison fixture preserves numeric tokens an
   const changed = outputDifference(chart, new TextEncoder().encode(changedChart), { rows: 500, columns: 24 });
   assert.ok(changed.kind === 'matrix' && changed.chartTypeChanged);
   assert.equal(changed.byKey, undefined);
+});
+
+test('SPEC-360: the independent reviewer fixture matches eight deterministic Studio export pairs', async () => {
+  const pairs = await syntheticPublicationPairs();
+  assert.deepEqual(pairs.map(pair => pair.name), ['metadata', 'graph', 'mechanics', 'table', 'line', 'scatter', 'pie', 'donut']);
+  for (const { output } of pairs) assert.doesNotMatch(output, /WITHHELD|synthetic-|sourceSha256/);
+  // Pin the pair strings, including all whitespace inside the public and private files.
+  assert.equal(hash(JSON.stringify(pairs)), '373c6a5728a17ec28574b4fc3b8204bacab2c5f4f3f32dc76554869bb0027f94');
+});
+
+test('SPEC-360: saved charts retain positional diagnostics but require valid series before pairing', async () => {
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/public-chart-comparison.json', import.meta.url), 'utf8'));
+  const pairs = await syntheticPublicationPairs();
+  for (const sample of cases) {
+    const pair = pairs.find(item => item.name === sample.chart)!;
+    const file = JSON.parse(pair.output);
+    const expected = file.projection;
+    const candidate = JSON.stringify({ ...file, projection: { ...expected, rows: sample.rows } });
+    const report = outputDifference(expected, new TextEncoder().encode(candidate), { rows: 500, columns: 24 });
+    assert.ok(report.kind === 'matrix');
+    assert.deepEqual(report.chartIssue, sample.issue);
+    if (sample.issue) {
+      assert.equal(report.byKey, undefined);
+      assert.doesNotMatch(JSON.stringify(report), /UNTRUSTED|WITHHELD/);
+    } else {
+      assert.equal(report.byKey?.compare([0]).kind, 'compared');
+    }
+  }
+});
+
+test('SPEC-360: an invalid sector outside the position sample blocks pairing and selection reuse', async () => {
+  const cells = [['Label', 'Value'], ...Array.from({ length: 12 }, (_, i) => [String(i), '1'])];
+  const create = (recorded?: string) => codePublicationSource({ kind: 'chart', chartType: 'pie', cells }, 'run', recorded);
+  const { output, evidence } = await savedPair(create(), { ...codeSlice, rows: cells.slice(1).map((_, i) => 'row-' + (i + 1)) });
+  const candidate = JSON.parse(await output.text());
+  candidate.projection.rows.forEach((row: string[], i: number) => { row[1] = i === 11 ? '-1' : '2'; });
+  const result = await inspectPublication(new Blob([JSON.stringify(candidate)]), evidence, create);
+  assert.ok(result.status === 'differentOutput' && result.difference?.kind === 'matrix');
+  assert.equal(result.difference.positions.length, 10);
+  assert.deepEqual(result.difference.chartIssue, { kind: 'negativeSector', row: 12, column: 2 });
+  assert.equal(result.difference.byKey, undefined);
+  assert.ok(!('reopen' in result));
 });

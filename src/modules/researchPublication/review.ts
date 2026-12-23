@@ -1,6 +1,6 @@
 import { outputDifference, type OutputDifference } from './outputDifference';
 import type { OmiChartBlockData, OmiChartType, OmiTableBlockData } from '../../types/omi';
-import { strictChartNumber } from '../../model/visualBlocks';
+import { chartRowIssue } from './chartRows';
 import { sha256HexSync } from '../../model/stateDigest';
 import { parseReviewJson } from '../genealogy/parseReviewJson';
 import { isGraphWorkspace, type GraphWorkspace } from '../genealogy/model';
@@ -274,17 +274,7 @@ function chartProjection(table: Table, selection: TableSelection): PublicChart {
   if (!ordered(table.columns, selection.columns) || !ordered(table.rows, selection.rows)) return fail();
   const pie = type === 'pie' || type === 'donut';
   if ((pie && columns.length !== 2) || (type === 'scatter' && columns.length !== 3)) return fail();
-  let positive = false;
-  for (const row of rows) {
-    if (typeof row[0] !== 'string') return fail();
-    for (const cell of row.slice(1)) {
-      if (typeof cell !== 'string' || (cell.includes(',') && !/^[+-]?\d+,\d{1,2}$/.test(cell.trim()))) return fail();
-      const n = strictChartNumber(cell);
-      if (n === undefined || (pie && n < 0)) return fail();
-      if (n > 0) positive = true;
-    }
-  }
-  if (pie && !positive) return fail();
+  if (chartRowIssue(type, rows)) return fail();
   return { kind: 'result-chart', chartType: type, columns, rows };
 }
 

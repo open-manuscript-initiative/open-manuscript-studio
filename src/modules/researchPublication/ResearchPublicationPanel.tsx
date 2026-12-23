@@ -289,9 +289,12 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
 
 function DifferenceSummary({ t, difference }: { t: PublicationCopy; difference: OutputDifference }) {
   if (difference.kind !== 'matrix') return <p>{t[difference.kind]}</p>;
-  const { chartTypeChanged, headings, expectedRows, actualRows, expectedColumns, actualColumns, changedCells, positions } = difference;
+  const { chartIssue, chartTypeChanged, headings, expectedRows, actualRows, expectedColumns, actualColumns, changedCells, positions } = difference;
   return <ul className="research-publication-summary">
     {chartTypeChanged && <li>{t.chartChanged}</li>}
+    {chartIssue && <li>{t[chartIssue.kind]}
+      {'row' in chartIssue && <> · {t.row} {chartIssue.row} · {t.column} {chartIssue.column}</>}
+    </li>}
     {(expectedRows !== actualRows || expectedColumns !== actualColumns) && <li>{t.dimensions} · {' '}
       {expectedRows} × {expectedColumns} → {actualRows} × {actualColumns}</li>}
     {headings.length > 0 && <li>{t.headings} · {headings.join(', ')}</li>}
@@ -342,7 +345,7 @@ function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, op
     </div>}
     {result?.status === 'differentOutput' && result.difference?.kind === 'matrix' && (
       result.difference.byKey ? <KeyComparisonPanel t={t} comparison={result.difference.byKey} />
-        : <p className="research-publication-hint">{t.keyUnavailable}</p>
+        : <p className="research-publication-hint">{result.difference.chartIssue ? t.chartKeyUnavailable : t.keyUnavailable}</p>
     )}
     {reopen && <div className="research-publication-actions">
       <button type="button" disabled={busy} onClick={() => open(() => reopen(createSource))}>{t.reopen}</button>

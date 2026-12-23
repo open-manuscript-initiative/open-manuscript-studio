@@ -97,6 +97,16 @@ row together, such as place and year. The comparison preserves JSON types,
 case, whitespace and leading zeros. A null, blank or duplicate key on either
 side stops pairing and identifies the first affected public row on that side.
 
+A saved chart must also have the same chart type and at least one data row.
+Studio checks labels and every series using the preview rules, including
+rows beyond the first ten differences. Labels must be text. Series values
+must be finite numbers stored as strings. A decimal comma permits one or
+two fractional digits without an exponent. Pie and donut charts require
+nonnegative values and at least one positive sector. If a row fails this
+check, Studio keeps the positional summary and identifies the first
+affected public cell when possible. Key comparison stays unavailable.
+Table cells retain their original scalar types.
+
 The list gives the approved and saved row numbers and changed column numbers,
 ten entries per page. Insertions and removals do not affect the ordering of
 shared keys. A row whose rank among shared keys changed can also have changed
@@ -186,3 +196,21 @@ The project observation suite includes the synthetic publication model tests.
 The existing desktop Chromium family-tree regression now exercises the
 selection, preview, approval, exact downloads and verification of saved
 files at both desktop and narrow viewport widths.
+
+## Reproduce the SPEC-360 interoperability samples
+
+The synthetic generator exercises Studio preview, explicit approval and
+private evidence serialization for eight fixed examples. It reads no user
+files. Run from the Studio root with dependencies installed.
+
+```sh
+node --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/fixtures/studio-publication-pairs.ts > studio-publication-pairs.json
+node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/research-project.test.ts
+```
+
+Compare the generated file with `tests/project-publication/studio-publication-pairs.json`
+in the OMI specification repository. Run that repository's
+`node --test tests/project-resource-publication.test.mjs` to check the pairs
+independently. Both suites pin the same digest of the compact array and use
+the same 15 saved-chart cases. Review any byte changes before updating the
+fixtures. Never substitute actual research projects or private review files.

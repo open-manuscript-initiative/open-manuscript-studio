@@ -1,3 +1,4 @@
+import { chartRowIssue } from './chartRows';
 import { parseReviewJson } from '../genealogy/parseReviewJson';
 import { keyComparison, type KeyComparison } from './keyComparison';
 import type { PublicProjection } from './review';
@@ -7,6 +8,7 @@ export type OutputDifference = { kind: 'structure' } | { kind: 'encoding' } | {
   kind: 'matrix';
   chartTypeChanged: boolean;
   byKey?: KeyComparison;
+  chartIssue?: NonNullable<ReturnType<typeof chartRowIssue>>;
   expectedRows: number;
   actualRows: number;
   expectedColumns: number;
@@ -116,7 +118,9 @@ export function outputDifference(expected: Matrix, actual: Uint8Array,
       expectedColumns === columns.length) return { kind: 'encoding' };
   // Never infer column correspondence from headings in the supplied file.
   const comparable = !chartTypeChanged && !headings.length && expectedColumns === columns.length;
+  const chartIssue = chart && comparable ? chartRowIssue(expected.chartType, rows) : undefined;
   return { kind: 'matrix', chartTypeChanged, headings, changedCells, positions,
-    ...(comparable ? { byKey: keyComparison(expected.columns, expected.rows, rows, actualNumbers) } : {}),
+    ...(chartIssue ? { chartIssue } : {}),
+    ...(comparable && !chartIssue ? { byKey: keyComparison(expected.columns, expected.rows, rows, actualNumbers) } : {}),
     expectedRows, actualRows: rows.length, expectedColumns, actualColumns: columns.length };
 }
