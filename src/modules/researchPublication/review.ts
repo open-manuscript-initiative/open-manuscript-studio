@@ -1,3 +1,5 @@
+import { metadataFields, metadataLimit, outputLimit, publicMetadataValue, publicText as text, publicationLimits, type MetadataField } from './publicValues';
+import { recordDifference } from './recordDifference';
 import { outputDifference, type OutputDifference } from './outputDifference';
 import type { OmiChartBlockData, OmiChartType, OmiTableBlockData } from '../../types/omi';
 import { chartRowIssue } from './chartRows';
@@ -10,10 +12,8 @@ import { mechanicsSelection, parseMechanicsProject, projectWorkspace, type Mecha
 
 export const publicationProfile = 'urn:omi:profile:project-resource-publication-review:0.1.0';
 export const metadataProfile = 'urn:omi:profile:project-metadata-publication-review:0.1.0';
-export const metadataFields = ['title', 'description', 'language', 'keywords'] as const;
-type MetadataField = typeof metadataFields[number];
-export const publicationLimits = { nodes: 1000, edges: 2000, columns: 24, rows: 500 } as const;
-const sourceLimit = 8 * 1024 * 1024, outputLimit = 256 * 1024, decisionLimit = 128 * 1024;
+export { metadataFields, publicationLimits };
+const sourceLimit = 8 * 1024 * 1024, decisionLimit = 128 * 1024;
 const encoder = new TextEncoder();
 const chartTypeId = 'org.example.result-chart';
 const tableType = 'org.example.result-table';
@@ -53,11 +53,6 @@ export type Review = Readonly<{ source: PublicationSource; sourceText: string; s
   sourceSha256: string; outputSha256: string; sizeBytes: number }>;
 const fail = (): never => { throw new Error('publication-review'); };
 const ref = (value: string) => typeof value === 'string' && value.length > 0 && value.length <= 256;
-const text = (value: string, max: number) => typeof value === 'string' && Array.from(value).length <= max
-  && Array.from(value).every(character => {
-    const code = character.charCodeAt(0);
-    return code >= 32 && code !== 127;
-  }) && !/:\/{2}|(?:^|\s)\/\/|\b(?:www\.|mailto:|file:|data:)/iu.test(value);
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 const exact = (value: object, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => own(value, key));
 const validJsonString = (value: string) => !/[\uD800-\uDFFF]/u.test(value) && Array.from(value).length <= 1000000;
@@ -284,15 +279,10 @@ function metadataProjection(project: Record<string, unknown>, selection: Metadat
   const metadata = Object.fromEntries(selection.fields.map(field => {
     if (!own(project, field)) return fail();
     const value = project[field];
-    const nonempty = (item: unknown, limit: number): item is string =>
-      typeof item === 'string' && !!item.trim() && text(item, limit);
-    const valid = field === 'title' ? nonempty(value, 1000) : field === 'description' ? nonempty(value, 4000) :
-      field === 'language' ? typeof value === 'string' && /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}$/.test(value) :
-      Array.isArray(value) && value.length > 0 && value.length <= 32 && value.every(item => nonempty(item, 200));
-    if (!valid) return fail();
+    if (!publicMetadataValue(field, value)) return fail();
     return [field, value];
   }));
-  return encode({ format: 'omi-public-project-metadata', version: '0.1.0', metadata }, 64 * 1024);
+  return encode({ format: 'omi-public-project-metadata', version: '0.1.0', metadata }, metadataLimit);
 }
 function materialize(source: PublicationSource, selection: PublicationSelection): string {
   // Always derive from the exact serialized source, not the mutable UI list.
@@ -408,7 +398,8 @@ export async function inspectPublication(output: Blob, evidence: Blob, createSou
     const expected = encoder.encode(rebuilt.outputText);
     const actual = new Uint8Array(await output.arrayBuffer());
     if (expected.length !== output.size || actual.length !== expected.length || !expected.every((byte, i) => byte === actual[i])) {
-      if (source.kind !== 'result-table') return { status: 'differentOutput' };
+      if (source.kind !== 'result-table')
+        return { status: 'differentOutput', difference: recordDifference(rebuilt.outputText, actual) };
       const projection = (JSON.parse(rebuilt.outputText) as PublicArtifact).projection;
       if (projection.kind === 'graph') return { status: 'differentOutput' };
       return { status: 'differentOutput', difference: outputDifference(projection, actual, publicationLimits) };

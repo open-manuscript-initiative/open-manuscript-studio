@@ -1,3 +1,8 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { DifferenceSummary } from '../src/modules/researchPublication/DifferenceSummary.tsx';
+import { publicationCopy } from '../src/modules/researchPublication/copy.ts';
+import { recordDifference } from '../src/modules/researchPublication/recordDifference.ts';
 import { syntheticPublicationPairs } from './fixtures/studio-publication-pairs.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -519,13 +524,13 @@ test('SPEC-360: an exact match offers a fresh editable selection, with no previe
   }
 });
 
-test('SPEC-360: graph and metadata checks stay status-only, mechanics tables support a new review', async () => {
+test('SPEC-360: graph and metadata checks keep approval closed, mechanics tables support a new review', async () => {
   const graph = graphFixture(), mechanics = mechanicsFixture();
   const resource = () => graphPublicationSource(graph), metadata = () => graphMetadataPublicationSource(graph);
   for (const { output, evidence } of [await savedPair(resource(), graphSelection),
     await savedPair(metadata(), { kind: 'metadata', fields: ['title'] })]) {
     assert.deepEqual(await inspectPublication(output, evidence, resource, metadata), { status: 'match' });
-    assert.deepEqual(await inspectPublication(new Blob([output, ' ']), evidence, resource, metadata), { status: 'differentOutput' });
+    assert.deepEqual(await inspectPublication(new Blob([output, ' ']), evidence, resource, metadata), { status: 'differentOutput', difference: { kind: 'encoding' } });
   }
   const create = () => mechanicsPublicationSource(mechanics);
   const selection: TableSelection = { kind: 'result-table', columns: ['column-1'], rows: ['row-1'] };
@@ -815,4 +820,87 @@ test('SPEC-360: an invalid sector outside the position sample blocks pairing and
   assert.deepEqual(result.difference.chartIssue, { kind: 'negativeSector', row: 12, column: 2 });
   assert.equal(result.difference.byKey, undefined);
   assert.ok(!('reopen' in result));
+});
+
+test('SPEC-360: shared metadata and graph comparison cases use only closed public data', async () => {
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/public-record-comparison.json', import.meta.url), 'utf8'));
+  const pairs = await syntheticPublicationPairs();
+  for (const kind of ['graph', 'metadata'] as const) {
+    const { output } = pairs.find(pair => pair.name === kind)!;
+    for (const { value, changes } of cases[kind]) {
+      const file = JSON.parse(output);
+      file[kind === 'metadata' ? 'metadata' : 'projection'] = value;
+      const report = recordDifference(output, Buffer.from(JSON.stringify(file)));
+      if (changes && kind === 'graph') {
+        // The shared fixture uses CLI positions. Studio displays one-based positions.
+        for (const group of [changes.nodes, changes.edges]) for (const item of group.positions) item.position++;
+      }
+      assert.deepEqual(report, changes ? { kind, ...changes } : { kind: 'structure' });
+      assert.doesNotMatch(JSON.stringify(report), /UNTRUSTED|privateField|private-id|WITHHELD/);
+      for (const language of ['en', 'hu-HU', 'de']) {
+        const t = publicationCopy(language);
+        const html = renderToStaticMarkup(createElement(DifferenceSummary, { t, difference: report }));
+        assert.doesNotMatch(html, /UNTRUSTED|privateField|private-id|WITHHELD|undefined/);
+        if (report.kind === 'graph') {
+          assert.ok(html.includes(t.graphPositions));
+          assert.ok(html.includes(t.graphChanges[report.nodes.positions[0].fields[0]]));
+        } else if (report.kind === 'metadata') assert.ok(html.includes(t.metadataChanges.added));
+        else assert.ok(html.includes(t.structure));
+      }
+    }
+    for (const invalid of [Buffer.from('null'), Buffer.from([255]), Buffer.from('{"version":1,"version":2}'),
+      Buffer.from(output.replace('"version"', '"vers\\u0069on":"0.1.0","version"')),
+      Buffer.from(output.replace('0.1.0', '0.2.0')), Buffer.from(output.replace('{', '{"notes":1,'))])
+      assert.deepEqual(recordDifference(output, invalid), { kind: 'structure' });
+  }
+});
+
+test('SPEC-360: graph readback locates changed endpoints and label exposure without disclosing names', async () => {
+  const project = graphFixture(), create = () => graphPublicationSource(project);
+  const { output, evidence } = await savedPair(create(), graphSelection);
+  const file = JSON.parse(await output.text());
+  const { nodes, edges } = file.projection;
+  nodes[0].label = 'UNTRUSTED';
+  delete nodes[1].label;
+  Object.assign(edges[0], { from: 'n1', to: 'n2', pedigree: 'birth', certainty: 'probable', label: 'UNTRUSTED' });
+  const candidate = new Blob([JSON.stringify(file)]);
+  const result = await inspectPublication(candidate, evidence, create);
+  assert.deepEqual(result, { status: 'differentOutput', difference: { kind: 'graph',
+    nodes: { before: 2, after: 2, changed: 2, positions: [
+      { position: 1, fields: ['labelAdded'] }, { position: 2, fields: ['labelRemoved'] }] },
+    edges: { before: 1, after: 1, changed: 1, positions: [
+      { position: 1, fields: ['from', 'to', 'pedigree', 'certainty', 'labelAdded'] }] },
+  } });
+  assert.doesNotMatch(JSON.stringify(result), /UNTRUSTED|Ágnes|private-|szülő/);
+  const rejected = new Blob([(await evidence.text()).replace('approve', 'reject')]);
+  assert.deepEqual(await inspectPublication(candidate, rejected, create), { status: 'invalidEvidence' });
+  project.updatedAt = '2026-12-23T12:00:00Z';
+  assert.deepEqual(await inspectPublication(candidate, evidence, create), { status: 'differentSource' });
+});
+
+test('SPEC-360: metadata comparisons preserve keyword order, respect byte limits and never restore consent', async () => {
+  const project = { ...graphFixture(), keywords: ['egy', 'kettő'], language: 'hu' };
+  const create = () => graphPublicationSource(project), meta = () => graphMetadataPublicationSource(project);
+  const { output, evidence } = await savedPair(meta(), { kind: 'metadata', fields: ['language', 'keywords'] });
+  const file = JSON.parse(await output.text());
+  file.metadata = { keywords: ['kettő', 'egy'], title: 'UNTRUSTED' };
+  const check = (extra: string) => inspectPublication(new Blob([JSON.stringify(file), extra]), evidence, create, meta);
+  assert.deepEqual(await check(''), { status: 'differentOutput', difference: {
+    kind: 'metadata', added: ['title'], removed: ['language'], modified: ['keywords'] } });
+  assert.deepEqual(await check(' '.repeat(65536)), { status: 'differentOutput', difference: { kind: 'structure' } });
+});
+
+test('SPEC-360: graph diagnostics count all changes but bound the public positions', async () => {
+  const source = graphPublicationSource(graphFixture());
+  const baseline = JSON.parse((await previewPublication(source, graphSelection)).outputText);
+  baseline.projection.nodes = Array.from({ length: 14 }, (_, i) => ({ id: 'n' + (i + 1), kind: 'person' }));
+  const before = JSON.stringify(baseline);
+  for (const node of baseline.projection.nodes) node.label = 'UNTRUSTED';
+  const inspect = () => recordDifference(before, Buffer.from(JSON.stringify(baseline)));
+  const report = inspect();
+  assert.ok(report.kind === 'graph');
+  assert.equal(report.nodes.changed, 14);
+  assert.equal(report.nodes.positions.length, 10);
+  baseline.projection.nodes = Array.from({ length: 1001 }, (_, i) => ({ id: 'n' + (i + 1), kind: 'person' }));
+  assert.deepEqual(inspect(), { kind: 'structure' });
 });

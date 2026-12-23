@@ -83,6 +83,30 @@ A mismatch calls for checking the files and project revision or making a
 fresh review. Verification neither imports the private data into the project
 nor restores approval. Both files stay on the device.
 
+### Family trees, relationship networks and project metadata
+
+After the recorded decision and open project pass verification, Studio
+compares the saved public file with the exact output rebuilt from the
+project. For metadata, the summary identifies added, missing and modified
+fields among title, description, language and keywords. Changing the order
+of keywords counts as a modification.
+
+For a graph, read the entity and relationship counts from approved to saved.
+Studio counts differences at overlapping positions and shows the first ten
+changed positions in each list, starting at 1. It identifies changes to
+record type, relationship endpoints, directionality, parentage and certainty.
+It also distinguishes a new, omitted or edited label. A new label may
+expose a name. Inspect the file locally before deciding what to publish.
+
+Numbers belong to the individual export. A person at position 2 may move
+after another person is inserted. Never infer identity from these numbers.
+A missing endpoint, an ancestry cycle or a private field prevents detailed
+comparison. Reports omit names, identifiers and field values. Formatting
+changes still fail the exact byte check. Graph and metadata files cannot
+restore a selection or grant approval.
+
+### Tables and charts
+
 For a table or chart with a valid decision and current source, a byte
 mismatch can also show changed dimensions, chart type, heading or unit
 positions, and a count of changed cells in the overlapping area. The first
@@ -117,7 +141,7 @@ rows by key never changes byte verification or enables selection reuse.
 After an exact match, **Start a new review with this selection** rechecks
 the source and copies only the verified row and column choices, in order.
 Reviewers can adjust them before a new preview and explicit approval.
-Ordinary exports start empty. Graph and metadata verification stay unchanged.
+Ordinary exports start empty.
 
 An independent OMI reviewer can instead verify the pair against the snapshot
 inside the evidence. To use the individual profile verifiers, extract
@@ -212,5 +236,5 @@ Compare the generated file with `tests/project-publication/studio-publication-pa
 in the OMI specification repository. Run that repository's
 `node --test tests/project-resource-publication.test.mjs` to check the pairs
 independently. Both suites pin the same digest of the compact array and use
-the same 15 saved-chart cases. Review any byte changes before updating the
+the same 15 saved-chart cases and 24 graph and metadata cases. Review any byte changes before updating the
 fixtures. Never substitute actual research projects or private review files.

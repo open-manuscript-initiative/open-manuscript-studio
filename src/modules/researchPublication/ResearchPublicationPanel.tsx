@@ -1,5 +1,5 @@
 import { KeyComparisonPanel } from './KeyComparisonPanel';
-import type { OutputDifference } from './outputDifference';
+import { DifferenceSummary } from './DifferenceSummary';
 import { rowBatch } from './rowSelection';
 import { ProjectionPreview } from './ProjectionPreview';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -285,25 +285,6 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
   </div>;
-}
-
-function DifferenceSummary({ t, difference }: { t: PublicationCopy; difference: OutputDifference }) {
-  if (difference.kind !== 'matrix') return <p>{t[difference.kind]}</p>;
-  const { chartIssue, chartTypeChanged, headings, expectedRows, actualRows, expectedColumns, actualColumns, changedCells, positions } = difference;
-  return <ul className="research-publication-summary">
-    {chartTypeChanged && <li>{t.chartChanged}</li>}
-    {chartIssue && <li>{t[chartIssue.kind]}
-      {'row' in chartIssue && <> · {t.row} {chartIssue.row} · {t.column} {chartIssue.column}</>}
-    </li>}
-    {(expectedRows !== actualRows || expectedColumns !== actualColumns) && <li>{t.dimensions} · {' '}
-      {expectedRows} × {expectedColumns} → {actualRows} × {actualColumns}</li>}
-    {headings.length > 0 && <li>{t.headings} · {headings.join(', ')}</li>}
-    {changedCells > 0 && <li>{t.cellsChanged} · {changedCells}
-      <p>{t.positions}</p>
-      <ul>{positions.map(({ row, column }) =>
-        <li key={row + '-' + column}>{t.row} {row} · {t.column} {column}</li>)}</ul>
-    </li>}
-  </ul>;
 }
 
 function SavedExportCheck({ t, isCurrent, createSource, createMetadataSource, open }: {
