@@ -381,11 +381,17 @@ export function bindPublicationSource(expected: PublicationSource) {
   };
 }
 
-// No selection, decision, resource identifiers or source values in this file.
-// Use UTF-8 bytes throughout, including for non-ASCII project text.
-export async function privateSourceFingerprint(source: Pick<PublicationSource, 'sourceText'>) {
+// The private snapshot must preserve the live review bytes exactly. Do
+// not reserialize it or obtain it from the historical evidence file.
+export function privateReviewSource(source: Pick<PublicationSource, 'sourceText'>) {
   const bytes = encoder.encode(source.sourceText);
   if (!bytes.length || bytes.length > sourceLimit) return fail();
+  return bytes;
+}
+
+// No selection, decision, resource identifiers or source values in this file.
+export async function privateSourceFingerprint(source: Pick<PublicationSource, 'sourceText'>) {
+  const bytes = privateReviewSource(source);
   return fingerprintText(bytes.length, await sha256(bytes));
 }
 
