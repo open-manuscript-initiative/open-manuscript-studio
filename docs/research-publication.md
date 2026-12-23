@@ -98,6 +98,34 @@ and the original file. A successful check allows a new review with the
 verified selection. It never restores consent. The two-file workflow
 remains available with the option off.
 
+### Did a project edit change the selected public data?
+
+Open the edited project and use **Verify saved export** with the original
+public file and private evidence. Leave **Also require a matching source
+fingerprint** off for this comparison. With that option enabled, a source
+mismatch stops verification before any impact report.
+
+For a family tree, relationship network or project metadata, Studio first
+checks the historical pair in memory. If the project ID matches, it compares
+the original selection with the same fields or records in the current
+revision. It never loads the old project into the workspace or runs a
+calculation. Tables and charts are outside this comparison.
+
+- Changing an omitted note can leave the selected public data unchanged.
+- Editing a selected title or label changes the public data. The report
+  lists affected metadata fields or counts graph changes and shows up to
+  ten positions per list, starting at 1. Positions follow the original
+  selection order and cannot establish anyone's identity. Values stay hidden.
+- If the graph resource descriptor changes, a selected record disappears
+  or a selected value falls outside the public profile, Studio cannot
+  safely reconstruct the selection. Check the project and files locally.
+
+In all three cases the source check still fails. Start a fresh review,
+select the data again and approve the new preview before publishing.
+The independent OMI checker offers the same comparison with
+`--source-impact public.json PRIVATE-review.json PRIVATE-current-source.json`
+and numbers graph positions from zero.
+
 ### Family trees, relationship networks and project metadata
 
 After the recorded decision and open project pass verification, Studio
