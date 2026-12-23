@@ -2,7 +2,9 @@ import { useRef, useState } from 'react';
 import type { GraphCopy } from './copy';
 import { readLinkedProjectBytes, type ProjectCloudSyncSnapshot } from './projectCloudSync';
 import { MAX_RESEARCH_PROJECT_BYTES } from './projectFile';
-import { receiptLimit, reviewProjectReceipt } from './projectReadback';
+import { prepareVerifiedProjectBackup, receiptLimit, reviewProjectReceipt } from './projectReadback';
+import { downloadBlobInBrowser } from '../../services/browserBlobDownload';
+import { isNativeStudio } from '../../services/nativeManuscriptFile';
 
 interface Props {
   storageKey: string;
@@ -31,9 +33,11 @@ function ReceiptInputs({ storageKey, snapshot, t }: Props) {
   const [project, setProject] = useState<File>();
   const [receipt, setReceipt] = useState<File>();
   const [original, setOriginal] = useState<File>();
-  const [result, setResult] = useState<{ check: Check; link?: ProjectCloudSyncSnapshot }>();
+  const [result, setResult] = useState<{ check: Check; link?: ProjectCloudSyncSnapshot; rescue?: Blob }>();
   const request = useRef(0);
-  const check = result?.link && result.link !== snapshot ? undefined : result?.check;
+  const current = result?.link && result.link !== snapshot ? undefined : result;
+  const check = current?.check;
+  const [deliveryError, setDeliveryError] = useState(false);
   const messages = {
     RECEIPT_MATCH: t.receiptMatch, ORIGINAL_MATCH: t.receiptBoth, FILE_MISMATCH: t.receiptDifferent,
     ORIGINAL_MISMATCH: t.receiptPrimary, ORIGINAL_ONLY_MATCH: t.receiptBackup, NEITHER_MATCH: t.receiptNeither,
@@ -44,13 +48,15 @@ function ReceiptInputs({ storageKey, snapshot, t }: Props) {
   function reset() {
     request.current++;
     setResult(undefined);
+    setDeliveryError(false);
   }
 
   async function verify() {
     if (!receipt || (manual ? !project : !canReadLink)) return;
     const id = ++request.current;
-    function show(value: Check) {
-      if (request.current === id) setResult({ check: value, link: manual ? undefined : snapshot });
+    setDeliveryError(false);
+    function show(value: Check, rescue?: Blob) {
+      if (request.current === id) setResult({ check: value, link: manual ? undefined : snapshot, rescue });
     }
     if (receipt.size > receiptLimit || (original && original.size > MAX_RESEARCH_PROJECT_BYTES) ||
         (manual && project && project.size > MAX_RESEARCH_PROJECT_BYTES)) return show({ code: 'RESOURCE_LIMIT' });
@@ -60,7 +66,10 @@ function ReceiptInputs({ storageKey, snapshot, t }: Props) {
       const backup = original && await bytes(original);
       if (request.current !== id) return;
       const file = manual && project ? await bytes(project) : await readLinkedProjectBytes(storageKey, snapshot);
-      show(await reviewProjectReceipt(file, record, backup));
+      const review = await reviewProjectReceipt(file, record, backup);
+      const rescue = review.code === 'ORIGINAL_ONLY_MATCH' && backup
+        ? await prepareVerifiedProjectBackup(backup, record) : undefined;
+      show(review, rescue);
     } catch (e) {
       show({ code: e instanceof Error && e.message === 'readback' ? 'RESOURCE_LIMIT' : 'READ_ERROR' });
     }
@@ -86,6 +95,20 @@ function ReceiptInputs({ storageKey, snapshot, t }: Props) {
     <div role="status">{check && <>
       <strong>{messages[check.code]}</strong>
       {'sha256' in check && <p>{t.receiptProject} · {check.sizeBytes} B · SHA-256 <code>{check.sha256}</code></p>}
+      {check.code === 'ORIGINAL_ONLY_MATCH' && !current?.rescue && <p>{t.receiptRescueInvalid}</p>}
+      {deliveryError && <p>{t.receiptError}</p>}
     </>}</div>
+    {current?.rescue && isNativeStudio() && <p>{t.receiptRescueBrowser}</p>}
+    {current?.rescue && !isNativeStudio() && <>
+      <p>{t.receiptRescueScope}</p>
+      <button type="button" onClick={() => {
+        setDeliveryError(false);
+        try {
+          // Blob was independently validated and is immutable. A changed input,
+          // link snapshot or closed panel removes this action before any download.
+          downloadBlobInBrowser(current.rescue!, 'OMI-project-rescue.json');
+        } catch { setDeliveryError(true); }
+      }}>{t.receiptRescueDownload}</button>
+    </>}
   </div>;
 }

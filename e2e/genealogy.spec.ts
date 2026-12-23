@@ -624,11 +624,20 @@ test('verify a prior receipt after restart, identify a backup and clear stale re
   await expect(result).toBeEmpty({ timeout: 10000 });
   await verify.click();
   await expect(result).toContainText('Only the independent copy matches');
+  const rescueButton = button('Download separate rescue copy');
+  const rescueDownload = page.waitForEvent('download');
+  await rescueButton.click();
+  const rescued = await rescueDownload;
+  expect(rescued.suggestedFilename()).toBe('OMI-project-rescue.json');
+  expect(await readDownload(await rescued.path())).toEqual(saved);
+  expect((await readFile(page)).label).toBe('Updated elsewhere');
   await expect(name).toHaveValue('Updated elsewhere');
   await expect(tree.locator('.graph-receipt')).toHaveCount(0);
   await original.setInputFiles(file(Buffer.from('{}')));
+  await expect(rescueButton).toHaveCount(0);
   await verify.click();
   await expect(result).toContainText('Neither file matches');
+  await expect(rescueButton).toHaveCount(0);
   const useLink = panel.getByRole('checkbox');
   await useLink.uncheck();
   await expect(result).toBeEmpty();
@@ -673,6 +682,28 @@ test('checking the linked bytes in conflict leaves uncommitted choices intact', 
   await button('Check files').click();
   await expect(tree.getByText('The project file differs from the receipt.')).toBeVisible();
   await expect(review).toBeVisible();
+  await expect(button('Undo decision')).toBeEnabled();
+  await expect(button('Apply and sync merge')).toBeEnabled();
+  expect((await readFile(page)).label).toBe('Anna Schmidt');
+  // A prior, independently reviewed canonical copy can be downloaded without
+  // applying the current merge decision or changing the selected working file.
+  const backup = Buffer.from(await page.evaluate(async () => {
+    const handle = await (await navigator.storage.getDirectory()).getFileHandle('family.json');
+    const data = JSON.parse(await (await handle.getFile()).text());
+    data.resources[0].inline.nodes[0].label = 'Earlier backup';
+    return JSON.stringify(data);
+  }));
+  const verified = { ...record, sizeBytes: backup.length, sha256: createHash('sha256').update(backup).digest('hex') };
+  await tree.getByLabel('Write receipt (JSON)').setInputFiles({
+    name: 'receipt.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(verified)),
+  });
+  await tree.getByLabel('Independent copy (optional)').setInputFiles({
+    name: 'backup.json', mimeType: 'application/json', buffer: backup,
+  });
+  await button('Check files').click();
+  const download = page.waitForEvent('download');
+  await button('Download separate rescue copy').click();
+  expect(await readDownload(await (await download).path())).toEqual(backup);
   await expect(button('Undo decision')).toBeEnabled();
   await expect(button('Apply and sync merge')).toBeEnabled();
   expect((await readFile(page)).label).toBe('Anna Schmidt');

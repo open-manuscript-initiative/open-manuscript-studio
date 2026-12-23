@@ -4,7 +4,7 @@ PR and main CI run a Linux Playwright WebKit gate with iPhone, iPad portrait
 and iPad landscape device profiles. The smoke checks authentication, accessibility,
 touch navigation, text entry, viewport geometry and preservation of the live
 editor state. This uses synthetic mocked API data and is **browser emulation**
-rather than a native iOS test. A failed assertion fails PR CI; no failure is
+rather than a native iOS test. Linux WebKit may report zero physical touch points; the tests verify the configured device profile and use Playwright touch input without overriding browser hardware properties. A failed assertion fails PR CI; no failure is
 converted to success based on macOS availability.
 
 The native Apple Silicon simulator **build** still runs daily on the default
