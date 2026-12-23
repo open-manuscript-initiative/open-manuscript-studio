@@ -89,6 +89,7 @@ pub fn run() {
         updater::install_update,
         take_windows_opened_document,
         atomic_new_copy::save_atomic_new_copy,
+        atomic_new_copy::save_verified_project_rescue,
         native_manuscript_save::save_manuscript_atomically,
         native_workstation::native_workstation_capability,
         native_workstation::native_workstation_process_resources,

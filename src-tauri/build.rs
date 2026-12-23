@@ -17,7 +17,7 @@ fn main() {
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "desktop_updates_managed",
-                "check_for_update", "install_update", "take_windows_opened_document", "save_atomic_new_copy", "save_manuscript_atomically",
+                "check_for_update", "install_update", "take_windows_opened_document", "save_atomic_new_copy", "save_verified_project_rescue", "save_manuscript_atomically",
                 "native_workstation_capability", "native_workstation_process_resources", "start_native_workstation", "stop_native_workstation",
                 "native_workstation_package_status", "initialize_native_workstation_store",
                 "install_native_workstation_package", "install_native_workstation_archive", "rollback_native_workstation_package",

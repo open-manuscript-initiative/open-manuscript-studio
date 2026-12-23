@@ -2,7 +2,7 @@
 //! A named sibling inherits directory ACLs. The handle is exclusive until
 //! verified publication; process death can leave a named partial stage.
 //! No path-based cleanup is permitted.
-use super::{invalid, AtomicCopyReceipt, MAX_COPY_BYTES};
+use super::{invalid, AtomicCopyReceipt, CopyKind};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -98,15 +98,19 @@ pub(super) struct PreparedCopy {
 
 impl PreparedCopy {
     pub(super) fn prepare(target: &Path, bytes: &[u8]) -> io::Result<Self> {
-        if bytes.is_empty() || bytes.len() > MAX_COPY_BYTES || !target.is_absolute() {
-            return Err(invalid("Invalid manuscript copy size or destination"));
+        Self::prepare_with_kind(target, bytes, CopyKind::Manuscript)
+    }
+
+    pub(super) fn prepare_with_kind(target: &Path, bytes: &[u8], kind: CopyKind) -> io::Result<Self> {
+        if bytes.is_empty() || bytes.len() > kind.max_bytes() || !target.is_absolute() {
+            return Err(invalid("Invalid copy size or destination"));
         }
         let name = target.file_name().and_then(|n| n.to_str())
             .ok_or_else(|| invalid("Unsupported file name"))?;
-        if !name.to_ascii_lowercase().ends_with(".omi.json")
+        if !name.to_ascii_lowercase().ends_with(kind.suffix())
             || name.contains([':', '/', '\\', '\0'])
         {
-            return Err(invalid("Choose an unused ordinary file name ending in .omi.json"));
+            return Err(invalid("Choose an unused ordinary file name using the indicated copy suffix"));
         }
         let parent = fs::canonicalize(target.parent().ok_or_else(|| invalid("Missing parent"))?)?;
         // Canonical Windows disk paths have a verbatim drive prefix.

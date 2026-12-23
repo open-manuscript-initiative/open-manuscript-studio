@@ -1,7 +1,7 @@
 //! macOS local APFS/HFS+ new-copy publication.
 //! Never replaces an existing name. A private staging directory and file
 //! may remain after a forced process termination.
-use super::{invalid, AtomicCopyReceipt, MAX_COPY_BYTES};
+use super::{invalid, AtomicCopyReceipt, CopyKind};
 use std::{
     ffi::{CStr, CString},
     fs::{self, File, OpenOptions},
@@ -122,13 +122,17 @@ pub(super) struct PreparedCopy {
 
 impl PreparedCopy {
     pub(super) fn prepare(target: &Path, bytes: &[u8]) -> io::Result<Self> {
-        if bytes.is_empty() || bytes.len() > MAX_COPY_BYTES || !target.is_absolute() {
-            return Err(invalid("Invalid manuscript copy size or destination"));
+        Self::prepare_with_kind(target, bytes, CopyKind::Manuscript)
+    }
+
+    pub(super) fn prepare_with_kind(target: &Path, bytes: &[u8], kind: CopyKind) -> io::Result<Self> {
+        if bytes.is_empty() || bytes.len() > kind.max_bytes() || !target.is_absolute() {
+            return Err(invalid("Invalid copy size or destination"));
         }
         let name = target.file_name().and_then(|n| n.to_str())
             .ok_or_else(|| invalid("Unsupported file name"))?;
-        if !name.to_ascii_lowercase().ends_with(".omi.json") {
-            return Err(invalid("Choose an unused file name ending in .omi.json"));
+        if !name.to_ascii_lowercase().ends_with(kind.suffix()) {
+            return Err(invalid("Choose an unused file name using the indicated copy suffix"));
         }
         let target_name = CString::new(name.as_bytes()).map_err(|_| invalid("Invalid file name"))?;
         let parent_path = fs::canonicalize(target.parent().ok_or_else(|| invalid("Missing parent"))?)?;
