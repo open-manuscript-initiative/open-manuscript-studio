@@ -1,4 +1,11 @@
 const en = {
+  matches: 'Matching rows', addRows: 'Select matches', removeRows: 'Deselect matches',
+  batchHint: 'Filter by row number or the first five cells. Actions apply to all matching pages, or all rows when the filter is empty.',
+  rowLimit: 'Selecting these rows would exceed the limit of {limit}. Narrow the filter or deselect some rows.',
+  keepRows: 'Keep only matching rows', keepHint: 'This replaces the row selection across all pages and clears approval.',
+  batchChanged: 'Row selection changed. Preview the new output and approve it before saving.',
+  undoRows: 'Undo last batch change',
+  sectorRequired: 'To keep only matching rows, include a positive value for the sector chart.',
   findPreview: 'Search preview', page: 'Page', noMatches: 'No matches.',
   previewFilterHint: 'Search only filters this view. The export still contains all selected records.',
   otherRows: 'Other rows',
@@ -55,6 +62,13 @@ const en = {
   clear: 'Clear selection',
 };
 const hu: typeof en = {
+  matches: 'Találatok', addRows: 'Találatok kijelölése', removeRows: 'Találatok kijelölésének törlése',
+  batchHint: 'A szűrő a sorszámban és az első öt cellában keres. A művelet minden oldal találataira, üres szűrőnél az összes sorra érvényes.',
+  rowLimit: 'A kijelölés meghaladná az {limit} soros határt. Szűkítsd a keresést, vagy vegyél ki sorokat a kijelölésből.',
+  keepRows: 'Csak a találatok megtartása', keepHint: 'Ez minden oldalon lecseréli a sorok kijelölését, és törli a jóváhagyást.',
+  batchChanged: 'Megváltozott a kijelölés. Mentés előtt készíts új előnézetet, és hagyd jóvá.',
+  undoRows: 'Utolsó csoportos kijelölés visszavonása',
+  sectorRequired: 'A kör- vagy gyűrűdiagramhoz legalább egy pozitív értéknek is kell lennie a megtartandó sorokban.',
   findPreview: 'Keresés az előnézetben', page: 'Oldal', noMatches: 'Nincs találat.',
   previewFilterHint: 'A keresés csak az előnézetet szűri. A mentett fájl minden kijelölt rekordot tartalmaz.',
   otherRows: 'Többi sor',
@@ -111,6 +125,13 @@ const hu: typeof en = {
   clear: 'Kijelölés törlése',
 };
 const de: typeof en = {
+  matches: 'Treffer', addRows: 'Treffer auswählen', removeRows: 'Treffer abwählen',
+  batchHint: 'Der Filter durchsucht die Zeilennummer und die ersten fünf Zellen. Die Aktion gilt für alle Treffer auf allen Seiten, bei leerem Filter für alle Zeilen.',
+  rowLimit: 'Die Auswahl würde das Limit von {limit} Zeilen überschreiten. Bitte den Filter eingrenzen oder Zeilen abwählen.',
+  keepRows: 'Nur Treffer behalten', keepHint: 'Dies ersetzt die Zeilenauswahl auf allen Seiten und hebt die Freigabe auf.',
+  batchChanged: 'Die Zeilenauswahl wurde geändert. Vor dem Speichern die neue Vorschau prüfen und freigeben.',
+  undoRows: 'Letzte Gruppenauswahl rückgängig machen',
+  sectorRequired: 'Für ein Kreis- oder Ringdiagramm muss mindestens ein Treffer einen positiven Wert enthalten.',
   findPreview: 'Vorschau durchsuchen', page: 'Seite', noMatches: 'Keine Treffer.',
   previewFilterHint: 'Die Suche filtert nur diese Ansicht. Der Export enthält weiterhin alle ausgewählten Datensätze.',
   otherRows: 'Übrige Zeilen',

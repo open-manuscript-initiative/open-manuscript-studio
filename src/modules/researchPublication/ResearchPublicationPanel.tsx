@@ -1,5 +1,6 @@
 import { KeyComparisonPanel } from './KeyComparisonPanel';
 import type { OutputDifference } from './outputDifference';
+import { rowBatch } from './rowSelection';
 import { ProjectionPreview } from './ProjectionPreview';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { saveExportBlob } from '../../services/exportFileDelivery';
@@ -65,20 +66,23 @@ function distinguish(items: ChoiceItem[]): ChoiceItem[] {
   // Identical displayed names must not make different private records ambiguous.
   return items.map(item => (counts.get(item.label) ?? 0) > 1 ? { ...item, label: item.label + ' · ' + item.id } : item);
 }
-function Choices({ title, items, count, t, children }: {
+function Choices({ title, items, count, t, actions, children }: {
   title: string; items: ChoiceItem[]; count: number; t: PublicationCopy;
+  actions?: (matches: ChoiceItem[]) => ReactNode;
   children: (item: ChoiceItem) => ReactNode;
 }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
-  const filtered = items.filter(item => item.label.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const needle = query.trim().normalize('NFC').toLowerCase();
+  const filtered = items.filter(item => item.label.normalize('NFC').toLowerCase().includes(needle));
   const last = Math.max(0, Math.ceil(filtered.length / 40) - 1);
   const current = Math.min(page, last);
   return <fieldset className="research-publication-choices">
     <legend>{title} · {t.selected}: {count}/{items.length}</legend>
-    {items.length > 40 && <label>{t.search}
-      <input type="search" value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} />
+    {(items.length > 40 || actions) && <label>{t.search}
+      <input type="search" autoComplete="off" spellCheck={false} value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} />
     </label>}
+    {actions?.(filtered)}
     <ul>{filtered.slice(current * 40, (current + 1) * 40).map(item =>
       <li key={item.id}>{children(item)}</li>)}</ul>
     {last > 0 && <div className="research-publication-actions">
@@ -127,9 +131,9 @@ function GraphChoices({ source, selection, change, t }: {
     </>}</Choices>
   </>;
 }
-function TableChoices({ source, selection, change, t }: {
+function TableChoices({ source, selection, change, batch, t }: {
   source: Extract<PublicationSource, { kind: 'result-table' }>; selection: TableSelection;
-  change: (selection: TableSelection) => void; t: PublicationCopy;
+  change: (selection: TableSelection) => void; batch: (rows: string[]) => void; t: PublicationCopy;
 }) {
   const table = source.table;
   const columns = table.columns.map(column => ({ id: column.id, label: column.label + (column.unit ? ' [' + column.unit + ']' : '') }));
@@ -145,7 +149,18 @@ function TableChoices({ source, selection, change, t }: {
             ? table.chartType ? columns.filter(column => chosenColumns.has(column.id) || column.id === item.id).map(column => column.id)
               : [...selection.columns, item.id] : selection.columns.filter(id => id !== item.id) })} />{item.label}
       </label>}</Choices>
-    <Choices title={t.rows} items={rows} count={chosenRows.size} t={t}>{item =>
+    <Choices title={t.rows} items={rows} count={chosenRows.size} t={t} actions={matches => {
+      const { added, removed, exceedsLimit } = rowBatch(rows, selection.rows, matches, !!table.chartType);
+      return <>
+        <div className="research-publication-actions">
+          <span role="status">{t.matches} · {matches.length}</span>
+          <button type="button" disabled={!added} onClick={() => added && batch(added)}>{t.addRows}</button>
+          <button type="button" disabled={!removed} onClick={() => removed && batch(removed)}>{t.removeRows}</button>
+        </div>
+        <p className="research-publication-hint">{t.batchHint}</p>
+        {exceedsLimit && <p role="status">{t.rowLimit.replace('{limit}', String(publicationLimits.rows))}</p>}
+      </>;
+    }}>{item =>
       <label className="research-publication-check">
         <input type="checkbox" checked={chosenRows.has(item.id)} disabled={!chosenRows.has(item.id) && chosenRows.size >= publicationLimits.rows}
           onChange={event => change({ ...selection, rows: event.target.checked
@@ -154,12 +169,14 @@ function TableChoices({ source, selection, change, t }: {
       </label>}</Choices>
   </>;
 }
-function ArtifactPreview({ review, t }: { review: Review; t: PublicationCopy }) {
+function ArtifactPreview({ review, t, keep }: {
+  review: Review; t: PublicationCopy; keep?: (positions: number[]) => void;
+}) {
   const artifact = JSON.parse(review.outputText) as { projection?: PublicProjection };
   const projection = artifact.projection;
   return <div className="research-publication-preview">
     <h3>{t.previewHeading}</h3>
-    {projection && <ProjectionPreview key={review.outputSha256} projection={projection} t={t} />}
+    {projection && <ProjectionPreview key={review.outputSha256} projection={projection} t={t} keep={keep} />}
     <details open><summary>{t.exact} · {review.sizeBytes} B</summary><pre tabIndex={0}>{review.outputText}</pre></details>
     <p>SHA-256 · <code>{review.outputSha256}</code></p>
   </div>;
@@ -170,6 +187,7 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
   guardDestination?: (destination?: string) => void;
 }) {
   const [selection, setSelection] = useState<PublicationSelection>(() => initial ?? emptySelection(source));
+  const [previous, setPrevious] = useState<TableSelection>();
   const [review, setReview] = useState<Review>();
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -185,9 +203,14 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
   function current(token: number) {
     return mounted.current && token === generation.current && isCurrent();
   }
-  function change(next: PublicationSelection) {
+  function change(next: PublicationSelection, undo?: TableSelection) {
     invalidatePending();
+    setPrevious(undo);
     setSelection(next); setReview(undefined); setApproved(false); setError(''); setMessage(''); setBusy(false);
+  }
+  function batch(rows: string[]) {
+    if (selection.kind !== 'result-table') return;
+    change({ ...selection, rows }, selection);
   }
   const chart = source.kind === 'result-table' && source.table.chartType;
   const chartReady = !chart || (selection.kind === 'result-table' && selection.columns[0] === 'column-1'
@@ -230,7 +253,7 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
   return <div className="research-publication-editor">
     {selection === initial && !review && <p className="research-publication-hint">{t.reused}</p>}
     {source.kind === 'graph' && selection.kind === 'graph' && <GraphChoices source={source} selection={selection} change={change} t={t} />}
-    {source.kind === 'result-table' && selection.kind === 'result-table' && <TableChoices source={source} selection={selection} change={change} t={t} />}
+    {source.kind === 'result-table' && selection.kind === 'result-table' && <TableChoices source={source} selection={selection} change={change} batch={batch} t={t} />}
     {source.kind === 'metadata' && selection.kind === 'metadata' && <fieldset className="research-publication-choices">
       <legend>{t.metadata}</legend>
       {metadataFields.filter(field => Object.hasOwn(source.metadata, field)).map(field => <label key={field} className="research-publication-check">
@@ -240,11 +263,14 @@ function ReviewEditor({ source, initial, isCurrent, t, guardDestination }: {
       </label>)}
     </fieldset>}
     <div className="research-publication-actions">
+      {previous && <button type="button" onClick={() => change(previous)}>{t.undoRows}</button>}
       <button type="button" onClick={() => change(emptySelection(source))}>{t.clear}</button>
       <button type="button" disabled={!canPreview || !chartReady || busy} onClick={() => void prepare()}>{busy && !review ? t.preparing : t.preview}</button>
     </div>
+    {previous && !review && !busy && <p role="status">{t.batchChanged}</p>}
     {review && <>
-      <ArtifactPreview review={review} t={t} />
+      <ArtifactPreview review={review} t={t} keep={!busy && selection.kind === 'result-table'
+        ? positions => batch(positions.map(index => selection.rows[index])) : undefined} />
       <p className="research-publication-hint">{t.sourceLimit}</p>
       <label className="research-publication-check">
         <input type="checkbox" disabled={busy} checked={approved} onChange={event => {

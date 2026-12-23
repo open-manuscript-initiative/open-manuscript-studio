@@ -19,10 +19,17 @@ export function previewPage<T extends object>(records: T[], query: string, page:
   });
   const pages = Math.ceil(matches.length / size);
   const current = Math.max(0, Math.min(page, pages - 1));
-  return { current, pages, count: matches.length, items: matches.slice(current * size, (current + 1) * size) };
+  return { current, pages, count: matches.length, matches, items: matches.slice(current * size, (current + 1) * size) };
 }
 
 const circular = (chart: Chart) => chart.chartType === 'pie' || chart.chartType === 'donut';
+
+// Only public cells are used here. A sector chart cannot be rebuilt from
+// zero-valued matches alone, even if its preview shows a positive remainder.
+export function canKeepRows(projection: PublicTable | Chart, matches: PreviewItem<Row>[]) {
+  return projection.kind === 'result-table' || !circular(projection) ||
+    matches.some(({ value }) => (strictChartNumber(String(value[1])) ?? 0) > 0);
+}
 
 export function previewSize(projection: PublicProjection) {
   if (projection.kind === 'graph') return 20;

@@ -514,6 +514,19 @@ szükség van frissítésre. Piszkozat esetén előbb alkalmazd vagy vesd el a
 változtatásokat. Másik eredmény választásakor vagy a lista bezárásakor a
 jóváhagyás megszűnik.
 
+### Sorok csoportos kijelölése
+
+A **Sorok** mezőben a sorszám és az első öt cella megjelenített szövege
+alapján szűrhetsz. A **Találatok kijelölése** és a **Találatok kijelölésének
+törlése** minden találati oldalra érvényes. A többi sor kijelölése megmarad.
+Üres szűrővel egyszerre az összes sort kijelölheted vagy kiveheted.
+Ha a kijelölés meghaladná az 500 sort, a Stúdió figyelmeztet, és az
+eredeti kijelölés marad érvényben.
+
+Táblázatnál az új sorok a korábban kijelöltek után kerülnek a kimenetbe.
+Diagramnál a forrás sorrendje marad érvényben. Az oszlopokat továbbra is
+egyenként kell kijelölni.
+
 ### Keresés a nyilvános előnézetben
 
 Jóváhagyás előtt az előnézetben bármelyik oldalra ugorhatsz. A **Keresés az
@@ -524,9 +537,13 @@ A kör- és gyűrűdiagramon a **Többi sor** az éppen nem látható kijelölt
 sorok összege, így az arányok a teljes kijelölésre vonatkoznak. A többi
 diagram az aktuális oldal adatait ábrázolja, ezért a lépték változhat.
 
-A jóváhagyás és a mentés a teljes előnézeti JSON-ra vonatkozik. Ha csak a
-találatokat szeretnéd közzétenni, módosítsd a kijelölést, majd készíts új
-előnézetet és hagyd jóvá.
+A keresés önmagában nem változtatja meg a mentendő fájlt. Ha csak a
+találatokat szeretnéd közzétenni, válaszd a **Csak a találatok megtartása**
+gombot. Ezzel az összes oldal találatait megtartod. Kör- és gyűrűdiagramnál
+legalább egy pozitív értékre szükség van.
+
+Az utolsó csoportos módosítást a következő kijelölésváltozásig visszavonhatod.
+Módosítás vagy visszavonás után készíts új előnézetet, és hagyd jóvá mentés előtt.
 
 ### Eltérések és a kijelölés újbóli használata
 

@@ -2,15 +2,16 @@ import { useState, type ReactNode } from 'react';
 import { ChartPreview } from '../../components/ChartPreview';
 import type { PublicationCopy } from './copy';
 import type { PublicProjection } from './review';
-import { previewChart, previewPage, previewSize, type PreviewItem } from './previewPage';
+import { canKeepRows, previewChart, previewPage, previewSize, type PreviewItem } from './previewPage';
 
-function Records<T extends object>({ records, title, size, t, children }: {
+function Records<T extends object>({ records, title, size, t, actions, children }: {
   records: T[]; title: string; size: number; t: PublicationCopy;
+  actions?: (matches: PreviewItem<T>[]) => ReactNode;
   children: (items: PreviewItem<T>[]) => ReactNode;
 }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
-  const { current, pages, count, items } = previewPage(records, query, page, size);
+  const { current, pages, count, matches, items } = previewPage(records, query, page, size);
   return <section className="research-preview-records" aria-label={title}>
     <div className="research-publication-actions">
       <strong role="status">{title} · {count} / {records.length}</strong>
@@ -29,12 +30,15 @@ function Records<T extends object>({ records, title, size, t, children }: {
       </>}
     </div>
     {query.trim() && <p className="research-publication-hint">{t.previewFilterHint}</p>}
+    {count > 0 && count < records.length && actions?.(matches)}
     {count > 0 ? <div key={current + '-' + query}>{children(items)}</div>
       : records.length > 0 && <p>{t.noMatches}</p>}
   </section>;
 }
 
-export function ProjectionPreview({ projection, t }: { projection: PublicProjection; t: PublicationCopy }) {
+export function ProjectionPreview({ projection, t, keep }: {
+  projection: PublicProjection; t: PublicationCopy; keep?: (positions: number[]) => void;
+}) {
   const size = previewSize(projection);
   if (projection.kind === 'graph') return <>
     <Records records={projection.nodes} title={t.nodes} size={size} t={t}>{items =>
@@ -46,7 +50,11 @@ export function ProjectionPreview({ projection, t }: { projection: PublicProject
         <li key={edge.id} value={index + 1}>{edge.id} · {edge.from}{edge.directed ? ' → ' : ' — '}{edge.to} · {edge.kind} · {edge.pedigree} · {edge.certainty} · {edge.label ?? t.omitted}</li>)}</ol>}
     </Records>
   </>;
-  return <Records records={projection.rows} title={t.rows} size={size} t={t}>{items => {
+  return <Records records={projection.rows} title={t.rows} size={size} t={t} actions={matches =>
+    keep && (canKeepRows(projection, matches) ? <div className="research-publication-actions">
+      <button type="button" onClick={() => keep(matches.map(item => item.index))}>{t.keepRows} ({matches.length})</button>
+      <span className="research-publication-hint">{t.keepHint}</span>
+    </div> : <p role="status">{t.sectorRequired}</p>)}>{items => {
     const chart = projection.kind === 'result-chart' && previewChart(projection, items, t.otherRows);
     return <>
       {chart && <>
