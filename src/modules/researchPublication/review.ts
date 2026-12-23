@@ -344,7 +344,9 @@ export function privateEvidenceText(sourceText: string, decisionText: string): s
   return JSON.stringify({ format: 'omi-private-publication-review', version: '0.1.0', sourceText, decisionText }, null, 2);
 }
 
-export type Verification = 'match' | 'differentSource' | 'differentOutput' | 'invalidEvidence' | 'tooLarge' | 'unavailable';
+const fingerprintLimit = 256;
+type FingerprintError = 'fingerprintMismatch' | 'fingerprintTooLarge' | 'fingerprintUnreadable';
+export type Verification = FingerprintError | 'match' | 'differentSource' | 'differentOutput' | 'invalidEvidence' | 'tooLarge' | 'unavailable';
 
 type Reopen = (
   createSource: (recorded?: string) => PublicationSource,
@@ -375,8 +377,35 @@ export function bindPublicationSource(expected: PublicationSource) {
 export async function privateSourceFingerprint(source: Pick<PublicationSource, 'sourceText'>) {
   const bytes = encoder.encode(source.sourceText);
   if (!bytes.length || bytes.length > sourceLimit) return fail();
-  return JSON.stringify({ format: 'omi-private-source-fingerprint', version: '0.1.0',
-    sourceBytes: bytes.length, sourceSha256: await sha256(bytes) });
+  return fingerprintText(bytes.length, await sha256(bytes));
+}
+
+function fingerprintText(sourceBytes: number, sourceSha256: string) {
+  return JSON.stringify({ format: 'omi-private-source-fingerprint', version: '0.1.0', sourceBytes, sourceSha256 });
+}
+
+// Compare the compact bytes directly. Parsing or trimming would accept
+// representations the independent reference checker rejects.
+async function compareFingerprint(file: Blob, text: string): Promise<FingerprintError | 'fingerprintMatch'> {
+  if (file.size > fingerprintLimit) return 'fingerprintTooLarge';
+  try {
+    const expected = encoder.encode(text);
+    const actual = new Uint8Array(await file.arrayBuffer());
+    if (actual.length !== file.size) return 'fingerprintUnreadable';
+    return expected.length === actual.length && expected.every((byte, i) => byte === actual[i])
+      ? 'fingerprintMatch' : 'fingerprintMismatch';
+  } catch { return 'fingerprintUnreadable'; }
+}
+
+// The source-only path never opens a saved selection or returns a Review.
+export async function checkSourceFingerprint(file: Blob, rebuild: () => PublicationSource) {
+  if (file.size > fingerprintLimit) return 'fingerprintTooLarge';
+  try {
+    const source = rebuild();
+    const result = await compareFingerprint(file, await privateSourceFingerprint(source));
+    if (rebuild().sourceText !== source.sourceText) return 'recheckFailed';
+    return result;
+  } catch { return 'recheckFailed'; }
 }
 
 function verifiedSelection(verified: PublicationSource, selectionText: string): Reopen {
@@ -398,7 +427,8 @@ function verifiedSelection(verified: PublicationSource, selectionText: string): 
 // Only a fresh source supplied by the open workspace is used to calculate the
 // projection. Never load a project or run a calculation from the evidence file.
 export async function inspectPublication(output: Blob, evidence: Blob, createSource: (recorded?: string) => PublicationSource,
-  createMetadataSource?: () => PublicationSource): Promise<VerificationReport> {
+  createMetadataSource?: () => PublicationSource, fingerprint?: Blob): Promise<VerificationReport> {
+  if (fingerprint && fingerprint.size > fingerprintLimit) return { status: 'fingerprintTooLarge' };
   if (output.size > outputLimit || evidence.size > evidenceLimit) return { status: 'tooLarge' };
   if (!output.size || !evidence.size) return { status: 'invalidEvidence' };
   const decode = (bytes: ArrayBuffer) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -426,7 +456,6 @@ export async function inspectPublication(output: Blob, evidence: Blob, createSou
     // Compare the entire original Studio decision including the descriptor,
     // profile, selection and both recomputed digests. Never restore consent.
     if (record.decisionText !== decisionFor(rebuilt)) return { status: 'invalidEvidence' };
-    const reopen = verifiedSelection(source, rebuilt.selectionText);
     const expected = encoder.encode(rebuilt.outputText);
     const actual = new Uint8Array(await output.arrayBuffer());
     if (expected.length !== output.size || actual.length !== expected.length || !expected.every((byte, i) => byte === actual[i])) {
@@ -436,7 +465,15 @@ export async function inspectPublication(output: Blob, evidence: Blob, createSou
       if (projection.kind === 'graph') return { status: 'differentOutput' };
       return { status: 'differentOutput', difference: outputDifference(projection, actual, publicationLimits) };
     }
-    return { status: 'match', reopen };
+    if (fingerprint) {
+      const expectedFile = fingerprintText(encoder.encode(rebuilt.sourceText).length, rebuilt.sourceSha256);
+      const result = await compareFingerprint(fingerprint, expectedFile);
+      if (result !== 'fingerprintMatch') return { status: result };
+      // The workspace can change while the third file is being read.
+      try { bindPublicationSource(source)(createSource, createMetadataSource); }
+      catch { return { status: 'differentSource' }; }
+    }
+    return { status: 'match', reopen: verifiedSelection(source, rebuilt.selectionText) };
   } catch { return { status: 'invalidEvidence' }; }
 }
 

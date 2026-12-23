@@ -20,7 +20,7 @@ import { createResearchProjectFile } from '../src/modules/genealogy/projectFile.
 import { createMechanicsProject } from '../src/modules/mechanics/project.ts';
 import { example, presets } from '../src/modules/mechanics/model.ts';
 import {
-  bindPublicationSource, privateSourceFingerprint, codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
+  bindPublicationSource, privateSourceFingerprint, checkSourceFingerprint, codePublicationSource, inspectPublication, verifyPublication, privateEvidenceText, evidenceLimit, type PublicationSelection, type PublicationSource,
   approvePublication, emptySelection, graphMetadataPublicationSource, graphPublicationSource, mechanicsMetadataPublicationSource, mechanicsPublicationSource, previewPublication,
   resultTableFromMechanicsCsv, toggleGraphNode, type GraphSelection, type TableSelection,
 } from '../src/modules/researchPublication/review.ts';
@@ -1036,4 +1036,79 @@ test('SPEC-360: mechanics cases and live code results rebuild before fingerprint
   assert.throws(() => refresh(recorded => codePublicationSource(result, 'different', recorded)));
   result.cells[2][2] = 'changed omitted cell';
   assert.throws(() => refresh(create));
+});
+
+test('SPEC-360: a standalone fingerprint check accepts the exact source without a selection or approval', async () => {
+  const project = graphFixture(), mechanics = mechanicsFixture();
+  const providers = [
+    () => graphPublicationSource(project), () => graphMetadataPublicationSource(project),
+    () => mechanicsPublicationSource(mechanics), () => mechanicsMetadataPublicationSource(mechanics),
+  ];
+  for (const create of providers) {
+    const text = await privateSourceFingerprint(create());
+    const file = new Blob([text]);
+    assert.equal(await checkSourceFingerprint(file, create), 'fingerprintMatch');
+    for (const invalid of ['', text + '\n', '\ufeff' + text, JSON.stringify({ ...JSON.parse(text), extra: 'PRIVATE' }),
+      '{"version":"0.1.0",' + text.slice(1), ' '.repeat(256), new Uint8Array([255])]) {
+      assert.equal(await checkSourceFingerprint(new Blob([invalid]), create), 'fingerprintMismatch');
+    }
+  }
+  const graph = providers[0];
+  const saved = new Blob([await privateSourceFingerprint(graph())]);
+  project.resources.at(-1)!.inline = { secret: 'REPLACED PRIVATE RESOURCE' };
+  assert.equal(await checkSourceFingerprint(saved, graph), 'fingerprintMismatch');
+});
+
+test('SPEC-360: requesting a third file preserves the pair checks and requires an exact fingerprint for reuse', async () => {
+  const project = graphFixture(), mechanics = mechanicsFixture();
+  const graph = () => graphPublicationSource(project);
+  const meta = () => graphMetadataPublicationSource(project);
+  const code = (time?: string) => codePublicationSource({ kind: 'chart', chartType: 'line', cells: codeCells }, 'run', time);
+  const cases: [PublicationSource, (recorded?: string) => PublicationSource, PublicationSelection][] = [
+    [graph(), graph, graphSelection],
+    [meta(), graph, { kind: 'metadata', fields: ['title'] }],
+    [mechanicsPublicationSource(mechanics), () => mechanicsPublicationSource(mechanics), codeSlice],
+    [code(), code, codeSlice],
+  ];
+  for (const [source, create, selection] of cases) {
+    const { output, evidence } = await savedPair(source, selection);
+    const file = new Blob([await privateSourceFingerprint(source)]);
+    const report = await inspectPublication(output, evidence, create, meta, file);
+    assert.ok(report.status === 'match');
+    assert.equal(report.reopen(create, meta).source.sourceText, source.sourceText);
+    assert.deepEqual(await inspectPublication(output, evidence, create, meta, new Blob([file, '\n'])),
+      { status: 'fingerprintMismatch' });
+    assert.equal(await verifyPublication(output, evidence, create, meta, new Blob()), 'fingerprintMismatch');
+    assert.equal(await verifyPublication(output, evidence, create, meta), 'match');
+    assert.equal(await verifyPublication(new Blob([output, ' ']), evidence, create, meta, file), 'differentOutput');
+    assert.equal(await verifyPublication(output, new Blob(['{}']), create, meta, file), 'invalidEvidence');
+  }
+});
+
+test('SPEC-360: failed reads, oversized files and workspace edits during fingerprint checks cannot produce a match', async () => {
+  const project = graphFixture(), create = () => graphPublicationSource(project);
+  const { output, evidence } = await savedPair(create(), graphSelection);
+  const text = await privateSourceFingerprint(create());
+  let reads = 0;
+  class Unreadable extends Blob {
+    override async arrayBuffer(): Promise<ArrayBuffer> { reads++; throw Error('private path'); }
+  }
+  const oversized = new Unreadable([' '.repeat(257)]);
+  assert.equal(await checkSourceFingerprint(oversized, create), 'fingerprintTooLarge');
+  assert.equal(await verifyPublication(output, evidence, create, undefined, oversized), 'fingerprintTooLarge');
+  assert.equal(reads, 0);
+  const unreadable = new Unreadable([text]);
+  assert.equal(await checkSourceFingerprint(unreadable, create), 'fingerprintUnreadable');
+  assert.deepEqual(await inspectPublication(output, evidence, create, undefined, unreadable), { status: 'fingerprintUnreadable' });
+  assert.equal(reads, 2);
+  class ChangedDuringRead extends Blob {
+    override async arrayBuffer() {
+      project.resources.at(-1)!.inline = { secret: 'REPLACED PRIVATE RESOURCE' };
+      return super.arrayBuffer();
+    }
+  }
+  const changing = new ChangedDuringRead([text]);
+  assert.equal(await checkSourceFingerprint(changing, create), 'recheckFailed');
+  project.resources.at(-1)!.inline = { secret: 'SYNTHETIC PRIVATE RESOURCE' };
+  assert.deepEqual(await inspectPublication(output, evidence, create, undefined, changing), { status: 'differentSource' });
 });
