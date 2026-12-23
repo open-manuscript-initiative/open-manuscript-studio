@@ -324,3 +324,34 @@ test('cancellation during status backoff still attempts independent cleanup', as
     { reason: 'cancelled', cleanupConfirmed: true });
   assert.deepEqual(calls, ['capabilities', 'submit', 'status', 'delete']);
 });
+
+test('strict compute records reject BOM, malformed UTF-8, nested values and non-finite numbers', async t => {
+  let phase: Step = 'capabilities';
+  let corrupt: (valid: string) => BodyInit;
+  const { calls } = setup(t, (step, job) => {
+    if (step !== phase) return;
+    const valid = JSON.stringify(step === 'capabilities' ? PROBE_CAPABILITIES :
+      { protocol: PROBE_PROTOCOL, job, input, status: 'completed', progress: 100, output });
+    return new Response(corrupt(valid), { headers: { 'Content-Type': 'application/json' } });
+  });
+  for (corrupt of [
+    (valid: string) => '\ufeff' + valid,
+    (valid: string) => new Uint8Array([...Buffer.from(valid.slice(0, -1) + ',"bad":"'), 0xc3, 0x28, ...Buffer.from('"}')]),
+    (valid: string) => valid.slice(0, -1) + ',"extra":{"x":1}}',
+    (valid: string) => valid.slice(0, -1) + ',"extra":1e999}',
+    (valid: string) => valid.includes('"costMicros":0')
+      ? valid.replace('"costMicros":0', '"costMicros":1e-999')
+      : valid.replace('"progress":100', '"progress":100.00000000000000001'),
+  ]) {
+    phase = 'capabilities';
+    calls.length = 0;
+    await assert.rejects(discover(), { reason: 'capability' });
+    assert.deepEqual(calls, ['capabilities']);
+    phase = 'submit';
+    // Use a clean discovery, then change only the job receipt.
+    calls.length = 0;
+    const session = await discover();
+    await assert.rejects(session.run(options()), { reason: 'integrity', cleanupConfirmed: true });
+    assert.deepEqual(calls, ['capabilities', 'submit', 'delete']);
+  }
+});

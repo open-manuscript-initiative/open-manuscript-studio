@@ -214,3 +214,17 @@ test('simulated membership, document permission, corruption and expiry cannot yi
   assert.equal(network.mock.callCount(), 0);
   assert.equal(publicationProvenanceBudget.activeBuilds, 0);
 });
+
+test('duplicate or BOM-prefixed Studio compute coordination records stop before contacting a provider', async t => {
+  const { responses, calls, prepare } = fixture(t);
+  for (const raw of [
+    '{"userId":"different",' + JSON.stringify(policy).slice(1),
+    '{"user\\u0049d":"different",' + JSON.stringify(policy).slice(1),
+    '\ufeff' + JSON.stringify(policy),
+  ]) {
+    calls.length = 0;
+    responses.policy = () => new Response(raw, { headers: { 'Content-Type': 'application/json' } });
+    await assert.rejects(prepare());
+    assert.deepEqual(calls, ['GET Studio']);
+  }
+});

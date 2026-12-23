@@ -37,9 +37,13 @@ and [institutional](institutional-pdf-export.md) guides without changing local e
 As of 2026-12-21, [OMI-SPEC-311 Draft 0.1.0](https://openmanuscript.org/docs/specifications/open-compute-interface/)
 defines 39 requirement groups. This replaces the earlier Reserved / Exploratory
 lifecycle; the provider implementation remains experimental. Preserve the
-authority, direct-payload and no-fallback decisions above. The strict closed
-request schema/UTF-8 and duplicate-member checks (REQ-OCI-032–033) are explicitly
-not yet established for all pinned local/remote parsers. Require exact-profile
+authority, direct-payload and no-fallback decisions above. The negotiated paired-workstation receiver now checks the strict closed
+canonical request, UTF-8, and duplicate members before execution (REQ-OCI-032–033).
+The Studio remote discovery, receipt and coordination readers now tokenize
+bounded flat scalar records before constructing an object, rejecting duplicate
+decoded names, invalid UTF-8/BOM and nonintegral/unsafe numbers. Keep provider
+launchers, environment-specific records and independent interoperability as
+separate evidence scopes. Require exact-profile
 and scoped evidence for authorization, replay, ownership, deadlines, artifact
 verification, cleanup, six resource ceilings and isolation before promotion.
 The [reference HTTPS/Unix-socket run](https://github.com/open-manuscript-initiative/omi/actions/runs/50692343308)
