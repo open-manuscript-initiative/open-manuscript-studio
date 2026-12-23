@@ -1,0 +1,178 @@
+{
+  "description": "Synthetic public matrix diagnostic cases; coordinates in this fixture are zero-based. Numeric row spellings are intentional.",
+  "approved": {
+    "kind": "result-table",
+    "columns": [
+      {
+        "label": "Site",
+        "unit": ""
+      },
+      {
+        "label": "Year",
+        "unit": ""
+      },
+      {
+        "label": "Count",
+        "unit": ""
+      }
+    ],
+    "rows": [
+      [
+        "A",
+        2025,
+        2
+      ],
+      [
+        "A",
+        2026,
+        3
+      ],
+      [
+        "B",
+        2025,
+        5
+      ]
+    ]
+  },
+  "keyColumns": [
+    0,
+    1
+  ],
+  "cases": [
+    {
+      "name": "insert at front",
+      "rows": "[[\"X\",2025,1],[\"A\",2025,2],[\"A\",2026,3],[\"B\",2025,5]]",
+      "added": [
+        0
+      ],
+      "removed": [],
+      "reordered": [],
+      "modified": []
+    },
+    {
+      "name": "remove at front",
+      "rows": "[[\"A\",2026,3],[\"B\",2025,5]]",
+      "added": [],
+      "removed": [
+        0
+      ],
+      "reordered": [],
+      "modified": []
+    },
+    {
+      "name": "replace and swap common keys",
+      "rows": "[[\"B\",2025,8],[\"A\",2025,2],[\"C\",2026,1]]",
+      "added": [
+        2
+      ],
+      "removed": [
+        1
+      ],
+      "reordered": [
+        {
+          "before": 0,
+          "after": 1
+        },
+        {
+          "before": 2,
+          "after": 0
+        }
+      ],
+      "modified": [
+        {
+          "before": 2,
+          "after": 0,
+          "columns": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rounded numeric cell token",
+      "rows": "[[\"A\",2025,2.00000000000000001],[\"A\",2026,3],[\"B\",2025,5]]",
+      "added": [],
+      "removed": [],
+      "reordered": [],
+      "modified": [
+        {
+          "before": 0,
+          "after": 0,
+          "columns": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "numeric key token",
+      "rows": "[[\"A\",2025.00000000000001,2],[\"A\",2026,3],[\"B\",2025,5]]",
+      "added": [
+        0
+      ],
+      "removed": [
+        0
+      ],
+      "reordered": [],
+      "modified": []
+    },
+    {
+      "name": "numeric and string keys distinct",
+      "rows": "[[\"A\",\"2025\",2],[\"A\",2026,3],[\"B\",2025,5]]",
+      "added": [
+        0
+      ],
+      "removed": [
+        0
+      ],
+      "reordered": [],
+      "modified": []
+    },
+    {
+      "name": "negative zero and exponent tokens",
+      "rows": "[[\"A\",2025,-0],[\"A\",2026,3e0],[\"B\",2025,5]]",
+      "added": [],
+      "removed": [],
+      "reordered": [],
+      "modified": [
+        {
+          "before": 0,
+          "after": 0,
+          "columns": [
+            2
+          ]
+        },
+        {
+          "before": 1,
+          "after": 1,
+          "columns": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "numeric-looking quoted string and escaped property-looking contents",
+      "rows": "[[\"A\",2025,\"2.00000000000000001\"],[\"A\",2026,3],[\"B\",2025,\"\\\"rows\\\": [99]\"]]",
+      "added": [],
+      "removed": [],
+      "reordered": [],
+      "modified": [
+        {
+          "before": 0,
+          "after": 0,
+          "columns": [
+            2
+          ]
+        },
+        {
+          "before": 2,
+          "after": 2,
+          "columns": [
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}

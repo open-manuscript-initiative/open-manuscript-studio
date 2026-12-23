@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { rowBatch } from '../src/modules/researchPublication/rowSelection.ts';
 import { canKeepRows, previewChart, previewPage, previewSize } from '../src/modules/researchPublication/previewPage.ts';
+import { outputDifference } from '../src/modules/researchPublication/outputDifference.ts';
 import { keyComparison } from '../src/modules/researchPublication/keyComparison.ts';
 import { compareResult, runDigest, sourceDigest, type SourceUnit } from '../src/editor/codeDocument.ts';
 import { linkedResultBinding } from '../src/components/code/linkedPublication.ts';
@@ -723,4 +725,43 @@ test('SPEC-360: a positive remainder cannot validate zero-only sector matches', 
     assert.equal(canKeepRows(chart, previewPage(chart.rows, 'zero', 0, 9).matches), chartType === 'bar');
     assert.equal(canKeepRows(chart, previewPage(chart.rows, 'other', 0, 9).matches), true);
   }
+});
+
+
+test('SPEC-360: the shared public comparison fixture preserves numeric tokens and relative shared-key ranks', () => {
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/public-row-comparison.json', import.meta.url), 'utf8'));
+  const envelope = { format: 'omi-public-project-resource', version: '0.1.0', projection: fixture.approved };
+  const raw = JSON.stringify(envelope);
+  for (const sample of fixture.cases) {
+    const candidate = raw.replace(JSON.stringify(fixture.approved.rows), sample.rows);
+    const difference = outputDifference(fixture.approved, new TextEncoder().encode(candidate), { rows: 500, columns: 24 });
+    assert.ok(difference.kind === 'matrix' && difference.byKey, sample.name);
+    const checked = difference.byKey.compare(fixture.keyColumns);
+    assert.ok(checked.kind === 'compared', sample.name);
+    const changes = checked.changes;
+    const before = (value: { approved?: number }) => value.approved! - 1;
+    const after = (value: { saved?: number }) => value.saved! - 1;
+    const byBefore = (a: { before: number }, b: { before: number }) => a.before - b.before;
+    assert.deepEqual({
+      added: changes.filter(c => c.approved === undefined).map(after),
+      removed: changes.filter(c => c.saved === undefined).map(before),
+      reordered: changes.filter(c => c.reordered).map(c => ({ before: before(c), after: after(c) })).sort(byBefore),
+      modified: changes.filter(c => c.columns.length).map(c => ({ before: before(c), after: after(c),
+        columns: c.columns.map(i => i - 1) })).sort(byBefore),
+    }, { added: sample.added, removed: sample.removed, reordered: sample.reordered, modified: sample.modified }, sample.name);
+    assert.equal(checked.added, sample.added.length, sample.name);
+    assert.equal(checked.removed, sample.removed.length, sample.name);
+    assert.equal(checked.reordered, sample.reordered.length, sample.name);
+    assert.equal(checked.modified, sample.modified.length, sample.name);
+  }
+  const lexical = raw.replace('"A",2025,2', '"A",2025,2.00000000000000001');
+  const diagnostic = outputDifference(fixture.approved, new TextEncoder().encode(lexical), { rows: 500, columns: 24 });
+  assert.ok(diagnostic.kind === 'matrix');
+  assert.equal(diagnostic.changedCells, 1);
+  assert.deepEqual(diagnostic.positions, [{ row: 1, column: 3 }]);
+  const chart = { ...fixture.approved, kind: 'result-chart', chartType: 'line' };
+  const changedChart = JSON.stringify({ ...envelope, projection: { ...chart, chartType: 'bar' } });
+  const changed = outputDifference(chart, new TextEncoder().encode(changedChart), { rows: 500, columns: 24 });
+  assert.ok(changed.kind === 'matrix' && changed.chartTypeChanged);
+  assert.equal(changed.byKey, undefined);
 });
