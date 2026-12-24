@@ -1230,6 +1230,36 @@ test('project search previews literal replacements, accepts individual hits and 
   await expect(sources.nth(1)).toContainText('Név = 2');
 });
 
+test('project search keeps file filters across jumps and applies only selected file groups', async ({ page }) => {
+  await createProject(page, [
+    ['other/main.py', 'old = 0'], ['src/main.py', 'old = 1\nprint(old)'], ['src/lib/main.py', 'old = 2'],
+  ]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  await search.getByLabel('Find text').fill('old');
+  await search.getByRole('button', { name: 'File filters' }).click();
+  await search.getByLabel('Include').fill('src/**/*.py');
+  await search.getByLabel('Exclude').fill('src/lib/');
+  await expect(search.locator('li')).toHaveCount(2);
+  await search.getByLabel('Exclude').clear();
+  await search.getByRole('button', { name: /src\/lib\/main\.py/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('src/lib/main.py');
+  await expect(search.getByLabel('Include')).toHaveValue('src/**/*.py');
+  await expect(search.locator('li')).toHaveCount(3);
+  await search.getByRole('button', { name: 'Preview replacement' }).click();
+  await search.getByLabel('Replace with').fill('edited');
+  const group = search.getByRole('checkbox', { name: /^src\/main\.py · \d\/2$/ });
+  await search.getByLabel('src/main.py · 2:7').uncheck();
+  await expect(group).toHaveJSProperty('indeterminate', true);
+  await group.check();
+  await group.uncheck();
+  await expect(search).toContainText('Files to change · 1');
+  await search.getByRole('button', { name: 'Apply selected replacements' }).click();
+  const sources = page.locator('.omi-continuous-tiptap-editor').first().locator('pre code');
+  await expect(sources).toHaveText(['old = 0', 'old = 1\nprint(old)', 'edited = 2']);
+});
+
 test('project search preserves queries, protects drafts and blocks stale replacement previews', async ({ page }) => {
   await createProject(page, [['one.js', 'let x = 1'], ['two.js', 'let x = 2']]);
   const { dialog, replace } = controls(page);

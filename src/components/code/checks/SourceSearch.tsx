@@ -1,3 +1,4 @@
+import { searchScope } from '../../../model/projectSearchScope';
 import { usePattern } from './usePattern';
 import { substitution } from '../../../model/projectRegex';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -13,7 +14,7 @@ export type Lookup = { mode: 'find'; options: FindOptions } |
   { mode: 'definition' | 'references'; position: number; files: SourceUnit[] };
 
 type Props = {
-  files: SourceUnit[]; lang: string; workspace: NonNullable<NonNullable<CodeTarget>['workspace']>;
+  openIds: readonly string[]; files: SourceUnit[]; lang: string; workspace: NonNullable<NonNullable<CodeTarget>['workspace']>;
   lookup: Lookup; busy: boolean; draft: boolean; close: () => void;
   jump: (hit: Location, find?: FindOptions) => void; apply: (changes: SourceChange[]) => void;
 };
@@ -35,7 +36,15 @@ function rows(files: SourceUnit[], report: SearchReport) {
   });
 }
 
-export function SourceSearch({ files, lang, workspace, lookup, draft, busy, close, jump, apply }: Props) {
+function MatchToggle({ label, selected, total, toggle }: {
+  label: string; selected: number; total: number; toggle: (checked: boolean) => void;
+}) {
+  return <label><input type="checkbox" checked={selected === total}
+    ref={node => { if (node) node.indeterminate = selected > 0 && selected < total; }}
+    onChange={event => toggle(event.target.checked)} />{label} · {selected}/{total}</label>;
+}
+
+export function SourceSearch({ files, openIds, lang, workspace, lookup, draft, busy, close, jump, apply }: Props) {
   const copy = searchCopy(lang);
   const input = useRef<HTMLInputElement>(null);
   const current = useSyncExternalStore(workspace.subscribe, workspace.current);
@@ -43,7 +52,9 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
   const [options, setOptions] = useState<FindOptions>(lookup.mode === 'find' ? lookup.options :
     { query: '', word: false, exact: false });
   const [symbols, setSymbols] = useState<SearchReport | null>();
-  const [replace, setReplace] = useState(false);
+  const filtered = !!(options.include || options.exclude || (options.scope && options.scope !== 'project'));
+  const [filtersOpen, showFilters] = useState(filtered);
+  const [replace, setReplace] = useState<{ matches: ReturnType<typeof rows>; open: boolean }>();
   const [replacement, setReplacement] = useState('');
   const [excluded, exclude] = useState(new Set<number>());
   const literal = lookup.mode === 'find';
@@ -59,12 +70,35 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
     });
     return () => { controller.abort(); session.dispose(); };
   }, [lookup, stale, available]);
-  const pattern = usePattern(files, options, !!options.regex && literal && available && !stale);
-  const report = useMemo(() => options.regex ? (typeof pattern === 'string' ? undefined : pattern) :
-    literal && available ? findSources(files, options) : symbols, [pattern, literal, available, files, options, symbols]);
+  const scope = useMemo(() => literal && available ? searchScope(files, options, openIds) : undefined,
+    [literal, available, files, options, openIds]);
+  const pattern = usePattern(scope?.sources ?? files, options, !!options.regex && !!scope?.sources.length && !stale);
+  const report = useMemo(() => {
+    if (!literal) return !stale ? symbols : undefined;
+    if (!scope?.sources.length) return;
+    if (!options.regex) return scope.restore(findSources(scope.sources, options));
+    if (pattern && typeof pattern !== 'string') return scope.restore(pattern);
+  }, [pattern, literal, scope, options, symbols, stale]);
   const matches = useMemo(() => report ? rows(files, report) : [], [files, report]);
   const canReplace = !!(literal && !draft && !stale && report && !report.truncated && matches.length);
-  const preview = replace && canReplace;
+  const preview = replace?.matches === matches && replace.open && canReplace;
+  const groups = useMemo(() => {
+    const grouped = new Map<number, number[]>();
+    matches.forEach(({ hit }, i) => {
+      const group = grouped.get(hit.index) ?? [];
+      group.push(i);
+      grouped.set(hit.index, group);
+    });
+    return grouped;
+  }, [matches]);
+  function select(indices: Iterable<number>, checked: boolean) {
+    const next = new Set(excluded);
+    for (const i of indices) {
+      if (checked) next.delete(i);
+      else next.add(i);
+    }
+    exclude(next);
+  }
   const inserts = useMemo(() => preview ? matches.map(({ hit }) =>
     substitution(files[hit.index]!.source, hit, replacement)) : [], [files, matches, preview, replacement]);
   const changes = useMemo(() => {
@@ -82,7 +116,7 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
       r.before !== 'outdated' && r.after === 'outdated').length;
   }, [changes, files, workspace]);
   function update(patch: Partial<FindOptions>) {
-    setOptions({ ...options, ...patch }); exclude(new Set()); setReplace(false);
+    setOptions({ ...options, ...patch }); setReplace(undefined);
   }
   const title = lookup.mode === 'find' ? copy.search : copy[lookup.mode];
   return <section className="code-search" aria-label={title}>
@@ -94,37 +128,64 @@ export function SourceSearch({ files, lang, workspace, lookup, draft, busy, clos
         <label><input type="checkbox" checked={options.exact} onChange={() => update({ exact: !options.exact })} />{copy.exact}</label>
         <label><input type="checkbox" checked={!!options.regex} onChange={() => update({ regex: !options.regex })} />{copy.regex}</label>
         <label><input type="checkbox" checked={options.word} onChange={() => update({ word: !options.word })} />{copy.word}</label>
+        <button type="button" aria-expanded={filtersOpen} onClick={() => showFilters(!filtersOpen)}>
+          {copy.filters}{scope && (filtered || filtersOpen) ? ' · ' + scope.sources.length + '/' + files.length : ''}
+        </button>
       </>}
-      <span role="status">{stale ? copy.stale : !available ? copy.size : report === null ? copy.failed :
+      <span role="status">{stale ? copy.stale : !available ? copy.size : literal && !scope ? copy.invalidFilter :
+        literal && !scope?.sources.length ? copy.noFiles : report === null ? copy.failed :
         typeof pattern === 'string' ? copy[pattern] : options.regex && !report ? copy.searching :
         !report ? copy.loading : copy.matches + ' · ' + matches.length + (report.truncated ? '+ ' + copy.limit : '')}</span>
-      {canReplace && <button type="button" aria-expanded={preview} onClick={() => setReplace(!replace)}>{copy.replace}</button>}
+      {canReplace && <button type="button" aria-expanded={preview} onClick={() => {
+        if (replace?.matches !== matches) exclude(new Set());
+        setReplace({ matches, open: !preview });
+      }}>{copy.replace}</button>}
       <button type="button" aria-label={copy.close} onClick={close}><X /></button>
     </div>
+    {literal && filtersOpen && <div className="code-search-filters">
+      <select aria-label={copy.scope} value={options.scope ?? 'project'} onChange={event =>
+        update({ scope: event.target.value as FindOptions['scope'] })}>
+        <option value="project">{copy.project}</option>
+        <option value="open">{copy.open}</option>
+        <option value="current">{copy.current}</option>
+      </select>
+      <label>{copy.include}<input placeholder="src/**/*.py, *.R" value={options.include ?? ''} maxLength={256}
+        onChange={event => update({ include: event.target.value })} /></label>
+      <label>{copy.exclude}<input placeholder="vendor/, **/test_*.py" value={options.exclude ?? ''} maxLength={256}
+        onChange={event => update({ exclude: event.target.value })} /></label>
+      <button type="button" disabled={!filtered} onClick={() => update({ scope: 'project', include: '', exclude: '' })}>
+        {copy.reset}
+      </button>
+      <small>{copy.help}</small>
+    </div>}
     {!stale && literal && draft && <p>{copy.draft}</p>}
     {preview && <div>
       <input aria-label={copy.replacement} placeholder={copy.replacement} value={replacement} maxLength={1024}
         onChange={event => setReplacement(event.target.value)} />
-      <label><input type="checkbox" checked={!excluded.size} onChange={() =>
-        exclude(excluded.size ? new Set() : new Set(matches.keys()))} />{copy.select}</label>
+      <MatchToggle label={copy.select} total={matches.length} selected={matches.length - excluded.size}
+        toggle={checked => select(matches.keys(), checked)} />
       {changes && impact !== undefined ? <span>{copy.changes} · {changes.length} · {copy.results} · {impact}</span> :
         inserts.some((item, i) => item === undefined && !excluded.has(i)) ? copy.badGroup : copy.size}
       <button type="button" className="code-replace" disabled={busy || !changes?.length || impact === undefined}
         onClick={() => changes && apply(changes)}>{copy.apply}</button>
       <small>{options.regex ? copy.groups : copy.review}</small>
     </div>}
-    {!stale && matches.length > 0 && <ol>{matches.map(({ hit, label, before, match, after }, i) =>
-      <li key={i}>
-        {preview && <input type="checkbox" aria-label={label} checked={!excluded.has(i)} onChange={() => {
-          const next = new Set(excluded);
-          if (!next.delete(i)) next.add(i);
-          exclude(next);
-        }} />}
-        <button type="button" disabled={busy}
-          onClick={() => jump(hit, literal ? options : undefined)}>
-          <b>{label}</b> <code>{before}<mark>{match || '│'}</mark>{after}</code>
-          {preview && !excluded.has(i) && <code> → {inserts[i] === undefined ? copy.badGroup : inserts[i] ? <ins>{inserts[i]}</ins> : copy.remove}</code>}
-        </button>
-      </li>)}</ol>}
+    {!stale && [...groups].map(([index, indices]) =>
+      <section key={index} className="code-search-group">
+        {preview && <MatchToggle label={files[index]!.name} total={indices.length}
+          selected={indices.filter(i => !excluded.has(i)).length} toggle={checked => select(indices, checked)} />}
+        <ol>{indices.map(i => {
+          const { hit, label, before, match, after } = matches[i]!;
+          return <li key={i}>
+            {preview && <input type="checkbox" aria-label={label} checked={!excluded.has(i)}
+              onChange={event => select([i], event.target.checked)} />}
+            <button type="button" disabled={busy}
+              onClick={() => jump(hit, literal ? options : undefined)}>
+              <b>{label}</b> <code>{before}<mark>{match || '│'}</mark>{after}</code>
+              {preview && !excluded.has(i) && <code> → {inserts[i] === undefined ? copy.badGroup : inserts[i] ? <ins>{inserts[i]}</ins> : copy.remove}</code>}
+            </button>
+          </li>;
+        })}</ol>
+      </section>)}
   </section>;
 }

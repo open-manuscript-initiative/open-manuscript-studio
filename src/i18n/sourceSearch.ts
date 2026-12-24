@@ -1,4 +1,8 @@
 const en = {
+  filters: 'File filters', scope: 'Search in', project: 'Entire project', open: 'Open tabs', current: 'Current file',
+  include: 'Include', exclude: 'Exclude', reset: 'Clear filters', noFiles: 'No files match the filters.',
+  invalidFilter: 'Check the file patterns. Use / between folders and ** as a separate path segment.',
+  help: 'Separate case-sensitive patterns with commas. * matches part of a name, ? one character and ** any number of folders. Exclusions take priority.',
   regex: 'Regular expression',
   invalid: 'Invalid expression or more than 32 groups.',
   timeout: 'Search unavailable or timed out. Narrow the pattern.',
@@ -17,6 +21,10 @@ const en = {
   review: 'Literal replacement includes comments and strings. Review the selected changes.',
 };
 const hu: typeof en = {
+  filters: 'Fájlszűrők', scope: 'Keresés helye', project: 'Teljes projekt', open: 'Megnyitott lapok', current: 'Aktuális fájl',
+  include: 'Keresés ezekben', exclude: 'Kihagyás', reset: 'Szűrők törlése', noFiles: 'Nincs a szűrőknek megfelelő fájl.',
+  invalidFilter: 'Ellenőrizd a fájlmintákat. A mappákat / jellel válaszd el, a ** önálló útvonalelem legyen.',
+  help: 'A mintákat vesszővel válaszd el. A kis- és nagybetűk számítanak. A * névrészletet, a ? egy karaktert, a ** tetszőleges számú mappát jelöl. A kizárás elsőbbséget élvez.',
   regex: 'Reguláris kifejezés',
   invalid: 'Hibás minta vagy 32-nél több csoport.',
   timeout: 'A keresés nem érhető el vagy túllépte az időkeretet. Szűkítsd a mintát.',
@@ -35,6 +43,10 @@ const hu: typeof en = {
   review: 'A szöveges csere a megjegyzésekre és a karakterláncokra is kiterjed. Ellenőrizd a kijelölt módosításokat.',
 };
 const de: typeof en = {
+  filters: 'Dateifilter', scope: 'Suchen in', project: 'Gesamtes Projekt', open: 'Offene Tabs', current: 'Aktuelle Datei',
+  include: 'Einschließen', exclude: 'Ausschließen', reset: 'Filter löschen', noFiles: 'Keine Datei entspricht den Filtern.',
+  invalidFilter: 'Dateimuster prüfen. Ordner mit / trennen und ** als eigenes Pfadsegment verwenden.',
+  help: 'Muster durch Kommas trennen. Groß- und Kleinschreibung beachten. * steht für einen Namensteil, ? für ein Zeichen und ** für beliebig viele Ordner. Ausschlüsse haben Vorrang.',
   regex: 'Regulärer Ausdruck',
   invalid: 'Ungültiger Ausdruck oder mehr als 32 Gruppen.',
   timeout: 'Suche nicht verfügbar oder Zeitlimit erreicht. Muster eingrenzen.',

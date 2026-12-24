@@ -1,6 +1,7 @@
+import type { SearchScope } from './projectSearchScope';
 import { codeLimit } from './codeFiles';
 
-export type FindOptions = { regex?: boolean; query: string; exact: boolean; word: boolean };
+export type FindOptions = SearchScope & { regex?: boolean; query: string; exact: boolean; word: boolean };
 export type Location = { captures?: import('./projectRegex').Captures; index: number; from: number; to: number };
 export type SearchReport = { hits: Location[]; truncated: boolean };
 export const hitLimit = 300;

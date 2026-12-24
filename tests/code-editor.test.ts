@@ -1,3 +1,4 @@
+import { searchScope, type SearchScope } from '../src/model/projectSearchScope.ts';
 import { samplePlot, validPlotCells } from '../src/model/functionPlot.ts';
 import { findSources, hitLimit, previewChanges } from '../src/model/projectSearch.ts';
 import { assembled, reconcile, type Conflict } from '../src/integrations/github/threeWay.ts';
@@ -1193,6 +1194,57 @@ test('add/add, edit/delete, empty files and oversized diff regions are explicit'
   }
   assert.deepEqual(reconcile('before', 'before', null), []);
   assert.deepEqual(reconcile('before', 'before', ''), ['']);
+});
+
+test('project search combines open buffers and Unicode path filters with exclusion precedence', () => {
+  const files = ['main.py', 'src/main.py', 'src/lib/Őrs.py', 'src/lib/test_a.py', 'src/lib/Őrs.R', 'vendor/main.py']
+    .map((name, i) => ({ id: String(i), name }));
+  const ids = (options: SearchScope) => searchScope(files, options, ['2', '4'])?.sources.map(file => file.id);
+  assert.deepEqual(ids({}), ['0', '1', '2', '3', '4', '5']);
+  assert.deepEqual(ids({ scope: 'open' }), ['0', '2', '4']);
+  assert.deepEqual(ids({ scope: 'current', include: '*.py' }), ['0']);
+  assert.deepEqual(ids({ scope: 'current', exclude: 'main.py' }), []);
+  assert.deepEqual(ids({ scope: 'open', include: 'src/**/*.py, *.R', exclude: '*.R' }), ['2']);
+  assert.deepEqual(ids({ include: 'src/*.py' }), ['1']);
+  assert.deepEqual(ids({ include: 'src/**/*.py', exclude: '**/test_?.py' }), ['1', '2']);
+  assert.deepEqual(ids({ include: 'main.py', exclude: 'vendor/' }), ['0', '1']);
+  assert.deepEqual(ids({ include: 'Őrs.*'.normalize('NFD') }), ['2', '4']);
+  assert.deepEqual(ids({ include: '?rs.r' }), []);
+  assert.deepEqual(ids({ include: 'src/**/lib/**/?rs.R' }), ['4']);
+});
+
+test('project search rejects ambiguous masks and treats regex metacharacters literally in paths', () => {
+  const files = [{ id: 'a', name: 'plot[1]+(A).py' }, { id: 'b', name: 'plot1A.py' }];
+  for (const mask of ['src//*.py', 'a**b', 'a,', '../lib', '/root', 'a'.repeat(257), 'a\\b']) {
+    assert.equal(searchScope(files, { include: mask }, []), undefined);
+    assert.equal(searchScope(files, { exclude: mask }, []), undefined);
+  }
+  assert.deepEqual(searchScope(files, { include: 'plot[1]+(A).*' }, [])?.sources, [files[0]]);
+  assert.deepEqual(searchScope(files, { include: '*a'.repeat(100) + 'b' }, [])?.sources, []);
+});
+
+test('filter before the hit limit and restore original project positions for literal and regex replacements', async () => {
+  const { matchPattern, substitution } = await import('../src/model/projectRegex.ts');
+  const files = [
+    { id: 'a', name: 'vendor/main.py', source: 'old1 '.repeat(hitLimit + 1) },
+    { id: 'b', name: 'src/main.py', source: '😀old2' },
+    { id: 'c', name: 'tests/main.py', source: 'old3' },
+    { id: 'd', name: 'src/sub/main.py', source: 'old4' },
+  ];
+  const options = { query: 'old', exact: true, word: false };
+  const scope = searchScope(files, { include: 'src/**/*.py' }, [])!;
+  const report = scope.restore(findSources(scope.sources, options));
+  assert.equal(report.truncated, false);
+  assert.deepEqual(report.hits, [{ index: 1, from: 2, to: 5 }, { index: 3, from: 0, to: 3 }]);
+  assert.deepEqual(previewChanges(files, report.hits.slice(1), 'new'), [{ id: 'd', before: 'old4', after: 'new4' }]);
+  const regex = matchPattern({ sources: scope.sources.map(file => file.source), options: { ...options, query: 'old([0-9])' } });
+  if (typeof regex === 'string') assert.fail(regex);
+  const hits = scope.restore(regex).hits;
+  assert.deepEqual(previewChanges(files, hits, hit => substitution(files[hit.index]!.source, hit, 'new_$1')!), [
+    { id: 'b', before: '😀old2', after: '😀new_2' }, { id: 'd', before: 'old4', after: 'new_4' },
+  ]);
+  const all = searchScope(files, {}, [])!;
+  assert.equal(all.restore(findSources(all.sources, options)).truncated, true);
 });
 
 test('source search preserves Unicode offsets and literal syntax and refuses unsafe replacement ranges', () => {

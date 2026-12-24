@@ -426,6 +426,15 @@
 }
 .omi-code-editor .code-search button { cursor: pointer; }
 .omi-code-editor .code-search .code-replace { background: #6d2130; color: white; }
+.omi-code-editor .code-search-filters label { flex-wrap: wrap; max-width: 100%; }
+.omi-code-editor .code-search-filters input { max-width: 100%; }
+.omi-code-editor .code-search-filters small { flex-basis: 100%; }
+.omi-code-editor .code-search-group > label {
+  padding: 4px;
+  background: #e7eef1;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .omi-code-editor .code-search ol { margin: 0; padding: 0; list-style: none; }
 .omi-code-editor .code-search li button {
   text-align: left;
