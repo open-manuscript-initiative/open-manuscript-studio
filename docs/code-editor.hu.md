@@ -113,7 +113,11 @@ Ha például a `math.ts` egy számot visszaadó `sum` függvényt exportál, a `
 
 Pythonban az elemző a projektben megadott importokat és álneveket, a függvények helyi neveit, az egyszerű típusjelöléseket és az osztályok közvetlenül megadott tagjait követi. Ha például a `lib.py` fájlban a `Report` osztálynak van egy `amount` metódusa, a `from lib import Report as R` és az `r = R()` sorok után az `r.am` végén a **Ctrl+Space** felajánlja az `amount` nevet. Az elemző a füleken lévő piszkozatokat is figyelembe veszi. A kódot nem futtatja. Külső csomagok, öröklés, dinamikus mezők és összetett típusok esetén hiányozhatnak találatok.
 
-Projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Ezek a műveletek Python-, JavaScript-, TypeScript-, JSX- és TSX-fájlokban érhetők el. A fájlváltás megőrzi a piszkozatot. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
+Projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Python-, JavaScript-, TypeScript-, JSX- és TSX-projektfájlokban mindkét parancs közvetlenül a böngészőben működik. A fájlváltás megőrzi a piszkozatot. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
+
+A többi futtatható nyelvnél párosítsd a **Helyi eszközök** panelen a frissített eszközkészletet, majd jelöld be a kereséshez szükséges társított fájlokat. A korábbi telepítést a konténerkép újraépítésével, a helyi híd újraindításával és új párosítással frissítheted. Az **F12** egyetlen definíciónál rögtön odaugrik, több lehetséges cél esetén listát mutat. A **Shift+F12** a nyelvi szerver által felismert használati helyeket keresi. A panel **Hivatkozások a kijelölt fájlokban** gombjával külön is kérheted a helyi szerver eredményét.
+
+A listában a fájlnév, a sor, az oszlop és egy rövid kódrészlet látható. A keresés az aktuális piszkozatot és a kijelölt fájlokat használja, a program futtatása nélkül. Szerkesztés vagy a fájlkijelölés módosítása után indíts új keresést. Legfeljebb 128 találat jelenik meg. Hiányzó függőségek, dinamikus hívások és többértelmű nevek esetén a lista hiányos lehet. A külső nyelvi szerverek képességei és az általuk indexelt fájlok köre eltérhet.
 
 ### Függvényparaméterek és dokumentáció
 
@@ -971,7 +975,7 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Kódkiegészítés | Ctrl+Space |
 | Gyorsjavítás és refaktorálás | Ctrl+. |
 | Paraméterek és dokumentáció | Ctrl+Shift+Space |
-| Definíció, hivatkozások a projektben | F12, Shift+F12 |
+| Definíció, hivatkozások a projektben vagy párosított nyelvi szerverrel | F12, Shift+F12 |
 | Azonosító átnevezése | F2 |
 | Aktuális cella futtatása nyitott munkafüzetben | Shift+Enter |
 | Egyszerű töréspont be- és kikapcsolása projektforrásban | F9 |

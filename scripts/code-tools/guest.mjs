@@ -50,13 +50,13 @@ export async function guest(job, root) {
   if (job.action === 'probe') return {
     version: 1, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
-    typePackages: true,
+    typePackages: true, references: true,
     observationServers: packageLanguages.filter(id => servers[id] === 'project'),
     typeServers: [...installed(), ...packageLanguages].filter(id => servers[id] === 'project'),
   };
   validate(job);
   const { files, language } = job;
-  const isLookup = ['inspect', 'complete'].includes(job.action) && Object.hasOwn(servers, language);
+  const isLookup = ['inspect', 'complete', 'references'].includes(job.action) && Object.hasOwn(servers, language);
   const semantic = isLookup && servers[language] === 'project' && installed().includes(language) &&
     (language !== 'python' || /\.pyw?$/i.test(files[0].name));
   const paths = files.map(file => join(root, file.name));
@@ -72,6 +72,11 @@ export async function guest(job, root) {
     return observe(job, root, entry, command);
   }
   if (isLookup) {
+    if (job.action === 'references' && semantic) {
+      if (!Number.isSafeInteger(job.position) || job.position < 0 || job.position > files[0].source.length)
+        throw Error('Invalid cursor');
+      return analyze(job, root, inspect);
+    }
     const result = await inspect(servers[language], root, job);
     if (!semantic) return result;
     const types = await analyze(job, root, inspect).catch(() => undefined);

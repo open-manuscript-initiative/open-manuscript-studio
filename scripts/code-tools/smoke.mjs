@@ -55,6 +55,11 @@ const c = 'int answer(void){return 42;}\nint main(){return answer();}';
 const info = await check('c', [['main.c', c]], 'inspect', c.indexOf('answer();') + 1);
 assert.ok(info.hover.includes('answer') && info.definitions.length);
 console.log('c symbol lookup OK');
+for (const language of ['c', 'cpp']) {
+  const uses = await check(language, [['lib.h', 'int total(void);'],
+    ['main.' + language, '#include "lib.h"\nint main(){return total();}']], 'references', 5);
+  assert.deepEqual(uses.references.map(hit => hit.index), [1], language);
+}
 
 const shell = 'answer() { echo 42; }\nanswer';
 const symbol = await check('shell', [['main.sh', shell]], 'inspect', shell.lastIndexOf('answer') + 1);
@@ -72,7 +77,9 @@ for (const [language, [ext, source, library, name]] of Object.entries(examples))
   if (language === 'sql') assert.match(info.hover, /declared INTEGER/);
   const completion = await check(language, files, 'complete', position);
   assert.ok(completion.items.some(item => item.insert === name), language);
-  console.log(language, 'project definition and completion OK');
+  const uses = await check(language, files, 'references', position);
+  assert.deepEqual(uses.references.map(hit => hit.index), [0], language);
+  console.log(language, 'project definition, references and completion OK');
 }
 
 for (const [language, ext, source, lib, type, warning] of semanticExamples) {

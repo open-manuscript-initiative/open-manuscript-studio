@@ -2907,3 +2907,48 @@ test('runtime types feed automatic completion without another request and reset 
   await expect(dialog.locator('.cm-completionDetail').filter({ hasText: 'Runtime ·' })).toHaveCount(0);
   expect(calls).toEqual(['probe', 'inspect', 'observe']);
 });
+
+test('paired F12 and Shift+F12 open selected files, highlight uses and discard stale results', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      version: 1, servers: ['powershell'], compilers: ['powershell'], references: true,
+    } });
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
+    expect(job.position).toBe(1);
+    if (job.action === 'references') return route.fulfill({ headers, json: { status: 'done', truncated: false,
+      references: [0, 1].map(line => ({ index: 0, position: { line, character: 0 }, end: { line, character: 9 } })) } });
+    return route.fulfill({ headers, json: { status: 'done', hover: 'Get-Total',
+      definitions: [{ index: 1, position: { line: 0, character: 9 } }],
+      diagnostics: [{ position: { line: 0, character: 0 }, message: 'unrelated' }] } });
+  });
+  await createProject(page, [['main.ps1', 'Get-Total 1\nGet-Total 2'], ['calc.ps1', 'function Get-Total { 42 }'],
+    ['omit.ps1', 'Get-Total 3']]);
+  const { code, dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('e'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const panel = dialog.locator('.code-local');
+  await panel.getByLabel('calc.ps1').check();
+  await dialog.getByRole('button', { name: /Close tool/ }).click();
+  await code.press('Control+Home');
+  await code.press('ArrowRight');
+  expect(calls).toEqual(['probe']);
+  await code.press('Shift+F12');
+  const second = panel.getByRole('button', { name: /main\.ps1:2:1.*Get-Total 2/ });
+  await second.click();
+  await page.keyboard.type('Test');
+  await expect(code.locator('.cm-line').nth(1)).toHaveText('Test 2');
+  await expect(second).toHaveCount(0);
+  await code.press('Control+Home');
+  await code.press('ArrowRight');
+  await code.press('F12');
+  await expect(dialog.getByLabel('File name')).toHaveValue('calc.ps1');
+  expect(calls).toEqual(['probe', 'references', 'inspect']);
+});

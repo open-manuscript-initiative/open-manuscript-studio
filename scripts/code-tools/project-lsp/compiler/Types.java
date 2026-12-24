@@ -46,7 +46,9 @@ public final class Types {
             }
             var task = (JavacTask) compiler.getTask(null, manager, errors,
                 List.of("--release", "17", "-proc:none", "-implicit:none"), null, files);
-            var unit = task.parse().iterator().next();
+            var units = new ArrayList<CompilationUnitTree>();
+            task.parse().forEach(units::add);
+            var unit = units.get(0);
             task.analyze();
             var trees = Trees.instance(task);
             var positions = trees.getSourcePositions();
@@ -65,6 +67,46 @@ public final class Types {
             var path = best[0];
             if (path != null) {
                 var element = trees.getElement(path);
+                if (args[1].equals("references")) {
+                    if (element == null || trees.getPath(element) == null) return;
+                    String name = element.getSimpleName().toString();
+                    int left = pos, right = pos;
+                    while (left > 0 && Character.isJavaIdentifierPart(source.charAt(left - 1))) left--;
+                    while (right < source.length() && Character.isJavaIdentifierPart(source.charAt(right))) right++;
+                    if (name.isEmpty() || !source.substring(left, right).equals(name)) return;
+                    // Scan uses only. Declaration names are not IdentifierTree nodes.
+                    int[] count = {0};
+                    for (var file : units) {
+                        int index = paths.indexOf(Path.of(file.getSourceFile().toUri()));
+                        if (index < 0 || count[0] >= 129) continue;
+                        var text = file.getSourceFile().getCharContent(true).toString();
+                        new TreePathScanner<Void,Void>() {
+                            void visitName(Tree tree, CharSequence label) {
+                                if (count[0] >= 129 || !name.contentEquals(label) ||
+                                    !element.equals(trees.getElement(getCurrentPath()))) return;
+                                int end = (int) positions.getEndPosition(file, tree);
+                                int start = end - name.length();
+                                if (start >= 0 && text.startsWith(name, start)) {
+                                    send("reference", index, start, end);
+                                    count[0]++;
+                                }
+                            }
+                            public Void visitIdentifier(IdentifierTree tree, Void v) {
+                                visitName(tree, tree.getName());
+                                return null;
+                            }
+                            public Void visitMemberSelect(MemberSelectTree tree, Void v) {
+                                visitName(tree, tree.getIdentifier());
+                                return super.visitMemberSelect(tree, v);
+                            }
+                            public Void visitMemberReference(MemberReferenceTree tree, Void v) {
+                                visitName(tree, tree.getName());
+                                return super.visitMemberReference(tree, v);
+                            }
+                        }.scan(file, null);
+                    }
+                    return;
+                }
                 TypeMirror type = trees.getTypeMirror(path);
                 if (element != null && element.getKind() == ElementKind.METHOD && path.getParentPath() != null &&
                     path.getParentPath().getLeaf() instanceof MethodInvocationTree) {

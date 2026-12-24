@@ -340,8 +340,8 @@ export function semantics(language, symbols, libraries) {
     }
   }
 
-  function receiverAt(token, name) {
-    currentUri = activeUri;
+  function receiverAt(token, name, uri = activeUri) {
+    currentUri = uri;
     for (let n = token, i = 0; n && i < 6; n = n.parent, i++) {
       if (!access.has(n.type) && !calls.has(n.type)) continue;
       const item = expression(n);
@@ -349,5 +349,5 @@ export function semantics(language, symbols, libraries) {
     }
   }
 
-  return { capture, visit, callAt, receiverAt, resolve: () => resolver(language, symbols, { checks, branches, modules, guards, readers, libraries, imports, writes }, types) };
+  return { capture, visit, callAt, receiverAt, imports, resolve: () => resolver(language, symbols, { checks, branches, modules, guards, readers, libraries, imports, writes }, types) };
 }

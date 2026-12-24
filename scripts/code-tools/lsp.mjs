@@ -7,6 +7,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const maxMessage = 4 * 1024 * 1024;
+const scriptIds = new Map([
+  ['js', 'javascript'], ['mjs', 'javascript'], ['cjs', 'javascript'], ['jsx', 'javascriptreact'],
+  ['ts', 'typescript'], ['mts', 'typescript'], ['cts', 'typescript'], ['tsx', 'typescriptreact'],
+]);
+const siblingExtensions = {
+  python: extensions.python, c: ['c', 'h'], cpp: ['cpp', 'cc', 'cxx', 'c', 'hpp', 'h'],
+  shell: ['sh', 'bash'], rust: ['rs'], go: ['go'],
+};
 
 // Content-Length counts UTF-8 bytes, not JS characters. Accept fragmented
 // headers and coalesced notifications without parsing partial JSON.
@@ -76,7 +84,7 @@ export async function inspect(command, root, { action, files, language, position
   // can return an empty result even for a field in the current file.
   const loadingRust = command[0] === 'rust-analyzer';
   const indexed = Promise.withResolvers();
-  const pyright = command[1]?.endsWith('/pyright/langserver.index.js');
+  const pyright = command[1]?.endsWith('/pyright/langserver.index.js') === true;
   const published = Promise.withResolvers();
   let diagnostics = [];
   let serial = 0, failed = false;
@@ -118,7 +126,7 @@ export async function inspect(command, root, { action, files, language, position
     }
     const job = pending.get(message.id);
     pending.delete(message.id);
-    if (job && project && message.error) job.reject(Error('Project indexing failed'));
+    if (job && (project || action === 'references') && message.error) job.reject(Error('Project indexing failed'));
     else if (job) job.resolve(message.result);
   });
   child.stdout.on('data', chunk => { try { receive(chunk); } catch { stop(); } });
@@ -128,6 +136,7 @@ export async function inspect(command, root, { action, files, language, position
   const timer = setTimeout(stop, 38000);
   try {
     const init = await request('initialize', { processId: null, rootUri, workspaceFolders: folders,
+      ...(command[0] === 'clangd' && language === 'c' && { initializationOptions: { fallbackFlags: ['-xc'] } }),
       ...(loadingRust && { initializationOptions: { cargo: { buildScripts: { enable: false } }, procMacro: { enable: false } } }),
       capabilities: { ...(loadingRust && { experimental: { serverStatusNotification: true } }),
         general: { positionEncodings: ['utf-16'] }, workspace: { workspaceFolders: true },
@@ -135,9 +144,21 @@ export async function inspect(command, root, { action, files, language, position
     const caps = init?.capabilities;
     if (!caps || (caps.positionEncoding && caps.positionEncoding !== 'utf-16')) throw Error('Unsupported LSP');
     send({ method: 'initialized', params: {} });
-    const languageId = ({ jsx: 'javascriptreact', tsx: 'typescriptreact', shell: 'shellscript' })[language] ?? language;
+    const activeId = ({ jsx: 'javascriptreact', tsx: 'typescriptreact', shell: 'shellscript' })[language] ?? language;
+    const opened = [];
     for (const [i, file] of files.entries()) {
-      if (i && (!project || packages.excluded.has(file.name) || !extensions[language].includes(file.name.split('.').pop().toLowerCase()))) continue;
+      let languageId = activeId;
+      if (i) {
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (project) {
+          if (packages.excluded.has(file.name) || !extensions[language].includes(ext)) continue;
+        } else if (action !== 'references') continue;
+        else if (command[0] === 'typescript-language-server') {
+          if (!scriptIds.has(ext)) continue;
+          languageId = scriptIds.get(ext);
+        } else if (!siblingExtensions[language]?.includes(ext)) continue;
+      }
+      opened.push(locations[i]);
       send({ method: 'textDocument/didOpen', params: { textDocument: {
         uri: locations[i], languageId, text: file.source, version: 1,
         ...(project && { library: packages.libraries.get(file.name) }),
@@ -145,6 +166,31 @@ export async function inspect(command, root, { action, files, language, position
     }
     if (loadingRust) await Promise.race([indexed.promise, delay(12000, undefined, { ref: false })]);
     const params = { textDocument: { uri }, position: cursor };
+    if (action === 'references') {
+      if (!caps.referencesProvider) return { status: 'unsupported' };
+      // clangd indexes each open document asynchronously. Wait for the
+      // sibling ASTs before querying uses from a header or another unit.
+      if (command[0] === 'clangd' && caps.documentSymbolProvider) {
+        await Promise.all(opened.slice(1).map(uri => request('textDocument/documentSymbol', { textDocument: { uri } })));
+      }
+      if (pyright) await Promise.race([published.promise, delay(4000, undefined, { ref: false })]);
+      // Pyright removes the cursor occurrence when includeDeclaration is
+      // false. Ask for the full list and remove the resolved definition.
+      const definitions = pyright ? [await request('textDocument/definition', params)].flat() : [];
+      const rows = await request('textDocument/references', { ...params, context: { includeDeclaration: pyright } });
+      // Only selected buffers may become navigation targets.
+      const indices = new Map(locations.map((location, i) => [location, i]));
+      const references = [];
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const index = indices.get(row?.uri);
+        if (index === undefined || (project && packages.excluded.has(files[index].name)) || !row.range?.start || !row.range.end) continue;
+        if (definitions.some(d => d?.uri === row.uri && d.range?.start?.line === row.range.start.line &&
+            d.range.start.character === row.range.start.character)) continue;
+        if (references.length === 128) return { status: 'done', references, truncated: true };
+        references.push({ index, position: row.range.start, end: row.range.end });
+      }
+      return { status: 'done', references, truncated: false };
+    }
     if (action === 'complete') {
       const result = caps.completionProvider && await request('textDocument/completion', { ...params, context: { triggerKind: 1 } });
       return { status: 'done', items: completionItems(result) };

@@ -36,6 +36,18 @@ export async function analyze(job, root, inspect) {
   const [cmd, ...args] = commands[language];
   const { stdout } = await execute(cmd, [...args, String(position), action, ...indices.map(i => join(root, files[i].name))],
     { timeout: 24000, killSignal: 'SIGKILL', maxBuffer: 256 * 1024, cwd: bin });
+  if (action === 'references') {
+    const references = [];
+    for (const row of stdout.split('\n')) {
+      const [kind, file, start, end] = row.split('\t');
+      if (kind !== 'reference' || indices[file] === undefined) continue;
+      const index = indices[file], source = files[index].source;
+      if (!(+start >= 0 && +end > +start && +end <= source.length)) continue;
+      if (references.length === 128) return { status: 'done', references, truncated: true };
+      references.push({ index, position: point(source, +start), end: point(source, +end) });
+    }
+    return { status: 'done', references, truncated: false };
+  }
   const result = { hover: '', diagnostics: [], ranges: [], items: [] };
   for (const row of stdout.split('\n')) {
     const [kind, a, b, text] = row.split('\t');

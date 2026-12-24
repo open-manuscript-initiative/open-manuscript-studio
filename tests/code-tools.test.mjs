@@ -36,7 +36,8 @@ test('loopback requires the exact origin, path, key and a supported operation', 
   assert.equal((await post({}, 'probe', '?key=x')).status, 403);
   assert.equal((await post({}, 'shell')).status, 400);
   assert.deepEqual(await (await post()).json(), { version: 1 });
-  assert.deepEqual(jobs, [{ action: 'probe' }]);
+  assert.equal((await post({}, 'references')).status, 200);
+  assert.deepEqual(jobs, [{ action: 'probe' }, { action: 'references' }]);
 });
 
 test('local Docker job accepts source on stdin only and removes its own container on stop', async t => {

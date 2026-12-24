@@ -338,6 +338,11 @@ for (const [id, ext, pkg, main, src, symbol, expected] of packageExamples) {
     assert.ok(info.hover.includes(pkg + '@2.0.0'));
     const completion = await query(id, files, position, 'complete');
     assert.ok(completion.items.some(i => i.label === symbol && i.detail.includes(pkg + '@2.0.0')), JSON.stringify(completion));
+    const uses = await query(id, files, position, 'references');
+    const before = main.slice(0, main.lastIndexOf(symbol)).split('\n');
+    assert.ok(uses.references.some(hit => hit.index === 0 && hit.position.line === before.length - 1 &&
+      hit.position.character === before.at(-1).length), JSON.stringify(uses));
+    assert.ok(uses.references.every(hit => hit.index !== 2));
     const switched = await query(id, pinnedSources(id, ext, pkg, main, src, '1.0.0'), position);
     assert.deepEqual(switched.definitions.map(d => d.index), [2]);
     assert.ok(switched.hover.includes(pkg + '@1.0.0'));
@@ -564,4 +569,59 @@ test('observation hints are scoped to one SQL statement and require complete non
   assert.deepEqual(empty.types, []);
   assert.equal(empty.hints, undefined);
   assert.equal((await sample('SELECT value AS result FROM json_each(\'' + JSON.stringify(Array(257).fill(1)) + '\');')).hints, undefined);
+});
+
+for (const [language, [ext, source, library, name]] of Object.entries(examples)) {
+  test(language + ' references resolve from either side of a file boundary and omit the declaration', async () => {
+    const caller = ['main.' + ext, source];
+    const declaration = [language === 'python' ? 'calc.py' : 'lib/Calc.' + ext, library];
+    const start = source.indexOf(name);
+    const line = source.slice(0, start).split('\n').length - 1;
+    const character = start - source.lastIndexOf('\n', start - 1) - 1;
+    for (const index of [0, 2]) {
+      const pairs = [caller, ['ignored.txt', source], declaration];
+      const result = await query(language, index ? pairs.reverse() : pairs,
+        index ? library.indexOf(name) + 1 : start + 1, 'references');
+      assert.deepEqual(result, { status: 'done', truncated: false, references: [
+        { index, position: { line, character }, end: { line, character: character + name.length } },
+      ] }, 'caller index ' + index);
+    }
+  });
+}
+
+test('references skip ambiguous names, comments and quoted text, retaining case and UTF-16 offsets', async () => {
+  const cmd = 'function Get-Total { 42 }';
+  const line = '"😀"; get-total';
+  const data = await query('powershell', [['lib.ps1', cmd],
+    ['calls.ps1', '# Get-Total\r\n"Get-Total"\r\n' + line]], 11, 'references');
+  assert.deepEqual(data.references, [{ index: 1, position: { line: 2, character: line.indexOf('get') },
+    end: { line: 2, character: line.length } }]);
+  const ruby = await query('ruby', [['main.rb', 'total(1)'], ['one.rb', 'def total(a)\n a\nend'],
+    ['two.rb', 'def total(a)\n a\nend']], 2, 'references');
+  assert.deepEqual(ruby.references, []);
+});
+
+test('references select just the resolved overload in javac and Roslyn', async () => {
+  for (const [language, ext, type] of [['java', 'java', 'String'], ['csharp', 'cs', 'string']]) {
+    const source = 'class Calc { static int total(int x) { return x; } static int total(' + type +
+      ' x) { return 1; } int n = total(2) + total("ok"); }';
+    const result = await query(language, [['Calc.' + ext, source]], source.indexOf('total') + 1, 'references');
+    const start = source.indexOf('total(2)');
+    assert.deepEqual(result.references, [{ index: 0, position: { line: 0, character: start },
+      end: { line: 0, character: start + 5 } }], language);
+  }
+});
+
+test('references retain original file indices for pinned inputs and report truncation', async () => {
+  const files = [['main.ps1', 'Get-Total\n'.repeat(130)], ['omi.lock.json', '{"types":{"powershell":{"Stats":"2.0.0"}}}'],
+    ['vendor/powershell/Stats/1.0.0/stats.ps1', 'function Get-Total { 0 }\nGet-Total'],
+    ['vendor/powershell/Stats/2.0.0/stats.ps1', 'function Get-Total { 1 }']];
+  const result = await query('powershell', files, 1, 'references');
+  assert.equal(result.references.length, 128);
+  assert.equal(result.truncated, true);
+  files[0][1] = 'Get-Total';
+  files.push(['other.ps1', 'Get-Total']);
+  const small = await query('powershell', files, 1, 'references');
+  assert.deepEqual(small.references.map(hit => hit.index), [0, 4]);
+  assert.equal(small.truncated, false);
 });
