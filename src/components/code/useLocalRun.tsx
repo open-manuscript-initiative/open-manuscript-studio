@@ -1,3 +1,5 @@
+import { codeTools } from '../../i18n/codeTools';
+import { runTools, compiledLanguages, type Toolchain } from './runtime/toolchain';
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { development } from '../../i18n/development';
 import { Timer, ArrowRight, Play, Square, X } from 'lucide-react';
@@ -14,6 +16,7 @@ type Status = Result['status'] | 'preparing' | 'running' | 'unavailable' | 'stop
 const subscribeNone = () => () => {};
 const current = () => true;
 interface Run {
+  tools?: Toolchain;
   measurements?: Result['measurements'];
   project?: Job['project'];
   inputs?: string[];
@@ -28,7 +31,7 @@ export function useLocalRun(
   locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) => void,
   destination?: CodeTarget, rerun = false, files?: SourceUnit[],
   review?: { label: string; open: (sources: SourceUnit[], output: string, inputs: string[]) => void },
-  allowPublication = true,
+  allowPublication = true, external?: Toolchain, openTools?: () => void,
 ) {
   // Keep the draft first for editing and result links. Only the worker snapshot
   // is reordered. Choose by block ID so a rename cannot redirect a run.
@@ -40,12 +43,14 @@ export function useLocalRun(
   const length = entry?.source.length ?? doc.length;
   const workspace = destination?.workspace;
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
-  const ready = !stale && (!preview || !!entry) && canRun(language) && length > 0;
+  const native = !preview && compiledLanguages.includes(language);
+  const tools = native ? external : undefined;
+  const ready = !stale && (!preview || !!entry) && (canRun(language) || native) && length > 0;
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);
   const [last, setLast] = useState<Run | undefined>(() => destination?.reviewedRun && project &&
     destination.sourceId === entry?.id ? { ...destination.reviewedRun, status: 'done', doc, language, project } : undefined);
-  const result = !stale && last?.doc === doc && last.language === language && last.project === project ? last : undefined;
+  const result = !stale && last?.doc === doc && last.language === language && last.project === project && last.tools === tools ? last : undefined;
   // Switching back to a previous language must not restore an aborted run.
   if (last && !result) setLast(undefined);
   const running = result?.status === 'preparing' || result?.status === 'running';
@@ -53,11 +58,11 @@ export function useLocalRun(
   useLayoutEffect(() => () => {
     active.current?.abort();
     active.current = null;
-  }, [doc, language, project, stale]);
+  }, [doc, language, project, stale, tools]);
 
   const dev = development(locale);
   const stats = result?.measurements;
-  const publish = (status: Status, output = '', inputs?: string[], measurements?: Result['measurements']) => setLast({ measurements, doc, language, status, output, project, inputs });
+  const publish = (status: Status, output = '', inputs?: string[], measurements?: Result['measurements']) => setLast({ tools, measurements, doc, language, status, output, project, inputs });
   function stop() {
     active.current?.abort();
     active.current = null;
@@ -66,13 +71,17 @@ export function useLocalRun(
 
   async function run(measure = false) {
     if (!ready || active.current) return;
+    if (native && !tools) { openTools?.(); return; }
     if (length > maxSource) return publish('tooLarge');
     const controller = new AbortController();
     const { signal } = controller;
     active.current = controller;
     publish('preparing');
     try {
-      const result = await runLocalSource(language, entry?.source ?? doc.toString(), signal, compiled, () => publish('running'), project, false, false, 0, measure);
+      if (tools) publish('running');
+      const result = tools ? await runTools(tools, language, signal)
+        : canRun(language) ? await runLocalSource(language, entry?.source ?? doc.toString(), signal, compiled, () => publish('running'), project, false, false, 0, measure)
+        : { status: 'unavailable' as const };
       if (!signal.aborted) publish(result.status, 'output' in result ? result.output : '', 'inputs' in result ? result.inputs : undefined,
         'measurements' in result ? result.measurements : undefined);
     } catch {
@@ -95,11 +104,13 @@ export function useLocalRun(
   const transfer = preview && usesDraft && result?.status === 'done' && result.output.trim() &&
     result.inputs && project && review && { project, review, output: result.output, inputs: result.inputs };
   const action = rerun && !preview ? copy.rerun : copy.run;
-  const title = stale ? copy.stale : canRun(language)
+  const connect = native && !tools;
+  const runText = connect ? codeTools(locale).setupRun : action;
+  const title = stale ? copy.stale : connect ? codeTools(locale).setup : canRun(language) || native
     ? (entry ? copy.projectRun + ' · ' + entry.name : action) + ' (Ctrl/⌘ + Enter)' : copy.supported;
   return {
     run,
-    runLabel: ready && !running ? action + (entry ? ' · ' + entry.name : '') : undefined,
+    runLabel: ready && !running ? runText + (entry ? ' · ' + entry.name : '') : undefined,
     entryId,
     selectEntry: !stale && !running ? (id: string) => {
       if (!workspace?.current()) return;
@@ -125,15 +136,17 @@ export function useLocalRun(
       <div className="code-run-action" title={language === 'r' ? dev.r : title}>
         {canRun(language) && <button type="button" aria-label={dev.profile} title={dev.profile}
           disabled={!ready} onClick={() => void run(true)}><Timer size={16} aria-hidden="true" /></button>}
-        <button type="button" className="code-run" aria-label={action} disabled={!ready}
-          onClick={() => void run()}><Play aria-hidden="true" size={16} />{action}</button>
+        <button type="button" className="code-run" aria-label={runText} disabled={!ready}
+          onClick={() => void run()}><Play aria-hidden="true" size={16} />{runText}</button>
       </div>
     ),
     panel: result && (
       <section className="code-output" aria-label={copy.output} data-state={result.status}>
         <div>
           <strong>{copy.output}{entry && ' · ' + entry.name}</strong>
-          <span role="status">{copy[result.status]}</span>
+          <span role="status">{native && result.status === 'unavailable' ? codeTools(locale).error :
+            native && result.status === 'timeout' ? codeTools(locale).timeout :
+            native && result.status === 'tooLarge' ? codeTools(locale).invalid : copy[result.status]}</span>
           {!running && <button type="button" aria-label={copy.clearOutput} title={copy.clearOutput}
             onClick={() => setLast(undefined)}><X size={16} /></button>}
         </div>

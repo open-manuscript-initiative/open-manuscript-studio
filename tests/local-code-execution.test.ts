@@ -609,3 +609,52 @@ test('SQLite explains only the final query against disposable project setup', as
     assert.equal((await execute({ language: 'sql', module, source: invalid, explain: true })).status, 'failed');
   }
 });
+
+test('local tools pair without source and transmit only selected buffers to loopback', async t => {
+  const { connectTools, runTools, sources } = await import('../src/components/code/runtime/toolchain.ts');
+  const key = 'a'.repeat(64);
+  const calls: unknown[] = [];
+  const { signal } = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, 'http://127.0.0.1:39761/v1');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + key);
+    const job = JSON.parse(String(init.body));
+    calls.push(job);
+    return Response.json(job.action === 'probe'
+      ? { version: 1, servers: ['cpp'], compilers: ['c', 'cpp', 'rust', 'julia'] }
+      : { status: 'done', output: '42', inputs: ['not-sent.cpp'] });
+  });
+  await assert.rejects(connectTools('bad', signal));
+  const pairing = await connectTools(key, signal);
+  const main = { name: 'main.cpp', language: 'cpp' as const, source: 'int main(){}', id: 'secret' };
+  const sibling = { ...main, name: 'sum.hpp', source: 'int sum();' };
+  const files = [main, sibling];
+  assert.equal(sources([main, main]), undefined);
+  assert.equal(sources([{ ...main, name: '../main.cpp' }]), undefined);
+  const tools = { pairing, files, lsp: false };
+  assert.deepEqual(await runTools(tools, 'rust', signal), { status: 'unavailable' });
+  assert.deepEqual(await runTools(tools, 'cpp', signal), { status: 'done', output: '42', inputs: ['sum.hpp'] });
+  assert.deepEqual(calls, [{ action: 'probe' }, { action: 'run', language: 'cpp',
+    files: [{ name: main.name, source: main.source }, { name: sibling.name, source: sibling.source }] }]);
+});
+
+test('LSP navigation rejects unknown files, out-of-range positions and split surrogate pairs', async t => {
+  const { inspectTools, completeTools, lspOffset } = await import('../src/components/code/runtime/toolchain.ts');
+  const files = ['main.c', 'sum.h'].map(name => ({ name, source: '😀\nabc', language: 'c' as const }));
+  const tools = { files, lsp: true, pairing: { key: 'b'.repeat(64), servers: ['c'] } };
+  const { signal } = new AbortController();
+  const position = { line: 1, character: 2 };
+  assert.equal(lspOffset(files[0]!.source, { line: 0, character: 1 }), undefined);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    status: 'done', hover: 'int sum', definitions: [{ index: 1, position }, { index: 9, position }],
+    diagnostics: [{ position: { line: 0, character: 3 }, message: 'invalid' }, { position, message: 'warning' }],
+    items: [{ label: 'sum', detail: 'int', insert: 'sum' }, { label: 'bad', detail: '', insert: 'a\nb' }],
+  }));
+  await assert.rejects(inspectTools(tools, 7, signal));
+  assert.deepEqual(await inspectTools(tools, 5, signal), { hover: 'int sum', links: [
+    { label: 'sum.h', index: 1, line: 2, offset: 5 }, { label: 'warning', index: 0, line: 2, offset: 5 },
+  ] });
+  assert.deepEqual((await completeTools(tools, 5, signal)).map(o => o.apply), ['sum']);
+});

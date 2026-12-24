@@ -2723,3 +2723,44 @@ test('project guide follows dependencies and documents Python declarations', asy
   await expect(docs.locator('pre')).toContainText('Imports** · lib.py');
   await expect(docs.getByRole('button', { name: 'Save Markdown' })).toBeEnabled();
 });
+
+test('local C++ tools require pairing and explicit requests, then forget the key on disconnect', async ({ page }) => {
+  const actions: string[] = [];
+  const key = 'b'.repeat(64);
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(req.headers().authorization).toBe('Bearer ' + key);
+    const job = req.postDataJSON();
+    actions.push(job.action);
+    if (job.action === 'probe') {
+      expect(job).toEqual({ action: 'probe' });
+      return route.fulfill({ headers, json: { version: 1, servers: ['cpp'], compilers: ['c', 'cpp', 'rust', 'julia'] } });
+    }
+    expect(job.files).toHaveLength(1);
+    expect(job.language).toBe('cpp');
+    if (job.action === 'inspect') return route.fulfill({ headers,
+      json: { status: 'done', hover: 'int main()', definitions: [], diagnostics: [] } });
+    return route.fulfill({ headers, json: { status: 'done', output: '42' } });
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, language, replace } = controls(page);
+  await language.selectOption('cpp');
+  await replace('int main(){}');
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  const tools = dialog.locator('.code-local').filter({ has: page.locator('input[type=password]') });
+  await tools.getByLabel('Pairing key').fill(key);
+  await tools.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(dialog.getByText('Local tools connected', { exact: true })).toBeVisible();
+  expect(actions).toEqual(['probe']);
+  await dialog.getByRole('button', { name: 'Inspect at cursor' }).click();
+  await expect(dialog.locator('.code-local pre')).toHaveText('int main()');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.locator('.code-output')).toContainText('42');
+  expect(actions).toEqual(['probe', 'inspect', 'run']);
+  await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(dialog.getByLabel('Pairing key')).toHaveValue('');
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+});

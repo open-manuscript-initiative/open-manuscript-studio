@@ -3,6 +3,8 @@ import { sha256HexSync } from './stateDigest';
 import type { OmiCodeRun } from '../types/omi';
 
 const engines = new Map([
+  ['c', 'omi-code-tools:1 · GCC C17'], ['cpp', 'omi-code-tools:1 · GCC C++20'],
+  ['rust', 'omi-code-tools:1 · rustc 2021 edition'], ['julia', 'omi-code-tools:1 · Julia 1.10'],
   ['r', 'R numeric subset 1 · python-wasi 3.12.0'], ['python', 'python-wasi 3.12.0'], ['lua', 'lua-wasi 5.4.6'], ['sql', 'sqlite-wasi 3.44.2'],
   ['javascript', 'quickjs-wasi 3.10.0'], ['typescript', 'quickjs-wasi 3.10.0 + sucrase 3.35.1'],
 ]);

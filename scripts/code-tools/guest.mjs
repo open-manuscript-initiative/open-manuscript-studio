@@ -1,0 +1,82 @@
+// Runs inside the disposable tool image. The broker never imports this module.
+import { spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { inspect } from './lsp.mjs';
+
+const servers = JSON.parse(readFileSync(new URL('servers.json', import.meta.url), 'utf8'));
+const compilers = ['c', 'cpp', 'rust', 'julia'];
+const limit = 65536;
+
+function validate(job) {
+  if (!Array.isArray(job.files) || !job.files.length || job.files.length > 256) throw Error('Invalid project');
+  let size = 0;
+  const seen = new Set();
+  for (const { name, source } of job.files) {
+    if (typeof name !== 'string' || name.length > 255 || name.split('/').length > 9 ||
+        name.split('/').some(part => !part || part.startsWith('.') || part.endsWith('.') || part.trim() !== part ||
+          /[\\:*?"<>|\p{Cc}\p{Cf}]/u.test(part)) || seen.has(name) ||
+        typeof source !== 'string' || source.includes('\0') || Buffer.byteLength(source) > 262144) throw Error('Invalid source');
+    seen.add(name);
+    size += Buffer.byteLength(source);
+  }
+  if (size > 4194304) throw Error('Project too large');
+}
+
+function command(program, args, cwd) {
+  return new Promise(resolve => {
+    const child = spawn(program, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let bytes = 0;
+    function write(chunk) {
+      if (bytes > limit) return;
+      chunks.push(chunk.subarray(0, limit - bytes));
+      bytes += chunk.length;
+      if (bytes > limit) child.kill('SIGKILL');
+    }
+    child.stdout.on('data', write);
+    child.stderr.on('data', write);
+    child.on('error', () => resolve({ status: 'unavailable' }));
+    child.on('close', code => resolve({
+      status: bytes > limit ? 'overflow' : code === 0 ? 'done' : 'failed', output: Buffer.concat(chunks).toString(),
+    }));
+  });
+}
+
+export async function guest(job, root) {
+  if (job.action === 'probe') return { version: 1, servers: Object.keys(servers), compilers };
+  validate(job);
+  const { files, language } = job;
+  const paths = files.map(file => join(root, file.name));
+  for (const [i, path] of paths.entries()) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, files[i].source, { flag: 'wx' });
+  }
+  const entry = paths[0];
+  if (['inspect', 'complete'].includes(job.action) && Object.hasOwn(servers, language)) {
+    return inspect(servers[language], root, job);
+  }
+  if (job.action !== 'run' || !compilers.includes(language)) throw Error('Unsupported request');
+  if (language === 'julia') return command('julia', ['--startup-file=no', '--history-file=no', entry], root);
+  const binary = join(root, '.program');
+  const cpp = language === 'cpp';
+  const units = [entry, ...paths.slice(1).filter(p => (cpp ? /\.(?:cpp|cc|c)$/i : /\.c$/i).test(p))];
+  const compiled = language === 'rust'
+    ? await command('rustc', ['--edition=2021', '--crate-name', 'studio', entry, '-o', binary], root)
+    : await command(cpp ? 'g++' : 'gcc', [cpp ? '-std=c++20' : '-std=c17', '-x', cpp ? 'c++' : 'c',
+      ...units, '-o', binary, '-lm'], root);
+  if (compiled.status !== 'done') return compiled;
+  return command(binary, [], root);
+}
+
+if (process.argv[1] === '/opt/omi/guest.mjs' && process.cwd() === '/work') {
+  const timer = setTimeout(() => process.exit(1), 48000);
+  try {
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    const result = await guest(JSON.parse(Buffer.concat(chunks).toString()), '/work');
+    process.stdout.write(JSON.stringify(result));
+  } catch {
+    process.stdout.write(JSON.stringify({ status: 'failed', output: 'Invalid project or unavailable tool' }));
+  } finally { clearTimeout(timer); }
+}

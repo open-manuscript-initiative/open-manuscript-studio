@@ -1,3 +1,6 @@
+import { ToolchainPanel } from './ToolchainPanel';
+import { codeTools } from '../../i18n/codeTools';
+import { compiledLanguages, type Pairing, type Toolchain } from './runtime/toolchain';
 import { BookmarkPanel, bookmarkGutter } from './BookmarkPanel';
 import { toggleBookmark, type Bookmark, type BookmarkSession } from './bookmarks';
 import { runRecord } from '../../model/runRecord';
@@ -37,7 +40,7 @@ import { createPortal } from 'react-dom';
 import { FunctionPlotEditor } from '../FunctionPlotEditor';
 import { plotCopy } from '../../i18n/functionPlot';
 import { plotSource } from './plotSource';
-import { Bookmark as BookmarkIcon, PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Cable, Bookmark as BookmarkIcon, PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -96,6 +99,7 @@ export default function CodeEditor(props: Props) {
   const [trail, setTrail] = useState(emptyTrail);
   const [automatic, setAutomatic] = useState(true);
   const [textSize, setTextSize] = useState(15);
+  const [pairing, pair] = useState<Pairing>();
   const [preferences, showPreferences] = useState(false);
   const [compact, setCompact] = useState(false);
   const [marks, setMarks] = useState<Bookmark[]>([]);
@@ -109,13 +113,14 @@ export default function CodeEditor(props: Props) {
   return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
     textSize={textSize} setTextSize={setTextSize} preferences={preferences} showPreferences={showPreferences}
     compact={compact} setCompact={setCompact} store={store} onClose={() => { store?.close(); props.onClose(); }}
-    testHistory={testHistory} bookmarks={bookmarks} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
+    pairing={pairing} pair={pair} testHistory={testHistory} bookmarks={bookmarks} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
+function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
   automatic, setAutomatic, textSize, setTextSize, preferences, showPreferences, compact, setCompact }:
   Props & {
     store: ReturnType<typeof useRecoveryStore>;
+    pairing?: Pairing; pair: (value?: Pairing) => void;
     testHistory: TestHistory; bookmarks: BookmarkSession;
     trail: Trail; setTrail: React.Dispatch<React.SetStateAction<Trail>>;
     textSize: number; setTextSize: (value: number) => void;
@@ -186,9 +191,20 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
   const actionFiles = useMemo(() => project ?? [{ id: '', name, language, source: doc.toString() }],
     [project, name, language, doc]);
   const markId = actionFiles[0]!.id;
+  const [included, include] = useState(() => new Set<string>());
+  const [lsp, enableLsp] = useState(false);
+  const external = useMemo<Toolchain | undefined>(() => {
+    if (!pairing) return;
+    const main = actionFiles[0]!;
+    const entry = project || languageForFile(main.name) === language ? main :
+      { ...main, name: codeFileName('source', language) };
+    return { pairing, lsp, files: [entry, ...actionFiles.slice(1).filter(file => included.has(file.id))] };
+  }, [pairing, actionFiles, included, language, lsp, project]);
+  const activeTools = useRef(external);
+  useLayoutEffect(() => { activeTools.current = external; }, [external]);
   const calc = computation(lang);
   const cellCommands = useRef<CellCommands>(null);
-  const [tool, chooseTool] = useState<'plot' | 'data' | 'book' | 'console' | 'versions' | 'snippets' | 'bookmarks'>();
+  const [tool, chooseTool] = useState<'plot' | 'data' | 'book' | 'console' | 'versions' | 'snippets' | 'bookmarks' | 'tools'>();
   const rail = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const optionsId = useId();
@@ -205,6 +221,7 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
     { id: 'plot', Icon: ChartSpline, label: plotLabel, available: canPlot },
     { id: 'book', Icon: BookOpen, label: calc.book, available: canRun(language) },
     { id: 'snippets', Icon: Braces, label: projectTools(lang).snippets, available: snippetKey },
+    { id: 'tools', Icon: Cable, label: codeTools(lang).title, available: true },
     { id: 'bookmarks', Icon: BookmarkIcon, label: development(lang).bookmarks, available: true },
     { id: 'versions', Icon: History, label: local.history, available: versionKey },
     { id: 'console', Icon: Terminal, label: local.profiles, available: consoleEnabled },
@@ -249,7 +266,7 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
   const searchEnabled = !!(sourceId && project && workspace && destination);
   const symbolsEnabled = searchEnabled && (scripts.includes(language) || language === 'python');
   const suggests = useMemo(() => completions(language, openFiles ?
-    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic),
+    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic, () => activeTools.current),
     [openFiles, sourceId, sourceName, language, file.name, automatic]);
   function inspect(mode: Lookup['mode'] | 'rename') {
     const state = view.current?.state;
@@ -284,7 +301,7 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
     preview, outdated > 0, project, !otherDrafts && (sourceId || appendId) && doc.length ? {
       label: appendId ? copy.addAndReview : draft ? copy.applyAndReview : copy.openAndReview,
       open: reviewAtEntry,
-    } : undefined, !busy && !invalidPath && !otherDrafts);
+    } : undefined, !busy && !invalidPath && !otherDrafts, external, () => chooseTool('tools'));
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
@@ -603,6 +620,8 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata && !(searchEnabled && draft)) || window.confirm(copy.confirm));
   const close = () => { if (!busy && (otherDrafts ? window.confirm(tools.confirm) : canDiscard())) onClose(); };
   const reset = (next: typeof file) => {
+    include(new Set());
+    enableLsp(false);
     setMarks(prev => prev.filter(mark => mark.id !== markId));
     if (sourceId) setTrail(prev => mapTrail(prev, sourceId));
     setNotice('');
@@ -824,7 +843,7 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
       if (canAct) add(actionCopy(lang).title, actions, 'Ctrl+.');
       if (execution.runLabel) {
         add(execution.runLabel, () => void execution.run(), 'Ctrl+Enter');
-        add(development(lang).profile, () => void execution.run(true));
+        if (canRun(language)) add(development(lang).profile, () => void execution.run(true));
       }
       if (searchEnabled) {
         const nav = navigationCopy(lang);
@@ -989,7 +1008,7 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
       }}>
       <div className="code-title">
         <h2><CodeXml aria-hidden="true" />{copy.title}</h2>
-        <span className="code-context">{project && project.length > 1 && (execution.preview || canRun(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
+        <span className="code-context">{project && project.length > 1 && (execution.preview || canRun(language) || compiledLanguages.includes(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
         <button type="button" className="code-palette-button" disabled={busy || !current} aria-label={commands.title}
           title={commands.title + ' (Ctrl+Shift+P)'}
           onClick={() => openPalette()}><ListFilter /><span>{commands.title}</span><kbd>Ctrl + Shift + P</kbd></button>
@@ -1029,7 +1048,7 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
             setName(name.slice(0, name.lastIndexOf('.') + 1) + languages[next][0]);
           }
         }}>
-          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) ? ' ▶︎' : ''}</option>)}
+          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) || compiledLanguages.includes(id) ? ' ▶︎' : ''}</option>)}
         </select>
         <button type="button" aria-label={copy.save} title={copy.save} disabled={busy}
           onClick={() => void save()}><Save /><span>{copy.save}</span></button>
@@ -1093,7 +1112,7 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
               title={label + (id === 'snippets' ? ' (Ctrl+Alt+Space)' : '')}
               aria-pressed={tool === id} aria-controls={tool === id ? panelId : undefined}
               onClick={() => chooseTool(tool === id ? undefined : id)}>
-              <Icon aria-hidden="true" /><span>{id === 'bookmarks' ? label : copy.workspace[id]}</span>
+              <Icon aria-hidden="true" /><span>{id === 'bookmarks' || id === 'tools' ? label : copy.workspace[id]}</span>
             </button>)}
         </div>}
         {activePanel && <div className="code-dock" key={activePanel.id} id={panelId}
@@ -1108,6 +1127,21 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
             <button type="button" title={copy.workspace.closeTool} aria-label={copy.workspace.closeTool}
               onClick={closePanel}><X /></button>
           </div>
+          {tool === 'tools' && <ToolchainPanel tools={external} files={actionFiles} selected={included} include={include}
+            lang={lang} busy={busy || !current} enable={enableLsp} pair={next => {
+              pair(next); include(new Set()); enableLsp(false);
+            }} cursor={() => view.current?.state.selection.main.head ?? 0}
+            go={(file, offset) => {
+              const editor = view.current;
+              if (!editor || busy || !current || editor.state.doc !== doc) return;
+              if (file === external?.files[0]) {
+                editor.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: 'center' }) });
+                editor.focus();
+              } else {
+                const target = actionFiles.find(item => item === file);
+                if (target && searchEnabled) jump(target.id, { from: offset, to: offset });
+              }
+            }} />}
           {tool === 'bookmarks' && <BookmarkPanel lang={lang} session={bookmarks} files={actionFiles}
             busy={busy || !current} line={cursor.line} go={visitMark} />}
           {tool === 'data' && appendId && <DataImport lang={lang} busy={busy || !current}

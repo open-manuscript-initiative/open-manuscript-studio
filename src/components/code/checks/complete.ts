@@ -1,3 +1,4 @@
+import { completeTools, type Toolchain } from '../runtime/toolchain';
 import type { DataQuery, DataSymbol } from './dataSymbols';
 import { runBoundedLocalWorker, type LocalWorkerPort } from '../../../services/boundedLocalWorker';
 import { isolateHistory } from '@codemirror/commands';
@@ -9,7 +10,7 @@ import type { CodeLanguage } from '../../../model/codeFiles';
 import { scripts, withinBudget, type ProjectFile } from './project';
 import { CheckSession } from './workerSession';
 
-export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean) {
+export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean, local?: () => Toolchain | undefined) {
   const data = language === 'sql' || language === 'r';
   const script = scripts.includes(language) || language === 'python';
   const filesFor = (state: EditorState): ProjectFile[] => [{ language, name, source: state.doc.toString() }, ...(typeof siblings === 'function' ? siblings() : siblings)];
@@ -20,6 +21,20 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
       if (!field && !context.matchBefore(/(?:[\p{ID_Continue}$]{2,}|\.[\p{ID_Continue}$]*)$/u)) return null;
       const token = syntaxTree(context.state).resolveInner(context.pos, -1);
       if (/Comment|String|Number/.test(token.name)) return null;
+    }
+    // Explicit invocation only. A keystroke or an opened manuscript must
+    // never start a container or forward buffers to the local bridge.
+    const tools = context.explicit && local?.();
+    if (tools && tools.lsp && tools.pairing.servers.includes(language) &&
+        tools.files[0]?.source === context.state.doc.toString()) {
+      const controller = new AbortController();
+      context.addEventListener('abort', () => controller.abort(), { onDocChange: true });
+      const options = await completeTools(tools, context.pos, controller.signal).catch(() => []);
+      if (controller.signal.aborted || local?.() !== tools) return null;
+      if (options.length) {
+        const from = context.matchBefore(/[\p{ID_Continue}$]*$/u)?.from ?? context.pos;
+        return { from, options };
+      }
     }
     if (!script && !data) return completeAnyWord(context);
     if (data && /comment|string/i.test(syntaxTree(context.state).resolveInner(context.pos, -1).name)) return null;
