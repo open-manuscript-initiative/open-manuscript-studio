@@ -4,7 +4,7 @@ import { canRun } from './runtime/protocol';
 import { toolRuntimes } from '../../model/runRecord';
 import { codeTools } from '../../i18n/codeTools';
 import { codeEditorCopy } from '../../i18n/codeEditor';
-import { connectTools, inspectTools, sources, type Pairing, type Toolchain } from './runtime/toolchain';
+import { connectTools, inspectTools, observeTools, sources, type Pairing, type Toolchain } from './runtime/toolchain';
 import type { ProjectFile } from './checks/project';
 
 type Props = {
@@ -19,26 +19,32 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const [last, show] = useState<{ tools?: Toolchain; pending?: boolean; failed?: boolean;
-    result?: Awaited<ReturnType<typeof inspectTools>> }>();
+    observation?: Awaited<ReturnType<typeof observeTools>>; result?: Awaited<ReturnType<typeof inspectTools>> }>();
   const current = last?.tools === tools ? last : undefined;
+  const observation = current?.observation;
   useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, [tools]);
-  async function request() {
+  async function request(measure = false) {
     if (busy || active.current) return;
     const controller = new AbortController();
     const { signal } = controller;
     active.current = controller;
     show({ tools, pending: true });
     try {
-      if (tools) {
+      if (tools && measure) {
+        const observation = await observeTools(tools, cursor(), signal);
+        if (!signal.aborted) show({ tools, observation });
+      } else if (tools) {
         const result = await inspectTools(tools, cursor(), signal);
-        if (!signal.aborted) show({ tools, result });
+        if (!signal.aborted) show({ tools, result, observation });
       } else {
         const key = input.current!.value.trim();
         input.current!.value = '';
         const pairing = await connectTools(key, signal);
         if (!signal.aborted) { show(undefined); pair(pairing); }
       }
-    } catch { if (!signal.aborted) show({ tools, failed: true }); }
+    } catch {
+      if (!signal.aborted) show(measure ? { tools, observation: { status: 'failed' } } : { tools, failed: true });
+    }
     finally { if (active.current === controller) active.current = null; }
   }
   const language = files[0]!.language;
@@ -104,6 +110,18 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
     </> : (!tools || supported) && <button type="button" disabled={busy || (!!tools && !valid)} onClick={() => void request()}>
       {tools ? copy.inspect : copy.connect}
     </button>}
+    {tools?.pairing.projectServers?.includes(language) && packageLanguages.includes(language) && !current?.pending &&
+      (tools.pairing.observationServers?.includes(language) ? <>
+        <p>{copy.observeHelp}</p>
+        <button type="button" disabled={busy || !valid} onClick={() => void request(true)}>{copy.observe}</button>
+      </> : <p>{copy.updateObservation}</p>)}
+    {observation && (observation.status === 'done' ? <div role="status">
+      <strong>{copy.observed} · {observation.name} · {observation.line}</strong>
+      {observation.types.map(type => <div key={type.name}><code>{type.name}</code> × {type.count}</div>)}
+      {!observation.types.length && !observation.truncated && <p>{copy.noSamples}</p>}
+      {observation.truncated && <p>{copy.truncated}</p>}
+    </div> : <p role="alert">{observation.status === 'unsupported' ? copy.target :
+      observation.status === 'timeout' ? copy.timeout : copy.measureFailed}</p>)}
     {current?.failed && <p role="alert">{tools ? copy.failed : copy.error}</p>}
     {tools && current?.result && <>
       {current.result.hover && <pre>{current.result.hover}</pre>}

@@ -12,7 +12,7 @@ node scripts/code-tools/smoke.mjs
 node scripts/code-tools/bridge.mjs https://studio.openmanuscript.org
 ```
 
-The smoke check starts real containers for 13 multi-file examples and checks all 19 runnable language modes for language server support. Every run example must print 42. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
+The smoke check starts real containers for 13 multi-file examples and checks all 19 runnable language modes for language server support. Every multi-file run example must print 42. A separate smoke check observes two runtime types in each of seven language modes. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
 
 The bridge uses the local Docker socket on Linux and the Docker named pipe on Windows. Set `DOCKER_HOST` to the local Unix socket if it lives elsewhere, for example `unix:///run/user/1000/docker.sock` with rootless Docker. Remote TCP daemons are rejected.
 
@@ -108,6 +108,24 @@ A simple positive type test can narrow a variable within the tested branch. A ne
 
 The analyzer tracks simple field assignments, constant keys and nested records. For example, after `row.score = 42` in Lua, `row[key]` can resolve to `number` if `key` holds `"score"`. Replacing the whole table discards earlier fields. For alternatives with different shapes, completion offers fields shared by all shapes and inspection combines the possible field types. SQL set expressions combine corresponding projected column types.
 
+### Measuring a runtime type
+
+Rebuild the image, restart the bridge and pair again. Open **Local tools**, check the files the entry point needs, then place the cursor on the variable name on the left of a standalone assignment. Choose **Run and measure type**. Only this button starts an instrumented run. Typing, completion and **Inspect at cursor** never start one. **Stop** cancels the request.
+
+Try the following in a Lua file. Put the cursor on `result`. The panel shows `number × 2` and `string × 1`. The program runs once and the probe reads the assigned variable after each visit. You can also measure the second name in the multi-file Lua example above.
+
+```lua
+for _, value in ipairs({1, "two", 3}) do
+  local result = value
+end
+```
+
+- PHP, Ruby, PowerShell, Julia, R and Lua run a temporary copy in a fresh container. Use a simple identifier. Nested assignments, property targets and arbitrary cursor expressions are unsupported. The label is the PHP debug type, Ruby class, .NET type name, Julia type name without parameters, first R class for objects or storage type otherwise, or Lua type. R and Lua use the image’s Rscript and Lua 5.4. Regular browser execution is unchanged.
+- For SQL, place the cursor on a named output column or alias in the outer SELECT. The guest runs leading `-- omi:include` dependencies from selected files, then preceding statements and the target query in a fresh SQLite database. It counts INTEGER, REAL, NULL, TEXT and BLOB by column position. Use explicit columns instead of wildcards. Statements after the target do not run.
+- Run only trusted programs. All checked files are available to the guest. The `types` pins below control static lookup. They do not install packages or change the runtime’s import rules. Programs must load their own dependencies.
+- Measurements describe this execution path only. An unvisited assignment or empty query yields no samples. Instrumentation can affect behavior, especially if a program overrides built-ins or redirects stderr. Treat labels as untrusted program output. The panel receives the target, type names and counts, without sampled values or the console transcript. Editing a source or changing the selection of files clears the result. Measurements never enter the manuscript or override static diagnostics.
+- The panel marks partial results when a limit is reached (256 samples, 16 distinct types, bounded labels or 64 KiB of script stderr). Execution has the same 30-second limit as a normal run.
+
 ### External types from selected sources
 
 Rebuild the local tools image and pair again after updating Studio. For PHP, Ruby, PowerShell, Julia, R, Lua and SQL, supply the relevant library sources, declarations written in the source language or SQL schema files as project files. Use the same language ID as in the table below. Store the files under `vendor/<language>/<package>/<version>/` and pin a single exact version for each package in the `types` section of the root `omi.lock.json`. Existing `packages` and `python` sections can coexist with `types`.
@@ -157,6 +175,8 @@ To run the project server tests without Docker, install Node.js 24, JDK 17 and t
 npm ci --prefix scripts/code-tools/project-lsp --ignore-scripts
 npm test --prefix scripts/code-tools/project-lsp
 ```
+
+Set `OMI_NATIVE_TYPE_TESTS=1` for the additional runtime tests with the fixed fixtures on a development machine that has `php`, `ruby`, `pwsh`, `julia`, `Rscript` and `lua5.4` on PATH. The SQLite tests and probe validation run by default. The Docker smoke check always exercises all seven engines.
 
 ## Boundaries
 

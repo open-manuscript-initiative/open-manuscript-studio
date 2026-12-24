@@ -1,0 +1,188 @@
+// Loaded only by the explicit observation action in the disposable guest.
+// Locate a standalone statement, never evaluate a cursor expression twice.
+import { randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { dirname, posix } from 'node:path';
+import { runners } from '../runners.mjs';
+import { createParser } from './index.mjs';
+
+const identifier = /^[\p{L}_][\p{L}\p{M}\p{N}_]{0,95}$/u;
+const typeName = /^[\p{L}_][\p{L}\p{M}\p{N}_.\\:{}[\]@` ,?+!-]{0,95}$/u;
+const unsupported = { status: 'unsupported' };
+
+function assignment(language, node, position) {
+  let statement = node;
+  let left = node.firstNamedChild;
+  switch (language) {
+    case 'php':
+      if (node.type !== 'assignment_expression' || left?.type !== 'variable_name' ||
+          node.parent?.type !== 'expression_statement') return;
+      statement = node.parent;
+      if (!['program', 'compound_statement'].includes(statement.parent?.type)) return;
+      break;
+    case 'powershell':
+      if (node.type !== 'assignment_expression' || node.parent?.type !== 'pipeline' ||
+          node.parent.parent?.type !== 'statement_list' || node.namedChild(1)?.text !== '=') return;
+      statement = node.parent;
+      if (/^\$(?:null|true|false)$/i.test(left.text)) return;
+      break;
+    case 'ruby':
+      if (node.type !== 'assignment' || left?.type !== 'identifier' ||
+          !['program', 'body_statement', 'block_body', 'then', 'else'].includes(node.parent?.type)) return;
+      break;
+    case 'julia':
+      if (node.type !== 'assignment' || left?.type !== 'identifier' ||
+          !['source_file', 'function_definition', 'for_statement', 'while_statement', 'if_statement',
+            'else_clause', 'elseif_clause', 'compound_statement'].includes(node.parent?.type)) return;
+      break;
+    case 'r':
+      if (node.type !== 'binary_operator' || left?.type !== 'identifier' ||
+          !['<-', '='].includes(node.childForFieldName('operator')?.text) ||
+          !['program', 'braced_expression'].includes(node.parent?.type)) return;
+      break;
+    case 'lua':
+      if (node.type !== 'assignment_statement' || left?.type !== 'variable_list' ||
+          left.namedChildCount > 64 || !left.namedChildren.every(child => child.type === 'identifier')) return;
+      left = left.namedChildren.find(child => position >= child.startIndex && position <= child.endIndex);
+      if (!left) return;
+      if (node.parent?.type === 'variable_declaration') statement = node.parent;
+      if (!['chunk', 'block'].includes(statement.parent?.type)) return;
+      break;
+    default: return;
+  }
+  const name = left.text;
+  const dollar = language === 'php' || language === 'powershell';
+  if (dollar && !name.startsWith('$')) return;
+  if (!identifier.test(dollar ? name.slice(1) : name)) return;
+  return { name, position: left.startIndex, end: statement.endIndex };
+}
+
+function projection(term) {
+  const list = term.parent;
+  if (list?.type !== 'select_expression' || list.parent?.type !== 'select') return;
+  let statement = list.parent.parent;
+  if (statement?.type === 'set_operation' && statement.firstNamedChild.id === list.parent.id) statement = statement.parent;
+  if (statement?.type !== 'statement' || statement.parent?.type !== 'program') return;
+  const terms = list.namedChildren.filter(t => t.type === 'term');
+  const index = terms.findIndex(t => t.id === term.id);
+  if (index < 0 || terms.some(t => t.childForFieldName('value')?.type === 'all_fields')) return;
+  const value = term.childForFieldName('value');
+  const label = term.childForFieldName('alias') ?? (value?.type === 'field' && value.childForFieldName('name'));
+  if (!label || !identifier.test(label.text)) return;
+  return { name: label.text, position: label.startIndex, index, width: terms.length,
+    start: statement.startIndex, end: statement.endIndex };
+}
+
+async function locate(language, source, position) {
+  if (!Number.isSafeInteger(position) || position < 0 || position > source.length ||
+      /[\uDC00-\uDFFF]/.test(source.charAt(position))) return;
+  const parser = await createParser(language);
+  let tree;
+  try {
+    tree = parser.parse(source);
+    if (!tree) return;
+    for (const offset of [position, position - 1]) {
+      if (offset < 0) continue;
+      let node = tree.rootNode.descendantForIndex(offset);
+      for (let depth = 0; node && depth < 128; depth++, node = node.parent) {
+        if (node.hasError || /comment|string|heredoc/.test(node.type)) break;
+        const target = language === 'sql' ? node.type === 'term' && projection(node) : assignment(language, node, position);
+        if (target && position >= target.position && position <= target.position + target.name.length) return target;
+      }
+    }
+  } finally { tree?.delete(); parser.delete(); }
+}
+
+// Preserve implicit function returns. Emit only a type label on stderr, using
+// a fresh delimiter to separate probes from normal program output and warnings.
+function probe(language, name, mark) {
+  const prefix = '"\\n' + mark + '"';
+  switch (language) {
+    case 'php': return ';\\fwrite(\\STDERR,' + prefix + '.\\get_debug_type(' + name + ')."\\n");';
+    case 'ruby': return ';::STDERR.puts(' + prefix + '+(::Object.instance_method(:class).bind_call(' + name +
+      ').name || "anonymous"));' + name;
+    case 'lua': return ';io.stderr:write(' + prefix + ',type(' + name + '),"\\n");';
+    case 'r': return ';base::cat(' + prefix + ',if(base::is.object(' + name + ')) base::class(' + name +
+      ')[1L] else base::typeof(' + name + '),"\\n",sep="",file=base::stderr());base::invisible(' + name + ')';
+    case 'julia': return ';Base.println(Base.stderr,' + prefix + ',Base.nameof(Base.typeof(' + name + ')));' + name;
+    case 'powershell': return ';if($null -eq ' + name + '){[Console]::Error.WriteLine([Environment]::NewLine+"' + mark +
+      'null")}else{[Console]::Error.WriteLine([Environment]::NewLine+"' + mark + '"+' + name + '.GetType().Name)};';
+    default: throw Error('Unsupported runtime');
+  }
+}
+
+function includeSql(db, files) {
+  const selected = new Map(files.map(file => [file.name, file.source]));
+  const visiting = new Set(), done = new Set();
+  function visit(path) {
+    if (done.has(path)) return;
+    if (visiting.has(path) || !selected.has(path)) throw Error('Invalid include');
+    visiting.add(path);
+    const sql = selected.get(path);
+    for (const line of sql.split('\n')) {
+      if (line.trim() && !line.trimStart().startsWith('--')) break;
+      const include = /^\s*--\s*omi:include\s+(.+?)\s*$/i.exec(line);
+      if (include) visit(posix.join(posix.dirname(path), include[1]));
+    }
+    visiting.delete(path);
+    done.add(path);
+    if (path !== files[0].name) db.exec(sql);
+  }
+  visit(files[0].name);
+}
+
+async function sqlRows(files, target, record) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:', { allowExtension: false });
+  try {
+    includeSql(db, files);
+    const source = files[0].source;
+    db.exec(source.slice(0, target.start));
+    const stmt = db.prepare(source.slice(target.start, target.end));
+    stmt.setReadBigInts(true);
+    stmt.setReturnArrays(true);
+    if (stmt.columns().length !== target.width) throw Error('Ambiguous projection');
+    for (const row of stmt.iterate()) {
+      const v = row[target.index];
+      if (!record(v === null ? 'NULL' : typeof v === 'bigint' ? 'INTEGER' :
+        typeof v === 'number' ? 'REAL' : typeof v === 'string' ? 'TEXT' : 'BLOB')) break;
+    }
+  } finally { db.close(); }
+}
+
+export async function observe({ language, files, position }, root, entry, command) {
+  const source = files[0].source;
+  const target = await locate(language, source, position);
+  if (!target) return unsupported;
+  const counts = new Map();
+  let total = 0, truncated = false;
+  function record(type) {
+    if (!typeName.test(type) || total >= 256 || (!counts.has(type) && counts.size >= 16)) {
+      truncated = true;
+      return false;
+    }
+    total++;
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+    return true;
+  }
+  try {
+    if (language === 'sql') await sqlRows(files, target, record);
+    else {
+      const mark = 'OMI' + randomBytes(12).toString('hex') + ':';
+      const code = probe(language, target.name, mark);
+      writeFileSync(entry, source.slice(0, target.end) + code + source.slice(target.end));
+      const run = (program, args, cwd) => command(program, args, cwd, true);
+      const result = language === 'julia' ? await run('julia', ['--startup-file=no', '--history-file=no', entry], root) :
+        language === 'r' ? await run('Rscript', ['--vanilla', entry], dirname(entry)) :
+        language === 'lua' ? await run('lua5.4', ['-E', entry], dirname(entry)) :
+        await runners[language](root, [entry], run);
+      if (result.status !== 'done' && result.status !== 'overflow') return { status: 'failed' };
+      const lines = result.output.split(/\r?\n/);
+      lines.pop(); // ignore an incomplete final line on overflow
+      for (const line of lines) if (line.startsWith(mark) && !record(line.slice(mark.length))) break;
+      if (result.status === 'overflow') truncated = true;
+    }
+    return { status: 'done', name: target.name, position: target.position, truncated,
+      types: [...counts].map(([name, count]) => ({ name, count })) };
+  } catch { return { status: 'failed' }; }
+}

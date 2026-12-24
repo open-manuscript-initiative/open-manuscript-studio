@@ -9,12 +9,17 @@ const range = node => ({ start: point(node.startPosition), end: point(node.endPo
 const ignored = /(?:comment|string|heredoc|^text$)/;
 const allowed = /^[\p{ID_Continue}$@.?!-]+$/u;
 
-export async function createIndex(language) {
+export async function createParser(language) {
   if (!Object.hasOwn(extensions, language)) throw Error('Unsupported grammar');
   await Parser.init();
   const parser = new Parser();
   const wasm = import.meta.resolve('@lumis-sh/wasm-' + language + '/tree-sitter-' + language + '.wasm');
   parser.setLanguage(await Language.load(fileURLToPath(wasm)));
+  return parser;
+}
+
+export async function createIndex(language) {
+  const parser = await createParser(language);
   const symbols = [], libraries = new Map();
   const analysis = language === 'sql' ? sqlAnalysis(symbols, libraries) : semantics(language, symbols, libraries);
   let types;

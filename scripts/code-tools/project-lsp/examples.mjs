@@ -49,3 +49,13 @@ export function pinnedSources(language, ext, name, main, source, release = '2.0.
   const older = language === 'sql' ? source.replace('INTEGER', 'TEXT') : source.replace('42', '"old"');
   return [['main.' + ext, main], ['omi.lock.json', lock], [dir + '1.0.0' + file, older], [dir + '2.0.0' + file, source]];
 }
+
+export const observationExamples = [
+  ['php', 'php', '<?php foreach ([1,"x",2] as $v) { $result = $v; }', 'int', 'string'],
+  ['ruby', 'rb', '[1,"x",2].each do |v|\n result = v\nend', 'Integer', 'String'],
+  ['powershell', 'ps1', 'foreach($item in 1,"x",2) { $result = $item }', 'Int32', 'String'],
+  ['julia', 'jl', 'for v in Any[1,"x",2]\n result = v\nend', 'Int64', 'String'],
+  ['r', 'R', 'for (v in list(1L,"x",2L)) { result <- v }', 'integer', 'character'],
+  ['lua', 'lua', 'for _, v in ipairs({1,"x",2}) do\n local result = v\nend', 'number', 'string'],
+  ['sql', 'sql', 'SELECT 1 AS result UNION ALL SELECT \'x\' UNION ALL SELECT 2;', 'INTEGER', 'TEXT'],
+];

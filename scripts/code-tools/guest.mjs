@@ -26,9 +26,9 @@ function validate(job) {
   if (size > 4194304) throw Error('Project too large');
 }
 
-function command(program, args, cwd) {
+function command(program, args, cwd, stderrOnly = false) {
   return new Promise(resolve => {
-    const child = spawn(program, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(program, args, { cwd, stdio: ['ignore', stderrOnly ? 'ignore' : 'pipe', 'pipe'] });
     const chunks = [];
     let bytes = 0;
     function write(chunk) {
@@ -37,7 +37,7 @@ function command(program, args, cwd) {
       bytes += chunk.length;
       if (bytes > limit) child.kill('SIGKILL');
     }
-    child.stdout.on('data', write);
+    child.stdout?.on('data', write);
     child.stderr.on('data', write);
     child.on('error', () => resolve({ status: 'unavailable' }));
     child.on('close', code => resolve({
@@ -51,6 +51,7 @@ export async function guest(job, root) {
     version: 1, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
     typePackages: true,
+    observationServers: packageLanguages.filter(id => servers[id] === 'project'),
     typeServers: [...installed(), ...packageLanguages].filter(id => servers[id] === 'project'),
   };
   validate(job);
@@ -66,6 +67,10 @@ export async function guest(job, root) {
   }
   const entry = paths[0];
   if (language === 'go') prepareGo(root, files);
+  if (job.action === 'observe' && packageLanguages.includes(language) && servers[language] === 'project') {
+    const { observe } = await import('./project-lsp/observe.mjs');
+    return observe(job, root, entry, command);
+  }
   if (isLookup) {
     const result = await inspect(servers[language], root, job);
     if (!semantic) return result;

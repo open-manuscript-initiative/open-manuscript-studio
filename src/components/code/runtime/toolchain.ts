@@ -1,4 +1,5 @@
 import { readBoundedResponseBlob } from '../../../services/boundedResponseBlob';
+import { packageLanguages } from '../../../../scripts/code-tools/project-lsp/packages.mjs';
 import { toolRuntimes } from '../../../model/runRecord';
 import { validInputs, validProjectPath, type CodeLanguage } from '../../../model/codeFiles';
 import { withinBudget, type ProjectFile } from '../checks/project';
@@ -6,7 +7,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { key: string; compilers: string[]; servers: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean };
+export type Pairing = { key: string; compilers: string[]; servers: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -28,15 +29,16 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, servers, compilers, projectServers = [], typeServers = [], typePackages = false } = await request(key, { action: 'probe' }, signal);
+  const { version, servers, compilers, projectServers = [], typeServers = [], typePackages = false, observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
   if (version !== 1 || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
       !projectServers.every(id => servers.includes(id)) || !valid(typeServers) ||
-      !typeServers.every(id => projectServers.includes(id))) throw Error('Incompatible toolchain');
+      !typeServers.every(id => projectServers.includes(id)) || !valid(observationServers) ||
+      !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, servers, projectServers, typeServers, typePackages, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, servers, projectServers, typeServers, typePackages, observationServers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 export function sources(files: ProjectFile[]) {
@@ -116,4 +118,35 @@ export async function inspectTools(tools: Toolchain, position: number, signal: A
     }
   }
   return { hover: typeof data.hover === 'string' ? data.hover.slice(0, 4096) : '', links };
+}
+
+type Observation = { status: 'failed' | 'unsupported' | 'timeout' } | {
+  status: 'done'; name: string; line: number; types: { name: string; count: number }[]; truncated: boolean;
+};
+
+// Execution is deliberately separate from lsp(), even when completion is enabled.
+export async function observeTools(tools: Toolchain, position: number, signal: AbortSignal): Promise<Observation> {
+  const language = tools.files[0]?.language;
+  const files = sources(tools.files);
+  const source = files?.[0]?.source;
+  if (!language || !packageLanguages.includes(language) || !tools.pairing.observationServers?.includes(language) ||
+      source === undefined || !Number.isSafeInteger(position) || position < 0 || position > source.length ||
+      /[\uDC00-\uDFFF]/.test(source.charAt(position))) throw Error('Invalid observation');
+  const { status, name, position: start, types, truncated } =
+    await request(tools.pairing.key, { action: 'observe', language, files, position }, signal);
+  if (status === 'unsupported' || status === 'timeout' || status === 'failed') return { status };
+  if (status !== 'done' || typeof name !== 'string' || !/^\$?[\p{L}_][\p{L}\p{M}\p{N}_]{0,95}$/u.test(name) ||
+      typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0 || !source.startsWith(name, start) ||
+      start > position || position > start + name.length || typeof truncated !== 'boolean' ||
+      !Array.isArray(types) || types.length > 16) throw Error('Invalid observation');
+  let total = 0;
+  const seen = new Set<string>();
+  const samples = types.map(item => {
+    if (typeof item?.name !== 'string' || !/^[\p{L}_][\p{L}\p{M}\p{N}_.\\:{}[\]@` ,?+!-]{0,95}$/u.test(item.name) ||
+        seen.has(item.name) || !Number.isSafeInteger(item.count) || item.count < 1 ||
+        (total += item.count) > 256) throw Error('Invalid sample');
+    seen.add(item.name);
+    return { name: String(item.name), count: Number(item.count) };
+  });
+  return { status, name, line: source.slice(0, start).split('\n').length, types: samples, truncated };
 }

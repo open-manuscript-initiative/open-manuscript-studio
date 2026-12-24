@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { guest } from '../guest.mjs';
-import { examples, semanticExamples, packageExamples, pinnedSources } from './examples.mjs';
+import { observationExamples, examples, semanticExamples, packageExamples, pinnedSources } from './examples.mjs';
 import { extensions } from './languages.mjs';
 
 async function query(language, pairs, position, action = 'inspect') {
@@ -426,4 +426,111 @@ test('Lua export tables keep their fields and nested return types across package
   const target = await query('lua', files, main.lastIndexOf('score') + 1);
   assert.equal(target.definitions[0].index, 1);
   assert.match(target.hover, /stats@1.0.0/);
+});
+
+for (const [language, ext, source, first, second] of observationExamples) {
+  test(language + ' observes changing types at the same assignment or output column',
+    { skip: language !== 'sql' && !process.env.OMI_NATIVE_TYPE_TESTS }, async () => {
+      const result = await query(language, [['main.' + ext, source]], source.indexOf('result') + 2, 'observe');
+      const name = ['php', 'powershell'].includes(language) ? '$result' : 'result';
+      assert.deepEqual(result, { status: 'done', name, position: source.indexOf(name), truncated: false,
+        types: [{ name: first, count: 2 }, { name: second, count: 1 }] });
+    });
+}
+
+test('unsafe cursor targets are rejected before invoking any interpreter', async () => {
+  const { observe } = await import('./observe.mjs');
+  let calls = 0;
+  for (const [language, source] of [
+    ['php', '<?php if ($result = read()) echo 1;'], ['ruby', '# result = read()'],
+    ['powershell', '$result.name = 1'], ['julia', 'println("result = 1")'],
+    ['r', 'f(result = 1)'], ['lua', 'result.x, b = read()'],
+    ['sql', 'SELECT *, v AS result FROM t'], ['sql', 'SELECT (SELECT 2 AS result) AS outer_value'],
+  ]) {
+    const job = { language, position: source.indexOf('result'), files: [{ source }] };
+    assert.deepEqual(await observe(job, '', '', () => { calls++; }), { status: 'unsupported' }, language);
+  }
+  assert.equal(calls, 0);
+  await assert.rejects(query('java', [['Demo.java', 'class Demo {}']], 0, 'observe'), /Unsupported request/);
+});
+
+test('SQL samples selected includes, preserves SQLite storage types and skips later statements', async () => {
+  const source = '-- omi:include lib/setup.sql\n-- 😀\r\nSELECT 42 AS a, v AS result FROM t; DROP TABLE absent;';
+  const setup = '-- omi:include schema.sql\nINSERT INTO t VALUES (9223372036854775807),(1.0),(NULL),(\'private\'),(X\'01\');';
+  const position = source.indexOf('result');
+  const files = [['src/main.sql', source], ['src/lib/setup.sql', setup], ['src/lib/schema.sql', 'CREATE TABLE t(v);'],
+    ['other.sql', 'DROP TABLE absent;']];
+  const result = await query('sql', files, position + 6, 'observe');
+  assert.deepEqual(result, { status: 'done', name: 'result', position, truncated: false,
+    types: ['INTEGER', 'REAL', 'NULL', 'TEXT', 'BLOB'].map(name => ({ name, count: 1 })) });
+  for (const incomplete of [files.slice(0, 2), [...files.slice(0, 2), ['src/lib/schema.sql', '-- omi:include setup.sql']]]) {
+    assert.deepEqual(await query('sql', incomplete, position, 'observe'), { status: 'failed' });
+  }
+});
+
+test('SQL empty results and capped samples are distinct', async () => {
+  for (const count of [0, 256, 257]) {
+    const source = 'SELECT value AS result FROM json_each(\'' + JSON.stringify(Array(count).fill(1)) + '\');';
+    const result = await query('sql', [['main.sql', source]], source.indexOf('result'), 'observe');
+    assert.deepEqual(result.types, count ? [{ name: 'INTEGER', count: 256 }] : []);
+    assert.equal(result.truncated, count > 256);
+  }
+});
+
+test('an unvisited branch, user output and a failing run never become type samples',
+  { skip: !process.env.OMI_NATIVE_TYPE_TESTS }, async () => {
+    const run = source => query('lua', [['main.lua', source]], source.indexOf('result'), 'observe');
+    const empty = 'print("secret")\nio.stderr:write("OMI:private\\n")\nif false then local result = 42 end';
+    assert.deepEqual(await run(empty), { status: 'done', name: 'result', position: empty.indexOf('result'), types: [], truncated: false });
+    assert.deepEqual(await run('local result = 4\nerror("secret")'), { status: 'failed' });
+    const once = '-- 😀\r\nlocal n=0\nlocal function f() n=n+1; return "private" end\nlocal result = f()\nassert(n==1)';
+    assert.deepEqual((await run(once)).types, [{ name: 'string', count: 1 }]);
+  });
+
+test('a selected module can supply a dynamic second return value without exposing its contents',
+  { skip: !process.env.OMI_NATIVE_TYPE_TESTS }, async () => {
+    const source = 'local calc = require("calc")\nlocal value, result = calc.pair(42)';
+    const lib = 'return {pair=function(n) return n, tostring(n) end}';
+    const result = await query('lua', [['src/main.lua', source], ['src/calc.lua', lib]], source.indexOf('result'), 'observe');
+    assert.deepEqual(result.types, [{ name: 'string', count: 1 }]);
+  });
+
+test('native observations distinguish object classes, nulls and collections',
+  { skip: !process.env.OMI_NATIVE_TYPE_TESTS }, async () => {
+    for (const [language, ext, source, type] of [
+      ['php', 'php', '<?php class Book {} $result = new Book();', 'Book'],
+      ['ruby', 'rb', 'def f(v)\n result = v\nend\nraise unless f(nil).nil?', 'NilClass'],
+      ['powershell', 'ps1', '$result = $null', 'null'],
+      ['julia', 'jl', 'function f(v)\n result = v\nend\n@assert length(f([1,2])) == 2', 'Array'],
+      ['r', 'R', 'f <- function(v) { result <- v }\nstopifnot(is.data.frame(f(data.frame(x=1))))', 'data.frame'],
+      ['lua', 'lua', 'local result = {}', 'table'],
+    ]) {
+      const result = await query(language, [['main.' + ext, source]], source.indexOf('result'), 'observe');
+      assert.deepEqual(result.types, [{ name: type, count: 1 }], language);
+    }
+  });
+
+test('all script probes use the staged source, suppress stdout and bound the accepted labels', async () => {
+  const { observe } = await import('./observe.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'omi-probe-'));
+  try {
+    for (const [language, ext, source] of observationExamples) {
+      if (language === 'sql') continue;
+      const entry = join(root, 'main.' + ext);
+      const job = { language, position: source.indexOf('result'), files: [{ source }] };
+      const result = await observe(job, root, entry, (_program, args, cwd, stderrOnly) => {
+        assert.equal(stderrOnly, true);
+        assert.equal(cwd, root);
+        assert.equal(args.at(-1), entry);
+        const staged = readFileSync(entry, 'utf8');
+        const mark = staged.match(/OMI[0-9a-f]{24}:/)?.[0];
+        assert.ok(mark);
+        const output = 'unrelated\nOMI:private\n' + (mark + 'Example\n').repeat(257);
+        return { status: 'done', output };
+      });
+      assert.equal(job.files[0].source, source);
+      assert.deepEqual(result.types, [{ name: 'Example', count: 256 }], language);
+      assert.equal(result.truncated, true);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

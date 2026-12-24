@@ -741,3 +741,36 @@ test('type-only lock entries keep JS and Python package selection independent', 
   assert.deepEqual(typePackages('r', [lock]).missing, ['stats@2.0.0']);
   assert.ok(typePackages('r', [lock, lock, ...libs]).invalid);
 });
+
+test('runtime measurements require explicit support and validate the sample against the cursor', async t => {
+  const { connectTools, observeTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const files = [{ name: 'main.lua', language: 'lua' as const, source: '-- 😀\nlocal result = read()' }];
+  const position = files[0]!.source.indexOf('result');
+  const pairing = { key: 'f'.repeat(64), servers: ['lua'], compilers: [], projectServers: ['lua'], typeServers: ['lua'] };
+  const tools = { files, lsp: true, pairing };
+  const signal = new AbortController().signal;
+  const calls: object[] = [];
+  const types = [{ name: 'string', count: 2 }];
+  const reply = { status: 'done', name: 'result', position, types, truncated: false };
+  let data: object = reply;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)));
+    return Response.json(data);
+  });
+  await assert.rejects(observeTools(tools, position, signal));
+  assert.deepEqual(calls, []);
+  const connected = { ...tools, pairing: { ...pairing, observationServers: ['lua'] } };
+  assert.deepEqual(await observeTools(connected, position, signal), {
+    status: 'done', name: 'result', line: 2, types, truncated: false,
+  });
+  assert.deepEqual(calls, [{ action: 'observe', language: 'lua', files: [{ name: 'main.lua', source: files[0]!.source }], position }]);
+  for (const bad of [{ name: 'wrong' }, { position: -1 }, { types: [...types, ...types] },
+    { types: [{ name: 'int\nother', count: 1 }] }, { types: [{ name: 'int', count: 257 }] }]) {
+    data = { ...reply, ...bad };
+    await assert.rejects(observeTools(connected, position, signal));
+  }
+  data = { version: 1, ...pairing, observationServers: ['java'] };
+  await assert.rejects(connectTools(pairing.key, signal));
+  data = { version: 1, ...pairing };
+  assert.deepEqual((await connectTools(pairing.key, signal)).observationServers, []);
+});

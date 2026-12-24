@@ -1,13 +1,13 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
-import { examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
+import { observationExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
 import { container } from './bridge.mjs';
 
 async function check(language, pairs, action = 'run', position = 0) {
   const files = pairs.map(([name, source]) => ({ name, source }));
   const job = Buffer.from(JSON.stringify({ action, language, files, position }));
-  const result = await container(job, AbortSignal.timeout(action === 'run' ? 30000 : 45000));
+  const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000));
   assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
   return result;
 }
@@ -89,4 +89,10 @@ for (const [language, ext, pkg, main, src, symbol, type] of packageExamples) {
   assert.ok(info.hover.includes(pkg + '@2.0.0') && info.hover.endsWith(' ' + type), info.hover);
   assert.deepEqual(info.definitions.map(d => d.index), [3]);
   console.log(language, 'pinned package lookup OK');
+}
+
+for (const [language, ext, source, first, second] of observationExamples) {
+  const result = await check(language, [['main.' + ext, source]], 'observe', source.indexOf('result') + 2);
+  assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
+  console.log(language, 'runtime types OK');
 }
