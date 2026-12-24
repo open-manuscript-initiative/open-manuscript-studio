@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runners, prepareGo } from './runners.mjs';
+import { analyze, combine, installed } from './project-lsp/compiler.mjs';
 import { inspect } from './lsp.mjs';
 
 const servers = JSON.parse(readFileSync(new URL('servers.json', import.meta.url), 'utf8'));
@@ -48,18 +49,26 @@ export async function guest(job, root) {
   if (job.action === 'probe') return {
     version: 1, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
+    typeServers: [...installed(), 'php', 'ruby', 'powershell', 'julia', 'lua', 'r', 'sql'].filter(id => servers[id] === 'project'),
   };
   validate(job);
   const { files, language } = job;
+  const isLookup = ['inspect', 'complete'].includes(job.action) && Object.hasOwn(servers, language);
+  const semantic = isLookup && servers[language] === 'project' && installed().includes(language) &&
+    (language !== 'python' || /\.pyw?$/i.test(files[0].name));
   const paths = files.map(file => join(root, file.name));
   for (const [i, path] of paths.entries()) {
+    if (semantic && language === 'python' && i && !/\.pyw?$/i.test(files[i].name)) continue;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, files[i].source, { flag: 'wx' });
   }
   const entry = paths[0];
   if (language === 'go') prepareGo(root, files);
-  if (['inspect', 'complete'].includes(job.action) && Object.hasOwn(servers, language)) {
-    return inspect(servers[language], root, job);
+  if (isLookup) {
+    const result = await inspect(servers[language], root, job);
+    if (!semantic) return result;
+    const types = await analyze(job, root, inspect).catch(() => undefined);
+    return combine(result, types, job);
   }
   if (job.action !== 'run' || !compilers.includes(language)) throw Error('Unsupported request');
   if (Object.hasOwn(runners, language)) return runners[language](root, paths, command);

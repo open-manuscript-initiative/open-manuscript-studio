@@ -74,6 +74,8 @@ export async function inspect(command, root, { action, files, language, position
   // can return an empty result even for a field in the current file.
   const loadingRust = command[0] === 'rust-analyzer';
   const indexed = Promise.withResolvers();
+  const pyright = command[1]?.endsWith('/pyright/langserver.index.js');
+  const published = Promise.withResolvers();
   let diagnostics = [];
   let serial = 0, failed = false;
   function send(message) {
@@ -99,6 +101,7 @@ export async function inspect(command, root, { action, files, language, position
     if (message.method === 'experimental/serverStatus' && message.params?.quiescent) indexed.resolve();
     if (message.method === 'textDocument/publishDiagnostics' && message.params?.uri === uri &&
         Array.isArray(message.params.diagnostics)) {
+      published.resolve();
       diagnostics = message.params.diagnostics.slice(0, 64).map(d => ({
         position: d.range?.start, message: text(d.message), severity: d.severity,
       }));
@@ -146,10 +149,10 @@ export async function inspect(command, root, { action, files, language, position
     const [hover, target] = await Promise.all([
       caps.hoverProvider && request('textDocument/hover', params),
       caps.definitionProvider && request('textDocument/definition', params),
-      project ? undefined : delay(1200),
+      project ? undefined : pyright ? Promise.race([published.promise, delay(4000, undefined, { ref: false })]) : delay(1200),
     ]);
     // TypeScript can publish its first diagnostics after resolving the symbol.
-    if (!project && !diagnostics.length) await delay(500);
+    if (!project && !pyright && !diagnostics.length) await delay(500);
     const contents = [hover?.contents].flat().map(x => text(x?.value ?? x, 4096)).join('\n').slice(0, 4096);
     const definitions = [target].flat().flatMap(item => {
       const index = locations.indexOf(item?.uri ?? item?.targetUri);

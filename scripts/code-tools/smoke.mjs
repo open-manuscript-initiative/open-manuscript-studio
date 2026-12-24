@@ -62,10 +62,14 @@ assert.ok(symbol.definitions.some(item => item.index === 0 && item.position.line
 console.log('shell symbol lookup OK');
 
 for (const [language, [ext, source, library, name]] of Object.entries(examples)) {
-  const files = [['main.' + ext, source], ['lib/calc.' + ext, library]];
+  const files = [['main.' + ext, source], [language === 'python' ? 'calc.py' : 'lib/calc.' + ext, library]];
   const position = source.indexOf(name) + 2;
   const info = await check(language, files, 'inspect', position);
   assert.ok(info.hover.includes(name) && info.definitions.some(d => d.index === 1), language);
+  const engine = { java: 'javac', csharp: 'Roslyn', python: 'Pyright' }[language];
+  if (engine) assert.ok(info.hover.startsWith(engine + ' · '), info.hover);
+  if (language === 'lua') assert.match(info.hover, /inferred number/);
+  if (language === 'sql') assert.match(info.hover, /declared INTEGER/);
   const completion = await check(language, files, 'complete', position);
   assert.ok(completion.items.some(item => item.insert === name), language);
   console.log(language, 'project definition and completion OK');

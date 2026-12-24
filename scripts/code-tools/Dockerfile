@@ -16,7 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ clangd 
     && npm install --prefix /opt/omi esbuild@0.28.2 react@19.2.8 react-dom@19.2.8
 COPY project-lsp/package*.json /opt/omi/project-lsp/
 RUN npm ci --prefix /opt/omi/project-lsp --omit=dev --ignore-scripts --no-audit --no-fund
-COPY project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
+COPY project-lsp/compiler/*.java project-lsp/compiler/*.cs project-lsp/compiler/*.mjs /opt/omi/project-lsp/compiler/
+COPY project-lsp/semantic.mjs project-lsp/compiler.mjs project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
 COPY --from=rust /opt/rust /opt/rust
 COPY --from=julia /usr/local/julia /usr/local/julia
 COPY --from=golang /usr/local/go /usr/local/go
@@ -29,6 +30,7 @@ ENV PATH="/opt/rust/bin:/usr/local/julia/bin:/usr/local/go/bin:/usr/share/dotnet
     POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off \
     GOMAXPROCS=2 GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOPROXY=off GOSUMDB=off GOCACHE=/tmp/go-build
 COPY guest.mjs runners.mjs lsp.mjs servers.json /opt/omi/
+RUN node /opt/omi/project-lsp/compiler/build.mjs
 WORKDIR /work
 USER 10001:10001
 RUN dotnet --list-sdks && pwsh --version && javac -version && go version && gopls version && esbuild --version

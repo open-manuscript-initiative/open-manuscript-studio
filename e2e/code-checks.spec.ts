@@ -2816,7 +2816,7 @@ test('project LSP replaces a complete PowerShell verb prefix and navigates to a 
     const job = req.postDataJSON();
     calls.push(job.action);
     if (job.action === 'probe') return route.fulfill({ headers, json: {
-      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'],
+      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'], typeServers: ['powershell'],
     } });
     expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
     if (job.action === 'complete') return route.fulfill({ headers, json: { status: 'done',
@@ -2830,6 +2830,7 @@ test('project LSP replaces a complete PowerShell verb prefix and navigates to a 
   await dialog.getByLabel('Pairing key').fill('e'.repeat(64));
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
   const panel = dialog.locator('.code-local').filter({ hasText: 'OMI Project LSP' });
+  await expect(panel).toContainText('Declared and inferred types');
   await panel.getByLabel('calc.ps1').check();
   await panel.getByLabel('Use LSP on Ctrl+Space').check();
   expect(calls).toEqual(['probe']);

@@ -32,15 +32,16 @@ Use the exact origin shown in **Local tools** for your installation, for example
 | C++ | G++ C++20 with selected .cpp, .cc and .c units compiled as C++ | clangd |
 | Rust | rustc, edition 2021, local modules and standard library | rust-analyzer |
 | Julia | Julia 1.10 with local includes and standard library | OMI Project LSP |
-| Java | OpenJDK 17, selected Java sources, no annotation processing | OMI Project LSP |
-| C# | .NET 10, C# 14 via Roslyn, selected .cs files | OMI Project LSP |
+| Java | OpenJDK 17, selected Java sources, no annotation processing | OMI Project LSP + javac |
+| C# | .NET 10, C# 14 via Roslyn, selected .cs files | OMI Project LSP + Roslyn |
 | Go | Go 1.26, local packages and standard library, no cgo | gopls |
 | PHP | PHP 8.2 CLI | OMI Project LSP |
 | Ruby | Ruby 3.1, gems disabled | OMI Project LSP |
 | Shell | Bash 5.2 without startup files | bash-language-server |
 | PowerShell | PowerShell 7.6.11 for Linux without profiles | OMI Project LSP |
 | JSX and TSX | Node.js 24, esbuild 0.28.2, React and React DOM 19.2.8 | typescript-language-server |
-| Python, R, Lua and SQL | Existing in-browser engines | OMI Project LSP |
+| Python | Existing in-browser engine | OMI Project LSP + Pyright |
+| R, Lua and SQL | Existing in-browser engines | OMI Project LSP |
 | JavaScript and TypeScript | Existing in-browser engines | typescript-language-server |
 
 Use a source file with an appropriate extension as the entry point. The bridge has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
@@ -67,11 +68,21 @@ The image includes a local stdio language server for Java, C#, PHP, Ruby, PowerS
 
 For example, open `main.ps1` with `Get-To` and select `calc.ps1` containing `function Get-Total { 42 }`. Enable **Use LSP on Ctrl+Space** and complete the command. Choose **Inspect at cursor** on the completed name to see its declaration and follow the link to `calc.ps1`.
 
-Each request indexes the active buffer and selected files with matching extensions. It reads unsaved edits from the editor, ignores comments and strings as declaration sources, and reports syntax errors in the active file. It can show several candidate definitions for an ambiguous name. It uses syntax, simple local scopes and named owners. It does not evaluate code, resolve external packages, infer types, or implement full compiler name resolution. The SQL grammar can differ from SQLite and the R grammar recognizes constructs outside Studio's executable subset.
+Each request indexes the active buffer and selected files with matching extensions. It reads unsaved edits from the editor, ignores comments and strings as declaration sources, and reports syntax errors in the active file. Ambiguous names can have several definition links.
+
+### Types at the cursor
+
+- For Java and C#, javac and Roslyn analyze the selected compilation units and platform libraries. Inspect an inferred variable or an overloaded call to see its resolved type, follow the declaration and check the active file for errors. Member completion uses the receiver type. Inspection skips annotation processors, MSBuild, source generators and project package installation.
+- For Python, Pyright follows imports through the selected .py and .pyw files and uses bundled type stubs. Keep module file names consistent with imports. No project configuration file is staged for Pyright. If the engine fails, the declaration index is still available.
+- For PHP, Ruby, PowerShell, Julia, R, Lua and SQL, Studio applies bounded static inference to the syntax trees. It follows declarations, assignments, supported operators, function arguments and return values across files. The rules include inherited members, Julia struct fields, R data frames, Lua table fields and SQL table aliases. The details distinguish `declared` from `inferred`. A vertical bar separates possible results, such as `number | string`. A question mark indicates insufficient information.
+
+For example, select a Lua file containing `function twice(x) return x+x end` and inspect `result` in another file containing `local result = twice(21)`. Studio infers `number` without executing either file.
+
+Static analysis cannot generally resolve runtime-generated members, external dependencies or arbitrary dynamic dispatch. The seven rule-based analyzers cover a subset of each language and can miss or misidentify types. They provide syntax diagnostics only. The SQL grammar can differ from SQLite and the R grammar recognizes constructs outside Studio's executable subset.
 
 Indexing stops at 500,000 syntax nodes or 16,384 symbols per request. Output is limited to 128 completion items, 32 links to definitions and 64 diagnostics. Each new lookup starts a clean process. The existing servers for the other nine modes keep their own analysis rules.
 
-To run the project server tests locally with Node.js 24 and no Docker daemon, use the repository root.
+To run the project server tests without Docker, install Node.js 24, JDK 17 and the .NET 10 SDK. Put their executables on PATH and set DOTNET_ROOT to the SDK installation root containing the sdk and packs directories. Run these commands from the repository root. The pretest step builds the two trusted analyzers.
 
 ```sh
 npm ci --prefix scripts/code-tools/project-lsp --ignore-scripts
@@ -86,10 +97,6 @@ The bridge accepts up to two concurrent jobs. Each uses the named local image wi
 
 ## Add or replace a language server
 
-Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. The value `"project"` selects the bundled project server for supported languages. For example, after installing Pyright in the image you can replace the existing Python entry with the following.
-
-```json
-"python": ["pyright-langserver", "--stdio"]
-```
+Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. The value `"project"` selects the bundled project server for supported languages. An explicit command replaces the entire bundled analysis for that language, including any compiler or Pyright integration.
 
 Rebuild, restart and pair again. The server must support UTF-16 positions. Studio opens a fresh workspace for each request and only accepts plain completion text, hover text, selected-file locations and diagnostics. Studio ignores commands and workspace edits. Adding a server does not enable execution for that language.

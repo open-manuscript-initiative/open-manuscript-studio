@@ -41,6 +41,7 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
     finally { if (active.current === controller) active.current = null; }
   }
   const language = files[0]!.language;
+  const engine = language === 'java' ? 'javac' : language === 'csharp' ? 'Roslyn' : language === 'python' ? 'Pyright' : undefined;
   const runtime = toolRuntimes.get(language);
   const supported = tools?.pairing.servers.includes(language);
   const rebuild = runtime && tools && !tools.pairing.compilers.includes(language);
@@ -75,7 +76,11 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
         </label>)}
       </fieldset>}
       {!valid && <p role="alert">{copy.invalid}</p>}
-      {tools.pairing.projectServers?.includes(language) && <p>{copy.projectLsp}</p>}
+      {tools.pairing.projectServers?.includes(language) && <p>
+        <strong>OMI Project LSP</strong>{' · '}
+        {!tools.pairing.typeServers?.includes(language) ? copy.updateTypes :
+          engine ? engine + ' · ' + copy.compilerTypes : copy.projectLsp}
+      </p>}
       {supported ? <label><input type="checkbox" checked={tools.lsp} disabled={!valid || busy}
         onChange={event => enable(event.target.checked)} />{copy.complete}</label> : <p>{!rebuild && (runtime || canRun(language)) ? copy.updateLsp : copy.noServer}</p>}
     </>}

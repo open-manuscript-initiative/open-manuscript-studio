@@ -28,15 +28,24 @@ export function declaration(id, node) {
     return symbol(named(node), 'type');
   }
   if (id === 'julia') {
+    if (type === 'identifier' && node.parent?.type === 'argument_list') {
+      const parent = node.parent.parent?.parent;
+      if (parent?.type === 'signature' || (parent?.type === 'assignment' && first(parent)?.id === node.parent.parent?.id))
+        return symbol(node, 'variable');
+    }
     if (type === 'struct_definition') return symbol(first(first(node)), 'type');
     const lhs = first(node);
-    if (type === 'function_definition') return symbol(first(first(lhs)), 'function', lhs?.endIndex);
-    if (type === 'assignment') {
-      if (lhs?.type === 'call_expression') return symbol(first(lhs), 'function', lhs.endIndex);
-      if (lhs?.type === 'identifier') return symbol(lhs, 'variable');
+    if (type === 'typed_expression' && ['struct_definition', 'argument_list'].includes(node.parent?.type) &&
+        first(node)?.type === 'identifier') return symbol(first(node), 'variable', node.endIndex);
+    if (type === 'function_definition' || type === 'assignment') {
+      const signature = type === 'function_definition' ? first(lhs) : lhs;
+      const target = signature?.type === 'typed_expression' ? first(signature) : signature;
+      if (target?.type === 'call_expression') return symbol(first(target), 'function', signature.endIndex);
+      if (target?.type === 'identifier') return symbol(target, 'variable', signature.endIndex);
     }
     return;
   }
+  if (id === 'r' && type === 'function_definition') return; // bound by the surrounding assignment
   if (id === 'r' && type === 'binary_operator') {
     const lhs = field(node, 'lhs'), rhs = field(node, 'rhs');
     if (lhs?.type !== 'identifier' || !rhs || !['<-', '=', '<<-'].includes(node.child(1)?.type)) return;
@@ -50,9 +59,22 @@ export function declaration(id, node) {
     if (type === 'assignment_expression') {
       let lhs = first(node);
       while (lhs?.namedChildCount === 1) lhs = first(lhs);
+      if (lhs?.type === 'cast_expression') lhs = lhs.lastNamedChild?.lastNamedChild;
       if (lhs?.type === 'variable') return symbol(lhs, 'variable');
     }
     return;
+  }
+  if (id === 'php' && type === 'property_element') return symbol(first(named(node)), 'variable');
+  if (id === 'lua' && type === 'field' && named(node)) {
+    const assignment = node.parent?.parent?.parent;
+    if (assignment?.type === 'assignment_statement') return symbol(named(node), 'variable', undefined, first(first(assignment))?.text);
+  }
+  if (id === 'r' && type === 'argument' && named(node)) {
+    const call = node.parent?.parent;
+    if (['data.frame', 'list'].includes(field(call, 'function')?.text)) {
+      const owner = field(call.parent, 'lhs');
+      if (owner?.type === 'identifier') return symbol(named(node), 'variable', undefined, owner.text);
+    }
   }
   if (id === 'sql' && ['create_table', 'create_view', 'create_function'].includes(type)) {
     const ref = node.namedChildren.find(n => n.type === 'object_reference');

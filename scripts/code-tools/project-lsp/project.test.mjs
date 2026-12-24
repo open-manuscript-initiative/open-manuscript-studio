@@ -18,17 +18,22 @@ async function query(language, pairs, position, action = 'inspect') {
 test('every project server has a real stdio example and is advertised to the editor', async () => {
   const probe = await guest({ action: 'probe' });
   assert.deepEqual(Object.keys(examples).sort(), Object.keys(extensions).sort());
+  assert.deepEqual(probe.typeServers.sort(), Object.keys(extensions).sort());
   for (const id of Object.keys(extensions)) assert.ok(probe.servers.includes(id));
 });
 
 for (const [language, [ext, source, library, name, invalid]] of Object.entries(examples)) {
   test(language + ' resolves selected declarations, completes a prefix and reports invalid syntax', async () => {
-    const files = [['main.' + ext, source], ['ignored.txt', library], ['lib/Árvíz #1.' + ext, library]];
+    const files = [['main.' + ext, source], ['ignored.txt', library], [language === 'python' ? 'calc.py' : 'lib/Árvíz #1.' + ext, library]];
     const position = source.indexOf(name) + 2;
     const info = await query(language, files, position);
     assert.deepEqual(info.diagnostics, []);
     assert.deepEqual(info.definitions, [{ index: 2, position: { line: 0, character: library.indexOf(name) } }]);
     assert.ok(info.hover.includes(name), info.hover);
+    const engine = { java: 'javac', csharp: 'Roslyn', python: 'Pyright' }[language];
+    if (engine) assert.ok(info.hover.startsWith(engine + ' · '), info.hover);
+    if (language === 'lua') assert.match(info.hover, /inferred number/);
+    if (language === 'sql') assert.match(info.hover, /declared INTEGER/);
     const completion = await query(language, files, position, 'complete');
     assert.ok(completion.items.some(item => item.insert === name), JSON.stringify(completion));
     const broken = await query(language, [['main.' + ext, invalid]], 1);
@@ -59,7 +64,7 @@ test('ambiguous declarations yield multiple links, without picking one by file o
   const info = await query('ruby', [['main.rb', 'total(1)'], ['one.rb', 'def total(a)\n a\nend'],
     ['two.rb', 'def total(b)\n b\nend'], ['notes.rb', '# def total(c)\n"def total(d)"']], 2);
   assert.deepEqual(info.definitions.map(d => d.index), [1, 2]);
-  assert.equal(info.hover, 'def total(a)\ndef total(b)');
+  assert.equal(info.hover, 'def total(a) · inferred Integer\ndef total(b) · inferred Integer');
 });
 
 test('PowerShell and SQL use case-insensitive lookups and preserve the declared spelling', async () => {
@@ -98,4 +103,110 @@ test('long lists are capped after prefix filtering', async () => {
   const files = [['main.lua', 'total149()'], ['calc.lua', library]];
   assert.equal((await query('lua', files, 3, 'complete')).items.length, 128);
   assert.equal((await query('lua', files, 8, 'complete')).items[0].insert, 'total149');
+});
+
+const dynamic = [
+  ['php', 'php', '<?php $c = new Calc(); $result = $c->score(1); echo $result;',
+    '<?php class Calc { public function score(int $x): float { return 1.0; } }', 'float'],
+  ['ruby', 'rb', 'c = Calc.new\nresult = c.double(2)\nputs result',
+    'class Base\n def double(n)\n  n+n\n end\nend\nclass Calc < Base\nend', 'Integer'],
+  ['powershell', 'ps1', '$result = Get-Total 3\nWrite-Output $result',
+    'function Get-Total([int]$value) { return $value + 1 }', 'int'],
+  ['julia', 'jl', 'result = half(4)\nprintln(result)', 'half(x::Int)::Float64 = x/2', 'Float64'],
+  ['r', 'R', 'result <- total(1,2)\nprint(result)', 'total <- function(x,y) { z <- x+y; return(z) }', 'numeric'],
+  ['lua', 'lua', 'local result = twice(21)\nprint(result)', 'function twice(x) return x+x end', 'number'],
+  ['sql', 'sql', 'SELECT s.result FROM scores AS s;',
+    'CREATE TABLE names(result TEXT); CREATE TABLE scores(result INTEGER);', 'INTEGER'],
+];
+for (const [id, ext, source, library, expected] of dynamic) {
+  test(id + ' resolves a cross-file type and includes it in completion details', async () => {
+    const files = [['main.' + ext, source], ['calc.' + ext, library]];
+    const position = source.lastIndexOf('result') + 2;
+    const info = await query(id, files, position);
+    assert.ok(info.hover.endsWith(' ' + expected), info.hover);
+    const completion = await query(id, files, position, 'complete');
+    assert.ok(completion.items.some(i => i.label.endsWith('result') && i.detail.endsWith(' ' + expected)), JSON.stringify(completion));
+  });
+}
+
+test('propagate record fields, different return branches and call-specific arguments', async () => {
+  for (const [id, ext, source, expected] of [
+    ['lua', 'lua', 'local item={score=42, name="ab"}\nlocal result=item.name', 'string'],
+    ['r', 'R', 'df <- data.frame(score=1, category="a")\nresult <- df$category', 'character'],
+    ['julia', 'jl', 'struct Point\n score::Int\nend\np = Point(1)\nresult=p.score', 'Int'],
+    ['php', 'php', '<?php class Calc { public string $name; } $c = new Calc(); $result = $c->name;', 'string'],
+    ['lua', 'lua', 'function choose(x) if x then return "ok" else return 2 end end\nlocal result=choose(flag)', 'number | string'],
+    ['ruby', 'rb', 'def identity(x)\n x\nend\na=identity(42)\nresult=identity("test")', 'String'],
+    ['powershell', 'ps1', '[int]$result=4\nWrite-Output $result', 'int'],
+  ]) {
+    const info = await query(id, [['main.' + ext, source]], source.lastIndexOf('result') + 1);
+    assert.ok(info.hover.endsWith(' ' + expected), id + ' ' + info.hover);
+  }
+});
+
+test('member completion follows the receiver instead of mixing classes with similarly named methods', async () => {
+  const source = 'c=Calc.new\nc.sc';
+  const files = [['main.rb', source], ['lib.rb',
+    'class Calc\n def score\n  42\n end\nend\nclass Other\n def scale\n  "bad"\n end\nend']];
+  const result = await query('ruby', files, source.length, 'complete');
+  assert.deepEqual(result.items.map(item => item.label), ['score']);
+  assert.match(result.items[0].detail, /Integer/);
+});
+
+test('recursion and unsupported dynamic calls remain unknown without evaluating code', async () => {
+  for (const source of ['function recur(x) return recur(x) end\nlocal result=recur(1)',
+    'local result = load("return 42")()']) {
+    const info = await query('lua', [['main.lua', source]], source.lastIndexOf('result') + 1);
+    assert.ok(info.hover.endsWith('· ?'), info.hover);
+  }
+});
+
+test('Pyright follows real imports, uses generics and flags a wrong argument', async () => {
+  const source = 'from calc import get\nresult = get([1, 2])\nwrong: str = result\nprint(result)';
+  const files = [['main.py', source], ['calc.py', 'def get[T](values: list[T]) -> T:\n    return values[0]'],
+    ['pyrightconfig.json', '{"typeCheckingMode":"off"}']];
+  const info = await query('python', files, source.lastIndexOf('result') + 2);
+  assert.match(info.hover, /Pyright.*result: int/);
+  assert.ok(info.diagnostics.some(d => d.position.line === 2), JSON.stringify(info));
+});
+
+for (const [id, ext, engine, code, error, member] of [
+  ['java', 'java', 'javac', 'class Main { void test(){ var values=java.util.List.of("x"); var result=values.get(0); String bad=1; result.sub; } }',
+    'compiler.err.prob.found.req', 'substring'],
+  ['csharp', 'cs', 'Roslyn', 'class Main { void Test(){ var values=new [] {"x"}; var result=values[0]; string bad=1; result.Sub; } }',
+    'CS0029', 'Substring'],
+]) {
+  test(engine + ' infers element types, reports assignment errors and completes members', async () => {
+    const files = [['Main.' + ext, code]];
+    const info = await query(id, files, code.indexOf('result') + 1);
+    assert.ok(info.hover.includes(engine) && /string/i.test(info.hover), JSON.stringify(info));
+    assert.ok(info.diagnostics.some(d => d.message.includes(error)), JSON.stringify(info));
+    const completion = await query(id, files, code.lastIndexOf('result') + 10, 'complete');
+    assert.ok(completion.items.some(i => i.label === member), JSON.stringify(completion));
+  });
+}
+
+test('overload resolution narrows the target in a selected sibling', async () => {
+  for (const [id, ext, main, lib, type] of [
+    ['java', 'java', 'class Main { String s=Calc.pick(1); }', 'class Calc {\n static int pick(String s){ return 0; }\n static String pick(int n){return "one";}\n}', 'java.lang.String'],
+    ['csharp', 'cs', 'class Main { string s=Calc.pick(1); }', 'class Calc {\n public static int pick(string s) => 0;\n public static string pick(int n) => "one";\n}', 'string'],
+  ]) {
+    const info = await query(id, [['Main.' + ext, main], ['Calc.' + ext, lib]], main.indexOf('pick') + 1);
+    assert.ok(info.hover.includes(type), JSON.stringify(info));
+    assert.deepEqual(info.definitions, [{ index: 1, position: { line: 2, character: lib.split('\n')[2].indexOf('pick') } }]);
+  }
+});
+
+test('hover on a call follows the argument type and Julia method dispatch', async () => {
+  const lua = 'local value = "text"\nprint(identity(value))';
+  const identity = await query('lua', [['main.lua', lua], ['lib.lua', 'function identity(x) return x end']], lua.indexOf('identity') + 1);
+  assert.match(identity.hover, /inferred string/);
+  const julia = await query('julia', [['main.jl', 'pick(1)'], ['calc.jl', 'pick(x::String) = 2\npick(x::Int) = "text"']], 1);
+  assert.match(julia.hover, /inferred String/);
+  assert.deepEqual(julia.definitions, [{ index: 1, position: { line: 1, character: 0 } }]);
+});
+
+test('a known receiver without members never borrows a different class method', async () => {
+  const source = 'class Empty\nend\nclass Other\n def score\n 42\n end\nend\nc=Empty.new\nc.sc';
+  assert.deepEqual((await query('ruby', [['main.rb', source]], source.length, 'complete')).items, []);
 });

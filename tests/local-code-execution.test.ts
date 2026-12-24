@@ -704,6 +704,11 @@ test('all runnable modes have an LSP and a custom server can replace a bundled p
   t.mock.method(globalThis, 'fetch', async () => Response.json(probe));
   const pair = () => connectTools('f'.repeat(64), signal);
   assert.equal((await pair()).projectServers?.length, 10);
+  assert.ok((await pair()).typeServers?.includes('r'));
+  const types = probe.typeServers;
+  probe.typeServers = ['cpp'];
+  await assert.rejects(pair(), /Incompatible/);
+  probe.typeServers = types.filter((id: string) => id !== 'java');
   probe.projectServers = probe.projectServers.filter((id: string) => id !== 'java');
   assert.ok(!(await pair()).projectServers?.includes('java'));
   probe.projectServers = ['unknown'];

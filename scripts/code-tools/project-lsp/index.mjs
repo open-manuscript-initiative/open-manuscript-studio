@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { Language, Parser } from 'web-tree-sitter';
+import { semantics } from './semantic.mjs';
 import { declaration, extensions, fold, wordPattern } from './languages.mjs';
 
 const point = p => ({ line: p.row, character: p.column });
@@ -14,6 +15,8 @@ export async function createIndex(language) {
   const wasm = import.meta.resolve('@lumis-sh/wasm-' + language + '/tree-sitter-' + language + '.wasm');
   parser.setLanguage(await Language.load(fileURLToPath(wasm)));
   const symbols = [];
+  const analysis = semantics(language, symbols);
+  let types;
   let active;
   let remaining = 500000;
 
@@ -34,19 +37,24 @@ export async function createIndex(language) {
             message: node.isMissing ? 'Missing ' + node.type : 'Unexpected syntax in ' + (node.parent?.type ?? language) });
         }
         if (!ignored.test(node.type)) {
+          const parent = scope.at(-1);
+          if (node.isNamed) analysis?.visit(node, parent?.fn, uri);
           const decl = node.isNamed && declaration(language, node);
           if (decl && allowed.test(decl.name.text)) {
             const name = decl.name.text;
             const key = fold(language, name);
-            const parent = scope.at(-1);
             const local = parent?.local;
             const owner = decl.owner ?? parent?.owner;
             const end = Math.max(decl.name.endIndex, decl.end ?? 0);
             const header = text.slice(node.startIndex, Math.min(end, node.startIndex + 180)).replace(/\s+/gu, ' ').trim();
-            symbols.push({ name, key, owner, local, uri, range: range(decl.name), header });
+            const record = { name, key, owner, local, uri, range: range(decl.name), header,
+              at: decl.name.startIndex, kind: decl.kind };
+            analysis?.capture(record, node);
+            if (record.parameter && parent?.fn?.params?.length < 24) parent.fn.params.push(record);
+            symbols.push(record);
             if (decl.kind !== 'variable') {
               const start = node.startIndex;
-              scope.push({ end: node.endIndex, owner: decl.kind === 'type' ? key : owner,
+              scope.push({ end: node.endIndex, fn: decl.kind === 'function' ? record : undefined, owner: decl.kind === 'type' ? key : owner,
                 local: decl.kind === 'function' ? { start, end: node.endIndex } : local });
             }
           }
@@ -81,12 +89,20 @@ export async function createIndex(language) {
     if (!partial) while (to < source.length && word.test(source[to])) to++;
     const key = fold(language, source.slice(from, to));
     if (!partial && !key) return [];
-    const qualifier = /([\p{ID_Continue}]+)(?:\.|::|->)$/u.exec(source.slice(Math.max(0, from - 140), from))?.[1];
+    const qualifier = /(\$?[\p{ID_Continue}]+)(?:\.|::|->|\$)$/u.exec(source.slice(Math.max(0, from - 140), from))?.[1];
     const owner = qualifier && fold(language, qualifier);
     const offset = active.starts[line] + character;
-    const matches = symbols.filter(s => (partial ? s.key.startsWith(key) : s.key === key) &&
+    let matches = symbols.filter(s => (partial ? s.key.startsWith(key) : s.key === key) &&
       (!s.local || (s.uri === active.uri && offset >= s.local.start && offset < s.local.end)));
-    if (owner && symbols.some(s => s.owner === owner)) return matches.filter(s => s.owner === owner && !s.local);
+    if (analysis) {
+      types ??= analysis.resolve();
+      matches = types.select(matches, owner, active.uri, offset, partial);
+      if (!partial && matches.some(s => s.kind === 'function')) {
+        const call = analysis.callAt(token, key);
+        if (call) matches = types.atCall(matches, call, active.uri);
+      }
+    }
+    if (!analysis && owner && symbols.some(s => s.owner === owner)) return matches.filter(s => s.owner === owner && !s.local);
     const locals = matches.filter(s => s.local);
     if (!partial && locals.length) {
       const inner = Math.max(...locals.map(s => s.local.start));
@@ -99,15 +115,16 @@ export async function createIndex(language) {
     open,
     complete(params) {
       const items = new Map();
-      for (const { name, header } of lookup(params, true)) {
-        if (!items.has(name)) items.set(name, { label: name, insertText: name, detail: header });
+      for (const s of lookup(params, true)) {
+        const { name, header } = s;
+        if (!items.has(name)) items.set(name, { label: name, insertText: name, detail: types?.detail(s) ?? header });
         if (items.size === 128) break;
       }
       return [...items.values()];
     },
     definitions: params => lookup(params, false).slice(0, 32).map(({ uri, range }) => ({ uri, range })),
     hover(params) {
-      const value = lookup(params, false).slice(0, 8).map(s => s.header).join('\n');
+      const value = lookup(params, false).slice(0, 8).map(s => types?.detail(s) ?? s.header).join('\n');
       return value ? { contents: { kind: 'plaintext', value } } : null;
     },
   };
