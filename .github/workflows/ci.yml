@@ -332,16 +332,30 @@ jobs:
 
       - name: Build portable deployment images
         run: |
-          docker build --file deployment/Dockerfile.api \
-            --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" --tag omi-studio-api:ci .
+          set -eo pipefail
+          # Retry only registry throttling of the two Docker Official Images.
+          # A failed RUN, validator or application build must still fail the job.
+          build_portable_image() {
+            local log="$RUNNER_TEMP/portable-build.log"
+            if docker build --progress=plain --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" "$@" 2>&1 | tee "$log"; then
+              return 0
+            fi
+            if ! grep -Ei 'public[.]ecr[.]aws/(v2/)?docker/library/(node|nginx)[:/]' "$log" |
+                grep -Ei '(429 Too Many Requests|toomanyrequests)' >/dev/null; then
+              return 1
+            fi
+            echo "::warning::Public ECR rate limited a base image. Retrying with Docker Hub."
+            DOCKER_LIBRARY=docker.io/library
+            docker build --progress=plain --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" "$@"
+          }
+          build_portable_image --file deployment/Dockerfile.api --tag omi-studio-api:ci .
           docker run --rm omi-studio-api:ci node --input-type=module -e "
             import assert from 'node:assert/strict';
             import { validatePublicationPortableState, buildPublicationInitialState, projectStoredPublicationLayout } from './dist/publication-validator/validator.mjs';
             assert.equal(validatePublicationPortableState({}), false);
             assert.equal(typeof buildPublicationInitialState, 'function');
             assert.equal(typeof projectStoredPublicationLayout, 'function');"
-          docker build --file deployment/Dockerfile.web \
-            --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" \
+          build_portable_image --file deployment/Dockerfile.web \
             --build-arg VITE_API_BASE_URL=/ --tag omi-studio-web:ci .
 
   pagination-performance:
