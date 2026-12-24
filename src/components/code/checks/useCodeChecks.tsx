@@ -14,12 +14,14 @@ import { languageNames } from '../../../i18n/codeLanguages';
 import { checkLimit, combineReports, severity, supportsSyntax, type Issue, type Report } from './protocol';
 import { ResultImpact } from './ResultImpact';
 import { TrialRun } from './TrialRun';
+import { SqlPlan } from './SqlPlan';
 import { TracePanel } from './TracePanel';
 import { PackageList } from './PackageList';
+import { ProjectGuidePanel } from './ProjectGuidePanel';
 import { ProjectTests, type TestHistory } from './ProjectTests';
 import { CheckSession } from './workerSession';
 import { inspectProject, message, ProjectReview, siblings, type Review } from './projectReview';
-import { withinBudget, type ProjectReport } from './project';
+import { withinBudget, type ProjectFile, type ProjectReport } from './project';
 import './codeChecks.css';
 
 type Result = (Report & {
@@ -37,6 +39,10 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
   const others = useMemo(() => siblings(workspace, sourceId, review.openFiles), [workspace, sourceId, review.openFiles]);
   const [open, expand] = useState(focus?.open ?? !!focus);
+  function showChecks(value: boolean) {
+    if (!value) testHistory.watch[1](undefined);
+    expand(value);
+  }
   const [auto, toggle] = useState(focus?.auto ?? true);
   const [syntaxSession] = useState(() => new CheckSession(false));
   const [typeSession] = useState(() => new CheckSession(true));
@@ -57,6 +63,8 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
   const oversized = !workspace && doc.length > checkLimit;
   const active = !stale && !empty && !oversized && (auto || !!manual);
   const project = typeof result === 'object' ? result.project : undefined;
+  const sqlFiles = useMemo<ProjectFile[] | undefined>(() => language === 'sql' && !workspace
+    ? [{ name: 'query.sql', language, source: doc.toString() }] : project?.files, [language, workspace, doc, project]);
   const issues = project ? project.reports.flatMap(report => report.issues) : typeof result === 'object' ? result.issues : [];
   const typeStatus = typeof result === 'object' && result.typeStatus;
   const errors = issues.filter(item => severity(item.rule) === 'error').length;
@@ -116,6 +124,11 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
     return () => { clearTimeout(timer); controller.abort(); };
   }, [view, doc, language, copy, revision, active, manual, types, syntaxSession, typeSession, others, name, sourceId, typed, js, pythonTypes]);
 
+  function navigateProject(index: number, pos: Pick<Issue, 'from' | 'to'>) {
+    if (!project || review.busy || !workspace?.current()) return;
+    if (!index) jump(pos);
+    else review.navigate(project.files[index]!.id, { ...pos, auto, typed, js, pythonTypes, open: true });
+  }
   function jump({ from, to }: Pick<Issue, 'from' | 'to'>) {
     const editor = view.current;
     if (!editor || editor.state.doc !== doc) return;
@@ -146,14 +159,17 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
   return {
     settings: { auto, typed, js, pythonTypes, open },
     control: visible && <button className="code-check-button" type="button" aria-expanded={open}
-      aria-label={label} title={label} onClick={() => expand(!open)}>
+      aria-label={label} title={label} onClick={() => showChecks(!open)}>
       {issues.length ? counts : <CheckIcon className={unavailable ? 'code-check-warning' : undefined} aria-hidden />}
       <span>{basic ? copy.basic : copy.title}</span>
     </button>,
     panel: visible && open && <section className="code-checks" aria-label={copy.title}>
       <div>
         <strong>{copy.title} · {languageNames[language]}</strong>
-        <label><input type="checkbox" checked={auto} onChange={event => toggle(event.target.checked)} />{copy.auto}</label>
+        <label><input type="checkbox" checked={auto} onChange={event => {
+          if (!event.target.checked) testHistory.watch[1](undefined);
+          toggle(event.target.checked);
+        }} />{copy.auto}</label>
         {(language === 'python' || review.openFiles?.some(f => f.language === 'python')) &&
           <label><input type="checkbox" checked={pythonTypes} onChange={event => setPythonTypes(event.target.checked)} />{copy.types} · Python</label>}
         {workspace ? <>
@@ -162,25 +178,24 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
         </> : (isTS || isJS) && <label><input type="checkbox" checked={types}
           onChange={event => (isTS ? setTyped : setJs)(event.target.checked)} />{copy.types}</label>}
         <button type="button" disabled={empty || oversized || stale} onClick={() => check({ revision })}>{copy.run}</button>
-        <button type="button" aria-label={copy.close} title={copy.close} onClick={() => expand(false)}><X aria-hidden /></button>
+        <button type="button" aria-label={copy.close} title={copy.close} onClick={() => showChecks(false)}><X aria-hidden /></button>
       </div>
       <p>{workspace ? copy.projectHint : basic ? copy.basicHint : copy.hint} {!workspace && types && copy.typeHint} {language === 'lua' ? copy.lua : language === 'sql' ? copy.sql : language === 'r' ? development(lang).r : ''}</p>
       <div aria-live="polite">{issues.length ? <>
         {copy.errors} {errors} · {copy.warnings} {warnings} {typeStatus && copy[typeStatus]}
         {!project && typeof result === 'object' && result.truncated && <strong>{copy.truncated}</strong>}
       </> : summary}</div>
+      {language === 'sql' && sqlFiles && <SqlPlan files={sqlFiles} busy={review.busy || stale} lang={lang} />}
       {project && <TrialRun {...project} review={review} lang={lang} />}
       {project && <TracePanel debug={debug} view={view} {...project} lang={lang} busy={review.busy} jump={jump} />}
       {project && <PackageList files={project.files} lang={lang} busy={review.busy} open={index => {
         if (!review.busy && workspace?.current()) review.navigate(project.files[index]!.id,
           { from: 0, to: 0, auto, typed, js, pythonTypes, open: true });
       }} change={(field, version) => repair(field, { name: version, before: field.before, after: JSON.stringify(version) })} />}
-      {project && <ProjectTests {...project} view={view} lang={lang} busy={review.busy} history={testHistory}
-        go={(index, pos) => {
-          if (review.busy || !workspace?.current()) return;
-          if (!index) jump(pos);
-          else review.navigate(project.files[index]!.id, { ...pos, auto, typed, js, pythonTypes, open: true });
-        }} />}
+      {project && <ProjectGuidePanel {...project} lang={lang} busy={review.busy || stale}
+        go={navigateProject} />}
+      {project && <ProjectTests {...project} view={view} lang={lang} busy={review.busy} history={testHistory} ready={auto && !unavailable && typeStatus !== 'typePending'}
+        go={navigateProject} />}
       <ResultImpact files={project?.files} review={review} lang={lang} />
       {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} repair={repair} settings={{ auto, typed, js, pythonTypes }} />
         : issues.length > 0 && <ol>{issues.map((item, index) => {

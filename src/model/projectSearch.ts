@@ -1,6 +1,7 @@
+import type { SearchScope } from './projectSearchScope';
 import { codeLimit } from './codeFiles';
 
-export type FindOptions = { regex?: boolean; query: string; exact: boolean; word: boolean };
+export type FindOptions = SearchScope & { regex?: boolean; query: string; exact: boolean; word: boolean };
 export type Location = { captures?: import('./projectRegex').Captures; index: number; from: number; to: number };
 export type SearchReport = { hits: Location[]; truncated: boolean };
 export const hitLimit = 300;
@@ -9,15 +10,17 @@ export type SourceChange = { id: string; before: string; after: string };
 
 // Escape all metacharacters. Match offsets are UTF-16 offsets in the original
 // text even when case folding would change the length of the search key.
-export function findSources(files: Source[], options: FindOptions): SearchReport {
+export function findSources(files: Source[], options: FindOptions, page = 0): SearchReport {
   const hits: Location[] = [];
   if (!options.query || options.query.length > 256) return { hits, truncated: false };
+  let skip = page * hitLimit;
   const literal = options.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const identifier = '[\\p{ID_Continue}$]';
   const pattern = new RegExp(options.word ? '(?<!' + identifier + ')' + literal + '(?!' + identifier + ')' : literal,
     options.exact ? 'gu' : 'giu');
   for (const [index, file] of files.entries()) {
     for (const match of file.source.matchAll(pattern)) {
+      if (skip > 0) { skip--; continue; }
       if (hits.length === hitLimit) return { hits, truncated: true };
       hits.push({ index, from: match.index, to: match.index + match[0].length });
     }

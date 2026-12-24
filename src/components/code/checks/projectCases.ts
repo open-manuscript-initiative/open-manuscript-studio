@@ -88,3 +88,24 @@ export function firstDifference(expected: string, actual: string) {
     i += a! > 0xffff ? 2 : 1;
   }
 }
+
+// Compare named snapshots, not tab indices. Visit only the dependency closure
+// of each case, stopping at fixture replacements. A renamed entry or an edited
+// suite is itself a change, even if the script text stayed the same.
+export function changedTests(before: ProjectFile[], files: ProjectFile[], cases: ProjectCase[], reports: ProjectReport) {
+  const previous = new Map(before.map(file => [file.name, file]));
+  const changed = files.map(file => {
+    const saved = previous.get(file.name);
+    return !saved || saved.language !== file.language || saved.source !== file.source;
+  });
+  return cases.filter(test => {
+    if (changed[test.suite]) return true;
+    const reachable = new Set([test.entry]);
+    for (const index of reachable) {
+      if (test.fixtures.has(index)) continue;
+      if (changed[index]) return true;
+      for (const link of reports[index]!.links) reachable.add(link);
+    }
+    return false;
+  });
+}

@@ -78,9 +78,11 @@ def linux_picker():
 def android_picker():
     studio = 'org.openmanuscript.studio'
     launcher_deadline = None
+    launcher_waits = 0
+    launcher_restarted = False
 
-    def snapshot():
-        nonlocal launcher_deadline
+    def snapshot(startup=False):
+        nonlocal launcher_deadline, launcher_waits, launcher_restarted
         # During cold start and activity transitions Android briefly has no accessibility root.
         try:
             # A failed dump can leave the preceding activity's XML on disk.
@@ -106,10 +108,23 @@ def android_picker():
                 launcher_deadline = now + 45
             if now >= launcher_deadline:
                 raise RuntimeError('Pixel Launcher still not responding after 45 seconds')
+            # An emulator can immediately reopen the same ANR after every Wait.
+            # Restart only its launcher, once, before Studio starts. Keep the
+            # original deadline and require fresh, stable windows afterwards.
+            if startup and launcher_waits >= 2 and not launcher_restarted and (
+                    run('adb', 'shell', 'getprop', 'ro.boot.qemu') == '1' or
+                    run('adb', 'shell', 'getprop', 'ro.kernel.qemu') == '1'):
+                launcher_restarted = True
+                print('Restarting unresponsive Pixel Launcher on the emulator', flush=True)
+                run('adb', 'shell', 'am', 'start', '-S', '-a', 'android.intent.action.MAIN',
+                    '-c', 'android.intent.category.HOME', '-p', 'com.google.android.apps.nexuslauncher')
+                return ET.Element('hierarchy')
             if tap(wait_button):
+                launcher_waits += 1
                 print('Waiting for Pixel Launcher after cold boot', flush=True)
                 time.sleep(2)
             return ET.Element('hierarchy')
+        launcher_waits = 0
         return tree
 
     def reported(label):
@@ -163,7 +178,7 @@ def android_picker():
 
     def stable_window():
         nonlocal previous_package
-        package = next((n.get('package') for n in snapshot().iter('node')
+        package = next((n.get('package') for n in snapshot(startup=True).iter('node')
                         if n.get('package') not in (None, '', 'android', 'com.android.systemui')), None)
         stable = package is not None and package == previous_package
         previous_package = package

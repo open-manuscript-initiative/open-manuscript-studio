@@ -1,0 +1,51 @@
+# Studio local tools
+
+The optional bridge runs on the computer where you use Studio. Each request starts a new Linux container. The standard in-browser engines work independently.
+
+## Start
+
+Install Node.js 24 and Docker with local Linux containers. In a checkout of this Studio version, run the following from the repository root. Building the image downloads compilers and language servers and needs several GB of space. Repeat the build after changing the image, guest or server configuration.
+
+```sh
+docker build -t omi-code-tools:1 scripts/code-tools
+node scripts/code-tools/smoke.mjs
+node scripts/code-tools/bridge.mjs https://studio.openmanuscript.org
+```
+
+The smoke check starts real containers for four multi-file examples and five language server checks. The bridge uses the local Docker socket on Linux and the Docker named pipe on Windows. Set `DOCKER_HOST` to the local Unix socket if it lives elsewhere, for example `unix:///run/user/1000/docker.sock` with rootless Docker. Remote TCP daemons are rejected.
+
+Use the exact origin shown in **Local tools** for your installation, for example `http://localhost:5173` for local development. Use only a trusted Studio installation. The browser or webview must permit requests to `http://127.0.0.1:39761`. A browser may ask for local network access. The bridge only listens on IPv4 loopback. Keep the terminal open.
+
+1. Open **Local tools** in the editor and paste the pairing key from this terminal. Click **Connect**. Pairing sends a capability probe without source files.
+2. Open the entry file and check every other source or header needed for this operation. Each new editor buffer starts with only its active file selected. Review unsaved edits as well.
+3. Choose **Run locally** or press Ctrl/⌘+Enter. **Stop** cancels the request. Successful output uses the editor's existing result controls. Selected siblings count as inputs even if the program never reads them.
+4. For a registered language, choose **Inspect at cursor** for symbol information, definitions in the selection and available diagnostics. Enable **Use LSP on Ctrl+Space** for explicit completion. Ordinary typing uses the built-in editor. Diagnostics are a snapshot of notifications received during the lookup. Some servers may still be analysing files when it finishes.
+5. **Disconnect** or close the editor to forget the key in Studio. Stop the bridge with Ctrl+C to invalidate the key. A restart prints a new one.
+
+## Scope
+
+| Language | Execution | Bundled language server |
+| --- | --- | --- |
+| C | GCC C17 with selected C units and headers | clangd |
+| C++ | G++ C++20 with selected .cpp, .cc and .c units compiled as C++ | clangd |
+| Rust | rustc, edition 2021, local modules and standard library | rust-analyzer |
+| Julia | Julia 1.10 with local includes and standard library | None by default |
+| JavaScript and TypeScript | Existing in-browser engines | typescript-language-server |
+
+Use a source file with an appropriate extension as the entry point. The bridge has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
+
+## Boundaries
+
+Keep the pairing key private. Anyone with the key and local access can submit jobs while the bridge is running. Run code you trust. Containers share the Docker host's kernel and are not a guarantee against malicious programs. Use a current Docker installation, preferably rootless.
+
+The bridge accepts up to two concurrent jobs. Each uses the named local image with networking disabled, no host directory mount, a read-only root, temporary work and scratch space, a non-root user, dropped capabilities, 2 CPUs, 1 GiB memory and 128 processes. Allow 30 seconds for compilation and execution and 45 seconds for a language request. Output is capped at 64 KiB. Select up to 256 files, 256 KiB each, 4 MiB total, within the editor's path and request limits. Hidden paths and traversal are rejected. Only file names, text, language and the operation with any needed cursor position are sent to the local tools.
+
+## Add a language server
+
+Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. For example, after installing Pyright in the image you can add this entry.
+
+```json
+"python": ["pyright-langserver", "--stdio"]
+```
+
+Rebuild, restart and pair again. The server must support UTF-16 positions. Studio opens a fresh workspace for each request and only accepts plain completion text, hover text, selected-file locations and diagnostics. Studio ignores commands and workspace edits. Adding a server does not enable execution for that language.

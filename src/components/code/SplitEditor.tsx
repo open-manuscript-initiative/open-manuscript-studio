@@ -1,3 +1,6 @@
+import { bookmarkGutter } from './BookmarkPanel';
+import type { BookmarkSession } from './bookmarks';
+import { development } from '../../i18n/development';
 import { editorCommands } from '../../i18n/editorCommands';
 import { projectTools } from '../../i18n/projectTools';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -20,13 +23,13 @@ import { canRun } from './runtime/protocol';
 
 interface Props {
   lang: string; tab: BufferState; files: SourceUnit[]; busy: boolean; automatic: boolean;
-  save: () => void; debug: DebugSession; side: RefObject<EditorView | null>;
+  save: () => void; debug: DebugSession; bookmarks: BookmarkSession; side: RefObject<EditorView | null>;
   change: (id: string, doc: Text, changes: ChangeDesc) => void; open: (id?: string) => void; promote: () => void;
 }
 
 // The view lives for one secondary file. Keep its history in CodeMirror while
 // typing. The parent takes a tab snapshot before either pane changes identity.
-export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, side, change, open, promote }: Props) {
+export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, side, change, open, promote, bookmarks }: Props) {
   const copy = editorTools(lang);
   const host = useRef<HTMLDivElement>(null);
   const [settings] = useState(() => new Compartment());
@@ -65,10 +68,11 @@ export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, si
       EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
       EditorView.contentAttributes.of({ 'aria-label': copy.secondPane, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       syntax(language), suggests, indentUnit.of(seed.indent), EditorState.tabSize.of(seed.indent === '\t' ? 4 : seed.indent.length),
+      bookmarkGutter(id, bookmarks, development(lang).bookmarks),
       canRun(language) && language !== 'sql' ? debugGutter(id, debug, projectTools(lang).toggleStop) : [],
       seed.wrap ? EditorView.lineWrapping : [],
     ]) });
-  }, [settings, side, lang, language, seed, id, debug, busy, copy, suggests]);
+  }, [settings, side, lang, language, seed, id, debug, bookmarks, busy, copy, suggests]);
   return <section className="code-pane" aria-label={copy.secondPane}>
     <div className="code-pane-title">
       {count > 1 && <span>{editorCommands(lang).cursors} {count}</span>}

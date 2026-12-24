@@ -1,0 +1,80 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import { codeTools } from '../../i18n/codeTools';
+import { codeEditorCopy } from '../../i18n/codeEditor';
+import { connectTools, inspectTools, sources, type Pairing, type Toolchain } from './runtime/toolchain';
+import type { ProjectFile } from './checks/project';
+
+type Props = {
+  tools?: Toolchain; files: (ProjectFile & { id: string })[]; selected: Set<string>; lang: string; busy: boolean;
+  pair: (value?: Pairing) => void; include: (ids: Set<string>) => void; enable: (checked: boolean) => void;
+  cursor: () => number; go: (file: ProjectFile, offset: number) => void;
+};
+
+export function ToolchainPanel({ tools, files, selected, lang, busy, pair, include, enable, cursor, go }: Props) {
+  const copy = codeTools(lang);
+  const code = codeEditorCopy(lang);
+  const input = useRef<HTMLInputElement>(null);
+  const active = useRef<AbortController | null>(null);
+  const [last, show] = useState<{ tools?: Toolchain; pending?: boolean; failed?: boolean;
+    result?: Awaited<ReturnType<typeof inspectTools>> }>();
+  const current = last?.tools === tools ? last : undefined;
+  useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, [tools]);
+  async function request() {
+    if (busy || active.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.current = controller;
+    show({ tools, pending: true });
+    try {
+      if (tools) {
+        const result = await inspectTools(tools, cursor(), signal);
+        if (!signal.aborted) show({ tools, result });
+      } else {
+        const key = input.current!.value.trim();
+        input.current!.value = '';
+        const pairing = await connectTools(key, signal);
+        if (!signal.aborted) { show(undefined); pair(pairing); }
+      }
+    } catch { if (!signal.aborted) show({ tools, failed: true }); }
+    finally { if (active.current === controller) active.current = null; }
+  }
+  const supported = tools?.pairing.servers.includes(files[0]!.language);
+  const valid = tools && !!sources(tools.files);
+  return <section className="code-local" aria-label={copy.title}>
+    {!tools ? <>
+      <p>{copy.setup}</p>
+      <pre>docker build -t omi-code-tools:1 scripts/code-tools{'\n'}node scripts/code-tools/bridge.mjs {window.location.protocol === 'tauri:' ? 'tauri://localhost' : window.location.origin}</pre>
+      <label>{copy.key}<input type="password" autoComplete="off" ref={input} spellCheck={false} maxLength={64} /></label>
+    </> : <>
+      <strong>{copy.connected}</strong>
+      <button type="button" onClick={() => pair()}>{copy.disconnect}</button>
+      <p>{copy.privacy}</p>
+      <code>{tools.files[0]!.name}</code>
+      {files.length > 1 && <fieldset disabled={busy}>
+        <legend>{copy.files}</legend>
+        {files.slice(1).map(file => <label key={file.id}>
+          <input type="checkbox" checked={selected.has(file.id)} onChange={event => {
+            const next = new Set(selected);
+            if (event.target.checked) next.add(file.id); else next.delete(file.id);
+            include(next);
+          }} />{file.name}
+        </label>)}
+      </fieldset>}
+      {!valid && <p role="alert">{copy.invalid}</p>}
+      {supported ? <label><input type="checkbox" checked={tools.lsp} disabled={!valid || busy}
+        onChange={event => enable(event.target.checked)} />{copy.complete}</label> : <p>{copy.noServer}</p>}
+    </>}
+    {current?.pending ? <><span role="status">{copy.waiting}</span>
+      <button type="button" onClick={() => { active.current?.abort(); active.current = null; show(undefined); }}>{code.stop}</button>
+    </> : (!tools || supported) && <button type="button" disabled={busy || (!!tools && !valid)} onClick={() => void request()}>
+      {tools ? copy.inspect : copy.connect}
+    </button>}
+    {current?.failed && <p role="alert">{tools ? copy.failed : copy.error}</p>}
+    {tools && current?.result && <>
+      {current.result.hover && <pre>{current.result.hover}</pre>}
+      {!current.result.hover && !current.result.links.length && <p>{copy.none}</p>}
+      {current.result.links.map((link, i) => <button type="button" key={i} disabled={busy}
+        onClick={() => go(tools.files[link.index]!, link.offset)}>{link.label} · {link.line}</button>)}
+    </>}
+  </section>;
+}

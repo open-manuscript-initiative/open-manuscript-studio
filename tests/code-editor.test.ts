@@ -1,3 +1,6 @@
+import { resultKeys, sameResults, stepResult } from '../src/model/projectSearchNavigation.ts';
+import { makePreset, presetLimit, readPresets, recallPreset } from '../src/model/projectSearchPresets.ts';
+import { searchScope, type SearchScope } from '../src/model/projectSearchScope.ts';
 import { samplePlot, validPlotCells } from '../src/model/functionPlot.ts';
 import { findSources, hitLimit, previewChanges } from '../src/model/projectSearch.ts';
 import { assembled, reconcile, type Conflict } from '../src/integrations/github/threeWay.ts';
@@ -1195,6 +1198,121 @@ test('add/add, edit/delete, empty files and oversized diff regions are explicit'
   assert.deepEqual(reconcile('before', 'before', ''), ['']);
 });
 
+test('project match navigation wraps in either direction and rejects stale review positions', () => {
+  assert.equal(stepResult(0, -1, false), undefined);
+  assert.equal(stepResult(1, 0, true), 0);
+  assert.equal(stepResult(3, -1, true), 2);
+  assert.equal(stepResult(3, -1, false), 0);
+  assert.equal(stepResult(3, 0, true), 2);
+  assert.equal(stepResult(3, 2, false), 0);
+  assert.equal(stepResult(3, 1, true), 0);
+  const files = [{ id: 'a', name: 'same.py' }, { id: 'b', name: 'same.py' }];
+  const rows = [0, 1].map(index => ({ hit: { index, from: 4, to: 4 } }));
+  const keys = resultKeys(files, rows);
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(sameResults(keys, resultKeys(files, rows)), true);
+  assert.equal(sameResults(keys, resultKeys(files.slice().reverse(), rows)), false);
+  assert.equal(sameResults(keys, keys.slice(1)), false);
+  rows[1]!.hit.to++;
+  assert.equal(sameResults(keys, resultKeys(files, rows)), false);
+});
+
+test('project search keeps document order and cap as the active tab changes', () => {
+  const files = ['a', 'b', 'c'].map(id => ({ id, name: id + '.py', source: id === 'c' ? 'x'.repeat(hitLimit) : 'x' }));
+  for (const active of ['a', 'b', 'c']) {
+    const scope = searchScope(files, {}, [], active)!;
+    const report = scope.restore(findSources(scope.sources, { query: 'x', word: false, exact: true }));
+    assert.equal(report.truncated, true);
+    assert.deepEqual(report.hits.slice(0, 3).map(hit => hit.index), [0, 1, 2]);
+    assert.deepEqual(searchScope(files, { scope: 'current' }, [], active)?.sources.map(f => f.id), [active]);
+  }
+  assert.deepEqual(searchScope(files, { scope: 'open' }, ['a'], 'c')?.sources.map(f => f.id), ['a', 'c']);
+});
+
+test('saved searches restore all options while filter-only presets preserve the active query', () => {
+  const options = { query: 'old(\\d+)', exact: true, regex: true, word: false,
+    scope: 'open' as const, include: 'src/**/*.py', exclude: 'src/test/' };
+  const draft = { ...options, replacement: 'private replacement', hits: ['private match'], source: 'private buffer' };
+  const preset = makePreset('  Őrs  ', draft, false);
+  assert.equal(preset.name, 'Őrs');
+  assert.equal(JSON.stringify(preset).includes('private'), false);
+  const filters = makePreset('Python', draft, true);
+  assert.equal(JSON.stringify(filters).includes('old'), false);
+  const saved = readPresets(JSON.stringify([preset, filters]))!;
+  const active = { query: 'new', exact: false, word: true, regex: false, exclude: 'vendor/' };
+  assert.deepEqual(recallPreset(saved.entries[0]!, active), options);
+  assert.deepEqual(recallPreset(saved.entries[1]!, active), { ...active, ...filters.filters });
+  const defaults = makePreset('All', { query: 'all', exact: false, word: false }, false);
+  assert.deepEqual(recallPreset(defaults, options), { query: 'all', exact: false, word: false,
+    regex: false, scope: 'project', include: '', exclude: '' });
+});
+
+test('saved searches validate lengths, normalized names, scopes and stored flags before use', () => {
+  const entry = makePreset('Őrs', { query: 'old', exact: false, word: true }, false);
+  assert.deepEqual(readPresets(null)?.entries, []);
+  for (const raw of ['{', '{}', ' '.repeat(65537), '[null]']) assert.equal(readPresets(raw), undefined);
+  for (const bad of [{ name: '  ' }, { name: 'n'.repeat(65) }, { filters: { ...entry.filters, scope: 'any' } },
+    { filters: { ...entry.filters, exclude: 'a//b' } }, { find: { ...entry.find, exact: 1 } },
+    { find: { ...entry.find, query: 'x'.repeat(257) } }, { find: { ...entry.find, regex: 'true' } }]) {
+    assert.equal(readPresets(JSON.stringify([{ ...entry, ...bad }])), undefined);
+  }
+  assert.equal(readPresets(JSON.stringify([entry, { ...entry, name: 'őrs'.normalize('NFD') }])), undefined);
+  const many = Array.from({ length: presetLimit }, (_, i) => ({ ...entry, name: String(i) }));
+  assert.equal(readPresets(JSON.stringify(many))?.entries.length, presetLimit);
+  assert.equal(readPresets(JSON.stringify([...many, entry])), undefined);
+});
+
+test('project search combines open buffers and Unicode path filters with exclusion precedence', () => {
+  const files = ['main.py', 'src/main.py', 'src/lib/Őrs.py', 'src/lib/test_a.py', 'src/lib/Őrs.R', 'vendor/main.py']
+    .map((name, i) => ({ id: String(i), name }));
+  const ids = (options: SearchScope) => searchScope(files, options, ['2', '4'])?.sources.map(file => file.id);
+  assert.deepEqual(ids({}), ['0', '1', '2', '3', '4', '5']);
+  assert.deepEqual(ids({ scope: 'open' }), ['0', '2', '4']);
+  assert.deepEqual(ids({ scope: 'current', include: '*.py' }), ['0']);
+  assert.deepEqual(ids({ scope: 'current', exclude: 'main.py' }), []);
+  assert.deepEqual(ids({ scope: 'open', include: 'src/**/*.py, *.R', exclude: '*.R' }), ['2']);
+  assert.deepEqual(ids({ include: 'src/*.py' }), ['1']);
+  assert.deepEqual(ids({ include: 'src/**/*.py', exclude: '**/test_?.py' }), ['1', '2']);
+  assert.deepEqual(ids({ include: 'main.py', exclude: 'vendor/' }), ['0', '1']);
+  assert.deepEqual(ids({ include: 'Őrs.*'.normalize('NFD') }), ['2', '4']);
+  assert.deepEqual(ids({ include: '?rs.r' }), []);
+  assert.deepEqual(ids({ include: 'src/**/lib/**/?rs.R' }), ['4']);
+});
+
+test('project search rejects ambiguous masks and treats regex metacharacters literally in paths', () => {
+  const files = [{ id: 'a', name: 'plot[1]+(A).py' }, { id: 'b', name: 'plot1A.py' }];
+  for (const mask of ['src//*.py', 'a**b', 'a,', '../lib', '/root', 'a'.repeat(257), 'a\\b']) {
+    assert.equal(searchScope(files, { include: mask }, []), undefined);
+    assert.equal(searchScope(files, { exclude: mask }, []), undefined);
+  }
+  assert.deepEqual(searchScope(files, { include: 'plot[1]+(A).*' }, [])?.sources, [files[0]]);
+  assert.deepEqual(searchScope(files, { include: '*a'.repeat(100) + 'b' }, [])?.sources, []);
+});
+
+test('filter before the hit limit and restore original project positions for literal and regex replacements', async () => {
+  const { matchPattern, substitution } = await import('../src/model/projectRegex.ts');
+  const files = [
+    { id: 'a', name: 'vendor/main.py', source: 'old1 '.repeat(hitLimit + 1) },
+    { id: 'b', name: 'src/main.py', source: '😀old2' },
+    { id: 'c', name: 'tests/main.py', source: 'old3' },
+    { id: 'd', name: 'src/sub/main.py', source: 'old4' },
+  ];
+  const options = { query: 'old', exact: true, word: false };
+  const scope = searchScope(files, { include: 'src/**/*.py' }, [])!;
+  const report = scope.restore(findSources(scope.sources, options));
+  assert.equal(report.truncated, false);
+  assert.deepEqual(report.hits, [{ index: 1, from: 2, to: 5 }, { index: 3, from: 0, to: 3 }]);
+  assert.deepEqual(previewChanges(files, report.hits.slice(1), 'new'), [{ id: 'd', before: 'old4', after: 'new4' }]);
+  const regex = matchPattern({ sources: scope.sources.map(file => file.source), options: { ...options, query: 'old([0-9])' } });
+  if (typeof regex === 'string') assert.fail(regex);
+  const hits = scope.restore(regex).hits;
+  assert.deepEqual(previewChanges(files, hits, hit => substitution(files[hit.index]!.source, hit, 'new_$1')!), [
+    { id: 'b', before: '😀old2', after: '😀new_2' }, { id: 'd', before: 'old4', after: 'new_4' },
+  ]);
+  const all = searchScope(files, {}, [])!;
+  assert.equal(all.restore(findSources(all.sources, options)).truncated, true);
+});
+
 test('source search preserves Unicode offsets and literal syntax and refuses unsafe replacement ranges', () => {
   const files = [{ id: 'a', source: '😀Őrs Őrség őrs _őrs $őrs a.b a+b' }];
   const find = (query: string, word = false) => findSources(files, { query, word, exact: false }).hits;
@@ -1444,4 +1562,57 @@ test('linked plots refresh and restore ranges and equations together with sample
   assert.deepEqual(restored.functionPlot, first.functionPlot);
   assert.deepEqual(restored.cells, first.cells);
   assert.equal(restored.caption, 'Original');
+});
+
+test('multiline project search pages keep literal and regex offsets, captures and preset line breaks', async () => {
+  const { matchPattern, substitution } = await import('../src/model/projectRegex.ts');
+  const files = [{ id: 'one', source: 'a\nb\n'.repeat(hitLimit) }, { id: 'two', source: 'a\nb' }];
+  const options = { query: 'a\nb', exact: true, word: false };
+  assert.equal(findSources(files, options).truncated, true);
+  const second = findSources(files, options, 1);
+  assert.deepEqual(second, { hits: [{ index: 1, from: 0, to: 3 }], truncated: false });
+  assert.deepEqual(previewChanges(files, second.hits, 'c\nd'), [{ id: 'two', before: 'a\nb', after: 'c\nd' }]);
+  assert.equal(readPresets(JSON.stringify([makePreset('test', options, false)]))?.entries[0]?.find?.query, options.query);
+  const found = matchPattern({ sources: files.map(f => f.source), page: 1, options: { ...options, query: '(a)\n(b)' } });
+  assert.ok(typeof found !== 'string');
+  assert.equal(found.hits.length, 1);
+  assert.equal(substitution(files[1]!.source, found.hits[0]!, '$2\n$1'), 'b\na');
+  const zero = matchPattern({ sources: ['😀'.repeat(hitLimit + 1)], page: 1, options: { ...options, query: '(?=😀)' } });
+  assert.ok(typeof zero !== 'string');
+  assert.equal(zero.hits[0]?.from, hitLimit * 2);
+});
+
+test('GitHub branch distance and line history use fixed commits and reject inconsistent ranges', async t => {
+  const file = { name: 'stats.R', size: 12, sha: 'b'.repeat(40), executable: false };
+  const listing = { ...ghListing, files: [file] };
+  const other = 'c'.repeat(40);
+  const commit = { oid: other, author: { name: 'Editor' }, authoredDate: '2026-01-01T00:00:00Z', messageHeadline: 'Edit' };
+  const range = { startingLine: 1, endingLine: 2, commit };
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/graphql')) {
+      const body = JSON.parse(String(init.body));
+      assert.deepEqual(body.variables, { owner: 'team', name: 'code', head: listing.head, path: 'research/stats.R' });
+      assert.match(body.query, /^query StudioLineHistory/);
+      return Response.json({ data: { repository: { object: { oid: listing.head, blame: { ranges: [range] } } } } });
+    }
+    assert.equal(init.method, 'GET');
+    if (url.endsWith('/git/ref/heads/topic/a')) return Response.json({
+      ref: 'refs/heads/topic/a', node_id: 'other', object: { type: 'commit', sha: other },
+    });
+    assert.ok(url.endsWith('/compare/' + other + '...' + listing.head + '?per_page=1'));
+    return Response.json({ base_commit: { sha: other }, ahead_by: 3, behind_by: 1 });
+  });
+  const api = github('example_12345', new AbortController().signal);
+  await assert.rejects(github('', new AbortController().signal).lineHistory(listing, file, 2), { code: 'denied' });
+  await assert.rejects(api.lineHistory(listing, file, 5001), { code: 'limit' });
+  assert.equal(fetch.mock.callCount(), 0);
+  const comparison = await api.branchDistance(listing, 'topic/a');
+  assert.deepEqual([comparison.ahead, comparison.behind], [3, 1]);
+  const rows = await api.lineHistory(listing, file, 2);
+  assert.equal(rows[0]?.author, 'Editor');
+  assert.equal(rows[0]?.url, 'https://github.com/team/code/commit/' + other);
+  range.startingLine = 2;
+  await assert.rejects(api.lineHistory(listing, file, 2), { code: 'invalid' });
+  range.startingLine = 1;
+  await assert.rejects(api.lineHistory(listing, file, 3), { code: 'invalid' });
 });

@@ -7,6 +7,7 @@ import { linkedSource, projectFiles } from '../../editor/codeDocument';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { development } from '../../i18n/development';
 import { githubCopy } from '../../i18n/projectGitHub';
+import { LineHistory } from './LineHistory';
 import { BranchMerge } from './BranchMerge';
 import { fileCountLimit, type BranchPlan, github, GitHubError, safePart, type Failure, type Listing, type Repository } from '../../integrations/github/client';
 import { changedRange, stagedSource, pullSources, resolveSources, reviewSources, sourcePairs, type Review } from '../../integrations/github/sources';
@@ -27,6 +28,8 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const copy = githubCopy(locale);
   const dev = development(locale);
   const [omitted, exclude] = useState(new Map<string, Set<number>>());
+  const [compareTo, chooseBase] = useState('');
+  const [distance, setDistance] = useState<Awaited<ReturnType<Connection['api']['branchDistance']>>>();
   const [logs, setLogs] = useState(new Map<string, Awaited<ReturnType<Connection['api']['history']>>>());
   const dialog = useRef<HTMLDialogElement>(null);
   const token = useRef<HTMLInputElement>(null);
@@ -85,7 +88,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
     review(undefined); prepare(undefined); approve(false); describe(''); fail(undefined);
   }
   function resetFiles() {
-    setWorkBranch(''); setTitle(''); setBase('');
+    setDistance(undefined); setWorkBranch(''); setTitle(''); setBase('');
     resetReview(); select([]); show(undefined); report(''); link(''); setFull(false);
   }
   function disconnect() {
@@ -132,6 +135,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
       }
     }
     check();
+    chooseBase(target.repo.branch === branch ? '' : target.repo.branch);
     setBase(target.repo.branch === branch ? '' : target.repo.branch);
     show({ target, check, sources: sourcePairs(doc, target, localFolder) });
   }
@@ -276,6 +280,24 @@ export default function ProjectGitHub({ editor, locale, close }: {
             if (preference.save(event.target.checked ? target : undefined)) remember(preference.read());
             else report(copy.storage);
           }} />{copy.remember}</label>
+        {api && !reviews && !backup && !full && <details className="github-branches">
+          <summary>{dev.compareBranches}</summary>
+          <div className="row">
+            <label>{dev.relativeTo}<input list="omi-gh-branches" autoCapitalize="none" value={compareTo}
+              onChange={event => { setDistance(undefined); chooseBase(event.target.value); }} /></label>
+            <button disabled={!compareTo || compareTo === branch} onClick={() => void run(async () => {
+              setDistance(undefined);
+              const result = await api.branchDistance(target, compareTo);
+              snapshot.check();
+              setDistance(result);
+            })}>{dev.compareBranches}</button>
+          </div>
+          {distance?.base === compareTo && distance.head === target.head && <p role="status">
+            <a href={distance.url} target="_blank" rel="noopener noreferrer">
+              {branch} ({distance.head.slice(0, 7)}) · {compareTo} ({distance.other.slice(0, 7)})
+            </a> · {dev.ahead} {distance.ahead} · {dev.behind} {distance.behind}
+          </p>}
+        </details>}
         {api?.authenticated && !reviews && !backup && !full && <details className="github-branches">
           <summary>{copy.branches}</summary>
           <div className="row">
@@ -361,6 +383,8 @@ export default function ProjectGitHub({ editor, locale, close }: {
                   snapshot.check();
                   setLogs(new Map(logs).set(item.name, rows));
                 })}>{dev.history} · {item.name}</button>
+                {api.authenticated && remote && <LineHistory api={api} target={target} file={item.remote}
+                  source={remote} locale={locale} check={snapshot.check} run={run} />}
                 {logs.has(item.name) && <ol>{logs.get(item.name)!.length ? logs.get(item.name)!.map(row =>
                   <li key={row.sha}><a href={row.url} target="_blank" rel="noopener noreferrer">{row.sha.slice(0, 7)} · {row.title}</a>
                     {' · '}{row.author} · {new Date(row.date).toLocaleDateString(locale)}</li>) : <li>{dev.empty}</li>}</ol>}

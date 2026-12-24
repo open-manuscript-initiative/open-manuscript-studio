@@ -1,3 +1,4 @@
+import { development } from '../../../i18n/development';
 import { CoveragePanel } from './CoveragePanel';
 import type { EditorView } from '@codemirror/view';
 import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
@@ -6,24 +7,31 @@ import { checkCopy } from '../../../i18n/codeChecks';
 import { projectTools } from '../../../i18n/projectTools';
 import { runLocalSource, type LocalOutcome, type ModuleCache } from '../runtime/localRun';
 import { canRun } from '../runtime/protocol';
-import { affectedTests, caseFiles, firstDifference, readCases, testLocation, type ProjectCase } from './projectCases';
+import { changedTests, affectedTests, caseFiles, firstDifference, readCases, testLocation, type ProjectCase } from './projectCases';
 import type { LinkRange, ProjectFile, ProjectReport } from './project';
 
-export type TestHistory = [Set<string>, Dispatch<SetStateAction<Set<string>>>];
+export type TestHistory = {
+  failures: [Set<string>, Dispatch<SetStateAction<Set<string>>>];
+  watch: [ProjectFile[] | undefined, Dispatch<SetStateAction<ProjectFile[] | undefined>>];
+};
 type Props = {
   view: RefObject<EditorView | null>;
   files: ProjectFile[]; reports: ProjectReport; lang: string; busy: boolean;
-  history: TestHistory; go: (file: number, pos: LinkRange) => void;
+  ready: boolean; history: TestHistory; go: (file: number, pos: LinkRange) => void;
 };
 type Row = { test: ProjectCase; outcome: LocalOutcome; pass: boolean; diff?: ReturnType<typeof firstDifference> };
 const keys = (cases: ProjectCase[]) => new Set(cases.map(test => test.key));
 
-export function ProjectTests({ files, reports, lang, busy, history, go, view }: Props) {
+export function ProjectTests({ files, reports, lang, busy, ready, history, go, view }: Props) {
   const copy = projectTools(lang);
   const code = codeEditorCopy(lang);
   const { cases, invalid } = useMemo(() => readCases(files), [files]);
   const affected = useMemo(() => affectedTests(cases, reports), [cases, reports]);
-  const [failed, remember] = history;
+  const [failed, remember] = history.failures;
+  const [baseline, watch] = history.watch;
+  const dev = development(lang);
+  const automatic = useMemo(() => baseline && ready && !affected.incomplete && !invalid.length
+    ? changedTests(baseline, files, cases, reports) : [], [baseline, ready, affected.incomplete, invalid, files, cases, reports]);
   const previous = cases.filter(test => failed.has(test.key));
   const [selection, select] = useState(() => keys(cases));
   const selected = cases.filter(test => selection.has(test.key));
@@ -36,7 +44,22 @@ export function ProjectTests({ files, reports, lang, busy, history, go, view }: 
   useLayoutEffect(() => () => active.current?.abort(), []);
   const locked = busy || !!running;
   const blocked = locked || !!invalid.length;
-  async function run(batch: ProjectCase[]) {
+  const planned = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    planned.current = () => {
+      if (active.current || blocked || !automatic.length) return;
+      select(keys(automatic));
+      void run(automatic, true);
+    };
+  });
+  // Project checks unmount this panel as soon as the draft changes. Cancel
+  // both the debounce and any active guest, keeping the last completed base.
+  useLayoutEffect(() => {
+    if (!automatic.length || locked) return;
+    const timer = setTimeout(() => planned.current(), 650);
+    return () => clearTimeout(timer);
+  }, [automatic, locked]);
+  async function run(batch: ProjectCase[], watched = false) {
     if (active.current || blocked || !batch.length) return;
     const cache: ModuleCache = { current: null };
     const controller = new AbortController();
@@ -64,6 +87,7 @@ export function ProjectTests({ files, reports, lang, busy, history, go, view }: 
           return next;
         });
       }
+      if (watched && !signal.aborted) watch(files);
     } finally {
       if (active.current === controller) { active.current = null; setRunning(''); }
     }
@@ -77,8 +101,18 @@ export function ProjectTests({ files, reports, lang, busy, history, go, view }: 
     </>;
   }
   const passed = results.filter(row => row.pass).length;
-  return <details className="code-trial code-tests">
+  return <details className="code-trial code-tests" open={baseline ? true : undefined}>
     <summary>{copy.tests} ({cases.length})</summary>
+    {(!!cases.length || baseline) && <label><input type="checkbox" checked={!!baseline}
+      disabled={!baseline && (locked || !ready || !!invalid.length || affected.incomplete)}
+      onChange={event => {
+        if (!event.target.checked) {
+          active.current?.abort();
+          watch(undefined);
+        } else watch(files);
+      }} />{dev.watchTests}</label>}
+    {baseline && <p>{!ready || invalid.length || affected.incomplete ? dev.watchPaused :
+      automatic.length && !running ? dev.watchWaiting + ' · ' + automatic.length : dev.watchHint}</p>}
     {!cases.length && <><p>{copy.example}</p>
       <pre>{JSON.stringify([{ name: 'sum', entry: files.find(f => canRun(f.language))?.name ?? 'main.js', expected: '42' }])}</pre></>}
     {invalid.map((name, i) => {
@@ -117,7 +151,10 @@ export function ProjectTests({ files, reports, lang, busy, history, go, view }: 
         </div>)}
       </fieldset>
     </>}
-    {running ? <button type="button" onClick={() => active.current?.abort()}>{code.stop}</button> :
+    {running ? <button type="button" onClick={() => {
+      active.current?.abort();
+      if (baseline) watch(undefined);
+    }}>{code.stop}</button> :
       <button type="button" disabled={blocked || !selected.length} onClick={() => run(selected)}>{copy.runTests}</button>}
     {total > 0 && <span role="status">
       {running ? copy.running + ' · ' + running : results.length === total ? copy.finished : copy.stopped}

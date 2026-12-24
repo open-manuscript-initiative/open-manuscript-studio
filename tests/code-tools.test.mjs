@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { broker, container } from '../scripts/code-tools/bridge.mjs';
+import { guest } from '../scripts/code-tools/guest.mjs';
+import { completionItems, frames } from '../scripts/code-tools/lsp.mjs';
+
+test('loopback requires the exact origin, path, key and a supported operation', async t => {
+  const origin = 'https://studio.example';
+  const key = 'f'.repeat(64);
+  assert.throws(() => broker('*', key));
+  assert.throws(() => broker('http://studio.example', key));
+  const jobs = [];
+  const server = broker(origin, key, async body => {
+    jobs.push(JSON.parse(body));
+    return { version: 1 };
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/v1';
+  const headers = { origin, authorization: 'Bearer ' + key, 'content-type': 'application/json' };
+  const post = (opts = {}, action = 'probe', path = '') => fetch(url + path, {
+    method: 'POST', headers: { ...headers, ...opts }, body: JSON.stringify({ action }),
+  });
+  const cors = await fetch(url, { method: 'OPTIONS', headers: { origin } });
+  assert.equal(cors.status, 204);
+  assert.equal(cors.headers.get('access-control-allow-origin'), origin);
+  assert.equal((await post({ origin: origin + '.example' })).status, 403);
+  assert.equal((await post({ authorization: '' })).status, 403);
+  assert.equal((await post({}, 'probe', '?key=x')).status, 403);
+  assert.equal((await post({}, 'shell')).status, 400);
+  assert.deepEqual(await (await post()).json(), { version: 1 });
+  assert.deepEqual(jobs, [{ action: 'probe' }]);
+});
+
+test('local Docker job accepts source on stdin only and removes its own container on stop', async t => {
+  const prev = process.env.DOCKER_HOST;
+  t.after(() => {
+    if (prev === undefined) delete process.env.DOCKER_HOST;
+    else process.env.DOCKER_HOST = prev;
+  });
+  const calls = [];
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stdin = new PassThrough();
+  let stopped = 0;
+  child.kill = () => { stopped++; };
+  const launch = (program, args) => {
+    calls.push({ program, args });
+    return child;
+  };
+  const controller = new AbortController();
+  const body = Buffer.from('{"action":"run","source":"private"}');
+  process.env.DOCKER_HOST = 'tcp://remote:1234';
+  await assert.rejects(container(body, controller.signal, launch), /local Docker/);
+  process.env.DOCKER_HOST = 'unix:///var/run/docker.sock';
+  const result = container(body, controller.signal, launch);
+  const { program, args } = calls[0];
+  assert.equal(program, 'docker');
+  assert.equal(args.at(-1), 'omi-code-tools:1');
+  assert.ok(!args.join(' ').includes('private'));
+  assert.deepEqual(child.stdin.read(), body);
+  for (const flag of ['--read-only', '--network=none', '--pull=never', '--cap-drop=ALL',
+    '--memory=1g', '--pids-limit=128', '--user=10001:10001']) assert.ok(args.includes(flag));
+  assert.ok(!args.some(a => /^(?:--mount|--volume|-v|--privileged)/.test(a)));
+  controller.abort();
+  child.emit('close', 1);
+  assert.deepEqual(await result, { status: 'timeout' });
+  assert.equal(stopped, 1);
+  assert.deepEqual(calls[1].args.slice(-3), ['rm', '-f', args[args.indexOf('--name') + 1]]);
+});
+
+test('guest rejects invalid files before writing or running a tool', async () => {
+  const profile = await guest({ action: 'probe' });
+  assert.deepEqual(profile.compilers, ['c', 'cpp', 'rust', 'julia']);
+  for (const name of ['../test', '/etc/test', '.config', 'sub/.hidden', 'c:\\file', 'a//b', 'x\n']) {
+    await assert.rejects(guest({ action: 'run', files: [{ name, source: '' }] }), /Invalid source/);
+  }
+  const main = { name: 'main.cpp', source: '' };
+  await assert.rejects(guest({ files: [main, main] }), /Invalid source/);
+  await assert.rejects(guest({ files: [{ ...main, source: 'é'.repeat(131073) }] }), /Invalid source/);
+});
+
+test('LSP byte framing handles split UTF-8 and multiple notifications with a bounded length', () => {
+  const received = [];
+  const read = frames(value => received.push(value));
+  const body = JSON.stringify({ result: 'tű 🧮' });
+  const frame = Buffer.from('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+  read(frame.subarray(0, 3));
+  read(frame.subarray(3, -4));
+  assert.deepEqual(received, []);
+  read(Buffer.concat([frame.subarray(-4), frame]));
+  assert.deepEqual(received, [JSON.parse(body), JSON.parse(body)]);
+  assert.throws(() => read(Buffer.from('Content-Length: 4194305\r\n\r\n')), /Invalid LSP length/);
+});
+
+test('LSP completion returns bounded plain text without accepting server edits or commands', () => {
+  assert.deepEqual(completionItems({ items: [
+    { label: 'sum', textEdit: { newText: 'sum' }, command: { command: 'ignored' } },
+    { label: 'bad', insertTextFormat: 2 },
+    { label: 'extra', additionalTextEdits: [{}] },
+    { label: 'long', insertText: 'a'.repeat(257) },
+    { label: 'control', insertText: 'a\nb' },
+  ] }), [{ label: 'sum', insert: 'sum', detail: '' }]);
+});

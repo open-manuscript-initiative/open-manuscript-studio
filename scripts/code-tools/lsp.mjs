@@ -1,0 +1,153 @@
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const maxMessage = 4 * 1024 * 1024;
+
+// Content-Length counts UTF-8 bytes, not JS characters. Accept fragmented
+// headers and coalesced notifications without parsing partial JSON.
+export function frames(receive) {
+  let buffer = Buffer.alloc(0);
+  return chunk => {
+    buffer = Buffer.concat([buffer, chunk]);
+    for (;;) {
+      const split = buffer.indexOf('\r\n\r\n');
+      if (split < 0 && buffer.length <= 8192) return;
+      if (split < 0 || split > 8192) throw Error('Invalid LSP header');
+      const headers = buffer.toString('ascii', 0, split);
+      const size = Number(/^Content-Length: *(\d+)\r?$/im.exec(headers)?.[1]);
+      if (!Number.isInteger(size) || size <= 0 || size > maxMessage) throw Error('Invalid LSP length');
+      const end = split + 4 + size;
+      if (buffer.length < end) return;
+      const message = JSON.parse(buffer.toString('utf8', split + 4, end));
+      buffer = buffer.subarray(end);
+      receive(message);
+    }
+  };
+}
+
+function text(value, limit = 512) {
+  return typeof value === 'string' ? value.slice(0, limit) : '';
+}
+
+export function completionItems(result) {
+  const items = Array.isArray(result) ? result : result?.items;
+  if (!Array.isArray(items)) return [];
+  const labels = new Map();
+  for (const item of items) {
+    // Only offer plain text. Never accept commands, snippets, additional
+    // workspace edits, markup or arbitrary edit ranges from an extension.
+    if (typeof item?.label !== 'string' || item.label.length > 128) continue;
+    const label = item.label.trim();
+    const insert = item.textEdit?.newText ?? item.insertText ?? label;
+    if (typeof insert !== 'string' || insert.length > 256) continue;
+    if (!label || !insert || /[\p{Cc}]/u.test(label + insert) || item?.insertTextFormat === 2 ||
+        item?.additionalTextEdits?.length || insert.endsWith('$0')) continue;
+    labels.set(label, { label, insert, detail: text(item.detail, 192) });
+    if (labels.size >= 128) break;
+  }
+  return [...labels.values()];
+}
+
+export async function inspect(command, root, { action, files, language, position }) {
+  const locations = files.map(file => pathToFileURL(join(root, file.name)).href);
+  const uri = locations[0];
+  const entry = files[0];
+  if (!Number.isSafeInteger(position) || position < 0 || position > entry.source.length) throw Error('Invalid cursor');
+  const prefix = entry.source.slice(0, position).split('\n');
+  const cursor = { line: prefix.length - 1, character: prefix.at(-1).length };
+  const rootUri = pathToFileURL(root).href;
+  const folders = [{ uri: rootUri, name: 'studio' }];
+  if (language === 'rust' && !files.some(f => f.name === 'Cargo.toml')) {
+    writeFileSync(join(root, 'Cargo.toml'), '[package]\nname="studio"\nversion="0.1.0"\nedition="2021"\n[[bin]]\nname="studio"\npath=' +
+      JSON.stringify(entry.name) + '\n', { flag: 'wx' });
+  }
+  const child = spawn(command[0], command.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'ignore'] });
+  const pending = new Map();
+  // rust-analyzer starts indexing after initialize. Querying immediately
+  // can return an empty result even for a field in the current file.
+  const loadingRust = command[0] === 'rust-analyzer';
+  const indexed = Promise.withResolvers();
+  let diagnostics = [];
+  let serial = 0, failed = false;
+  function send(message) {
+    const body = JSON.stringify({ jsonrpc: '2.0', ...message });
+    child.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+  }
+  function request(method, params) {
+    if (failed) return Promise.reject(Error('Language server stopped'));
+    const id = ++serial;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      send({ id, method, params });
+    });
+  }
+  function stop() {
+    failed = true;
+    indexed.resolve();
+    for (const job of pending.values()) job.reject(Error('Language server stopped'));
+    pending.clear();
+    child.kill('SIGKILL');
+  }
+  const receive = frames(message => {
+    if (message.method === 'experimental/serverStatus' && message.params?.quiescent) indexed.resolve();
+    if (message.method === 'textDocument/publishDiagnostics' && message.params?.uri === uri &&
+        Array.isArray(message.params.diagnostics)) {
+      diagnostics = message.params.diagnostics.slice(0, 64).map(d => ({
+        position: d.range?.start, message: text(d.message), severity: d.severity,
+      }));
+    }
+    if (message.id == null) return;
+    if (message.method) {
+      if (message.method === 'workspace/configuration') {
+        return send({ id: message.id, result: message.params.items.map(() => null) });
+      }
+      if (message.method === 'workspace/workspaceFolders') return send({ id: message.id, result: folders });
+      return send({ id: message.id, error: { code: -32601, message: 'Unsupported client request' } });
+    }
+    const job = pending.get(message.id);
+    pending.delete(message.id);
+    if (job) job.resolve(message.result);
+  });
+  child.stdout.on('data', chunk => { try { receive(chunk); } catch { stop(); } });
+  child.on('error', stop);
+  child.on('exit', stop);
+  child.stdin.on('error', stop);
+  const timer = setTimeout(stop, 38000);
+  try {
+    const init = await request('initialize', { processId: null, rootUri, workspaceFolders: folders,
+      ...(loadingRust && { initializationOptions: { cargo: { buildScripts: { enable: false } }, procMacro: { enable: false } } }),
+      capabilities: { ...(loadingRust && { experimental: { serverStatusNotification: true } }),
+        general: { positionEncodings: ['utf-16'] }, workspace: { workspaceFolders: true },
+        textDocument: { publishDiagnostics: { relatedInformation: false }, completion: { completionItem: { snippetSupport: false } }, hover: { contentFormat: ['plaintext'] } } } });
+    const caps = init?.capabilities;
+    if (!caps || (caps.positionEncoding && caps.positionEncoding !== 'utf-16')) throw Error('Unsupported LSP');
+    send({ method: 'initialized', params: {} });
+    send({ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId: language, text: entry.source, version: 1 } } });
+    if (loadingRust) await Promise.race([indexed.promise, delay(12000, undefined, { ref: false })]);
+    const params = { textDocument: { uri }, position: cursor };
+    if (action === 'complete') {
+      const result = caps.completionProvider && await request('textDocument/completion', { ...params, context: { triggerKind: 1 } });
+      return { status: 'done', items: completionItems(result) };
+    }
+    const [hover, target] = await Promise.all([
+      caps.hoverProvider && request('textDocument/hover', params),
+      caps.definitionProvider && request('textDocument/definition', params),
+      delay(1200),
+    ]);
+    // TypeScript can publish its first diagnostics after resolving the symbol.
+    if (!diagnostics.length) await delay(500);
+    const contents = [hover?.contents].flat().map(x => text(x?.value ?? x, 4096)).join('\n').slice(0, 4096);
+    const definitions = [target].flat().flatMap(item => {
+      const index = locations.indexOf(item?.uri ?? item?.targetUri);
+      const start = (item?.range ?? item?.targetSelectionRange)?.start;
+      return index < 0 || !start ? [] : [{ index, position: start }];
+    }).slice(0, 32);
+    return { status: 'done', hover: contents, definitions, diagnostics };
+  } finally {
+    clearTimeout(timer);
+    stop();
+  }
+}

@@ -13,7 +13,7 @@ const identifier = /^(?:\p{L}|\.(?!\d))[\p{L}\p{N}_.]*$/u;
 const number = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 type Expr = [string, ...unknown[]];
 
-export function parseR(source: string, collect?: Collect) {
+export function parseR(source: string, collect?: Collect, trace = false) {
   const tokens: { value: string; at: number }[] = [];
   const lines = [0];
   for (const match of source.matchAll(/\n/g)) lines.push(match.index + 1);
@@ -46,12 +46,7 @@ export function parseR(source: string, collect?: Collect) {
       result = ['value', Number(take())];
     } else if (token.length > 1 && /^['"]/.test(token)) result = ['string', take()];
     else if (token === 'function') {
-      const offset = tokens[pos]!.at;
-      let low = 0, high = lines.length;
-      while (low + 1 < high) {
-        const mid = Math.floor((low + high) / 2);
-        if (lines[mid]! <= offset) low = mid; else high = mid;
-      }
+      const definition = lineNumber();
       take(); take('(');
       const params: string[] = [];
       while (peek() !== ')') {
@@ -63,9 +58,9 @@ export function parseR(source: string, collect?: Collect) {
       take(')');
       if (peek() === '{') {
         take();
-        result = ['fn', low + 1, params, statements(level + 1)];
+        result = ['fn', definition, params, statements(level + 1)];
         take('}');
-      } else result = ['fn', low + 1, params, [expression(0, level + 1)]];
+      } else result = ['fn', definition, params, [statement(level + 1, false)]];
     } else {
       const key = name();
       result = ['var', key];
@@ -100,15 +95,30 @@ export function parseR(source: string, collect?: Collect) {
     if (pos - start > 50000) fail();
     return result;
   }
+  function lineNumber() {
+    const offset = tokens[pos]?.at ?? source.length;
+    let low = 0, high = lines.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (lines[mid]! <= offset) low = mid; else high = mid;
+    }
+    return low + 1;
+  }
+  function statement(level: number, assignment: boolean): Expr {
+    const line = trace ? lineNumber() : 0;
+    let row: Expr;
+    if (assignment && identifier.test(peek()) && ['<-', '='].includes(peek(1))) {
+      const key = name();
+      take();
+      row = ['set', key, expression(0, level)];
+    } else row = expression(0, level);
+    return trace ? ['line', line, row] : row;
+  }
   function statements(level: number) {
     const rows: Expr[] = [];
     while (peek() && peek() !== '}') {
       if ([';', '\n'].includes(peek())) { take(); continue; }
-      if (identifier.test(peek()) && ['<-', '='].includes(peek(1))) {
-        const key = name();
-        take();
-        rows.push(['set', key, expression(0, level)]);
-      } else rows.push(expression(0, level));
+      rows.push(statement(level, true));
       if (!['', '}', ';', '\n'].includes(peek())) fail();
     }
     return rows;

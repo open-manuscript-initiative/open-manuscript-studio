@@ -194,13 +194,13 @@ test('GitHub branch and pull creation use reviewed heads and explicit separate a
     return route.fallback();
   });
   await connect();
-  await modal.locator('summary').click();
+  await modal.getByText('Branches and pull requests', { exact: true }).click();
   await modal.getByLabel('New branch name').fill('feature');
   await button('Create branch').click();
   await expect(modal.getByRole('status')).toContainText('Branch created');
   expect(calls).toEqual([{ ref: 'refs/heads/feature', sha: head }]);
   await button('Load files').click();
-  await modal.locator('summary').click();
+  await modal.getByText('Branches and pull requests', { exact: true }).click();
   await modal.getByLabel('Pull request title').fill('New analysis');
   await button('Open pull request').click();
   await expect(modal.getByRole('link')).toHaveAttribute('href', 'https://github.com/team/census/pull/7');
@@ -282,7 +282,7 @@ async function mergeFixture(page: Page) {
   const { modal, button } = ui;
   await modal.getByLabel('Branch', { exact: true }).fill('work/code');
   await button('Load files').click();
-  await modal.locator('summary').first().click();
+  await modal.getByText('Branches and pull requests', { exact: true }).click();
   const compare = () => button('Review branch conflicts · main → work/code').click();
   async function resolve() {
     await compare();

@@ -1230,6 +1230,107 @@ test('project search previews literal replacements, accepts individual hits and 
   await expect(sources.nth(1)).toContainText('Név = 2');
 });
 
+test('project search keeps file filters across jumps and applies only selected file groups', async ({ page }) => {
+  await createProject(page, [
+    ['other/main.py', 'old = 0'], ['src/main.py', 'old = 1\nprint(old)'], ['src/lib/main.py', 'old = 2'],
+  ]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  await search.getByLabel('Find text').fill('old');
+  await search.getByRole('button', { name: 'File filters' }).click();
+  await search.getByLabel('Include').fill('src/**/*.py');
+  await search.getByLabel('Exclude').fill('src/lib/');
+  await expect(search.locator('li')).toHaveCount(2);
+  await search.getByLabel('Exclude').clear();
+  await search.getByRole('button', { name: /src\/lib\/main\.py/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('src/lib/main.py');
+  await expect(search.getByLabel('Include')).toHaveValue('src/**/*.py');
+  await expect(search.locator('li')).toHaveCount(3);
+  await search.getByRole('button', { name: 'Preview replacement' }).click();
+  await search.getByLabel('Replace with').fill('edited');
+  const group = search.getByRole('checkbox', { name: /^src\/main\.py · \d\/2$/ });
+  await search.getByLabel('src/main.py · 2:7').uncheck();
+  await expect(group).toHaveJSProperty('indeterminate', true);
+  await group.check();
+  await group.uncheck();
+  await expect(search).toContainText('Files to change · 1');
+  await search.getByRole('button', { name: 'Apply selected replacements' }).click();
+  const sources = page.locator('.omi-continuous-tiptap-editor').first().locator('pre code');
+  await expect(sources).toHaveText(['old = 0', 'old = 1\nprint(old)', 'edited = 2']);
+});
+
+test('project hit shortcuts wrap in document order and preserve the reviewed subset across files', async ({ page }) => {
+  await createProject(page, [['a.py', 'old = 1'], ['b.py', 'old = 2'], ['c.py', 'old = 3']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  const query = search.getByLabel('Find text');
+  const active = search.locator('[aria-current="location"]');
+  await query.fill('old');
+  await query.press('Enter');
+  await expect(active).toContainText('a.py');
+  await search.getByRole('button', { name: 'Preview replacement' }).click();
+  await search.getByLabel('Replace with').fill('new');
+  await search.getByLabel('b.py · 1:1').uncheck();
+  await code.press('F4');
+  await expect(active).toContainText('b.py');
+  await expect(search.getByLabel('b.py · 1:1')).not.toBeChecked();
+  await code.press('F4');
+  await expect(active).toContainText('c.py');
+  await expect(search.getByRole('status')).toContainText('3/3');
+  await search.getByRole('button', { name: 'Next project match' }).click();
+  await expect(active).toContainText('a.py');
+  await code.press('Shift+F4');
+  await expect(active).toContainText('c.py');
+  await expect(search.getByLabel('Replace with')).toHaveValue('new');
+  await expect(search).toContainText('Files to change · 2');
+  await search.getByRole('button', { name: 'Apply selected replacements' }).click();
+  const sources = page.locator('.omi-continuous-tiptap-editor').first().locator('pre code');
+  await expect(sources).toHaveText(['new = 1', 'old = 2', 'new = 3']);
+});
+
+test('saved project searches reuse file filters without carrying replacements or saving private queries', async ({ page }) => {
+  await createProject(page, [['main.py', 'old = 1'], ['lib/a.py', 'old = 2']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  const button = (name: string) => search.getByRole('button', { name, exact: true });
+  const query = search.getByLabel('Find text');
+  await button('File filters').click();
+  await search.getByLabel('Include').fill('lib/');
+  await query.fill('private-query');
+  await button('Saved searches').click();
+  await search.getByLabel('Search name').fill('Library');
+  await search.getByLabel('File filters only').check();
+  await button('Save search').click();
+  await expect(search).toContainText('Search saved.');
+  await button('Close results').click();
+  await code.press('Control+Shift+f');
+  await query.fill('old');
+  await expect(search.locator('li')).toHaveCount(2);
+  await button('Preview replacement').click();
+  await search.getByLabel('Replace with').fill('private-replacement');
+  await button('Saved searches').click();
+  await search.getByLabel('Choose saved search').selectOption('Library');
+  await button('Load search').click();
+  await expect(query).toHaveValue('old');
+  await expect(search.locator('li')).toHaveCount(1);
+  await expect(search.getByLabel('Include')).toHaveValue('lib/');
+  await expect(button('Apply selected replacements')).toHaveCount(0);
+  await button('Preview replacement').click();
+  await expect(search.getByLabel('Replace with')).toHaveValue('');
+  const stored = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('omi.code.searches.v1.')));
+  expect(await stored()).toHaveLength(1);
+  expect(JSON.stringify(await stored())).not.toContain('private-');
+  await button('Saved searches').click();
+  await search.getByLabel('Choose saved search').selectOption('Library');
+  await button('Delete search').click();
+  await button('Confirm deletion').click();
+  await expect(search).toContainText('Search deleted.');
+  expect(await stored()).toHaveLength(0);
+});
+
 test('project search preserves queries, protects drafts and blocks stale replacement previews', async ({ page }) => {
   await createProject(page, [['one.js', 'let x = 1'], ['two.js', 'let x = 2']]);
   const { dialog, replace } = controls(page);
@@ -2511,4 +2612,155 @@ test('workspace controls resize both panes and keep the text size when switching
   await dialog.getByRole('button', { name: 'Close split' }).click();
   await dialog.getByRole('button', { name: 'Reset text size' }).click();
   await expect(editors).toHaveCSS('font-size', '15px');
+});
+
+test('named bookmarks follow their lines and navigate from the editor dock', async ({ page }) => {
+  await createProject(page, [['main.py', 'x = 1\nprint(x)']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+End');
+  await code.press('Control+F2');
+  await dialog.getByRole('button', { name: 'Bookmarks', exact: true }).click();
+  await dialog.getByLabel('Bookmark name · main.py:2').fill('Output');
+  await code.press('Control+Home');
+  await page.keyboard.insertText('# heading\n');
+  await expect(dialog.getByLabel('Bookmark name · main.py:3')).toHaveValue('Output');
+  await dialog.getByRole('button', { name: 'main.py:3', exact: true }).click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 3 · Column 1');
+  await code.press('Control+F2');
+  await expect(dialog.locator('.code-bookmark-flag')).toHaveCount(0);
+});
+
+test('watching tests runs just the affected draft after edits and stops with code checks', async ({ page }) => {
+  await createProject(page, [
+    ['input.json', '{"n":1}'],
+    ['reader.js', 'import data from "./input.json"; export const n = data.n;'],
+    ['main.js', 'import {n} from "./reader.js"; console.log(n);'],
+    ['checks.test.json', JSON.stringify([
+      { name: 'fixed', entry: 'main.js', fixtures: { 'input.json': '{"n":1}' }, expected: '1' },
+      { name: 'live', entry: 'main.js', expected: '2' },
+    ])],
+  ]);
+  const { panel, replace, button } = controls(page);
+  const suite = panel.locator('.code-tests');
+  const watch = suite.getByLabel('Run affected tests automatically');
+  await suite.locator('summary').click();
+  await expect(watch).not.toBeChecked();
+  await watch.check();
+  await expect(suite.getByRole('status')).toHaveCount(0);
+  await replace('{"n":2}');
+  await expect(suite.locator('article')).toHaveText(['checks.test.json · live · Passed'], { timeout: 15000 });
+  await button.click();
+  await button.click();
+  await suite.locator('summary').click();
+  await expect(watch).not.toBeChecked();
+});
+
+test('SQLite query plan uses the index in an included file and invalidates on edit', async ({ page }) => {
+  await createProject(page, [
+    ['query.sql', '-- omi:include db.sql\nSELECT * FROM t WHERE age=42;'],
+    ['db.sql', 'CREATE TABLE t(age INTEGER); CREATE INDEX ix ON t(age);'],
+  ]);
+  const { panel, replace } = controls(page);
+  const plan = panel.locator('.code-sql-plan');
+  await plan.locator('summary').click();
+  await plan.getByRole('button', { name: 'Show query plan' }).click();
+  await expect(plan.getByRole('status')).toContainText('INDEX ix', { timeout: 15000 });
+  await replace('SELECT 1;');
+  await expect(plan.getByRole('status')).toHaveCount(0);
+});
+
+test('R debugger replays local statements and pauses live when supported', async ({ page }) => {
+  await createProject(page, [['main.R', 'x <- 2\nz <- x + 1\nprint(z)']]);
+  const trace = controls(page).panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  await trace.getByLabel('Breakpoints').fill('3');
+  await trace.getByRole('button', { name: 'Record execution' }).click();
+  await expect(trace).toContainText('z = 3', { timeout: 15000 });
+  if (await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)) {
+    await trace.getByText('Start live debugging').click();
+    await expect(trace).toContainText('Paused at line · 3', { timeout: 15000 });
+    await expect(trace).toContainText('z = 3');
+    await trace.getByText('Continue execution').click();
+    await expect(trace).toContainText('[1] 3');
+  }
+});
+
+test('multiline project replacements only affect the reviewed page', async ({ page }) => {
+  const block = 'x = 1\ny = 2\n';
+  await createProject(page, [['main.py', block.repeat(302)]]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  const input = search.getByLabel('Find text');
+  await input.fill('x = 1');
+  await input.press('End');
+  await input.press('Control+Enter');
+  await page.keyboard.insertText('y = 2');
+  await expect(search.locator('li')).toHaveCount(300);
+  await search.getByRole('button', { name: 'Next page', exact: true }).click();
+  await expect(search.locator('li')).toHaveCount(2);
+  await search.getByRole('button', { name: 'Preview replacement on this page' }).click();
+  await search.getByLabel('Replace with').fill('x = 3\ny = 4');
+  await search.getByRole('button', { name: 'Apply selected replacements on this page' }).click();
+  await expect(dialog).toHaveCount(0);
+  const source = page.locator('.omi-continuous-tiptap-editor pre code').first();
+  await expect(source).toHaveText(block.repeat(300) + 'x = 3\ny = 4\nx = 3\ny = 4\n');
+});
+
+test('project guide follows dependencies and documents Python declarations', async ({ page }) => {
+  await createProject(page, [['main.py', 'import lib\nprint(lib.f())'],
+    ['lib.py', 'def f():\n    """Compute result."""\n    return 42']]);
+  const { panel, dialog } = controls(page);
+  const graph = panel.locator('.code-dependencies');
+  await graph.locator('summary').click();
+  await graph.getByRole('button', { name: 'lib.py' }).click();
+  await expect(graph.getByLabel('Focus file')).toHaveValue('1');
+  await graph.getByRole('button', { name: 'Go to import' }).click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 1 · Column 11');
+  const docs = panel.locator('.code-guide');
+  await docs.locator('summary').click();
+  await expect(docs.locator('pre')).toContainText('Compute result.');
+  await expect(docs.locator('pre')).toContainText('Imports** · lib.py');
+  await expect(docs.getByRole('button', { name: 'Save Markdown' })).toBeEnabled();
+});
+
+test('local C++ tools require pairing and explicit requests, then forget the key on disconnect', async ({ page }) => {
+  const actions: string[] = [];
+  const key = 'b'.repeat(64);
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(req.headers().authorization).toBe('Bearer ' + key);
+    const job = req.postDataJSON();
+    actions.push(job.action);
+    if (job.action === 'probe') {
+      expect(job).toEqual({ action: 'probe' });
+      return route.fulfill({ headers, json: { version: 1, servers: ['cpp'], compilers: ['c', 'cpp', 'rust', 'julia'] } });
+    }
+    expect(job.files).toHaveLength(1);
+    expect(job.language).toBe('cpp');
+    if (job.action === 'inspect') return route.fulfill({ headers,
+      json: { status: 'done', hover: 'int main()', definitions: [], diagnostics: [] } });
+    return route.fulfill({ headers, json: { status: 'done', output: '42' } });
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, language, replace } = controls(page);
+  await language.selectOption('cpp');
+  await replace('int main(){}');
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  const tools = dialog.locator('.code-local').filter({ has: page.locator('input[type=password]') });
+  await tools.getByLabel('Pairing key').fill(key);
+  await tools.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(dialog.getByText('Local tools connected', { exact: true })).toBeVisible();
+  expect(actions).toEqual(['probe']);
+  await dialog.getByRole('button', { name: 'Inspect at cursor' }).click();
+  await expect(dialog.locator('.code-local pre')).toHaveText('int main()');
+  await dialog.getByRole('button', { name: 'Run locally' }).click();
+  await expect(dialog.locator('.code-output')).toContainText('42');
+  expect(actions).toEqual(['probe', 'inspect', 'run']);
+  await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(dialog.getByLabel('Pairing key')).toHaveValue('');
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
 });

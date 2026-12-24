@@ -35,14 +35,19 @@ DONE = window('org.openmanuscript.studio', {'text': picker.passed})
 
 
 class AndroidPickerTest(unittest.TestCase):
-    def replay(self, frames, log=''):
+    def replay(self, frames, log='', emulator=True):
         self.taps = []
+        self.restarts = []
         self.launched_at = None
         self.log_reads = 0
         self.dumps = 0
         self.now = 0
 
         def adb(*args):
+            if args[1:3] == ('shell', 'getprop'):
+                return '1' if emulator else ''
+            if args[1:5] == ('shell', 'am', 'start', '-S'):
+                self.restarts.append((self.dumps, args[-1]))
             if args[1:3] == ('shell', 'cat'):
                 self.dumps += 1
                 return frames[min(self.dumps - 1, len(frames) - 1)]
@@ -77,10 +82,30 @@ class AndroidPickerTest(unittest.TestCase):
         wait = ('540', '1274')
         self.assertEqual(self.taps, [wait, ('193', '970'), wait, wait, ('50', '250')])
 
+    def test_repeated_launcher_anr_recovers_before_two_fresh_home_frames(self):
+        self.replay([PIXEL, PIXEL, PIXEL, HOME, HOME, STUDIO, FILES, FILES, DONE])
+        self.assertEqual(self.restarts, [(3, 'com.google.android.apps.nexuslauncher')])
+        self.assertEqual(self.launched_at, 5)
+        self.assertEqual(self.taps, [('540', '1274')] * 2 + [('193', '970'), ('50', '250')])
+
+    def test_no_restart_on_physical_device_or_after_studio_launch(self):
+        self.replay([PIXEL] * 3 + [HOME, HOME, STUDIO, FILES, FILES, DONE], emulator=False)
+        self.assertEqual(self.restarts, [])
+        self.replay([HOME, HOME] + [PIXEL] * 3 + [STUDIO, FILES, FILES, DONE])
+        self.assertEqual(self.restarts, [])
+
+    def test_launcher_recovery_never_handles_studio_or_files_anr(self):
+        for app in ('Open Manuscript Studio', 'Files'):
+            with self.subTest(app=app), self.assertRaisesRegex(RuntimeError, app):
+                self.replay([PIXEL, PIXEL, anr(app + " isn't responding")])
+            self.assertEqual(self.restarts, [])
+            self.assertEqual(self.taps, [('540', '1274')] * 2)
+
     def test_permanent_launcher_failure_times_out_before_opening_studio(self):
         with self.assertRaisesRegex(RuntimeError, 'Pixel Launcher'):
             self.replay([PIXEL])
         self.assertIsNone(self.launched_at)
+        self.assertEqual(self.restarts, [(3, 'com.google.android.apps.nexuslauncher')])
         self.assertLessEqual(self.now, 60)
         self.assertNotIn(('540', '1142'), self.taps)
 

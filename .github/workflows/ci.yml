@@ -332,16 +332,30 @@ jobs:
 
       - name: Build portable deployment images
         run: |
-          docker build --file deployment/Dockerfile.api \
-            --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" --tag omi-studio-api:ci .
+          set -eo pipefail
+          # Retry only registry throttling of the two Docker Official Images.
+          # A failed RUN, validator or application build must still fail the job.
+          build_portable_image() {
+            local log="$RUNNER_TEMP/portable-build.log"
+            if docker build --progress=plain --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" "$@" 2>&1 | tee "$log"; then
+              return 0
+            fi
+            if ! grep -Ei 'public[.]ecr[.]aws/(v2/)?docker/library/(node|nginx)[:/]' "$log" |
+                grep -Ei '(429 Too Many Requests|toomanyrequests)' >/dev/null; then
+              return 1
+            fi
+            echo "::warning::Public ECR rate limited a base image. Retrying with Docker Hub."
+            DOCKER_LIBRARY=docker.io/library
+            docker build --progress=plain --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" "$@"
+          }
+          build_portable_image --file deployment/Dockerfile.api --tag omi-studio-api:ci .
           docker run --rm omi-studio-api:ci node --input-type=module -e "
             import assert from 'node:assert/strict';
             import { validatePublicationPortableState, buildPublicationInitialState, projectStoredPublicationLayout } from './dist/publication-validator/validator.mjs';
             assert.equal(validatePublicationPortableState({}), false);
             assert.equal(typeof buildPublicationInitialState, 'function');
             assert.equal(typeof projectStoredPublicationLayout, 'function');"
-          docker build --file deployment/Dockerfile.web \
-            --build-arg DOCKER_LIBRARY="$DOCKER_LIBRARY" \
+          build_portable_image --file deployment/Dockerfile.web \
             --build-arg VITE_API_BASE_URL=/ --tag omi-studio-web:ci .
 
   pagination-performance:
@@ -980,23 +994,39 @@ jobs:
     name: Integration state PostgreSQL gate
     # Keep browser dependencies on the supported LTS and its signed sources.
     runs-on: ubuntu-24.04
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17
-        env:
-          POSTGRES_USER: omi_test
-          POSTGRES_PASSWORD: synthetic_test_only
-          POSTGRES_DB: omi_integration_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U omi_test -d omi_integration_test"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      DATABASE_URL: postgresql://omi_test:synthetic_test_only@localhost:5432/omi_integration_test
-      IDENTITY_DATABASE_URL: postgresql://omi_test:synthetic_test_only@localhost:5432/omi_integration_test
-      OMI_TEST_POSTGRES_URL: postgresql://omi_test:synthetic_test_only@localhost:5432/omi_integration_test
+      DATABASE_URL: postgresql://omi_test:synthetic_test_only@127.0.0.1:5432/omi_integration_test
+      IDENTITY_DATABASE_URL: postgresql://omi_test:synthetic_test_only@127.0.0.1:5432/omi_integration_test
+      OMI_TEST_POSTGRES_URL: postgresql://omi_test:synthetic_test_only@127.0.0.1:5432/omi_integration_test
     steps:
+      # Service containers are pulled before steps run, leaving no opportunity
+      # to recover when the public ECR mirror rejects the runner's shared IP.
+      - name: Start PostgreSQL 17 for integration tests
+        id: postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$DOCKER_LIBRARY/postgres:17"
+          log="$RUNNER_TEMP/postgres-pull.log"
+          if ! docker pull "$image" 2>&1 | tee "$log"; then
+            grep -Eiq 'toomanyrequests|429 Too Many Requests' "$log" || exit 1
+            echo "::warning::Public ECR rate limited PostgreSQL. Retrying the official image on Docker Hub."
+            image=docker.io/library/postgres:17
+            docker pull "$image"
+          fi
+          container=$(docker run --detach --pull=never --publish 127.0.0.1:5432:5432 \
+            --env POSTGRES_USER=omi_test --env POSTGRES_PASSWORD=synthetic_test_only \
+            --env POSTGRES_DB=omi_integration_test "$image")
+          echo "container=$container" >> "$GITHUB_OUTPUT"
+          # Check the same TCP connection and credentials used by the tests.
+          for attempt in {1..30}; do
+            if PGCONNECT_TIMEOUT=3 psql "$OMI_TEST_POSTGRES_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT 1'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs --tail 80 "$container"
+          exit 1
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
@@ -1041,3 +1071,8 @@ jobs:
           npm --prefix server run prisma:migrate:identity:deploy
           npm run build:publication-validator
           node --test tests/collaboration-workspace.postgres.browser.mjs
+      - name: Remove integration database
+        if: always() && steps.postgres.outputs.container != ''
+        env:
+          CONTAINER: ${{ steps.postgres.outputs.container }}
+        run: docker rm --force --volumes "$CONTAINER"

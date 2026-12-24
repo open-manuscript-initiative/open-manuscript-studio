@@ -3,15 +3,15 @@ import type { RunPlan } from './plan';
 
 // R numerical subset. Evaluate the parsed expressions inside the bounded Python WASI
 // interpreter. No generated Python, dynamic evaluation, host paths or packages.
-export function rInput(source: string, plan?: RunPlan, marker = '') {
+export function rInput(source: string, plan?: RunPlan, marker = '', trace = '', priority: string[] = []) {
   const links = [...plan?.bindings ?? []].map(([key, file]) => [...JSON.parse(key), file.name]);
-  return JSON.stringify([plan?.entry.name ?? 'main.R', parseR(source), links,
-    Object.fromEntries(plan?.modules.map(file => [file.name, parseR(file.source)]) ?? []), Object.fromEntries(plan?.data ?? []), marker]);
+  return JSON.stringify([plan?.entry.name ?? 'main.R', parseR(source, undefined, !!trace), links,
+    Object.fromEntries(plan?.modules.map(file => [file.name, parseR(file.source, undefined, !!trace)]) ?? []), Object.fromEntries(plan?.data ?? []), marker, trace, priority]);
 }
 
 export const rStatistics = String.raw`
 import sys, json, math, statistics as stats, operator, csv, ast, os
-entry, source, paths, files, datasets, marker = json.load(sys.stdin)
+entry, source, paths, files, datasets, marker, trace, priority = json.load(sys.stdin)
 links = {(a,b):c for a,b,c in paths}
 limit = 100000
 env = {'pi':[math.pi],'TRUE':[True],'FALSE':[False]}
@@ -60,7 +60,7 @@ def call(file,name,args,kw):
         local=dict(zip([k for k in params if k not in kw],args))
         local.update(kw)
         if marker: os.write(2,(marker+str(line)+'\t'+origin+'\t'+name[:96]).encode())
-        try: return run(origin,body,False,local)
+        try: return run(origin,body,False,local,name)
         finally:
             if marker: os.write(2,marker.encode())
     if name=='omi.data':
@@ -156,9 +156,60 @@ def evaluate(file,expr,local):
         if key=='return' and local is not env and len(args)==1: raise Returned(args[0])
         return call(file,key,args,kw)
     raise ValueError('Unsupported R expression')
-def run(file,rows,echo=True,local=env):
+stack=[]
+recorded=0
+def snapshot(local):
+    global recorded
+    if trace=='record' and (stack[-1]['file']!=entry or recorded>=200): return
+    scalars,objects=[],[]
+    budget=48
+    def simple(x):
+        if isinstance(x,str): return x[:128]
+        if isinstance(x,(int,float)) and (not math.isfinite(x) or abs(x)>9007199254740991): return fmt(x)[:128]
+        return x
+    def vector(v):
+        nonlocal budget
+        n=min(len(v),8,budget)
+        budget-=n
+        return dict(kind='list',items=[[str(i+1),simple(v[i])] for i in range(n)],cut=n<len(v))
+    for k in dict.fromkeys(priority+list(local)+list(env)):
+        if len(k)>96: continue
+        v=local.get(k,env.get(k))
+        if v is None: continue
+        if isinstance(v,list) and len(v)==1:
+            if len(scalars)<40: scalars.append([k,simple(v[0])])
+        elif len(objects)<12 and budget:
+            if isinstance(v,list): tree=vector(v)
+            else:
+                items=[]
+                for column,values in v.items():
+                    if not budget or len(items)>=8: break
+                    if len(column)>96: continue
+                    budget-=1
+                    items.append([column,simple(values[0]) if len(values)==1 else vector(values)])
+                tree=dict(kind='table',items=items,cut=len(items)<len(v))
+            objects.append([k,tree])
+    if trace=='record':
+        recorded+=1
+        values=' · '.join(k+' = '+json.dumps(v,ensure_ascii=False) for k,v in scalars)
+        print('@omi:'+str(stack[-1]['line'])+':'+values[:200])
+    else:
+        point=dict(stack=stack[-32:][::-1],locals=scalars,objects=objects)
+        row=json.dumps(point,ensure_ascii=False,separators=(',',':'))
+        if len(row)>16000: row=json.dumps(dict(stack=point['stack'][:8],locals=scalars[:8]),ensure_ascii=False)
+        os.write(2,('@omi:'+row).encode())
+def run(file,rows,echo=True,local=env,name='<source>'):
+    if not trace: return runRows(file,rows,echo,local)
+    stack.append(dict(file=file,name=name[:96],line=1))
+    try: return runRows(file,rows,echo,local)
+    finally: stack.pop()
+def runRows(file,rows,echo,local):
     value=None
     for expr in rows:
+        if trace:
+            _,line,expr=expr
+            stack[-1]['line']=line
+            snapshot(local)
         if expr[0]=='set':
             _,key,item=expr
             if item[0]=='fn':

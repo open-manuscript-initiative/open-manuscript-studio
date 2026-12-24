@@ -1,3 +1,4 @@
+import { planSql } from './sqlPlan';
 import { rInput, rStatistics } from './rStatistics';
 import { measure, pythonTiming, luaTiming } from './performanceReport';
 import { coverageSession, pythonCoverage, luaCoverage, type Coverage } from './coverage';
@@ -120,14 +121,15 @@ sys.modules["__main__"] = main
 `;
 
 export type Pause = (row: string) => Promise<void> | undefined;
-async function command({ module, language, source, trace, config, cellStart, exceptions, priority = [] }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause, ask?: () => Promise<string | null>, coverage?: Coverage, meter?: Meter) {
+async function command({ module, language, source, trace, explain, config, cellStart, exceptions, priority = [] }: Job, write: (data: Uint8Array) => void, plan?: RunPlan, pause?: Pause, ask?: () => Promise<string | null>, coverage?: Coverage, meter?: Meter) {
   // A fixed SQL prefix prevents SQLite CLI flags or dot commands in the source.
   const py = pythonMain + (plan && language === 'python' ? pythonProject(meter ? pythonTiming(meter.marker) : coverage ? pythonCoverage(coverage.marker) : trace ? (pause ? livePython(priority, exceptions) : pythonTrace) : undefined) :
     'exec(compile(sys.stdin.buffer.read(), "<stdin>", "exec"), main.__dict__)');
+  const sqlSources = language !== 'sql' ? [] : plan ? [...plan.modules, plan.entry].map(file => file.source) : [source];
   const args = language === 'r' ? ['python', '-I', '-B', '-u', '-c', rStatistics] : language === 'sql' ? ['sqlite3', '-safe', '-batch', '-bail', '-header', '-csv', ':memory:',
-    ...(plan ? [...plan.modules, plan.entry].map(file => file.source) : [source]).map(sql => '/* SQL */\n' + sql)]
+    ...(explain ? planSql(sqlSources) : sqlSources).map(sql => '/* SQL */\n' + sql)]
     : language === 'python' ? ['python', '-I', '-B', '-u', '-c', py] : plan ? ['lua', '-e', luaProject(meter ? luaTiming(meter.marker) : coverage ? luaCoverage(coverage.marker) : trace ? (pause ? liveLua(priority, exceptions) : luaTrace) : config ? 'io.stdout:setvbuf("no")' : undefined)] : ['lua', '-'];
-  const input = language === 'r' ? rInput(source, plan, meter?.marker) : language === 'sql' ? '' : !plan ? source : (language === 'python' ? pythonInput(plan, config?.args, cellStart) : luaInput(plan, config?.args)) +
+  const input = language === 'r' ? rInput(source, plan, meter?.marker, trace ? (pause ? 'live' : 'record') : '', priority) : language === 'sql' ? '' : !plan ? source : (language === 'python' ? pythonInput(plan, config?.args, cellStart) : luaInput(plan, config?.args)) +
     (config?.stdin ? config.stdin.replace(/\r\n?/g, '\n').replace(/([^\n])$/, '$1\n') : '');
   const stdin = new OpenFile(new File(utf8.encode(input), { readonly: true }));
   // No environment variables, preopened directories, sockets or native handles.
@@ -223,7 +225,7 @@ export async function execute(job: Job, pause?: Pause, ask?: Ask): Promise<Resul
   let coverage: Coverage | undefined;
   let status: Result['status'] = 'done';
   try {
-    if (job.language === 'r' && (job.config || job.trace)) throw new Error('Unsupported R execution mode');
+    if (job.language === 'r' && job.config) throw new Error('Unsupported R execution mode');
     if (job.config && (!job.project || !validInput(job.config))) throw new Error('Invalid run input');
     if (job.source.includes('\0') || utf8.encode(job.source).length > maxSource) throw new Error('Invalid source');
     if (job.project || meter) {

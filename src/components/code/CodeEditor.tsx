@@ -1,3 +1,8 @@
+import { ToolchainPanel } from './ToolchainPanel';
+import { codeTools } from '../../i18n/codeTools';
+import { compiledLanguages, type Pairing, type Toolchain } from './runtime/toolchain';
+import { BookmarkPanel, bookmarkGutter } from './BookmarkPanel';
+import { toggleBookmark, type Bookmark, type BookmarkSession } from './bookmarks';
 import { runRecord } from '../../model/runRecord';
 import { development } from '../../i18n/development';
 import { computation } from '../../i18n/computation';
@@ -26,7 +31,7 @@ import { SourceTabs } from './SourceTabs';
 import { editorTools } from '../../i18n/editorTools';
 import { searchCopy } from '../../i18n/sourceSearch';
 import { SourceSearch, type Lookup } from './checks/SourceSearch';
-import { scripts } from './checks/project';
+import { scripts, type ProjectFile } from './checks/project';
 import { completions } from './checks/complete';
 import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
@@ -35,7 +40,7 @@ import { createPortal } from 'react-dom';
 import { FunctionPlotEditor } from '../FunctionPlotEditor';
 import { plotCopy } from '../../i18n/functionPlot';
 import { plotSource } from './plotSource';
-import { PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Cable, Bookmark as BookmarkIcon, PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -94,22 +99,29 @@ export default function CodeEditor(props: Props) {
   const [trail, setTrail] = useState(emptyTrail);
   const [automatic, setAutomatic] = useState(true);
   const [textSize, setTextSize] = useState(15);
+  const [pairing, pair] = useState<Pairing>();
   const [preferences, showPreferences] = useState(false);
   const [compact, setCompact] = useState(false);
+  const [marks, setMarks] = useState<Bookmark[]>([]);
+  const bookmarks = useMemo<BookmarkSession>(() => [marks, setMarks], [marks]);
   const [markers, setMarkers] = useState(newSession);
-  const testHistory = useState(() => new Set<string>());
+  const testHistory: TestHistory = {
+    failures: useState(() => new Set<string>()),
+    watch: useState<ProjectFile[]>(),
+  };
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
   return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
     textSize={textSize} setTextSize={setTextSize} preferences={preferences} showPreferences={showPreferences}
     compact={compact} setCompact={setCompact} store={store} onClose={() => { store?.close(); props.onClose(); }}
-    testHistory={testHistory} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
+    pairing={pairing} pair={pair} testHistory={testHistory} bookmarks={bookmarks} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
+function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
   automatic, setAutomatic, textSize, setTextSize, preferences, showPreferences, compact, setCompact }:
   Props & {
     store: ReturnType<typeof useRecoveryStore>;
-    testHistory: TestHistory;
+    pairing?: Pairing; pair: (value?: Pairing) => void;
+    testHistory: TestHistory; bookmarks: BookmarkSession;
     trail: Trail; setTrail: React.Dispatch<React.SetStateAction<Trail>>;
     textSize: number; setTextSize: (value: number) => void;
     preferences: boolean; showPreferences: (value: boolean) => void;
@@ -118,6 +130,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     tabs: Tabs; setTabs: React.Dispatch<React.SetStateAction<Tabs>>;
   }) {
   const [, setMarkers] = debug;
+  const [, setMarks] = bookmarks;
   const bufferId = target?.sourceId;
   const [restored] = useState(() => target?.sourceId ? tabs.parked.get(target.sourceId) : undefined);
   const [palette, showPalette] = useState<Palette>();
@@ -166,14 +179,32 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     { id: sourceId ?? appendId ?? '', name: sourceName, source: doc.toString(), language },
     ...openFiles!.filter(file => file.id !== sourceId),
   ] : undefined, [doc, language, workspace, sourceName, sourceId, appendId, openFiles]);
+  const searchStep = useRef<((backwards: boolean) => void) | null>(null);
   const [lookup, explore] = useState<Lookup | RenameLookup | undefined>(() => checksFocus?.find ?
-    { mode: 'find', options: checksFocus.find } : undefined);
+    { mode: 'find', options: checksFocus.find.options, visit: checksFocus.find } : undefined);
+  // Checks and symbol lookups use entry-first indices. Keep text searches in
+  // document order so switching buffers cannot reorder or truncate other hits.
+  const searchFiles = useMemo(() => lookup?.mode === 'find' && project && openFiles && sourceId
+    ? openFiles.map(file => file.id === sourceId ? project[0]! : file) : project,
+  [lookup?.mode, project, openFiles, sourceId]);
   const [selection, setSelection] = useState<Selection>();
   const actionFiles = useMemo(() => project ?? [{ id: '', name, language, source: doc.toString() }],
     [project, name, language, doc]);
+  const markId = actionFiles[0]!.id;
+  const [included, include] = useState(() => new Set<string>());
+  const [lsp, enableLsp] = useState(false);
+  const external = useMemo<Toolchain | undefined>(() => {
+    if (!pairing) return;
+    const main = actionFiles[0]!;
+    const entry = project || languageForFile(main.name) === language ? main :
+      { ...main, name: codeFileName('source', language) };
+    return { pairing, lsp, files: [entry, ...actionFiles.slice(1).filter(file => included.has(file.id))] };
+  }, [pairing, actionFiles, included, language, lsp, project]);
+  const activeTools = useRef(external);
+  useLayoutEffect(() => { activeTools.current = external; }, [external]);
   const calc = computation(lang);
   const cellCommands = useRef<CellCommands>(null);
-  const [tool, chooseTool] = useState<'plot' | 'data' | 'book' | 'console' | 'versions' | 'snippets'>();
+  const [tool, chooseTool] = useState<'plot' | 'data' | 'book' | 'console' | 'versions' | 'snippets' | 'bookmarks' | 'tools'>();
   const rail = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const optionsId = useId();
@@ -190,6 +221,8 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     { id: 'plot', Icon: ChartSpline, label: plotLabel, available: canPlot },
     { id: 'book', Icon: BookOpen, label: calc.book, available: canRun(language) },
     { id: 'snippets', Icon: Braces, label: projectTools(lang).snippets, available: snippetKey },
+    { id: 'tools', Icon: Cable, label: codeTools(lang).title, available: true },
+    { id: 'bookmarks', Icon: BookmarkIcon, label: development(lang).bookmarks, available: true },
     { id: 'versions', Icon: History, label: local.history, available: versionKey },
     { id: 'console', Icon: Terminal, label: local.profiles, available: consoleEnabled },
   ] as const;
@@ -233,7 +266,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const searchEnabled = !!(sourceId && project && workspace && destination);
   const symbolsEnabled = searchEnabled && (scripts.includes(language) || language === 'python');
   const suggests = useMemo(() => completions(language, openFiles ?
-    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic),
+    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic, () => activeTools.current),
     [openFiles, sourceId, sourceName, language, file.name, automatic]);
   function inspect(mode: Lookup['mode'] | 'rename') {
     const state = view.current?.state;
@@ -242,7 +275,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     const { from, to } = state.selection.main;
     if (mode === 'find') {
       const selection = to - from <= 256 ? state.sliceDoc(from, to) : '';
-      explore({ mode, options: { query: selection.includes('\n') ? '' : selection, exact: false, word: false } });
+      explore({ mode, options: { query: selection, exact: false, word: false } });
     } else if (symbolsEnabled) explore({ mode, position: from, files: project });
     advance(value => value + 1);
   }
@@ -268,7 +301,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     preview, outdated > 0, project, !otherDrafts && (sourceId || appendId) && doc.length ? {
       label: appendId ? copy.addAndReview : draft ? copy.applyAndReview : copy.openAndReview,
       open: reviewAtEntry,
-    } : undefined, !busy && !invalidPath && !otherDrafts);
+    } : undefined, !busy && !invalidPath && !otherDrafts, external, () => chooseTool('tools'));
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
@@ -316,10 +349,11 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
       EditorView.contentAttributes.of({ 'aria-label': copy.title, 'data-empty-hint': copy.workspace.emptyHint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       language === 'text' ? [] : lintGutter(), syntax(language), suggests, indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
+      bookmarkGutter(markId, bookmarks, development(lang).bookmarks),
       sourceId && canRun(language) && language !== 'sql' ? debugGutter(sourceId, debug, projectTools(lang).toggleStop) : [],
       wrap ? EditorView.lineWrapping : [],
     ]) });
-  }, [file, settings, language, indent, wrap, lang, copy.title, copy.workspace.emptyHint, suggests, sourceId, debug]);
+  }, [file, settings, language, indent, wrap, lang, copy.title, copy.workspace.emptyHint, suggests, sourceId, debug, bookmarks, markId]);
 
   useEffect(() => {
     if (!dirty && !updatedMetadata && !otherDrafts && !(sourceId && draft)) return;
@@ -435,6 +469,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         annotations: isolateHistory.of('full') });
     }
     setTabs({ parked, order });
+    setMarks([]);
     setTrail(emptyTrail());
     return true;
   }
@@ -486,6 +521,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       if (discard) {
         parked.delete(sourceId);
         setTrail(prev => mapTrail(prev, sourceId));
+        if (draft) setMarks(prev => prev.filter(mark => mark.id !== sourceId));
         setMarkers(prev => forgetFile(prev, sourceId));
       } else parked.set(sourceId, { target: destination, file, language, name, saved, doc, indent, autoFormat, wrap, draft, invalid: !!invalidPath,
         unit: project[0]!, snapshot: editor.state.toJSON({ history: historyField }),
@@ -494,6 +530,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       setTabs({ parked, order, secondary: id === tabs.secondary ? (discard ? undefined : sourceId) : tabs.secondary });
     } else {
       setTrail(emptyTrail());
+      setMarks([]);
       setMarkers(newSession());
       setTabs({ order: id ? [id] : [], parked: new Map() });
     }
@@ -520,6 +557,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     const parked = new Map(tabs.parked);
     parked.delete(id);
     setTrail(prev => mapTrail(prev, id));
+    if (changed.has(id)) setMarks(prev => prev.filter(mark => mark.id !== id));
     setMarkers(prev => forgetFile(prev, id));
     setTabs({ order, parked, secondary: id === tabs.secondary ? undefined : tabs.secondary });
   }
@@ -582,6 +620,9 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata && !(searchEnabled && draft)) || window.confirm(copy.confirm));
   const close = () => { if (!busy && (otherDrafts ? window.confirm(tools.confirm) : canDiscard())) onClose(); };
   const reset = (next: typeof file) => {
+    include(new Set());
+    enableLsp(false);
+    setMarks(prev => prev.filter(mark => mark.id !== markId));
     if (sourceId) setTrail(prev => mapTrail(prev, sourceId));
     setNotice('');
     execution.resetEntry();
@@ -758,6 +799,24 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     editor.focus();
   }
 
+  function markLine(editor: EditorView, id: string) {
+    const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+    setMarks(prev => toggleBookmark(prev, id, line));
+  }
+  function visitMark(mark: Bookmark) {
+    const editor = view.current;
+    const target = actionFiles.find(file => file.id === mark.id);
+    if (!editor || !target || !current || busy) return;
+    const text = mark.id === markId ? editor.state.doc : Text.of(target.source.split('\n'));
+    if (mark.line > text.lines) return;
+    const from = text.line(mark.line).from;
+    if (searchEnabled) jump(mark.id, { from, to: from });
+    else {
+      editor.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+      editor.focus();
+    }
+  }
+
   function openPalette(editor = lastPane.current && lastPane.current === side.current ? side.current : view.current) {
     if (!editor || busy || !current) return;
     closeCompletion(editor);
@@ -767,6 +826,12 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     const fileLanguage = second ? second.unit.language : language;
     const items = editingCommands(editor, lang, setNotice);
     function add(label: string, run: () => void, key?: string) { items.push({ label, run, key }); }
+    add(development(lang).toggleMark, () => markLine(editor, second?.unit.id ?? markId), 'Ctrl+F2');
+    for (const mark of bookmarks[0]) {
+      const target = actionFiles.find(file => file.id === mark.id);
+      if (target) add(development(lang).bookmarks + ' · ' + mark.label + ' · ' + target.name + ':' + mark.line,
+        () => visitMark(mark));
+    }
     add(toggleLabel, () => setCompact(!compact));
     if (canFormat(fileLanguage) && editor.state.doc.length) {
       add(tools.format, () => void (second ? editSide(false) : formatCurrent()), 'Alt+Shift+F');
@@ -778,7 +843,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       if (canAct) add(actionCopy(lang).title, actions, 'Ctrl+.');
       if (execution.runLabel) {
         add(execution.runLabel, () => void execution.run(), 'Ctrl+Enter');
-        add(development(lang).profile, () => void execution.run(true));
+        if (canRun(language)) add(development(lang).profile, () => void execution.run(true));
       }
       if (searchEnabled) {
         const nav = navigationCopy(lang);
@@ -786,6 +851,10 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         add(nav.local, () => showQuick('local'), 'Ctrl+Shift+O');
         add(nav.project, () => showQuick('project'), 'Ctrl+Alt+O');
         add(labels.search, () => inspect('find'), 'Ctrl+Shift+F');
+        if (lookup?.mode === 'find') {
+          add(labels.nextHit, () => searchStep.current?.(false), 'F4');
+          add(labels.previousHit, () => searchStep.current?.(true), 'Shift+F4');
+        }
         if (symbolsEnabled) {
           add(labels.definition, () => inspect('definition'), 'F12');
           add(labels.references, () => inspect('references'), 'Shift+F12');
@@ -823,6 +892,24 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       }}
       onKeyDownCapture={event => {
         if (quick || palette) return;
+        if (event.key === 'F2' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+            !event.nativeEvent.isComposing && (host.current?.contains(event.target as Node) || side.current?.dom.contains(event.target as Node))) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!busy && current && !event.repeat) {
+            if (secondary && side.current?.dom.contains(event.target as Node)) markLine(side.current, secondary.unit.id);
+            else if (view.current) markLine(view.current, markId);
+          }
+          return;
+        }
+        if (event.key === 'F4' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing &&
+            lookup?.mode === 'find' && searchStep.current &&
+            (host.current?.contains(event.target as Node) || (event.target as Element).closest('.code-search'))) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) searchStep.current(event.shiftKey);
+          return;
+        }
         if (cellCommands.current && event.shiftKey && event.key === 'Enter' && !event.ctrlKey && !event.altKey &&
             !event.metaKey && !event.nativeEvent.isComposing && view.current?.contentDOM.contains(event.target as Node)) {
           event.preventDefault();
@@ -921,7 +1008,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       }}>
       <div className="code-title">
         <h2><CodeXml aria-hidden="true" />{copy.title}</h2>
-        <span className="code-context">{project && project.length > 1 && (execution.preview || canRun(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
+        <span className="code-context">{project && project.length > 1 && (execution.preview || canRun(language) || compiledLanguages.includes(language)) ? copy.projectRun : destination ? destination.block ? copy.edit : copy.ready : copy.standalone}</span>
         <button type="button" className="code-palette-button" disabled={busy || !current} aria-label={commands.title}
           title={commands.title + ' (Ctrl+Shift+P)'}
           onClick={() => openPalette()}><ListFilter /><span>{commands.title}</span><kbd>Ctrl + Shift + P</kbd></button>
@@ -961,7 +1048,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
             setName(name.slice(0, name.lastIndexOf('.') + 1) + languages[next][0]);
           }
         }}>
-          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) ? ' ▶︎' : ''}</option>)}
+          {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) || compiledLanguages.includes(id) ? ' ▶︎' : ''}</option>)}
         </select>
         <button type="button" aria-label={copy.save} title={copy.save} disabled={busy}
           onClick={() => void save()}><Save /><span>{copy.save}</span></button>
@@ -1025,7 +1112,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
               title={label + (id === 'snippets' ? ' (Ctrl+Alt+Space)' : '')}
               aria-pressed={tool === id} aria-controls={tool === id ? panelId : undefined}
               onClick={() => chooseTool(tool === id ? undefined : id)}>
-              <Icon aria-hidden="true" /><span>{copy.workspace[id]}</span>
+              <Icon aria-hidden="true" /><span>{id === 'bookmarks' || id === 'tools' ? label : copy.workspace[id]}</span>
             </button>)}
         </div>}
         {activePanel && <div className="code-dock" key={activePanel.id} id={panelId}
@@ -1040,6 +1127,23 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
             <button type="button" title={copy.workspace.closeTool} aria-label={copy.workspace.closeTool}
               onClick={closePanel}><X /></button>
           </div>
+          {tool === 'tools' && <ToolchainPanel tools={external} files={actionFiles} selected={included} include={include}
+            lang={lang} busy={busy || !current} enable={enableLsp} pair={next => {
+              pair(next); include(new Set()); enableLsp(false);
+            }} cursor={() => view.current?.state.selection.main.head ?? 0}
+            go={(file, offset) => {
+              const editor = view.current;
+              if (!editor || busy || !current || editor.state.doc !== doc) return;
+              if (file === external?.files[0]) {
+                editor.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: 'center' }) });
+                editor.focus();
+              } else {
+                const target = actionFiles.find(item => item === file);
+                if (target && searchEnabled) jump(target.id, { from: offset, to: offset });
+              }
+            }} />}
+          {tool === 'bookmarks' && <BookmarkPanel lang={lang} session={bookmarks} files={actionFiles}
+            busy={busy || !current} line={cursor.line} go={visitMark} />}
           {tool === 'data' && appendId && <DataImport lang={lang} busy={busy || !current}
             names={actionFiles.slice(1).map(f => f.name)} load={(path, text) => {
               if (!workspace?.current() || !canDiscard()) return;
@@ -1104,9 +1208,11 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
               if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
               else setError(copy.stale);
             }} />}
-          {searchEnabled && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision} files={project} lang={lang} workspace={workspace}
+          {searchEnabled && searchFiles && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision}
+            openIds={tabs.order} activeId={sourceId} files={searchFiles} lang={lang} steps={searchStep}
+            storage={store?.localKey('searches', '')} workspace={workspace}
             lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
-            jump={({ index, from, to }, find) => jump(project[index]!.id, { from, to }, undefined, find)}
+            jump={({ index, from, to }, find) => jump(searchFiles[index]!.id, { from, to }, undefined, find)}
             apply={changes => {
               if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
               else setError(copy.stale);
@@ -1117,7 +1223,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
               <div className="code-surface" ref={host} />
             </section>
             {secondary && project && <SplitEditor key={secondary.unit.id} tab={secondary} files={project} lang={lang}
-              side={side} debug={debug} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
+              side={side} debug={debug} bookmarks={bookmarks} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
               promote={() => switchTab(secondary.unit.id)} />}
           </div>
           {checks.panel}
