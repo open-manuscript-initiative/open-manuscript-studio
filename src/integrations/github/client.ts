@@ -70,25 +70,26 @@ const mutation = `mutation StudioProjectCommit($input: CreateCommitOnBranchInput
 export function github(token: string, signal: AbortSignal) {
   token = token.trim();
   requireValue(!token || /^[a-zA-Z0-9_]{10,512}$/.test(token), 'denied');
-  async function request(path: string, max = 1024 * 1024, payload?: string, method: 'POST' | 'PATCH' = 'POST'): Promise<unknown> {
+  async function request(path: string, max = 1024 * 1024, payload?: string, method: 'POST' | 'PATCH' | 'query' = 'POST'): Promise<unknown> {
+    const write = payload && method !== 'query';
     const headers: Record<string, string> = { Accept: payload ? 'application/json' : 'application/vnd.github+json' };
     if (token) headers.Authorization = 'Bearer ' + token;
     if (payload) headers['Content-Type'] = 'application/json';
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(payload ? 60000 : 25000)]);
     try {
-      const response = await fetch('https://api.github.com' + path, { method: payload ? method : 'GET',
+      const response = await fetch('https://api.github.com' + path, { method: payload ? method === 'query' ? 'POST' : method : 'GET',
         headers, body: payload, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal: bounded });
       if (!response.ok) {
         void response.body?.cancel().catch(() => {});
         const status = response.status;
         throw new GitHubError(status === 404 ? 'missing' : [401, 403, 429].includes(status) ? 'denied'
-          : [409, 422].includes(status) ? 'changed' : payload ? 'unknown' : 'network');
+          : [409, 422].includes(status) ? 'changed' : write ? 'unknown' : 'network');
       }
       const blob = await readBoundedResponseBlob(response, max, bounded);
       return JSON.parse(await blob.text());
     } catch (error) {
       if (error instanceof GitHubError) throw error;
-      throw new GitHubError(payload ? 'unknown' : 'network');
+      throw new GitHubError(write ? 'unknown' : 'network');
     }
   }
 
@@ -181,6 +182,63 @@ export function github(token: string, signal: AbortSignal) {
       return { sha: row.sha, title: commit.message.split('\n')[0]!.slice(0, 200), author: author.name.slice(0, 100),
         date: author.date, url: 'https://github.com/' + repo + '/commit/' + row.sha };
     });
+  }
+
+  // Read only immutable revisions. Never send local source or a draft line.
+  async function lineHistory(listing: Listing, file: RemoteFile, lines: number) {
+    requireValue(token, 'denied');
+    requireValue(listing.files.includes(file) && oid(listing.head) && sourceFile(file.name));
+    requireValue(Number.isSafeInteger(lines) && lines > 0 && lines <= 5000, 'limit');
+    const repo = parseRepo(listing.repo.name);
+    const [owner, name] = repo.split('/');
+    const path = [...parts(listing.folder), file.name].join('/');
+    const query = `query StudioLineHistory($owner: String!, $name: String!, $head: GitObjectID!, $path: String!) {
+      repository(owner: $owner, name: $name) {
+        object(oid: $head) {
+          ... on Commit {
+            oid
+            blame(path: $path) {
+              ranges { startingLine endingLine commit { oid messageHeadline authoredDate author { name } } }
+            }
+          }
+        }
+      }
+    }`;
+    const result = record(await request('/graphql', 4 * 1024 * 1024,
+      JSON.stringify({ query, variables: { owner, name, head: listing.head, path } }), 'query'));
+    requireValue(!result.errors, 'denied');
+    const revision = record(record(record(result.data).repository).object);
+    requireValue(revision.oid === listing.head);
+    const ranges = record(revision.blame).ranges;
+    requireValue(Array.isArray(ranges) && ranges.length <= lines);
+    let next = 1;
+    const rows = ranges.map(value => {
+      const row = record(value), commit = record(row.commit);
+      const start = row.startingLine, end = row.endingLine;
+      const author = commit.author === null ? '' : record(commit.author).name;
+      requireValue(typeof start === 'number' && start === next && typeof end === 'number' &&
+        Number.isSafeInteger(end) && end >= start && end <= lines && oid(commit.oid) &&
+        typeof commit.messageHeadline === 'string' && typeof commit.authoredDate === 'string' &&
+        Number.isFinite(Date.parse(commit.authoredDate)) && typeof author === 'string');
+      next = end + 1;
+      return { start, end, sha: commit.oid, title: commit.messageHeadline.slice(0, 200),
+        date: commit.authoredDate, author: author.slice(0, 100), url: 'https://github.com/' + repo + '/commit/' + commit.oid };
+    });
+    requireValue(next === lines + 1);
+    return rows;
+  }
+
+  async function branchDistance(listing: Listing, base: string) {
+    const { repo, head } = listing;
+    requireValue(oid(head) && base !== listing.branch);
+    const other = await reference(repo, base);
+    const path = '/repos/' + parseRepo(repo.name) + '/compare/' + other.head + '...' + head;
+    const data = record(await request(path + '?per_page=1', 8 * 1024 * 1024));
+    const ahead = data.ahead_by, behind = data.behind_by;
+    requireValue(record(data.base_commit).sha === other.head && typeof ahead === 'number' &&
+      Number.isSafeInteger(ahead) && ahead >= 0 && typeof behind === 'number' && Number.isSafeInteger(behind) && behind >= 0);
+    return { base, head, other: other.head, ahead, behind,
+      url: 'https://github.com/' + repo.name + '/compare/' + other.head + '...' + head };
   }
 
   async function ensureCurrent(listing: Listing) {
@@ -383,5 +441,5 @@ export function github(token: string, signal: AbortSignal) {
     requireValue(result.ref === 'refs/heads/' + branch && record(result.object).sha === commit.sha, 'unknown');
     return commit.sha;
   }
-  return { repository, list, read, history, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, authenticated: !!token };
+  return { repository, list, read, history, lineHistory, branchDistance, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, authenticated: !!token };
 }

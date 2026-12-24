@@ -7,6 +7,7 @@ type Row = { hit: Location };
 // FindOptions, which also travels to the regex worker and saved searches.
 export type SearchVisit = {
   options: FindOptions;
+  page?: number;
   active: string;
   focusQuery: boolean;
   review?: { keys: string[]; excluded: Set<number>; replacement: string; open: boolean };

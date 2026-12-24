@@ -1,4 +1,11 @@
 const en = {
+  compareBranches: 'Compare branches', relativeTo: 'Compare against', ahead: 'Commits ahead', behind: 'Commits behind',
+  blame: 'Last change by line', remoteLine: 'Line numbers refer to the GitHub version.', lineNumber: 'Line number',
+  blameLimit: 'Line history is available for files with up to 5,000 lines.',
+  graph: 'Dependency graph', incoming: 'Imported by', outgoing: 'Imports', focus: 'Focus file', cycle: 'Cycle',
+  openFile: 'Open file', openLink: 'Go to import', docs: 'Source documentation', saveDocs: 'Save Markdown',
+  docHint: 'Includes draft dependencies and declarations from Python, JavaScript and TypeScript, with nearby documentation comments.',
+  partialDocs: 'Some files or symbols could not be fully analysed.',
   bookmarks: 'Bookmarks', markName: 'Bookmark name', addMark: 'Add bookmark', removeMark: 'Remove bookmark',
   toggleMark: 'Toggle line bookmark', bookmarkHint: 'Click the gutter or press Ctrl+F2. Bookmarks last until the editor closes.',
   watchTests: 'Run affected tests automatically', watchHint: 'Runs locally after edits while code checks are open. Stop turns off automatic runs.',
@@ -15,6 +22,13 @@ const en = {
   r: 'Local R subset for numeric vectors and descriptive statistics. External packages and file access are unavailable.',
 };
 const hu: typeof en = {
+  compareBranches: 'Ágak összehasonlítása', relativeTo: 'Összehasonlítás alapja', ahead: 'Előrébb ennyi committal', behind: 'Lemaradva ennyi committal',
+  blame: 'Sor utolsó módosítása', remoteLine: 'A sorszámok a GitHubon tárolt változatra vonatkoznak.', lineNumber: 'Sorszám',
+  blameLimit: 'A sortörténet legfeljebb 5000 soros fájloknál érhető el.',
+  graph: 'Függőségi gráf', incoming: 'Erre hivatkoznak', outgoing: 'Hivatkozott fájlok', focus: 'Központi fájl', cycle: 'Körkörös függőség',
+  openFile: 'Fájl megnyitása', openLink: 'Ugrás a hivatkozáshoz', docs: 'Forráskód dokumentációja', saveDocs: 'Mentés Markdownként',
+  docHint: 'A piszkozatok függőségeit, a Python-, JavaScript- és TypeScript-deklarációkat és a hozzájuk tartozó magyarázatokat tartalmazza.',
+  partialDocs: 'Egyes fájlok vagy deklarációk elemzése hiányos.',
   bookmarks: 'Könyvjelzők', markName: 'Könyvjelző neve', addMark: 'Könyvjelző hozzáadása', removeMark: 'Könyvjelző törlése',
   toggleMark: 'Sor megjelölése vagy jelölés törlése', bookmarkHint: 'Kattints a sor melletti sávra, vagy nyomd meg a Ctrl+F2 billentyűket. A jelölések a szerkesztő bezárásáig maradnak meg.',
   watchTests: 'Érintett tesztek automatikus futtatása', watchHint: 'Módosítás után helyben fut, amíg a kódellenőrző nyitva van. A leállítás kikapcsolja az automatikus futtatást.',
@@ -31,6 +45,13 @@ const hu: typeof en = {
   r: 'Az R helyi részhalmaza számsorokhoz és leíró statisztikákhoz. Külső csomagok és fájlműveletek nem érhetők el.',
 };
 const de: typeof en = {
+  compareBranches: 'Branches vergleichen', relativeTo: 'Vergleichsbasis', ahead: 'Commits voraus', behind: 'Commits zurück',
+  blame: 'Letzte Änderung je Zeile', remoteLine: 'Zeilennummern beziehen sich auf die GitHub-Version.', lineNumber: 'Zeilennummer',
+  blameLimit: 'Der Zeilenverlauf ist für Dateien mit bis zu 5000 Zeilen verfügbar.',
+  graph: 'Abhängigkeitsgraph', incoming: 'Importiert von', outgoing: 'Importiert', focus: 'Zentrale Datei', cycle: 'Zyklus',
+  openFile: 'Datei öffnen', openLink: 'Zum Verweis', docs: 'Quellcodedokumentation', saveDocs: 'Markdown speichern',
+  docHint: 'Enthält Abhängigkeiten der Entwürfe und Deklarationen aus Python, JavaScript und TypeScript mit Dokumentationskommentaren.',
+  partialDocs: 'Einige Dateien oder Deklarationen konnten nicht vollständig analysiert werden.',
   bookmarks: 'Lesezeichen', markName: 'Name des Lesezeichens', addMark: 'Lesezeichen hinzufügen', removeMark: 'Lesezeichen löschen',
   toggleMark: 'Zeilenlesezeichen umschalten', bookmarkHint: 'Am Zeilenrand klicken oder Strg+F2 drücken. Lesezeichen bleiben bis zum Schließen des Editors erhalten.',
   watchTests: 'Betroffene Tests automatisch ausführen', watchHint: 'Lokaler Lauf nach Änderungen bei geöffneter Codeprüfung. Stoppen deaktiviert die Automatik.',

@@ -2684,3 +2684,42 @@ test('R debugger replays local statements and pauses live when supported', async
     await expect(trace).toContainText('[1] 3');
   }
 });
+
+test('multiline project replacements only affect the reviewed page', async ({ page }) => {
+  const block = 'x = 1\ny = 2\n';
+  await createProject(page, [['main.py', block.repeat(302)]]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  const input = search.getByLabel('Find text');
+  await input.fill('x = 1');
+  await input.press('End');
+  await input.press('Control+Enter');
+  await page.keyboard.insertText('y = 2');
+  await expect(search.locator('li')).toHaveCount(300);
+  await search.getByRole('button', { name: 'Next page', exact: true }).click();
+  await expect(search.locator('li')).toHaveCount(2);
+  await search.getByRole('button', { name: 'Preview replacement on this page' }).click();
+  await search.getByLabel('Replace with').fill('x = 3\ny = 4');
+  await search.getByRole('button', { name: 'Apply selected replacements on this page' }).click();
+  await expect(dialog).toHaveCount(0);
+  const source = page.locator('.omi-continuous-tiptap-editor pre code').first();
+  await expect(source).toHaveText(block.repeat(300) + 'x = 3\ny = 4\nx = 3\ny = 4\n');
+});
+
+test('project guide follows dependencies and documents Python declarations', async ({ page }) => {
+  await createProject(page, [['main.py', 'import lib\nprint(lib.f())'],
+    ['lib.py', 'def f():\n    """Compute result."""\n    return 42']]);
+  const { panel, dialog } = controls(page);
+  const graph = panel.locator('.code-dependencies');
+  await graph.locator('summary').click();
+  await graph.getByRole('button', { name: 'lib.py' }).click();
+  await expect(graph.getByLabel('Focus file')).toHaveValue('1');
+  await graph.getByRole('button', { name: 'Go to import' }).click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 1 · Column 11');
+  const docs = panel.locator('.code-guide');
+  await docs.locator('summary').click();
+  await expect(docs.locator('pre')).toContainText('Compute result.');
+  await expect(docs.locator('pre')).toContainText('Imports** · lib.py');
+  await expect(docs.getByRole('button', { name: 'Save Markdown' })).toBeEnabled();
+});

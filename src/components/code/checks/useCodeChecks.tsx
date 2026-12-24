@@ -17,6 +17,7 @@ import { TrialRun } from './TrialRun';
 import { SqlPlan } from './SqlPlan';
 import { TracePanel } from './TracePanel';
 import { PackageList } from './PackageList';
+import { ProjectGuidePanel } from './ProjectGuidePanel';
 import { ProjectTests, type TestHistory } from './ProjectTests';
 import { CheckSession } from './workerSession';
 import { inspectProject, message, ProjectReview, siblings, type Review } from './projectReview';
@@ -123,6 +124,11 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
     return () => { clearTimeout(timer); controller.abort(); };
   }, [view, doc, language, copy, revision, active, manual, types, syntaxSession, typeSession, others, name, sourceId, typed, js, pythonTypes]);
 
+  function navigateProject(index: number, pos: Pick<Issue, 'from' | 'to'>) {
+    if (!project || review.busy || !workspace?.current()) return;
+    if (!index) jump(pos);
+    else review.navigate(project.files[index]!.id, { ...pos, auto, typed, js, pythonTypes, open: true });
+  }
   function jump({ from, to }: Pick<Issue, 'from' | 'to'>) {
     const editor = view.current;
     if (!editor || editor.state.doc !== doc) return;
@@ -186,12 +192,10 @@ export function useCodeChecks(view: RefObject<EditorView | null>, doc: Text, lan
         if (!review.busy && workspace?.current()) review.navigate(project.files[index]!.id,
           { from: 0, to: 0, auto, typed, js, pythonTypes, open: true });
       }} change={(field, version) => repair(field, { name: version, before: field.before, after: JSON.stringify(version) })} />}
+      {project && <ProjectGuidePanel {...project} lang={lang} busy={review.busy || stale}
+        go={navigateProject} />}
       {project && <ProjectTests {...project} view={view} lang={lang} busy={review.busy} history={testHistory} ready={auto && !unavailable && typeStatus !== 'typePending'}
-        go={(index, pos) => {
-          if (review.busy || !workspace?.current()) return;
-          if (!index) jump(pos);
-          else review.navigate(project.files[index]!.id, { ...pos, auto, typed, js, pythonTypes, open: true });
-        }} />}
+        go={navigateProject} />}
       <ResultImpact files={project?.files} review={review} lang={lang} />
       {project ? <ProjectReview {...project} copy={copy} review={review} jump={jump} repair={repair} settings={{ auto, typed, js, pythonTypes }} />
         : issues.length > 0 && <ol>{issues.map((item, index) => {

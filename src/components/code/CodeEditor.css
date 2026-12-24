@@ -413,7 +413,8 @@
   gap: 5px;
 }
 .omi-code-editor .code-search div { flex-wrap: wrap; margin-block: 4px; }
-.omi-code-editor .code-search :is(button, input:not([type=checkbox])) {
+.omi-code-editor .code-search textarea { max-width: 100%; resize: vertical; }
+.omi-code-editor .code-search :is(button, textarea, input:not([type=checkbox])) {
   border: 1px solid #d5d9de;
   border-radius: 5px;
   padding: 5px 8px;
@@ -715,3 +716,41 @@
   background: #185e52;
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
 }
+.omi-code-editor .code-dependencies select { max-width: 100%; }
+.omi-code-editor .code-graph {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.65rem;
+  align-items: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+  margin-block: .6rem;
+}
+.omi-code-editor .code-graph-node {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  gap: .15rem;
+  margin: .25rem 0;
+  padding: .25rem;
+  background: white;
+  border: 1px solid #d5d9de;
+  border-radius: .4rem;
+}
+.omi-code-editor .code-graph-node button { max-width: 100%; overflow-wrap: anywhere; }
+.omi-code-editor .code-graph > .code-graph-node {
+  position: relative;
+  background: #e6f3f0;
+  border-color: #3b8072;
+}
+.omi-code-editor .code-graph > .code-graph-node.has-incoming::before,
+.omi-code-editor .code-graph > .code-graph-node.has-outgoing::after {
+  position: absolute;
+  content: '→';
+  font-size: 1.15rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #185e52;
+}
+.omi-code-editor .code-graph > .code-graph-node::before { right: calc(100% + .26rem); }
+.omi-code-editor .code-graph > .code-graph-node::after { left: calc(100% + .26rem); }

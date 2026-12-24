@@ -1,3 +1,4 @@
+import { neighbourhood, projectGuide } from '../src/components/code/checks/projectGuide.ts';
 import { codeActions } from '../src/components/code/checks/codeActions.ts';
 import { editedSource, readActions } from '../src/components/code/checks/actionProtocol.ts';
 import { baseOf, matchesBase, readBackup } from '../src/components/code/draftStorage.ts';
@@ -1013,4 +1014,24 @@ test('SQL completions resolve included schemas and restrict columns to the reque
   assert.deepEqual(result.map(item => item.label), ['author', 'book title']);
   assert.equal(result[1]?.apply, '"book title"');
   assert.match(result[0]!.detail, /INTEGER/i);
+});
+
+test('dependency neighbourhood distinguishes cycles, imports and reverse references', () => {
+  const input = project(['a.py', 'import b\nimport leaf'], ['b.py', 'import a'], ['leaf.py', 'x = 42'], ['top.py', 'import a']);
+  const reports = analyzeProject(input);
+  const graph = neighbourhood(reports, 0);
+  assert.deepEqual(graph.incoming.map(n => [n.index, n.cycle]), [[1, true], [3, false]]);
+  assert.deepEqual(graph.outgoing.map(n => [n.index, n.cycle]), [[1, true], [2, false]]);
+  const edge = neighbourhood(reports, 2).incoming[0]!;
+  assert.equal(input.files[edge.source]!.source.slice(edge.location.from, edge.location.to), 'leaf');
+});
+
+test('project documentation uses parsed declarations and escapes Markdown from user comments', () => {
+  const input = project(['app.py', 'import lib\nclass Calc:\n    def run(self):\n        """Compute total."""\n        pass'],
+    ['lib.py', 'value = 1'], ['math.ts', '/** Sum ![bad](url) <img> */\nexport function sum() { return 1; }']);
+  const doc = projectGuide(input.files, analyzeProject(input), outline(input.files)!, 'hu');
+  assert.match(doc, /Calc\.run.*Compute total/);
+  assert.match(doc, /Hivatkozott fájlok.*lib\.py/);
+  assert.ok(doc.includes('sum') && doc.includes('Sum !\\[bad\\]'));
+  assert.ok(!doc.includes('<img>') && !doc.includes('return 1'));
 });

@@ -258,7 +258,7 @@ function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, 
     const { from, to } = state.selection.main;
     if (mode === 'find') {
       const selection = to - from <= 256 ? state.sliceDoc(from, to) : '';
-      explore({ mode, options: { query: selection.includes('\n') ? '' : selection, exact: false, word: false } });
+      explore({ mode, options: { query: selection, exact: false, word: false } });
     } else if (symbolsEnabled) explore({ mode, position: from, files: project });
     advance(value => value + 1);
   }

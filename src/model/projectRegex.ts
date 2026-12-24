@@ -1,13 +1,14 @@
 import { hitLimit, type FindOptions, type Location, type SearchReport } from './projectSearch';
 
-export type PatternRequest = { sources: string[]; options: FindOptions };
+export type PatternRequest = { sources: string[]; options: FindOptions; page?: number };
 type Span = [number, number] | undefined;
 export type Captures = { positional: Span[]; named: [string, Span][] };
 export type PatternResult = SearchReport | 'invalid' | 'timeout';
 
 // Only called by the disposable search worker. Store offsets instead of
 // repeated captured strings, including captures in lookarounds.
-export function matchPattern({ sources, options }: PatternRequest): PatternResult {
+export function matchPattern({ sources, options, page = 0 }: PatternRequest): PatternResult {
+  let skip = page * hitLimit;
   const hits: Location[] = [];
   if (!options.query) return { hits, truncated: false };
   if (options.query.length > 256) return 'invalid';
@@ -19,6 +20,7 @@ export function matchPattern({ sources, options }: PatternRequest): PatternResul
   } catch { return 'invalid'; }
   for (const [index, source] of sources.entries()) {
     for (const m of source.matchAll(pattern)) {
+      if (skip > 0) { skip--; continue; }
       if (hits.length >= hitLimit) return { hits, truncated: true };
       const positional = m.indices;
       if (!positional || positional.length > 33) return 'invalid';

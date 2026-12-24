@@ -42,7 +42,7 @@ export function readPresets(raw: string | null): SearchPresets | undefined {
       const preset: Preset = { name, filters: { scope, include, exclude } };
       if (item.find !== undefined) {
         const { query, exact, word, regex } = item.find;
-        if (!text(query) || !query || typeof exact !== 'boolean' || typeof word !== 'boolean' || typeof regex !== 'boolean') return;
+        if (typeof query !== 'string' || !query || query.length > 256 || /[\0\r]/.test(query) || typeof exact !== 'boolean' || typeof word !== 'boolean' || typeof regex !== 'boolean') return;
         preset.find = { query, exact, word, regex };
       }
       entries.push(preset);

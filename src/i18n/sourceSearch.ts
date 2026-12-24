@@ -1,4 +1,6 @@
 const en = {
+  prevPage: 'Previous page', nextPage: 'Next page', page: 'Page', newline: 'Ctrl+Enter inserts a line break',
+  reviewPage: 'Preview replacement on this page', selectPage: 'Select this page', applyPage: 'Apply selected replacements on this page',
   previousHit: 'Previous project match', nextHit: 'Next project match',
   presets: 'Saved searches', presetName: 'Search name', onlyFilters: 'File filters only', savePreset: 'Save search',
   choosePreset: 'Choose saved search', loadPreset: 'Load search', removePreset: 'Delete search',
@@ -29,6 +31,8 @@ const en = {
   review: 'Literal replacement includes comments and strings. Review the selected changes.',
 };
 const hu: typeof en = {
+  prevPage: 'Előző oldal', nextPage: 'Következő oldal', page: 'Oldal', newline: 'Új sor beszúrása a Ctrl+Enter billentyűkkel',
+  reviewPage: 'Csere előnézete ezen az oldalon', selectPage: 'Az oldal kijelölése', applyPage: 'Kijelölt cserék alkalmazása ezen az oldalon',
   previousHit: 'Előző találat a projektben', nextHit: 'Következő találat a projektben',
   presets: 'Mentett keresések', presetName: 'Keresés neve', onlyFilters: 'Csak a fájlszűrők', savePreset: 'Keresés mentése',
   choosePreset: 'Mentett keresés kiválasztása', loadPreset: 'Keresés betöltése', removePreset: 'Keresés törlése',
@@ -59,6 +63,8 @@ const hu: typeof en = {
   review: 'A szöveges csere a megjegyzésekre és a karakterláncokra is kiterjed. Ellenőrizd a kijelölt módosításokat.',
 };
 const de: typeof en = {
+  prevPage: 'Vorige Seite', nextPage: 'Nächste Seite', page: 'Seite', newline: 'Strg+Enter fügt einen Zeilenumbruch ein',
+  reviewPage: 'Ersetzung auf dieser Seite prüfen', selectPage: 'Diese Seite auswählen', applyPage: 'Auswahl auf dieser Seite ersetzen',
   previousHit: 'Vorheriger Projekttreffer', nextHit: 'Nächster Projekttreffer',
   presets: 'Gespeicherte Suchen', presetName: 'Name der Suche', onlyFilters: 'Nur Dateifilter', savePreset: 'Suche speichern',
   choosePreset: 'Gespeicherte Suche auswählen', loadPreset: 'Suche laden', removePreset: 'Suche löschen',

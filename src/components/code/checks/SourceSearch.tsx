@@ -7,7 +7,7 @@ import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState, us
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { previewResultStatus, type SourceUnit } from '../../../editor/codeDocument';
 import { searchCopy } from '../../../i18n/sourceSearch';
-import { findSources, previewChanges, type FindOptions, type Location, type SearchReport, type SourceChange } from '../../../model/projectSearch';
+import { hitLimit, findSources, previewChanges, type FindOptions, type Location, type SearchReport, type SourceChange } from '../../../model/projectSearch';
 import type { CodeTarget } from '../useCodeEditor';
 import { withinBudget } from './project';
 import { CheckSession } from './workerSession';
@@ -49,8 +49,9 @@ function MatchToggle({ label, selected, total, toggle }: {
 
 export function SourceSearch({ files, storage, openIds, activeId, steps, lang, workspace, lookup, draft, busy, close, jump, apply }: Props) {
   const copy = searchCopy(lang);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const visit = lookup.mode === 'find' ? lookup.visit : undefined;
+  const [page, setPage] = useState(visit?.page ?? 0);
   const [active, activate] = useState(visit?.active);
   const currentRow = useRef<HTMLButtonElement>(null);
   const current = useSyncExternalStore(workspace.subscribe, workspace.current);
@@ -82,18 +83,19 @@ export function SourceSearch({ files, storage, openIds, activeId, steps, lang, w
   }, [lookup, stale, available]);
   const scope = useMemo(() => literal && available ? searchScope(files, options, openIds, activeId) : undefined,
     [literal, available, files, options, openIds, activeId]);
-  const pattern = usePattern(scope?.sources ?? files, options, !!options.regex && !!scope?.sources.length && !stale);
+  const pattern = usePattern(scope?.sources ?? files, options, !!options.regex && !!scope?.sources.length && !stale, page);
   const report = useMemo(() => {
     if (!literal) return !stale ? symbols : undefined;
     if (!scope?.sources.length) return;
-    if (!options.regex) return scope.restore(findSources(scope.sources, options));
+    if (!options.regex) return scope.restore(findSources(scope.sources, options, page));
     if (pattern && typeof pattern !== 'string') return scope.restore(pattern);
-  }, [pattern, literal, scope, options, symbols, stale]);
+  }, [pattern, literal, scope, options, symbols, stale, page]);
   const matches = useMemo(() => report ? rows(files, report) : [], [files, report]);
-  const canReplace = !!(literal && !draft && !stale && report && !report.truncated && matches.length);
+  const paged = literal && (page > 0 || !!report?.truncated);
+  const canReplace = !!(literal && !draft && !stale && report && matches.length);
   const keys = useMemo(() => resultKeys(files, matches), [files, matches]);
   const position = active === undefined ? -1 : keys.indexOf(active);
-  const resumed = !replace && visit?.options === options && visit.review && sameResults(visit.review.keys, keys)
+  const resumed = !replace && visit?.options === options && (visit.page ?? 0) === page && visit.review && sameResults(visit.review.keys, keys)
     ? visit.review : undefined;
   const review = replace?.matches === matches ? replace : resumed;
   const preview = !!review?.open && canReplace;
@@ -103,7 +105,7 @@ export function SourceSearch({ files, storage, openIds, activeId, steps, lang, w
     if (!literal) return jump(row.hit);
     const key = keys[index]!;
     activate(key);
-    jump(row.hit, { options, active: key, focusQuery, review: canReplace && review
+    jump(row.hit, { options, page, active: key, focusQuery, review: canReplace && review
       ? { keys, excluded, replacement, open: review.open } : undefined });
     if (focusQuery) input.current?.focus();
   }
@@ -148,17 +150,33 @@ export function SourceSearch({ files, storage, openIds, activeId, steps, lang, w
     return previewResultStatus(files, edited, workspace.results ?? []).filter(r =>
       r.before !== 'outdated' && r.after === 'outdated').length;
   }, [changes, files, workspace]);
+  function changePage(next: number, patch: Partial<FindOptions> = {}) {
+    setOptions({ ...options, ...patch });
+    setPage(next);
+    setReplace(undefined);
+    exclude(new Set());
+    activate(undefined);
+  }
   function update(patch: Partial<FindOptions>) {
-    setOptions({ ...options, ...patch }); setReplace(undefined); activate(undefined);
+    changePage(0, patch);
   }
   const title = lookup.mode === 'find' ? copy.search : copy[lookup.mode];
   return <section className="code-search" aria-label={title}>
     <div>
       <strong>{title}</strong>
       {literal && <>
-        <input ref={input} aria-label={copy.query} placeholder={copy.query} value={options.query} maxLength={256}
+        <textarea ref={input} rows={options.query.includes('\n') ? 3 : 1} spellCheck={false} title={copy.newline} aria-label={copy.query} placeholder={copy.query} value={options.query} maxLength={256}
           onKeyDown={event => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.altKey) return;
+            if (event.ctrlKey || event.metaKey) {
+              event.preventDefault();
+              const field = event.currentTarget;
+              if (field.value.length - (field.selectionEnd - field.selectionStart) < 256) {
+                field.setRangeText('\n', field.selectionStart, field.selectionEnd, 'end');
+                update({ query: field.value });
+              }
+              return;
+            }
             event.preventDefault();
             if (!event.repeat) step(event.shiftKey, true);
           }}
@@ -175,7 +193,12 @@ export function SourceSearch({ files, storage, openIds, activeId, steps, lang, w
       <span role="status">{stale ? copy.stale : !available ? copy.size : literal && !scope ? copy.invalidFilter :
         literal && !scope?.sources.length ? copy.noFiles : report === null ? copy.failed :
         typeof pattern === 'string' ? copy[pattern] : options.regex && !report ? copy.searching :
-        !report ? copy.loading : copy.matches + ' · ' + (position < 0 ? '' : (position + 1) + '/') + matches.length + (report.truncated ? '+ ' + copy.limit : '')}</span>
+        !report ? copy.loading : copy.matches + ' · ' + (position < 0 ? '' : (page * hitLimit + position + 1) + '/') + (page * hitLimit + matches.length) + (report.truncated ? literal ? '+' : '+ ' + copy.limit : '')}</span>
+      {paged && !stale && <>
+        <button type="button" disabled={busy || !page} onClick={() => changePage(page - 1)}>{copy.prevPage}</button>
+        <span>{copy.page} {page + 1}</span>
+        <button type="button" disabled={busy || !report?.truncated} onClick={() => changePage(page + 1)}>{copy.nextPage}</button>
+      </>}
       {literal && !stale && !!matches.length && <>
         <button type="button" disabled={busy} aria-label={copy.previousHit} aria-keyshortcuts="Shift+F4"
           title={copy.previousHit + ' (Shift+F4)'} onClick={() => step(true)}><ChevronUp size={16} /></button>
@@ -185,7 +208,7 @@ export function SourceSearch({ files, storage, openIds, activeId, steps, lang, w
       {canReplace && <button type="button" aria-expanded={preview} onClick={() => {
         if (!review) exclude(new Set());
         setReplace({ matches, open: !preview });
-      }}>{copy.replace}</button>}
+      }}>{paged ? copy.reviewPage : copy.replace}</button>}
       <button type="button" aria-label={copy.close} onClick={close}><X /></button>
     </div>
     {literal && presetsOpen && storage && !stale && <SearchPresets key={storage} storage={storage} lang={lang}
@@ -216,14 +239,14 @@ export function SourceSearch({ files, storage, openIds, activeId, steps, lang, w
     </div>}
     {!stale && literal && draft && <p>{copy.draft}</p>}
     {preview && <div>
-      <input aria-label={copy.replacement} placeholder={copy.replacement} value={replacement} maxLength={1024}
+      <textarea spellCheck={false} rows={replacement.includes('\n') ? 3 : 1} aria-label={copy.replacement} placeholder={copy.replacement} value={replacement} maxLength={1024}
         onChange={event => setReplacement(event.target.value)} />
-      <MatchToggle label={copy.select} total={matches.length} selected={matches.length - excluded.size}
+      <MatchToggle label={paged ? copy.selectPage : copy.select} total={matches.length} selected={matches.length - excluded.size}
         toggle={checked => select(matches.keys(), checked)} />
       {changes && impact !== undefined ? <span>{copy.changes} · {changes.length} · {copy.results} · {impact}</span> :
         inserts.some((item, i) => item === undefined && !excluded.has(i)) ? copy.badGroup : copy.size}
       <button type="button" className="code-replace" disabled={busy || !changes?.length || impact === undefined}
-        onClick={() => changes && apply(changes)}>{copy.apply}</button>
+        onClick={() => changes && apply(changes)}>{paged ? copy.applyPage : copy.apply}</button>
       <small>{options.regex ? copy.groups : copy.review}</small>
     </div>}
     {!stale && [...groups].map(([index, indices]) =>

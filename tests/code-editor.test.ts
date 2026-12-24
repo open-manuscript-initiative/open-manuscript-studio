@@ -1563,3 +1563,56 @@ test('linked plots refresh and restore ranges and equations together with sample
   assert.deepEqual(restored.cells, first.cells);
   assert.equal(restored.caption, 'Original');
 });
+
+test('multiline project search pages keep literal and regex offsets, captures and preset line breaks', async () => {
+  const { matchPattern, substitution } = await import('../src/model/projectRegex.ts');
+  const files = [{ id: 'one', source: 'a\nb\n'.repeat(hitLimit) }, { id: 'two', source: 'a\nb' }];
+  const options = { query: 'a\nb', exact: true, word: false };
+  assert.equal(findSources(files, options).truncated, true);
+  const second = findSources(files, options, 1);
+  assert.deepEqual(second, { hits: [{ index: 1, from: 0, to: 3 }], truncated: false });
+  assert.deepEqual(previewChanges(files, second.hits, 'c\nd'), [{ id: 'two', before: 'a\nb', after: 'c\nd' }]);
+  assert.equal(readPresets(JSON.stringify([makePreset('test', options, false)]))?.entries[0]?.find?.query, options.query);
+  const found = matchPattern({ sources: files.map(f => f.source), page: 1, options: { ...options, query: '(a)\n(b)' } });
+  assert.ok(typeof found !== 'string');
+  assert.equal(found.hits.length, 1);
+  assert.equal(substitution(files[1]!.source, found.hits[0]!, '$2\n$1'), 'b\na');
+  const zero = matchPattern({ sources: ['😀'.repeat(hitLimit + 1)], page: 1, options: { ...options, query: '(?=😀)' } });
+  assert.ok(typeof zero !== 'string');
+  assert.equal(zero.hits[0]?.from, hitLimit * 2);
+});
+
+test('GitHub branch distance and line history use fixed commits and reject inconsistent ranges', async t => {
+  const file = { name: 'stats.R', size: 12, sha: 'b'.repeat(40), executable: false };
+  const listing = { ...ghListing, files: [file] };
+  const other = 'c'.repeat(40);
+  const commit = { oid: other, author: { name: 'Editor' }, authoredDate: '2026-01-01T00:00:00Z', messageHeadline: 'Edit' };
+  const range = { startingLine: 1, endingLine: 2, commit };
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/graphql')) {
+      const body = JSON.parse(String(init.body));
+      assert.deepEqual(body.variables, { owner: 'team', name: 'code', head: listing.head, path: 'research/stats.R' });
+      assert.match(body.query, /^query StudioLineHistory/);
+      return Response.json({ data: { repository: { object: { oid: listing.head, blame: { ranges: [range] } } } } });
+    }
+    assert.equal(init.method, 'GET');
+    if (url.endsWith('/git/ref/heads/topic/a')) return Response.json({
+      ref: 'refs/heads/topic/a', node_id: 'other', object: { type: 'commit', sha: other },
+    });
+    assert.ok(url.endsWith('/compare/' + other + '...' + listing.head + '?per_page=1'));
+    return Response.json({ base_commit: { sha: other }, ahead_by: 3, behind_by: 1 });
+  });
+  const api = github('example_12345', new AbortController().signal);
+  await assert.rejects(github('', new AbortController().signal).lineHistory(listing, file, 2), { code: 'denied' });
+  await assert.rejects(api.lineHistory(listing, file, 5001), { code: 'limit' });
+  assert.equal(fetch.mock.callCount(), 0);
+  const comparison = await api.branchDistance(listing, 'topic/a');
+  assert.deepEqual([comparison.ahead, comparison.behind], [3, 1]);
+  const rows = await api.lineHistory(listing, file, 2);
+  assert.equal(rows[0]?.author, 'Editor');
+  assert.equal(rows[0]?.url, 'https://github.com/team/code/commit/' + other);
+  range.startingLine = 2;
+  await assert.rejects(api.lineHistory(listing, file, 2), { code: 'invalid' });
+  range.startingLine = 1;
+  await assert.rejects(api.lineHistory(listing, file, 3), { code: 'invalid' });
+});
