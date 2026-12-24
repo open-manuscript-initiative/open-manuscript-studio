@@ -1,3 +1,4 @@
+import { makePreset, presetLimit, readPresets, recallPreset } from '../src/model/projectSearchPresets.ts';
 import { searchScope, type SearchScope } from '../src/model/projectSearchScope.ts';
 import { samplePlot, validPlotCells } from '../src/model/functionPlot.ts';
 import { findSources, hitLimit, previewChanges } from '../src/model/projectSearch.ts';
@@ -1194,6 +1195,39 @@ test('add/add, edit/delete, empty files and oversized diff regions are explicit'
   }
   assert.deepEqual(reconcile('before', 'before', null), []);
   assert.deepEqual(reconcile('before', 'before', ''), ['']);
+});
+
+test('saved searches restore all options while filter-only presets preserve the active query', () => {
+  const options = { query: 'old(\\d+)', exact: true, regex: true, word: false,
+    scope: 'open' as const, include: 'src/**/*.py', exclude: 'src/test/' };
+  const draft = { ...options, replacement: 'private replacement', hits: ['private match'], source: 'private buffer' };
+  const preset = makePreset('  Őrs  ', draft, false);
+  assert.equal(preset.name, 'Őrs');
+  assert.equal(JSON.stringify(preset).includes('private'), false);
+  const filters = makePreset('Python', draft, true);
+  assert.equal(JSON.stringify(filters).includes('old'), false);
+  const saved = readPresets(JSON.stringify([preset, filters]))!;
+  const active = { query: 'new', exact: false, word: true, regex: false, exclude: 'vendor/' };
+  assert.deepEqual(recallPreset(saved.entries[0]!, active), options);
+  assert.deepEqual(recallPreset(saved.entries[1]!, active), { ...active, ...filters.filters });
+  const defaults = makePreset('All', { query: 'all', exact: false, word: false }, false);
+  assert.deepEqual(recallPreset(defaults, options), { query: 'all', exact: false, word: false,
+    regex: false, scope: 'project', include: '', exclude: '' });
+});
+
+test('saved searches validate lengths, normalized names, scopes and stored flags before use', () => {
+  const entry = makePreset('Őrs', { query: 'old', exact: false, word: true }, false);
+  assert.deepEqual(readPresets(null)?.entries, []);
+  for (const raw of ['{', '{}', ' '.repeat(65537), '[null]']) assert.equal(readPresets(raw), undefined);
+  for (const bad of [{ name: '  ' }, { name: 'n'.repeat(65) }, { filters: { ...entry.filters, scope: 'any' } },
+    { filters: { ...entry.filters, exclude: 'a//b' } }, { find: { ...entry.find, exact: 1 } },
+    { find: { ...entry.find, query: 'x'.repeat(257) } }, { find: { ...entry.find, regex: 'true' } }]) {
+    assert.equal(readPresets(JSON.stringify([{ ...entry, ...bad }])), undefined);
+  }
+  assert.equal(readPresets(JSON.stringify([entry, { ...entry, name: 'őrs'.normalize('NFD') }])), undefined);
+  const many = Array.from({ length: presetLimit }, (_, i) => ({ ...entry, name: String(i) }));
+  assert.equal(readPresets(JSON.stringify(many))?.entries.length, presetLimit);
+  assert.equal(readPresets(JSON.stringify([...many, entry])), undefined);
 });
 
 test('project search combines open buffers and Unicode path filters with exclusion precedence', () => {

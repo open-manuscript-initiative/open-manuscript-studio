@@ -1104,7 +1104,8 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
               if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
               else setError(copy.stale);
             }} />}
-          {searchEnabled && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision} openIds={tabs.order} files={project} lang={lang} workspace={workspace}
+          {searchEnabled && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision} openIds={tabs.order} files={project} lang={lang}
+            storage={store?.localKey('searches', '')} workspace={workspace}
             lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
             jump={({ index, from, to }, find) => jump(project[index]!.id, { from, to }, undefined, find)}
             apply={changes => {

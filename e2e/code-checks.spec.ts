@@ -1260,6 +1260,47 @@ test('project search keeps file filters across jumps and applies only selected f
   await expect(sources).toHaveText(['old = 0', 'old = 1\nprint(old)', 'edited = 2']);
 });
 
+test('saved project searches reuse file filters without carrying replacements or saving private queries', async ({ page }) => {
+  await createProject(page, [['main.py', 'old = 1'], ['lib/a.py', 'old = 2']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  const button = (name: string) => search.getByRole('button', { name, exact: true });
+  const query = search.getByLabel('Find text');
+  await button('File filters').click();
+  await search.getByLabel('Include').fill('lib/');
+  await query.fill('private-query');
+  await button('Saved searches').click();
+  await search.getByLabel('Search name').fill('Library');
+  await search.getByLabel('File filters only').check();
+  await button('Save search').click();
+  await expect(search).toContainText('Search saved.');
+  await button('Close results').click();
+  await code.press('Control+Shift+f');
+  await query.fill('old');
+  await expect(search.locator('li')).toHaveCount(2);
+  await button('Preview replacement').click();
+  await search.getByLabel('Replace with').fill('private-replacement');
+  await button('Saved searches').click();
+  await search.getByLabel('Choose saved search').selectOption('Library');
+  await button('Load search').click();
+  await expect(query).toHaveValue('old');
+  await expect(search.locator('li')).toHaveCount(1);
+  await expect(search.getByLabel('Include')).toHaveValue('lib/');
+  await expect(button('Apply selected replacements')).toHaveCount(0);
+  await button('Preview replacement').click();
+  await expect(search.getByLabel('Replace with')).toHaveValue('');
+  const stored = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('omi.code.searches.v1.')));
+  expect(await stored()).toHaveLength(1);
+  expect(JSON.stringify(await stored())).not.toContain('private-');
+  await button('Saved searches').click();
+  await search.getByLabel('Choose saved search').selectOption('Library');
+  await button('Delete search').click();
+  await button('Confirm deletion').click();
+  await expect(search).toContainText('Search deleted.');
+  expect(await stored()).toHaveLength(0);
+});
+
 test('project search preserves queries, protects drafts and blocks stale replacement previews', async ({ page }) => {
   await createProject(page, [['one.js', 'let x = 1'], ['two.js', 'let x = 2']]);
   const { dialog, replace } = controls(page);

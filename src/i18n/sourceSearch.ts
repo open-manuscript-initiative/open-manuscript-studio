@@ -1,4 +1,11 @@
 const en = {
+  presets: 'Saved searches', presetName: 'Search name', onlyFilters: 'File filters only', savePreset: 'Save search',
+  choosePreset: 'Choose saved search', loadPreset: 'Load search', removePreset: 'Delete search',
+  confirmRemove: 'Confirm deletion', cancel: 'Cancel', saved: 'Search saved.', removed: 'Search deleted.',
+  localHint: 'Saved on this device for this project. Filters alone keep the current query when loaded. Replacements are never saved.',
+  full: 'Delete a saved search to make room for another.', invalidName: 'Use a unique name of up to 64 characters.',
+  conflict: 'Saved searches changed in another window. Reload the list.', reload: 'Reload list',
+  unavailable: 'Cannot read or write saved searches on this device.',
   filters: 'File filters', scope: 'Search in', project: 'Entire project', open: 'Open tabs', current: 'Current file',
   include: 'Include', exclude: 'Exclude', reset: 'Clear filters', noFiles: 'No files match the filters.',
   invalidFilter: 'Check the file patterns. Use / between folders and ** as a separate path segment.',
@@ -21,6 +28,13 @@ const en = {
   review: 'Literal replacement includes comments and strings. Review the selected changes.',
 };
 const hu: typeof en = {
+  presets: 'Mentett keresések', presetName: 'Keresés neve', onlyFilters: 'Csak a fájlszűrők', savePreset: 'Keresés mentése',
+  choosePreset: 'Mentett keresés kiválasztása', loadPreset: 'Keresés betöltése', removePreset: 'Keresés törlése',
+  confirmRemove: 'Törlés megerősítése', cancel: 'Mégse', saved: 'Keresés elmentve.', removed: 'Keresés törölve.',
+  localHint: 'A kereséseket ezen az eszközön, projektenként mentjük. Ha csak a szűrőket töltöd be, a keresett szöveg megmarad. A csereszöveget nem mentjük.',
+  full: 'Új keresés mentéséhez törölj egy korábbit.', invalidName: 'Adj meg egyedi, legfeljebb 64 karakteres nevet.',
+  conflict: 'A mentett keresések másik ablakban megváltoztak. Töltsd újra a listát.', reload: 'Lista újratöltése',
+  unavailable: 'A mentett keresések nem olvashatók vagy nem írhatók ezen az eszközön.',
   filters: 'Fájlszűrők', scope: 'Keresés helye', project: 'Teljes projekt', open: 'Megnyitott lapok', current: 'Aktuális fájl',
   include: 'Keresés ezekben', exclude: 'Kihagyás', reset: 'Szűrők törlése', noFiles: 'Nincs a szűrőknek megfelelő fájl.',
   invalidFilter: 'Ellenőrizd a fájlmintákat. A mappákat / jellel válaszd el, a ** önálló útvonalelem legyen.',
@@ -43,6 +57,13 @@ const hu: typeof en = {
   review: 'A szöveges csere a megjegyzésekre és a karakterláncokra is kiterjed. Ellenőrizd a kijelölt módosításokat.',
 };
 const de: typeof en = {
+  presets: 'Gespeicherte Suchen', presetName: 'Name der Suche', onlyFilters: 'Nur Dateifilter', savePreset: 'Suche speichern',
+  choosePreset: 'Gespeicherte Suche auswählen', loadPreset: 'Suche laden', removePreset: 'Suche löschen',
+  confirmRemove: 'Löschen bestätigen', cancel: 'Abbrechen', saved: 'Suche gespeichert.', removed: 'Suche gelöscht.',
+  localHint: 'Auf diesem Gerät pro Projekt gespeichert. Beim Laden reiner Filter bleibt der Suchtext erhalten. Ersetzungen werden nie gespeichert.',
+  full: 'Zum Speichern einer weiteren Suche eine alte Suche löschen.', invalidName: 'Eindeutigen Namen mit bis zu 64 Zeichen wählen.',
+  conflict: 'Gespeicherte Suchen wurden in einem anderen Fenster geändert. Liste neu laden.', reload: 'Liste neu laden',
+  unavailable: 'Gespeicherte Suchen können auf diesem Gerät nicht gelesen oder geschrieben werden.',
   filters: 'Dateifilter', scope: 'Suchen in', project: 'Gesamtes Projekt', open: 'Offene Tabs', current: 'Aktuelle Datei',
   include: 'Einschließen', exclude: 'Ausschließen', reset: 'Filter löschen', noFiles: 'Keine Datei entspricht den Filtern.',
   invalidFilter: 'Dateimuster prüfen. Ordner mit / trennen und ** als eigenes Pfadsegment verwenden.',

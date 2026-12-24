@@ -1,3 +1,4 @@
+import { SearchPresets } from './SearchPresets';
 import { searchScope } from '../../../model/projectSearchScope';
 import { usePattern } from './usePattern';
 import { substitution } from '../../../model/projectRegex';
@@ -14,7 +15,7 @@ export type Lookup = { mode: 'find'; options: FindOptions } |
   { mode: 'definition' | 'references'; position: number; files: SourceUnit[] };
 
 type Props = {
-  openIds: readonly string[]; files: SourceUnit[]; lang: string; workspace: NonNullable<NonNullable<CodeTarget>['workspace']>;
+  storage?: string; openIds: readonly string[]; files: SourceUnit[]; lang: string; workspace: NonNullable<NonNullable<CodeTarget>['workspace']>;
   lookup: Lookup; busy: boolean; draft: boolean; close: () => void;
   jump: (hit: Location, find?: FindOptions) => void; apply: (changes: SourceChange[]) => void;
 };
@@ -44,7 +45,7 @@ function MatchToggle({ label, selected, total, toggle }: {
     onChange={event => toggle(event.target.checked)} />{label} · {selected}/{total}</label>;
 }
 
-export function SourceSearch({ files, openIds, lang, workspace, lookup, draft, busy, close, jump, apply }: Props) {
+export function SourceSearch({ files, storage, openIds, lang, workspace, lookup, draft, busy, close, jump, apply }: Props) {
   const copy = searchCopy(lang);
   const input = useRef<HTMLInputElement>(null);
   const current = useSyncExternalStore(workspace.subscribe, workspace.current);
@@ -53,6 +54,7 @@ export function SourceSearch({ files, openIds, lang, workspace, lookup, draft, b
     { query: '', word: false, exact: false });
   const [symbols, setSymbols] = useState<SearchReport | null>();
   const filtered = !!(options.include || options.exclude || (options.scope && options.scope !== 'project'));
+  const [presetsOpen, showPresets] = useState(false);
   const [filtersOpen, showFilters] = useState(filtered);
   const [replace, setReplace] = useState<{ matches: ReturnType<typeof rows>; open: boolean }>();
   const [replacement, setReplacement] = useState('');
@@ -131,6 +133,8 @@ export function SourceSearch({ files, openIds, lang, workspace, lookup, draft, b
         <button type="button" aria-expanded={filtersOpen} onClick={() => showFilters(!filtersOpen)}>
           {copy.filters}{scope && (filtered || filtersOpen) ? ' · ' + scope.sources.length + '/' + files.length : ''}
         </button>
+        {storage && !stale && <button type="button" aria-expanded={presetsOpen}
+          onClick={() => showPresets(!presetsOpen)}>{copy.presets}</button>}
       </>}
       <span role="status">{stale ? copy.stale : !available ? copy.size : literal && !scope ? copy.invalidFilter :
         literal && !scope?.sources.length ? copy.noFiles : report === null ? copy.failed :
@@ -142,6 +146,16 @@ export function SourceSearch({ files, openIds, lang, workspace, lookup, draft, b
       }}>{copy.replace}</button>}
       <button type="button" aria-label={copy.close} onClick={close}><X /></button>
     </div>
+    {literal && presetsOpen && storage && !stale && <SearchPresets key={storage} storage={storage} lang={lang}
+      options={options} validFilters={!!scope && filtered} validSearch={!!options.query && !!report}
+      restore={next => {
+        update(next);
+        setReplacement('');
+        exclude(new Set());
+        showPresets(false);
+        showFilters(!!(next.include || next.exclude || next.scope !== 'project'));
+        input.current?.focus();
+      }} />}
     {literal && filtersOpen && <div className="code-search-filters">
       <select aria-label={copy.scope} value={options.scope ?? 'project'} onChange={event =>
         update({ scope: event.target.value as FindOptions['scope'] })}>
