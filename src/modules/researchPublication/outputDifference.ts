@@ -9,6 +9,7 @@ type Matrix = Exclude<PublicProjection, { kind: 'graph' }>;
 export type OutputDifference = RecordDifference | {
   kind: 'matrix';
   chartTypeChanged: boolean;
+  rowOrderOnly?: true;
   byKey?: KeyComparison;
   chartIssue?: NonNullable<ReturnType<typeof chartRowIssue>>;
   expectedRows: number;
@@ -67,6 +68,27 @@ function publicCell(value: unknown): value is Matrix['rows'][number][number] {
     publicText(value, 500);
 }
 
+// A selected row has no reliable identity across edits. Count complete
+// tuples instead, including repetitions. Only numbers use a nested array,
+// so their original spelling cannot collide with a string cell.
+function sameRowContents(before: Matrix['rows'], after: Matrix['rows'], tokens: Map<string, string>) {
+  const key = (row: Matrix['rows'][number], index: number, current: boolean) =>
+    JSON.stringify(row.map((value, c) => typeof value === 'number'
+      ? [current ? tokens.get(index + '/' + c) : JSON.stringify(value)] : value));
+  const counts = new Map<string, number>();
+  before.forEach((row, i) => {
+    const id = key(row, i, false);
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  });
+  for (const [i, row] of after.entries()) {
+    const id = key(row, i, true), remaining = counts.get(id);
+    if (!remaining) return false;
+    if (remaining === 1) counts.delete(id);
+    else counts.set(id, remaining - 1);
+  }
+  return counts.size === 0;
+}
+
 // Diagnostics run only after an exact byte mismatch. Never echo file contents,
 // use a supplied label as a key or interpret a change as approval.
 export function outputDifference(expected: Matrix, actual: Uint8Array,
@@ -118,6 +140,8 @@ export function outputDifference(expected: Matrix, actual: Uint8Array,
   const chartIssue = chart && comparable ? chartRowIssue(expected.chartType, rows) : undefined;
   return { kind: 'matrix', chartTypeChanged, headings, changedCells, positions,
     ...(chartIssue ? { chartIssue } : {}),
+    ...(mode === 'impact' && comparable && !chartIssue && changedCells > 0 && expectedRows === rows.length &&
+      sameRowContents(expected.rows, rows, actualNumbers) ? { rowOrderOnly: true as const } : {}),
     // An impact report must never hold the key labels or a closure over the live cells.
     ...(mode === 'saved' && comparable && !chartIssue ? { byKey: keyComparison(expected.columns, expected.rows, rows, actualNumbers) } : {}),
     expectedRows, actualRows: rows.length, expectedColumns, actualColumns: columns.length };

@@ -1,0 +1,12 @@
+[
+  { "pair": "table", "edits": [[1, 3, "PRIVATE"]], "orderOnly": true },
+  { "pair": "line", "edits": [], "orderOnly": true },
+  { "pair": "scatter", "edits": [], "orderOnly": true },
+  { "pair": "pie", "edits": [], "orderOnly": true },
+  { "pair": "donut", "edits": [], "orderOnly": true },
+  { "pair": "table", "edits": [[1, 1, "2.00"]], "orderOnly": false },
+  { "pair": "table", "edits": [[1, 0, "A"], [2, 0, "B"]], "orderOnly": false },
+  { "pair": "table", "edits": [[0, 0, "PRIVATE"]], "orderOnly": false },
+  { "pair": "line", "edits": [], "chartType": "area", "orderOnly": false },
+  { "pair": "scatter", "edits": [[1, 2, "3"]], "orderOnly": false }
+]
