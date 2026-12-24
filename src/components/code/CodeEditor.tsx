@@ -1,3 +1,5 @@
+import { BookmarkPanel, bookmarkGutter } from './BookmarkPanel';
+import { toggleBookmark, type Bookmark, type BookmarkSession } from './bookmarks';
 import { runRecord } from '../../model/runRecord';
 import { development } from '../../i18n/development';
 import { computation } from '../../i18n/computation';
@@ -26,7 +28,7 @@ import { SourceTabs } from './SourceTabs';
 import { editorTools } from '../../i18n/editorTools';
 import { searchCopy } from '../../i18n/sourceSearch';
 import { SourceSearch, type Lookup } from './checks/SourceSearch';
-import { scripts } from './checks/project';
+import { scripts, type ProjectFile } from './checks/project';
 import { completions } from './checks/complete';
 import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
@@ -35,7 +37,7 @@ import { createPortal } from 'react-dom';
 import { FunctionPlotEditor } from '../FunctionPlotEditor';
 import { plotCopy } from '../../i18n/functionPlot';
 import { plotSource } from './plotSource';
-import { PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Bookmark as BookmarkIcon, PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -96,20 +98,25 @@ export default function CodeEditor(props: Props) {
   const [textSize, setTextSize] = useState(15);
   const [preferences, showPreferences] = useState(false);
   const [compact, setCompact] = useState(false);
+  const [marks, setMarks] = useState<Bookmark[]>([]);
+  const bookmarks = useMemo<BookmarkSession>(() => [marks, setMarks], [marks]);
   const [markers, setMarkers] = useState(newSession);
-  const testHistory = useState(() => new Set<string>());
+  const testHistory: TestHistory = {
+    failures: useState(() => new Set<string>()),
+    watch: useState<ProjectFile[]>(),
+  };
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
   return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
     textSize={textSize} setTextSize={setTextSize} preferences={preferences} showPreferences={showPreferences}
     compact={compact} setCompact={setCompact} store={store} onClose={() => { store?.close(); props.onClose(); }}
-    testHistory={testHistory} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
+    testHistory={testHistory} bookmarks={bookmarks} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
+function EditorBuffer({ target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
   automatic, setAutomatic, textSize, setTextSize, preferences, showPreferences, compact, setCompact }:
   Props & {
     store: ReturnType<typeof useRecoveryStore>;
-    testHistory: TestHistory;
+    testHistory: TestHistory; bookmarks: BookmarkSession;
     trail: Trail; setTrail: React.Dispatch<React.SetStateAction<Trail>>;
     textSize: number; setTextSize: (value: number) => void;
     preferences: boolean; showPreferences: (value: boolean) => void;
@@ -118,6 +125,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     tabs: Tabs; setTabs: React.Dispatch<React.SetStateAction<Tabs>>;
   }) {
   const [, setMarkers] = debug;
+  const [, setMarks] = bookmarks;
   const bufferId = target?.sourceId;
   const [restored] = useState(() => target?.sourceId ? tabs.parked.get(target.sourceId) : undefined);
   const [palette, showPalette] = useState<Palette>();
@@ -177,9 +185,10 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const [selection, setSelection] = useState<Selection>();
   const actionFiles = useMemo(() => project ?? [{ id: '', name, language, source: doc.toString() }],
     [project, name, language, doc]);
+  const markId = actionFiles[0]!.id;
   const calc = computation(lang);
   const cellCommands = useRef<CellCommands>(null);
-  const [tool, chooseTool] = useState<'plot' | 'data' | 'book' | 'console' | 'versions' | 'snippets'>();
+  const [tool, chooseTool] = useState<'plot' | 'data' | 'book' | 'console' | 'versions' | 'snippets' | 'bookmarks'>();
   const rail = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const optionsId = useId();
@@ -196,6 +205,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     { id: 'plot', Icon: ChartSpline, label: plotLabel, available: canPlot },
     { id: 'book', Icon: BookOpen, label: calc.book, available: canRun(language) },
     { id: 'snippets', Icon: Braces, label: projectTools(lang).snippets, available: snippetKey },
+    { id: 'bookmarks', Icon: BookmarkIcon, label: development(lang).bookmarks, available: true },
     { id: 'versions', Icon: History, label: local.history, available: versionKey },
     { id: 'console', Icon: Terminal, label: local.profiles, available: consoleEnabled },
   ] as const;
@@ -322,10 +332,11 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
       EditorView.contentAttributes.of({ 'aria-label': copy.title, 'data-empty-hint': copy.workspace.emptyHint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       language === 'text' ? [] : lintGutter(), syntax(language), suggests, indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
+      bookmarkGutter(markId, bookmarks, development(lang).bookmarks),
       sourceId && canRun(language) && language !== 'sql' ? debugGutter(sourceId, debug, projectTools(lang).toggleStop) : [],
       wrap ? EditorView.lineWrapping : [],
     ]) });
-  }, [file, settings, language, indent, wrap, lang, copy.title, copy.workspace.emptyHint, suggests, sourceId, debug]);
+  }, [file, settings, language, indent, wrap, lang, copy.title, copy.workspace.emptyHint, suggests, sourceId, debug, bookmarks, markId]);
 
   useEffect(() => {
     if (!dirty && !updatedMetadata && !otherDrafts && !(sourceId && draft)) return;
@@ -441,6 +452,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         annotations: isolateHistory.of('full') });
     }
     setTabs({ parked, order });
+    setMarks([]);
     setTrail(emptyTrail());
     return true;
   }
@@ -492,6 +504,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       if (discard) {
         parked.delete(sourceId);
         setTrail(prev => mapTrail(prev, sourceId));
+        if (draft) setMarks(prev => prev.filter(mark => mark.id !== sourceId));
         setMarkers(prev => forgetFile(prev, sourceId));
       } else parked.set(sourceId, { target: destination, file, language, name, saved, doc, indent, autoFormat, wrap, draft, invalid: !!invalidPath,
         unit: project[0]!, snapshot: editor.state.toJSON({ history: historyField }),
@@ -500,6 +513,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       setTabs({ parked, order, secondary: id === tabs.secondary ? (discard ? undefined : sourceId) : tabs.secondary });
     } else {
       setTrail(emptyTrail());
+      setMarks([]);
       setMarkers(newSession());
       setTabs({ order: id ? [id] : [], parked: new Map() });
     }
@@ -526,6 +540,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     const parked = new Map(tabs.parked);
     parked.delete(id);
     setTrail(prev => mapTrail(prev, id));
+    if (changed.has(id)) setMarks(prev => prev.filter(mark => mark.id !== id));
     setMarkers(prev => forgetFile(prev, id));
     setTabs({ order, parked, secondary: id === tabs.secondary ? undefined : tabs.secondary });
   }
@@ -588,6 +603,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata && !(searchEnabled && draft)) || window.confirm(copy.confirm));
   const close = () => { if (!busy && (otherDrafts ? window.confirm(tools.confirm) : canDiscard())) onClose(); };
   const reset = (next: typeof file) => {
+    setMarks(prev => prev.filter(mark => mark.id !== markId));
     if (sourceId) setTrail(prev => mapTrail(prev, sourceId));
     setNotice('');
     execution.resetEntry();
@@ -764,6 +780,24 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     editor.focus();
   }
 
+  function markLine(editor: EditorView, id: string) {
+    const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+    setMarks(prev => toggleBookmark(prev, id, line));
+  }
+  function visitMark(mark: Bookmark) {
+    const editor = view.current;
+    const target = actionFiles.find(file => file.id === mark.id);
+    if (!editor || !target || !current || busy) return;
+    const text = mark.id === markId ? editor.state.doc : Text.of(target.source.split('\n'));
+    if (mark.line > text.lines) return;
+    const from = text.line(mark.line).from;
+    if (searchEnabled) jump(mark.id, { from, to: from });
+    else {
+      editor.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+      editor.focus();
+    }
+  }
+
   function openPalette(editor = lastPane.current && lastPane.current === side.current ? side.current : view.current) {
     if (!editor || busy || !current) return;
     closeCompletion(editor);
@@ -773,6 +807,12 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     const fileLanguage = second ? second.unit.language : language;
     const items = editingCommands(editor, lang, setNotice);
     function add(label: string, run: () => void, key?: string) { items.push({ label, run, key }); }
+    add(development(lang).toggleMark, () => markLine(editor, second?.unit.id ?? markId), 'Ctrl+F2');
+    for (const mark of bookmarks[0]) {
+      const target = actionFiles.find(file => file.id === mark.id);
+      if (target) add(development(lang).bookmarks + ' · ' + mark.label + ' · ' + target.name + ':' + mark.line,
+        () => visitMark(mark));
+    }
     add(toggleLabel, () => setCompact(!compact));
     if (canFormat(fileLanguage) && editor.state.doc.length) {
       add(tools.format, () => void (second ? editSide(false) : formatCurrent()), 'Alt+Shift+F');
@@ -833,6 +873,16 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       }}
       onKeyDownCapture={event => {
         if (quick || palette) return;
+        if (event.key === 'F2' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+            !event.nativeEvent.isComposing && (host.current?.contains(event.target as Node) || side.current?.dom.contains(event.target as Node))) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!busy && current && !event.repeat) {
+            if (secondary && side.current?.dom.contains(event.target as Node)) markLine(side.current, secondary.unit.id);
+            else if (view.current) markLine(view.current, markId);
+          }
+          return;
+        }
         if (event.key === 'F4' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing &&
             lookup?.mode === 'find' && searchStep.current &&
             (host.current?.contains(event.target as Node) || (event.target as Element).closest('.code-search'))) {
@@ -1043,7 +1093,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
               title={label + (id === 'snippets' ? ' (Ctrl+Alt+Space)' : '')}
               aria-pressed={tool === id} aria-controls={tool === id ? panelId : undefined}
               onClick={() => chooseTool(tool === id ? undefined : id)}>
-              <Icon aria-hidden="true" /><span>{copy.workspace[id]}</span>
+              <Icon aria-hidden="true" /><span>{id === 'bookmarks' ? label : copy.workspace[id]}</span>
             </button>)}
         </div>}
         {activePanel && <div className="code-dock" key={activePanel.id} id={panelId}
@@ -1058,6 +1108,8 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
             <button type="button" title={copy.workspace.closeTool} aria-label={copy.workspace.closeTool}
               onClick={closePanel}><X /></button>
           </div>
+          {tool === 'bookmarks' && <BookmarkPanel lang={lang} session={bookmarks} files={actionFiles}
+            busy={busy || !current} line={cursor.line} go={visitMark} />}
           {tool === 'data' && appendId && <DataImport lang={lang} busy={busy || !current}
             names={actionFiles.slice(1).map(f => f.name)} load={(path, text) => {
               if (!workspace?.current() || !canDiscard()) return;
@@ -1137,7 +1189,7 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
               <div className="code-surface" ref={host} />
             </section>
             {secondary && project && <SplitEditor key={secondary.unit.id} tab={secondary} files={project} lang={lang}
-              side={side} debug={debug} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
+              side={side} debug={debug} bookmarks={bookmarks} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
               promote={() => switchTab(secondary.unit.id)} />}
           </div>
           {checks.panel}

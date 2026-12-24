@@ -14,7 +14,7 @@ export async function liveRun(files: ProjectFile[], settings: Settings, signal: 
   onLog?: (message: string) => void): Promise<LocalOutcome> {
   if (!files.length || signal.aborted) return unavailable;
   const { source, language } = files[0]!;
-  if (!canRun(language) || language === 'sql' || language === 'r') return unavailable;
+  if (!canRun(language) || language === 'sql') return unavailable;
   if (config && (!validInput(config) || (config.interactive && (!canAsk(language) || !onInput)))) return unavailable;
   if (!withinBudget(files)) return { status: 'tooLarge' };
   const limits = lineLimits(files);

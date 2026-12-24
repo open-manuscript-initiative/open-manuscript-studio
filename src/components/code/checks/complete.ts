@@ -1,3 +1,5 @@
+import type { DataQuery, DataSymbol } from './dataSymbols';
+import { runBoundedLocalWorker, type LocalWorkerPort } from '../../../services/boundedLocalWorker';
 import { isolateHistory } from '@codemirror/commands';
 import { syntaxTree } from '@codemirror/language';
 import { functionHelp } from './functionHelp';
@@ -8,20 +10,37 @@ import { scripts, withinBudget, type ProjectFile } from './project';
 import { CheckSession } from './workerSession';
 
 export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean) {
+  const data = language === 'sql' || language === 'r';
   const script = scripts.includes(language) || language === 'python';
   const filesFor = (state: EditorState): ProjectFile[] => [{ language, name, source: state.doc.toString() }, ...(typeof siblings === 'function' ? siblings() : siblings)];
   const suggest: CompletionSource = async context => {
     if (!context.explicit) {
-      if (!automatic || !context.matchBefore(/(?:[\p{ID_Continue}$]{2,}|\.[\p{ID_Continue}$]*)$/u)) return null;
+      if (!automatic) return null;
+      const field = language === 'r' && context.matchBefore(/\$[\p{ID_Continue}.]*$/u);
+      if (!field && !context.matchBefore(/(?:[\p{ID_Continue}$]{2,}|\.[\p{ID_Continue}$]*)$/u)) return null;
       const token = syntaxTree(context.state).resolveInner(context.pos, -1);
       if (/Comment|String|Number/.test(token.name)) return null;
     }
-    if (!script) return completeAnyWord(context);
+    if (!script && !data) return completeAnyWord(context);
+    if (data && /comment|string/i.test(syntaxTree(context.state).resolveInner(context.pos, -1).name)) return null;
     const files = filesFor(context.state);
     if (!withinBudget(files)) return null;
-    const session = new CheckSession(true);
+
     const controller = new AbortController();
     context.addEventListener('abort', () => controller.abort(), { onDocChange: true });
+    if (data) {
+      const outcome = await runBoundedLocalWorker(() =>
+        new Worker(new URL('./dataSymbols.worker.ts', import.meta.url), { type: 'module', name: 'omi-data-symbols' }) as unknown as LocalWorkerPort<DataQuery>,
+      { files, position: context.pos }, (value): DataSymbol[] | undefined =>
+        Array.isArray(value) && value.length <= 512 && value.every(item => item && typeof item.label === 'string' &&
+          typeof item.detail === 'string' && (item.apply === undefined || typeof item.apply === 'string')) ? value : undefined,
+      1800, controller.signal).catch(() => undefined);
+      if (controller.signal.aborted) return null;
+      const from = context.matchBefore(language === 'r' ? /[\p{ID_Continue}.]*$/u : /[\p{ID_Continue}]*$/u)?.from ?? context.pos;
+      if (outcome?.status === 'completed' && outcome.value.length) return { from, options: outcome.value };
+      return completeAnyWord(context);
+    }
+    const session = new CheckSession(true);
     try {
       const result = await session.symbols({ files, position: context.pos, mode: 'complete' }, controller.signal);
       if (!result || !('names' in result)) return null;

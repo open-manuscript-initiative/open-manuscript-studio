@@ -6,7 +6,9 @@ import { choices, emptyTrail, lineOffset, mapTrail, readOutline, remember } from
 import { ChangeSet, Text } from '@codemirror/state';
 import { newSession, forgetFile, remapLines, toggleLine } from '../src/components/code/checks/breakpoints.ts';
 import { pythonSymbols } from '../src/components/code/checks/pythonSymbols.ts';
-import { affectedTests, firstDifference, readCases, matchesOutput, testLocation } from '../src/components/code/checks/projectCases.ts';
+import { mapBookmarks, toggleBookmark, orderedBookmarks } from '../src/components/code/bookmarks.ts';
+import { dataSymbols } from '../src/components/code/checks/dataSymbols.ts';
+import { changedTests, affectedTests, firstDifference, readCases, matchesOutput, testLocation } from '../src/components/code/checks/projectCases.ts';
 import { dependencyImpact } from '../src/components/code/checks/dependencyImpact.ts';
 import { cyclePath } from '../src/components/code/checks/cyclePath.ts';
 import { repairOptions } from '../src/components/code/checks/referenceEdit.ts';
@@ -957,4 +959,58 @@ test('signature changes account for every parameter and never silently drop an a
   for (const name of ['x', 'y, -x', 'x,x', '-y, x, x=1', 'x, y, bad=eval()']) {
     assert.deepEqual(codeActions({ ...req, name }), []);
   }
+});
+
+test('named bookmarks track line edits, remove deleted lines and stay attached to their own file', () => {
+  const before = Text.of(['first', 'second', 'last']);
+  const marks = toggleBookmark([{ id: 'a', line: 2, label: 'model' }], 'b', 2);
+  assert.deepEqual(toggleBookmark(marks, 'b', 2), marks.slice(0, 1));
+  const insert = ChangeSet.of({ from: 6, insert: 'new\n' }, before.length);
+  const after = insert.apply(before);
+  const moved = mapBookmarks(marks, 'a', before, after, insert);
+  assert.deepEqual(orderedBookmarks(moved, [{ id: 'b' }, { id: 'a' }]),
+    [marks[1], { id: 'a', line: 3, label: 'model' }]);
+  const remove = ChangeSet.of({ from: after.line(3).from, to: after.line(4).from }, after.length);
+  assert.deepEqual(mapBookmarks(moved, 'a', after, remove.apply(after), remove), [marks[1]]);
+});
+
+test('watch mode compares all drafts by path and ignores changes masked by test fixtures', () => {
+  const test = { name: 'live', entry: 'main.js', expected: 'ok' };
+  const input = project(['main.js', 'import "./helper.js";'], ['helper.js', 'import "./data.json";'],
+    ['data.json', '{}'], ['other.js', ''], ['check.test.json', JSON.stringify([test,
+      { ...test, name: 'fixed', fixtures: { 'data.json': '{}' } }, { ...test, name: 'other', entry: 'other.js' }])]);
+  const baseline = input.files.map(file => ({ ...file })).reverse();
+  const select = () => changedTests(baseline, input.files, readCases(input.files).cases, analyzeProject(input))
+    .map(row => row.name.split(' · ')[1]);
+  assert.deepEqual(select(), []);
+  input.files[2]!.source = '{"value":1}';
+  assert.deepEqual(select(), ['live']);
+  input.files[1]!.source += ' // edit';
+  assert.deepEqual(select(), ['live', 'fixed']);
+  input.files[4]!.source += ' ';
+  assert.deepEqual(select(), ['live', 'fixed', 'other']);
+});
+
+test('R completions use sourced signatures and table fields without evaluating the draft', () => {
+  const suggest = (snippet: string) => {
+    const source = 'source("helper.R")\n' + snippet;
+    const { files } = project(['app/main.R', source],
+      ['app/helper.R', 'total <- function(amount, rate) amount * rate\ndf <- data.frame(year=c(1), n=c(2))'],
+      ['input.json', '[["city","size"],["A",2]]'], ['unused.R', 'hidden <- 42']);
+    return dataSymbols({ files, position: source.length });
+  };
+  assert.deepEqual(suggest('df$').map(item => item.label), ['year', 'n']);
+  assert.deepEqual(suggest('rows <- omi.data("input.json")\nrows$').map(item => item.label), ['city', 'size']);
+  assert.equal(suggest('total(ra').find(item => item.label === 'rate')?.apply, 'rate = ');
+  assert.ok(!suggest('hi').some(item => item.label === 'hidden'));
+});
+
+test('SQL completions resolve included schemas and restrict columns to the requested alias', () => {
+  const source = '-- omi:include db.sql\nSELECT b. FROM authors a JOIN books AS b ON a.id=b.author;';
+  const { files } = project(['main.sql', source],
+    ['db.sql', 'CREATE TABLE authors(id INTEGER); CREATE TABLE books(author INTEGER, "book title" TEXT);']);
+  const result = dataSymbols({ files, position: source.indexOf('SELECT b.') + 9 });
+  assert.deepEqual(result.map(item => item.label), ['author', 'book title']);
+  assert.equal(result[1]?.apply, '"book title"');
+  assert.match(result[0]!.detail, /INTEGER/i);
 });

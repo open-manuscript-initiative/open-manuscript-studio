@@ -2613,3 +2613,74 @@ test('workspace controls resize both panes and keep the text size when switching
   await dialog.getByRole('button', { name: 'Reset text size' }).click();
   await expect(editors).toHaveCSS('font-size', '15px');
 });
+
+test('named bookmarks follow their lines and navigate from the editor dock', async ({ page }) => {
+  await createProject(page, [['main.py', 'x = 1\nprint(x)']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+End');
+  await code.press('Control+F2');
+  await dialog.getByRole('button', { name: 'Bookmarks', exact: true }).click();
+  await dialog.getByLabel('Bookmark name · main.py:2').fill('Output');
+  await code.press('Control+Home');
+  await page.keyboard.insertText('# heading\n');
+  await expect(dialog.getByLabel('Bookmark name · main.py:3')).toHaveValue('Output');
+  await dialog.getByRole('button', { name: 'main.py:3', exact: true }).click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 3 · Column 1');
+  await code.press('Control+F2');
+  await expect(dialog.locator('.code-bookmark-flag')).toHaveCount(0);
+});
+
+test('watching tests runs just the affected draft after edits and stops with code checks', async ({ page }) => {
+  await createProject(page, [
+    ['input.json', '{"n":1}'],
+    ['reader.js', 'import data from "./input.json"; export const n = data.n;'],
+    ['main.js', 'import {n} from "./reader.js"; console.log(n);'],
+    ['checks.test.json', JSON.stringify([
+      { name: 'fixed', entry: 'main.js', fixtures: { 'input.json': '{"n":1}' }, expected: '1' },
+      { name: 'live', entry: 'main.js', expected: '2' },
+    ])],
+  ]);
+  const { panel, replace, button } = controls(page);
+  const suite = panel.locator('.code-tests');
+  const watch = suite.getByLabel('Run affected tests automatically');
+  await suite.locator('summary').click();
+  await expect(watch).not.toBeChecked();
+  await watch.check();
+  await expect(suite.getByRole('status')).toHaveCount(0);
+  await replace('{"n":2}');
+  await expect(suite.locator('article')).toHaveText(['checks.test.json · live · Passed'], { timeout: 15000 });
+  await button.click();
+  await button.click();
+  await suite.locator('summary').click();
+  await expect(watch).not.toBeChecked();
+});
+
+test('SQLite query plan uses the index in an included file and invalidates on edit', async ({ page }) => {
+  await createProject(page, [
+    ['query.sql', '-- omi:include db.sql\nSELECT * FROM t WHERE age=42;'],
+    ['db.sql', 'CREATE TABLE t(age INTEGER); CREATE INDEX ix ON t(age);'],
+  ]);
+  const { panel, replace } = controls(page);
+  const plan = panel.locator('.code-sql-plan');
+  await plan.locator('summary').click();
+  await plan.getByRole('button', { name: 'Show query plan' }).click();
+  await expect(plan.getByRole('status')).toContainText('INDEX ix', { timeout: 15000 });
+  await replace('SELECT 1;');
+  await expect(plan.getByRole('status')).toHaveCount(0);
+});
+
+test('R debugger replays local statements and pauses live when supported', async ({ page }) => {
+  await createProject(page, [['main.R', 'x <- 2\nz <- x + 1\nprint(z)']]);
+  const trace = controls(page).panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  await trace.getByLabel('Breakpoints').fill('3');
+  await trace.getByRole('button', { name: 'Record execution' }).click();
+  await expect(trace).toContainText('z = 3', { timeout: 15000 });
+  if (await page.evaluate(() => 'Suspending' in WebAssembly && 'promising' in WebAssembly)) {
+    await trace.getByText('Start live debugging').click();
+    await expect(trace).toContainText('Paused at line · 3', { timeout: 15000 });
+    await expect(trace).toContainText('z = 3');
+    await trace.getByText('Continue execution').click();
+    await expect(trace).toContainText('[1] 3');
+  }
+});

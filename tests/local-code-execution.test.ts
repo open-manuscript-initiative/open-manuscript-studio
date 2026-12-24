@@ -571,3 +571,41 @@ test('plot helpers accept literal arguments in all three runtimes and emit one e
   const single = await run('python', 'import omi\nomi.plot("x^2")');
   assert.deepEqual(readDataOutput(single.output, 'python')?.functionPlot, { expressions: ['x^2'], xMin: -5, xMax: 5 });
 });
+
+test('R replay and live steps retain original lines, sourced functions and local variables', async () => {
+  const module = await load('python');
+  const source = 'source("helper.R")\nx <- 2\nz <- inc(x)\nprint(z)';
+  const project = [{ name: 'main.R', language: 'r' as const, source },
+    { name: 'helper.R', language: 'r' as const, source: 'inc <- function(n) {\n v <- n + 1\n return(v)\n}' }];
+  const job = { language: 'r' as const, module, source, project, trace: true };
+  const replay = await execute(job);
+  assert.equal(replay.status, 'done');
+  assert.match(replay.output, /@omi:4:.*z = 3/);
+  if (!('Suspending' in WebAssembly)) return;
+  const points: Point[] = [];
+  const limits = lineLimits(project);
+  const result = await execute(job, async row => {
+    const point = decodePoint(row, limits);
+    assert.ok(point);
+    points.push(point);
+  });
+  assert.equal(result.output, '[1] 3\n');
+  const step = points.find(p => p.stack[0]?.name === 'inc' && p.stack[0].line === 3);
+  assert.deepEqual(step?.stack.map(frame => [frame.file, frame.line]), [['helper.R', 3], ['main.R', 3]]);
+  assert.equal(new Map(step?.locals).get('v'), 3);
+});
+
+test('SQLite explains only the final query against disposable project setup', async () => {
+  const module = await load('sqlite');
+  const source = "-- omi:include db.sql\n-- ;\nWITH q AS (SELECT * FROM t) SELECT * FROM q WHERE label='private;row';";
+  const project = [{ name: 'main.sql', language: 'sql' as const, source },
+    { name: 'db.sql', language: 'sql' as const, source: "CREATE TABLE t(label TEXT); CREATE INDEX ix ON t(label); INSERT INTO t VALUES('private;row');" }];
+  const result = await execute({ language: 'sql', module, source, project, explain: true });
+  assert.equal(result.status, 'done');
+  assert.match(result.output, /SEARCH.*INDEX ix/i);
+  assert.doesNotMatch(result.output, /private;row/);
+  for (const invalid of ['DELETE FROM t;', 'SELECT 1; SELECT 2;', 'SELECT * FROM t;',
+    'CREATE TABLE t(x); INSERT INTO t VALUES (1) RETURNING x; SELECT * FROM t;']) {
+    assert.equal((await execute({ language: 'sql', module, source: invalid, explain: true })).status, 'failed');
+  }
+});

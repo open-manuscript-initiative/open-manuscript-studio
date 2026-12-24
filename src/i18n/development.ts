@@ -1,4 +1,10 @@
 const en = {
+  bookmarks: 'Bookmarks', markName: 'Bookmark name', addMark: 'Add bookmark', removeMark: 'Remove bookmark',
+  toggleMark: 'Toggle line bookmark', bookmarkHint: 'Click the gutter or press Ctrl+F2. Bookmarks last until the editor closes.',
+  watchTests: 'Run affected tests automatically', watchHint: 'Runs locally after edits while code checks are open. Stop turns off automatic runs.',
+  watchPaused: 'Automatic runs paused until project checks are complete.', watchWaiting: 'Queued after edits',
+  sqlPlan: 'SQLite query plan', explain: 'Show query plan',
+  planHint: 'Prepare tables, views, indexes and inserts in a fresh in-memory database. Explain the final SELECT or WITH query without returning its rows.',
   lines: 'Select lines for commit', history: 'File history', limited: 'Large change or mixed line endings. Commit this file as a whole.',
   partial: 'Only checked changes will be sent. The local project will stay unchanged.', staged: 'Commit preview', empty: 'No commits found.',
   signature: 'Use each name once. Remove an unused parameter with -name or append a new one with factor=1.',
@@ -9,6 +15,12 @@ const en = {
   r: 'Local R subset for numeric vectors and descriptive statistics. External packages and file access are unavailable.',
 };
 const hu: typeof en = {
+  bookmarks: 'Könyvjelzők', markName: 'Könyvjelző neve', addMark: 'Könyvjelző hozzáadása', removeMark: 'Könyvjelző törlése',
+  toggleMark: 'Sor megjelölése vagy jelölés törlése', bookmarkHint: 'Kattints a sor melletti sávra, vagy nyomd meg a Ctrl+F2 billentyűket. A jelölések a szerkesztő bezárásáig maradnak meg.',
+  watchTests: 'Érintett tesztek automatikus futtatása', watchHint: 'Módosítás után helyben fut, amíg a kódellenőrző nyitva van. A leállítás kikapcsolja az automatikus futtatást.',
+  watchPaused: 'Az automatikus futtatás a projekt ellenőrzésének befejezéséig szünetel.', watchWaiting: 'Futtatásra váró tesztek',
+  sqlPlan: 'SQLite-lekérdezés végrehajtási terve', explain: 'Végrehajtási terv megjelenítése',
+  planHint: 'A táblák, nézetek és indexek létrehozása, valamint az adatok beszúrása új, memóriában tárolt adatbázisban történik. Az utolsó SELECT vagy WITH lekérdezés tervét láthatod az adatsorok lekérése nélkül.',
   lines: 'Sorok kiválasztása a commithoz', history: 'Fájltörténet', limited: 'Nagy eltérés vagy vegyes sorvégek. A teljes fájl menthető.',
   partial: 'Csak a kijelölt változások kerülnek fel. A helyi projekt változatlan marad.', staged: 'A commit előnézete', empty: 'Nincs korábbi commit.',
   signature: 'Minden nevet egyszer adj meg. A -név törli a nem használt paramétert, a sor végén a szorzó=1 új paramétert ad hozzá.',
@@ -19,6 +31,12 @@ const hu: typeof en = {
   r: 'Az R helyi részhalmaza számsorokhoz és leíró statisztikákhoz. Külső csomagok és fájlműveletek nem érhetők el.',
 };
 const de: typeof en = {
+  bookmarks: 'Lesezeichen', markName: 'Name des Lesezeichens', addMark: 'Lesezeichen hinzufügen', removeMark: 'Lesezeichen löschen',
+  toggleMark: 'Zeilenlesezeichen umschalten', bookmarkHint: 'Am Zeilenrand klicken oder Strg+F2 drücken. Lesezeichen bleiben bis zum Schließen des Editors erhalten.',
+  watchTests: 'Betroffene Tests automatisch ausführen', watchHint: 'Lokaler Lauf nach Änderungen bei geöffneter Codeprüfung. Stoppen deaktiviert die Automatik.',
+  watchPaused: 'Automatische Tests pausieren bis zum Abschluss der Projektprüfung.', watchWaiting: 'Vorgemerkte Tests',
+  sqlPlan: 'SQLite-Abfrageplan', explain: 'Abfrageplan anzeigen',
+  planHint: 'Tabellen, Ansichten, Indizes und Datensätze werden in einer neuen In-Memory-Datenbank angelegt. Für die letzte SELECT- oder WITH-Abfrage wird der Plan ohne Ergebniszeilen angezeigt.',
   lines: 'Zeilen für Commit auswählen', history: 'Dateiverlauf', limited: 'Große Änderung oder gemischte Zeilenenden. Nur komplette Datei möglich.',
   partial: 'Nur ausgewählte Änderungen werden gesendet. Das lokale Projekt bleibt unverändert.', staged: 'Commit-Vorschau', empty: 'Keine Commits gefunden.',
   signature: 'Jeden Namen einmal angeben. -name entfernt einen ungenutzten Parameter. faktor=1 am Ende fügt einen hinzu.',

@@ -704,3 +704,14 @@
 .omi-code-editor .code-result-actions .research-publication button:enabled:hover { background: #d3eae3; }
 .omi-code-editor .code-result-actions .omi-chart-svg { display: block; width: 100%; max-height: 32dvh; }
 .omi-code-editor .code-result-actions .research-publication-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.omi-code-editor .cm-gutter.code-bookmark-gutter { width: 13px; cursor: pointer; }
+.omi-code-editor .code-bookmark-gutter .cm-gutterElement { width: 100%; text-align: center; }
+.omi-code-editor .code-bookmark-gutter:hover { background: #e6f3f0; }
+.omi-code-editor .code-bookmark-flag {
+  display: inline-block;
+  vertical-align: middle;
+  width: 9px;
+  height: 13px;
+  background: #185e52;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+}
