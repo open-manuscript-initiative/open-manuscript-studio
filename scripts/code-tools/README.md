@@ -74,11 +74,39 @@ Each request indexes the active buffer and selected files with matching extensio
 
 - For Java and C#, javac and Roslyn analyze the selected compilation units and platform libraries. Inspect an inferred variable or an overloaded call to see its resolved type, follow the declaration and check the active file for errors. Member completion uses the receiver type. Inspection skips annotation processors, MSBuild, source generators and project package installation.
 - For Python, Pyright follows imports through the selected .py and .pyw files and uses bundled type stubs. Keep module file names consistent with imports. No project configuration file is staged for Pyright. If the engine fails, the declaration index is still available.
-- For PHP, Ruby, PowerShell, Julia, R, Lua and SQL, Studio applies bounded static inference to the syntax trees. It follows declarations, assignments, supported operators, function arguments and return values across files. The rules include inherited members, Julia struct fields, R data frames, Lua table fields and SQL table aliases. The details distinguish `declared` from `inferred`. A vertical bar separates possible results, such as `number | string`. A question mark indicates insufficient information.
 
-For example, select a Lua file containing `function twice(x) return x+x end` and inspect `result` in another file containing `local result = twice(21)`. Studio infers `number` without executing either file.
+### PHP, Ruby, PowerShell, Julia, R, Lua and SQL
 
-Static analysis cannot generally resolve runtime-generated members, external dependencies or arbitrary dynamic dispatch. The seven rule-based analyzers cover a subset of each language and can miss or misidentify types. They provide syntax diagnostics only. The SQL grammar can differ from SQLite and the R grammar recognizes constructs outside Studio's executable subset.
+The same project snapshot supplies types, completion details, definition links and diagnostics. Inspect a name to see its declared or inferred type. A vertical bar separates possible results, such as `number | string`. A question mark indicates insufficient information. Built-in library suggestions have no link to a project file.
+
+| Language | Examples of supported analysis |
+| --- | --- |
+| PHP | Typed parameters, named arguments, arrow functions, promoted properties, associative arrays, null-safe access and return type warnings |
+| Ruby | Inheritance, constructor arguments and attribute readers, hashes, array element types and map blocks |
+| PowerShell | Typed and named parameters, casts, arrays, hashtables, PSCustomObject fields and string methods |
+| Julia | Method selection, where parameters, parametric structs, numeric promotion and element types |
+| R | Named and default arguments, vector coercion, list and data frame columns, indexed extraction |
+| Lua | Selected module exports, nested tables, indexed elements, anonymous functions and multiple return values |
+| SQL | Selected table schemas, joins, aliases, views, common table expressions, aggregates, casts and computed projections |
+
+For example, select `calc.lua` containing the following module.
+
+```lua
+local M = {}
+function M.pair(x) return x, tostring(x) end
+return M
+```
+
+In another file, inspect `result` in the following code. The module supplies a number and a string in that order. Studio infers `string` for the second variable without loading the module into a Lua runtime.
+
+```lua
+local calc = require("calc")
+local value, result = calc.pair(42)
+```
+
+A simple positive type test can narrow a variable within the tested branch. A new assignment invalidates that fact. Inspecting the active file also checks for supported argument, return, conversion and operator mismatches or ambiguous and missing SQL columns. These are advisory warnings. Select the relevant definitions and schemas first.
+
+The analysis is bounded and covers common language constructs. Runtime-generated members, external packages, complex control flow, implicit conversions and dynamic dispatch can leave types unknown or produce inaccurate suggestions. SQL inspection uses selected source declarations without connecting to a database. The SQL grammar can differ from SQLite and the R grammar recognizes constructs outside Studio's executable subset.
 
 Indexing stops at 500,000 syntax nodes or 16,384 symbols per request. Output is limited to 128 completion items, 32 links to definitions and 64 diagnostics. Each new lookup starts a clean process. The existing servers for the other nine modes keep their own analysis rules.
 

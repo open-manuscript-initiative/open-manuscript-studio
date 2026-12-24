@@ -7,7 +7,7 @@ const language = process.argv[2];
 const index = await createIndex(language);
 const connection = createConnection(process.stdin, process.stdout);
 let failed = false;
-let documents = 0;
+let uri;
 connection.onInitialize(() => ({
   serverInfo: { name: 'OMI Project LSP' },
   capabilities: {
@@ -18,12 +18,18 @@ connection.onInitialize(() => ({
 connection.onDidOpenTextDocument(({ textDocument }) => {
   if (failed) return;
   try {
-    const diagnostics = index.open(textDocument);
-    if (++documents === 1) connection.sendDiagnostics({ uri: textDocument.uri, diagnostics });
+    index.open(textDocument);
+    uri ??= textDocument.uri;
   } catch { failed = true; }
 });
 const query = method => params => {
   if (failed) throw Error('Project indexing failed');
+  // All selected buffers arrive before the first query. Publish a single
+  // combined snapshot so diagnostics can use declarations in sibling files.
+  if (uri && method !== index.complete) {
+    connection.sendDiagnostics({ uri, diagnostics: index.diagnostics() });
+    uri = undefined;
+  }
   return method(params);
 };
 connection.onCompletion(query(index.complete));

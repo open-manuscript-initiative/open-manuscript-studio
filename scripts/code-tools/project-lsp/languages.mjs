@@ -33,12 +33,18 @@ export function declaration(id, node) {
       if (parent?.type === 'signature' || (parent?.type === 'assignment' && first(parent)?.id === node.parent.parent?.id))
         return symbol(node, 'variable');
     }
-    if (type === 'struct_definition') return symbol(first(first(node)), 'type');
+    if (type === 'struct_definition') {
+      const head = first(first(node));
+      return symbol(head?.type === 'parametrized_type_expression' ? first(head) : head, 'type');
+    }
+    if (type === 'named_argument' && node.parent?.type === 'argument_list' &&
+        ['assignment', 'signature', 'where_expression'].includes(node.parent.parent?.parent?.type)) return symbol(first(node), 'variable');
     const lhs = first(node);
     if (type === 'typed_expression' && ['struct_definition', 'argument_list'].includes(node.parent?.type) &&
         first(node)?.type === 'identifier') return symbol(first(node), 'variable', node.endIndex);
     if (type === 'function_definition' || type === 'assignment') {
-      const signature = type === 'function_definition' ? first(lhs) : lhs;
+      const head = type === 'function_definition' ? first(lhs) : lhs;
+      const signature = head?.type === 'where_expression' ? first(head) : head;
       const target = signature?.type === 'typed_expression' ? first(signature) : signature;
       if (target?.type === 'call_expression') return symbol(first(target), 'function', signature.endIndex);
       if (target?.type === 'identifier') return symbol(target, 'variable', signature.endIndex);
@@ -55,7 +61,7 @@ export function declaration(id, node) {
   if (id === 'powershell') {
     if (type === 'function_statement') return symbol(first(node), 'function', node.namedChild(1)?.type === 'function_parameter_declaration'
       ? node.namedChild(1).endIndex : first(node)?.endIndex);
-    if (type === 'script_parameter') return symbol(node.lastNamedChild, 'variable');
+    if (type === 'script_parameter') return symbol(node.namedChildren.find(c => c.type === 'variable'), 'variable');
     if (type === 'assignment_expression') {
       let lhs = first(node);
       while (lhs?.namedChildCount === 1) lhs = first(lhs);
@@ -64,6 +70,14 @@ export function declaration(id, node) {
     }
     return;
   }
+  if (id === 'php' && type === 'property_promotion_parameter') return symbol(first(named(node)), 'variable');
+  if (id === 'php' && type === 'assignment_expression' && field(node, 'right')?.type === 'arrow_function')
+    return symbol(field(node, 'left'), 'function', field(field(node, 'right'), 'parameters')?.endIndex);
+  if (id === 'ruby' && type === 'optional_parameter') return symbol(named(node), 'variable');
+  if (id === 'lua' && type === 'assignment_statement' && first(node.lastNamedChild)?.type === 'function_definition')
+    return symbol(first(first(node)), 'function', field(first(node.lastNamedChild), 'parameters')?.endIndex);
+  if (id === 'lua' && type === 'identifier' && node.parent?.type === 'variable_list' &&
+      first(node.parent.parent?.lastNamedChild)?.type === 'function_definition') return;
   if (id === 'php' && type === 'property_element') return symbol(first(named(node)), 'variable');
   if (id === 'lua' && type === 'field' && named(node)) {
     const assignment = node.parent?.parent?.parent;

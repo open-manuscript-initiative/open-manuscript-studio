@@ -1,7 +1,7 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
-import { examples } from './project-lsp/examples.mjs';
+import { examples, semanticExamples } from './project-lsp/examples.mjs';
 import { container } from './bridge.mjs';
 
 async function check(language, pairs, action = 'run', position = 0) {
@@ -73,4 +73,12 @@ for (const [language, [ext, source, library, name]] of Object.entries(examples))
   const completion = await check(language, files, 'complete', position);
   assert.ok(completion.items.some(item => item.insert === name), language);
   console.log(language, 'project definition and completion OK');
+}
+
+for (const [language, ext, source, lib, type, warning] of semanticExamples) {
+  const files = [['main.' + ext, source], ['calc.' + ext, lib]];
+  const info = await check(language, files, 'inspect', source.lastIndexOf('result') + 2);
+  assert.ok(info.hover.endsWith('inferred ' + type), language + ' ' + info.hover);
+  assert.ok(info.diagnostics.some(d => d.severity === 2 && d.message.includes(warning)), language + ' ' + warning);
+  console.log(language, 'semantic lookup and diagnostic OK');
 }

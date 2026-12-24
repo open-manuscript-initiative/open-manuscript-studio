@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { guest } from '../guest.mjs';
-import { examples } from './examples.mjs';
+import { examples, semanticExamples } from './examples.mjs';
 import { extensions } from './languages.mjs';
 
 async function query(language, pairs, position, action = 'inspect') {
@@ -209,4 +209,119 @@ test('hover on a call follows the argument type and Julia method dispatch', asyn
 test('a known receiver without members never borrows a different class method', async () => {
   const source = 'class Empty\nend\nclass Other\n def score\n 42\n end\nend\nc=Empty.new\nc.sc';
   assert.deepEqual((await query('ruby', [['main.rb', source]], source.length, 'complete')).items, []);
+});
+
+for (const [id, ext, source, lib, type, warning] of semanticExamples) {
+  test(id + ' combines cross-file inference with active document semantic diagnostics', async () => {
+    const files = [['main.' + ext, source], ['calc.' + ext, lib]];
+    const position = source.lastIndexOf('result') + 2;
+    const info = await query(id, files, position);
+    assert.ok(info.hover.endsWith('inferred ' + type), info.hover);
+    const completion = await query(id, files, position, 'complete');
+    assert.ok(completion.items.some(i => i.label.endsWith('result') && i.detail.endsWith(' ' + type)), JSON.stringify(completion));
+    assert.deepEqual(info.diagnostics.map(d => [d.position.line, d.severity, d.message.includes(warning)]),
+      [[source.split('\n').length - 1, 2, true]], JSON.stringify(info));
+  });
+}
+
+test('type guards refine a value within the tested branch in each language', async () => {
+  for (const [id, ext, source, type] of [
+    ['php', 'php', '<?php function test($x) { if (is_int($x)) { $result=$x+1; } }', 'int'],
+    ['ruby', 'rb', 'def f(x)\n if x.is_a?(String)\n result=x.upcase\n end\nend', 'String'],
+    ['r', 'R', 'f <- function(x) { if(is.character(x)) { result <- x } }', 'character'],
+    ['lua', 'lua', 'function f(x) if type(x) == "string" then local result=x end end', 'string'],
+    ['julia', 'jl', 'function f(x)\n if x isa Float64\n result=x\n end\nend', 'Float64'],
+    ['powershell', 'ps1', 'function Read-Value($x) { if ($x -is [string]) { $result=$x } }', 'string'],
+  ]) {
+    const info = await query(id, [['main.' + ext, source]], source.indexOf('result') + 2);
+    assert.ok(info.hover.endsWith('inferred ' + type), id + ' ' + info.hover);
+  }
+});
+
+test('guard facts expire on reassignment and outside a branch, alternative writes join', async () => {
+  for (const [source, expected] of [
+    ['function f(x) if type(x) == "string" then x=42 local result=x end end', 'number'],
+    ['function f(x) if type(x) == "string" then print(x) end local result=x end', '?'],
+    ['local x=1\nif flag then x=2 else x="ok" end\nlocal result=x', 'number | string'],
+  ]) {
+    const info = await query('lua', [['main.lua', source]], source.indexOf('result') + 1);
+    assert.ok(info.hover.endsWith(' ' + expected), info.hover);
+  }
+});
+
+test('nested fields, element access, callbacks, promotions and defaults have concrete types', async () => {
+  for (const [id, ext, source, expected] of [
+    ['php', 'php', '<?php $data=["key"=>1,"note"=>"a"]; $result=$data["key"];', 'int'],
+    ['php', 'php', '<?php class C { public function __construct(public int $score) {} } $c=new C(1); $result=$c->score;', 'int'],
+    ['php', 'php', '<?php $f=fn($n)=>$n*2; $result=$f(3);', 'int'],
+    ['ruby', 'rb', 'x=[1,2].map { |i| i.to_s }\nresult=x.first', 'String'],
+    ['ruby', 'rb', 'v={name:"x", n:1}\nresult=v[:name]', 'String'],
+    ['ruby', 'rb', 'class Box\n def initialize(n)\n @name=n\n end\nend\nb=Box.new(2)\nresult=b.name', '?'],
+    ['powershell', 'ps1', '$item=[PSCustomObject]@{Name="item";Score=3}\n$result=$item.Name.ToUpper()', 'string'],
+    ['powershell', 'ps1', '$v=@(1,2,3)\n$result=$v[0]', 'int'],
+    ['julia', 'jl', 'struct Box{T}\n value::T\nend\nb=Box(1)\nresult=b.value', 'Int64'],
+    ['julia', 'jl', 'id(x::T) where T = x\nresult=id("text")', 'String'],
+    ['r', 'R', 'f <- function(x, label="ok") label\nresult <- f(1)', 'character'],
+    ['r', 'R', 'f <- function(x, label="ok") label\nresult <- f(label=3L,x=4)', 'integer'],
+    ['r', 'R', 'result <- c(1L, 3.2, "text")', 'character'],
+    ['lua', 'lua', 'local r={user={name="a"}, tags={1,2}}\nlocal result=r.user.name', 'string'],
+    ['lua', 'lua', 'local r={user={name="a"}, tags={1,2}}\nlocal result=r["tags"][1]', 'number'],
+    ['lua', 'lua', 'local f=function(x) return x+1 end\nlocal result=f(2)', 'number'],
+  ]) {
+    const info = await query(id, [['main.' + ext, source]], source.indexOf('result') + 1);
+    assert.ok(info.hover.endsWith(' ' + expected), source + ' ' + info.hover);
+    assert.deepEqual(info.diagnostics, []);
+  }
+});
+
+test('SQL projections preserve source locations and separate aliases across statements', async () => {
+  const view = 'CREATE VIEW totals AS SELECT s.score+1 AS result FROM scores s;';
+  const source = 'SELECT r.result FROM totals r; SELECT r.result FROM labels r;';
+  const files = [['main.sql', source], ['view.sql', view], ['schema.sql', 'CREATE TABLE scores(score INTEGER); CREATE TABLE labels(result TEXT);']];
+  const info = await query('sql', files, source.indexOf('result') + 2);
+  assert.match(info.hover, /inferred INTEGER/);
+  assert.deepEqual(info.definitions, [{ index: 1, position: { line: 0, character: view.indexOf('result') } }]);
+  assert.match((await query('sql', files, source.lastIndexOf('result') + 2)).hover, /declared TEXT/);
+});
+
+test('SQL joins report ambiguity only when the selected schemas support it', async () => {
+  const source = 'SELECT score, s.score FROM scores s JOIN b ON b.id=s.id;';
+  const info = await query('sql', [['main.sql', source], ['schema.sql', 'CREATE TABLE scores(id INT,score REAL); CREATE TABLE b(id INT,score TEXT);']], 8);
+  assert.equal(info.definitions.length, 2);
+  assert.deepEqual(info.diagnostics.map(d => d.message), ['Ambiguous column score']);
+  const missing = await query('sql', [['main.sql', 'SELECT u.score FROM unknown_table u;']], 10);
+  assert.deepEqual(missing.diagnostics, []);
+  assert.deepEqual(missing.definitions, []);
+});
+
+test('built-in member suggestions include type details without fictitious definition links', async () => {
+  for (const [id, file, source, name, type] of [
+    ['powershell', 'main.ps1', '$label="abc"\n$label.ToUpper()', 'ToUpper', 'string'],
+    ['ruby', 'main.rb', 's="text"\ns.upcase', 'upcase', 'String'],
+    ['lua', 'main.lua', 'print(string.upper("text"))', 'upper', 'string'],
+    ['php', 'main.php', '<?php echo strlen("abc");', 'strlen', 'int'],
+    ['r', 'main.R', 'print(as.character(1))', 'as.character', 'character'],
+    ['julia', 'main.jl', 'length([1,2])', 'length', 'Int64'],
+  ]) {
+    const position = source.indexOf(name) + 2;
+    const info = await query(id, [[file, source]], position);
+    assert.deepEqual(info.definitions, []);
+    assert.ok(info.hover.endsWith(' ' + type), id + ' ' + JSON.stringify(info));
+    const completion = await query(id, [[file, source]], position, 'complete');
+    assert.ok(completion.items.some(i => i.label === name && i.detail.endsWith(' ' + type)), JSON.stringify(completion));
+  }
+});
+
+test('PHP return warnings refer to the current file, unresolved values stay unknown', async () => {
+  const source = '<?php function wrong(): int { return "oops"; }\nfunction unresolved(): int { return external(); }';
+  const info = await query('php', [['main.php', source], ['other.php', source.replace('wrong', 'bad')]], 18);
+  assert.deepEqual(info.diagnostics.map(d => d.message), ['Return type int expected, received string']);
+});
+
+test('recursive default arguments and cyclical SQL views stop safely', async () => {
+  const r = await query('r', [['main.R', 'f <- function(x=x) x\nresult <- f()']], 23);
+  assert.match(r.hover, /· \?$/);
+  const cyclic = await query('sql', [['main.sql', 'SELECT v.score FROM v;'], ['view.sql',
+    'CREATE VIEW v AS SELECT * FROM w; CREATE VIEW w AS SELECT * FROM v;']], 10);
+  assert.deepEqual(cyclic.definitions, []);
 });
