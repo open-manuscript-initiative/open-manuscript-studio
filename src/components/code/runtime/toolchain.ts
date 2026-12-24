@@ -1,4 +1,5 @@
 import { readBoundedResponseBlob } from '../../../services/boundedResponseBlob';
+import { packageLanguages } from '../../../../scripts/code-tools/project-lsp/packages.mjs';
 import { toolRuntimes } from '../../../model/runRecord';
 import { validInputs, validProjectPath, type CodeLanguage } from '../../../model/codeFiles';
 import { withinBudget, type ProjectFile } from '../checks/project';
@@ -6,7 +7,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { key: string; compilers: string[]; servers: string[] };
+export type Pairing = { key: string; compilers: string[]; servers: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -28,13 +29,16 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, servers, compilers } = await request(key, { action: 'probe' }, signal);
+  const { version, servers, compilers, projectServers = [], typeServers = [], typePackages = false, observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
-  if (version !== 1 || !valid(servers) || !valid(compilers)) throw Error('Incompatible toolchain');
+  if (version !== 1 || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
+      !projectServers.every(id => servers.includes(id)) || !valid(typeServers) ||
+      !typeServers.every(id => projectServers.includes(id)) || !valid(observationServers) ||
+      !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, servers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, servers, projectServers, typeServers, typePackages, observationServers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 export function sources(files: ProjectFile[]) {
@@ -114,4 +118,49 @@ export async function inspectTools(tools: Toolchain, position: number, signal: A
     }
   }
   return { hover: typeof data.hover === 'string' ? data.hover.slice(0, 4096) : '', links };
+}
+
+export type RuntimeHint = { name: string; types: string[]; after: number; until: number; members: string[] };
+export type Observation = { status: 'failed' | 'unsupported' | 'timeout' } | {
+  status: 'done'; name: string; line: number; hint?: RuntimeHint; types: { name: string; count: number }[]; truncated: boolean;
+};
+
+// Execution is deliberately separate from lsp(), even when completion is enabled.
+export async function observeTools(tools: Toolchain, position: number, signal: AbortSignal): Promise<Observation> {
+  const language = tools.files[0]?.language;
+  const files = sources(tools.files);
+  const source = files?.[0]?.source;
+  if (!language || !packageLanguages.includes(language) || !tools.pairing.observationServers?.includes(language) ||
+      source === undefined || !Number.isSafeInteger(position) || position < 0 || position > source.length ||
+      /[\uDC00-\uDFFF]/.test(source.charAt(position))) throw Error('Invalid observation');
+  const { status, name, position: start, types, truncated, hints } =
+    await request(tools.pairing.key, { action: 'observe', language, files, position, completion: true }, signal);
+  if (status === 'unsupported' || status === 'timeout' || status === 'failed') return { status };
+  if (status !== 'done' || typeof name !== 'string' || !/^\$?[\p{L}_][\p{L}\p{M}\p{N}_]{0,95}$/u.test(name) ||
+      typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0 || !source.startsWith(name, start) ||
+      start > position || position > start + name.length || typeof truncated !== 'boolean' ||
+      !Array.isArray(types) || types.length > 16) throw Error('Invalid observation');
+  let total = 0;
+  const seen = new Set<string>();
+  const samples = types.map(item => {
+    if (typeof item?.name !== 'string' || !/^[\p{L}_][\p{L}\p{M}\p{N}_.\\:{}[\]@` ,?+!-]{0,95}$/u.test(item.name) ||
+        seen.has(item.name) || !Number.isSafeInteger(item.count) || item.count < 1 ||
+        (total += item.count) > 256) throw Error('Invalid sample');
+    seen.add(item.name);
+    return { name: String(item.name), count: Number(item.count) };
+  });
+  // Older guests can still display counts. Only complete from a successful,
+  // bounded observation tied to a statement and its enclosing block.
+  let hint: RuntimeHint | undefined;
+  if (hints !== undefined && !truncated && samples.length) {
+    if (!hints || typeof hints !== 'object') throw Error('Invalid hints');
+    const { after, until, members } = hints as Reply;
+    if (typeof after !== 'number' || typeof until !== 'number' || !Number.isSafeInteger(after) ||
+        !Number.isSafeInteger(until) || after < start + name.length || after > until || until > source.length ||
+        !Array.isArray(members) || members.length > 48 || !members.every(member => typeof member === 'string' &&
+          member.length <= 64 && (language === 'ruby' ? /^[a-zA-Z_]\w*[?!]?$/ : language === 'r'
+            ? /^[\p{L}_][\p{L}\p{N}_.]*$/u : /^[\p{L}_][\p{L}\p{M}\p{N}_]*$/u).test(member))) throw Error('Invalid hints');
+    hint = { name, types: [...seen], after, until, members: [...new Set<string>(members)] };
+  }
+  return { status, name, ...(hint && { hint }), line: source.slice(0, start).split('\n').length, types: samples, truncated };
 }

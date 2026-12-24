@@ -1,45 +1,61 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { packageLanguages, typePackages } from '../../../scripts/code-tools/project-lsp/packages.mjs';
+import { canRun } from './runtime/protocol';
 import { toolRuntimes } from '../../model/runRecord';
 import { codeTools } from '../../i18n/codeTools';
 import { codeEditorCopy } from '../../i18n/codeEditor';
-import { connectTools, inspectTools, sources, type Pairing, type Toolchain } from './runtime/toolchain';
+import { connectTools, inspectTools, observeTools, sources, type Pairing, type RuntimeHint, type Toolchain } from './runtime/toolchain';
 import type { ProjectFile } from './checks/project';
 
 type Props = {
   tools?: Toolchain; files: (ProjectFile & { id: string })[]; selected: Set<string>; lang: string; busy: boolean;
   pair: (value?: Pairing) => void; include: (ids: Set<string>) => void; enable: (checked: boolean) => void;
-  cursor: () => number; go: (file: ProjectFile, offset: number) => void;
+  remember: (hint?: RuntimeHint) => void; cursor: () => number; go: (file: ProjectFile, offset: number) => void;
 };
 
-export function ToolchainPanel({ tools, files, selected, lang, busy, pair, include, enable, cursor, go }: Props) {
+export function ToolchainPanel({ tools, files, selected, lang, busy, pair, include, enable, remember, cursor, go }: Props) {
   const copy = codeTools(lang);
   const code = codeEditorCopy(lang);
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const [last, show] = useState<{ tools?: Toolchain; pending?: boolean; failed?: boolean;
-    result?: Awaited<ReturnType<typeof inspectTools>> }>();
+    observation?: Awaited<ReturnType<typeof observeTools>>; result?: Awaited<ReturnType<typeof inspectTools>> }>();
   const current = last?.tools === tools ? last : undefined;
+  const observation = current?.observation;
   useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, [tools]);
-  async function request() {
+  async function request(measure = false) {
     if (busy || active.current) return;
     const controller = new AbortController();
     const { signal } = controller;
     active.current = controller;
     show({ tools, pending: true });
     try {
-      if (tools) {
+      if (tools && measure) {
+        const observation = await observeTools(tools, cursor(), signal);
+        if (!signal.aborted) {
+          remember(observation.status === 'done' ? observation.hint : undefined);
+          show({ tools, observation });
+        }
+      } else if (tools) {
         const result = await inspectTools(tools, cursor(), signal);
-        if (!signal.aborted) show({ tools, result });
+        if (!signal.aborted) show({ tools, result, observation });
       } else {
         const key = input.current!.value.trim();
         input.current!.value = '';
         const pairing = await connectTools(key, signal);
         if (!signal.aborted) { show(undefined); pair(pairing); }
       }
-    } catch { if (!signal.aborted) show({ tools, failed: true }); }
+    } catch {
+      if (measure && !signal.aborted) remember();
+      if (!signal.aborted) show(measure ? { tools, observation: { status: 'failed' } } : { tools, failed: true });
+    }
     finally { if (active.current === controller) active.current = null; }
   }
   const language = files[0]!.language;
+  const engine = language === 'java' ? 'javac' : language === 'csharp' ? 'Roslyn' : language === 'python' ? 'Pyright' : undefined;
+  const packages = useMemo(() => tools?.pairing.projectServers?.includes(language) && packageLanguages.includes(language) &&
+    files.some(f => f.name === 'omi.lock.json' || f.name.startsWith('vendor/' + language + '/'))
+    ? typePackages(language, tools.files) : undefined, [tools, language, files]);
   const runtime = toolRuntimes.get(language);
   const supported = tools?.pairing.servers.includes(language);
   const rebuild = runtime && tools && !tools.pairing.compilers.includes(language);
@@ -74,14 +90,44 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
         </label>)}
       </fieldset>}
       {!valid && <p role="alert">{copy.invalid}</p>}
+      {tools.pairing.projectServers?.includes(language) && <p>
+        <strong>OMI Project LSP</strong>{' · '}
+        {!tools.pairing.typeServers?.includes(language) ? copy.updateTypes :
+          engine ? engine + ' · ' + copy.compilerTypes : copy.projectLsp}
+      </p>}
+      {packages && <details open={packages.invalid || !!packages.missing.length || !!packages.excluded.size || !tools.pairing.typePackages}>
+        <summary>{copy.dependencies} · {packages.libraries.size}</summary>
+        {!tools.pairing.typePackages ? <p role="alert">{copy.updateTypes}</p> : <>
+          <p>{copy.pinHelp}</p>
+          {packages.invalid && <p role="alert">{copy.badPins}</p>}
+          {!!packages.missing.length && <p role="alert">{copy.missingTypes} · {packages.missing.join(', ')}</p>}
+          {!!packages.inactive.length && <p>{copy.inactiveTypes} · {packages.inactive.join(', ')}</p>}
+          {[...packages.libraries].map(([path, lib]) =>
+            <div key={path}><code>{lib.id}@{lib.version} · {lib.path}</code></div>)}
+        </>}
+      </details>}
       {supported ? <label><input type="checkbox" checked={tools.lsp} disabled={!valid || busy}
-        onChange={event => enable(event.target.checked)} />{copy.complete}</label> : <p>{copy.noServer}</p>}
+        onChange={event => enable(event.target.checked)} />{copy.complete}</label> : <p>{!rebuild && (runtime || canRun(language)) ? copy.updateLsp : copy.noServer}</p>}
     </>}
     {current?.pending ? <><span role="status">{copy.waiting}</span>
       <button type="button" onClick={() => { active.current?.abort(); active.current = null; show(undefined); }}>{code.stop}</button>
     </> : (!tools || supported) && <button type="button" disabled={busy || (!!tools && !valid)} onClick={() => void request()}>
       {tools ? copy.inspect : copy.connect}
     </button>}
+    {tools?.pairing.projectServers?.includes(language) && packageLanguages.includes(language) && !current?.pending &&
+      (tools.pairing.observationServers?.includes(language) ? <>
+        <p>{copy.observeHelp}</p>
+        <button type="button" disabled={busy || !valid} onClick={() => void request(true)}>{copy.observe}</button>
+      </> : <p>{copy.updateObservation}</p>)}
+    {observation && (observation.status === 'done' ? <div role="status">
+      <strong>{copy.observed} · {observation.name} · {observation.line}</strong>
+      {observation.types.map(type => <div key={type.name}><code>{type.name}</code> × {type.count}</div>)}
+      {!observation.types.length && !observation.truncated && <p>{copy.noSamples}</p>}
+      {!!observation.types.length && !observation.truncated &&
+        <p>{observation.hint ? copy.hintsReady : copy.updateObservation}</p>}
+      {observation.truncated && <p>{copy.truncated}</p>}
+    </div> : <p role="alert">{observation.status === 'unsupported' ? copy.target :
+      observation.status === 'timeout' ? copy.timeout : copy.measureFailed}</p>)}
     {current?.failed && <p role="alert">{tools ? copy.failed : copy.error}</p>}
     {tools && current?.result && <>
       {current.result.hover && <pre>{current.result.hover}</pre>}

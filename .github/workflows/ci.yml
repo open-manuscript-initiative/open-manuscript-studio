@@ -44,6 +44,24 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Set up Java type analysis
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Roslyn type analysis
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test bundled project language servers over stdio
+        working-directory: scripts/code-tools/project-lsp
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          export DOTNET_ROOT="$(dirname "$(readlink -f "$(command -v dotnet)")")"
+          npm test
+
       - name: Compile PO locales
         run: npm run i18n:po:compile
 

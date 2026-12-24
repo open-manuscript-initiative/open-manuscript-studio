@@ -2805,3 +2805,105 @@ test('updated local tools run each newly supported language only on request', as
     expect(jobs.shift()).toEqual({ action: 'run', language: id, files: [{ name: expect.stringMatching(new RegExp('\\.' + extension + '$')), source }] });
   }
 });
+
+test('project LSP replaces a complete PowerShell verb prefix and navigates to a selected definition', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'], typeServers: ['powershell'], typePackages: true,
+    } });
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'omi.lock.json',
+      'vendor/powershell/Stats/1.0.0/stats.ps1', 'vendor/powershell/Stats/2.0.0/stats.ps1']);
+    if (job.action === 'complete') return route.fulfill({ headers, json: { status: 'done',
+      items: [{ label: 'Get-Total', insert: 'Get-Total', detail: 'function Get-Total' }] } });
+    return route.fulfill({ headers, json: { status: 'done', hover: 'Stats@2.0.0 · function Get-Total',
+      definitions: [{ index: 3, position: { line: 0, character: 9 } }], diagnostics: [] } });
+  });
+  await createProject(page, [['main.ps1', 'Get-To'], ['omi.lock.json', '{"types":{"powershell":{"Stats":"2.0.0"}}}'],
+    ['vendor/powershell/Stats/1.0.0/stats.ps1', 'function Get-Total { "str" }'], ['vendor/powershell/Stats/2.0.0/stats.ps1', 'function Get-Total { 42 }'],
+    ['omit.ps1', 'Get-Other']]);
+  const { code, dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('e'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const panel = dialog.locator('.code-local').filter({ hasText: 'OMI Project LSP' });
+  await expect(panel).toContainText('Declared and inferred types');
+  await panel.getByLabel('omi.lock.json').check();
+  await expect(panel).toContainText('Missing selected sources');
+  await panel.getByLabel('vendor/powershell/Stats/1.0.0/stats.ps1').check();
+  await expect(panel).toContainText('Excluded versions');
+  await panel.getByLabel('vendor/powershell/Stats/2.0.0/stats.ps1').check();
+  await expect(panel).toContainText('Stats@2.0.0 · stats.ps1');
+  await expect(panel).not.toContainText('Missing selected sources');
+  await panel.getByLabel('Use LSP on Ctrl+Space').check();
+  expect(calls).toEqual(['probe']);
+  await code.press('Control+End');
+  await code.press('Control+Space');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^Get-Total$/ }).first().click();
+  await expect(code).toHaveText('Get-Total');
+  await panel.getByRole('button', { name: 'Inspect at cursor' }).click();
+  await expect(panel.locator('pre')).toContainText('Stats@2.0.0 · function Get-Total');
+  await panel.getByRole('button', { name: /2.0.0.*stats.ps1/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('vendor/powershell/Stats/2.0.0/stats.ps1');
+  expect(calls).toEqual(['probe', 'complete', 'inspect']);
+});
+
+test('runtime types feed automatic completion without another request and reset on input changes', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'],
+      typeServers: ['powershell'], observationServers: ['powershell'],
+    } });
+    if (job.action === 'inspect') return route.fulfill({ headers, json: {
+      status: 'done', hover: '$result', definitions: [], diagnostics: [],
+    } });
+    expect(job.position).toBe(1);
+    expect(job.completion).toBe(true);
+    return route.fulfill({ headers, json: { status: 'done', position: 0, name: '$result',
+      hints: { after: 18, until: 18, members: [] },
+      types: [{ name: 'DateTime', count: 1 }], truncated: false } });
+  });
+  await createProject(page, [['main.ps1', '$result = Get-Date'], ['other.ps1', '$x = 0']]);
+  const { code, dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('e'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const panel = dialog.locator('.code-local').filter({ hasText: 'OMI Project LSP' });
+  await panel.getByLabel('Use LSP on Ctrl+Space').check();
+  await code.press('Control+Home');
+  await code.press('ArrowRight');
+  await panel.getByRole('button', { name: 'Inspect at cursor' }).click();
+  await expect(panel.locator('pre')).toContainText('$result');
+  expect(calls).toEqual(['probe', 'inspect']);
+  await panel.getByRole('button', { name: 'Run and measure type' }).click();
+  await expect(panel).toContainText('DateTime × 1');
+  await code.press('Control+End');
+  await code.press('Enter');
+  await expect(panel).not.toContainText('DateTime × 1');
+  await page.keyboard.type('$result.DayO');
+  const item = dialog.locator('.cm-completionLabel').filter({ hasText: /^DayOfWeek$/ });
+  await expect(item).toBeVisible();
+  await expect(dialog.locator('.cm-completionDetail').filter({ hasText: 'Runtime · $result · DateTime' }).first()).toBeVisible();
+  await item.click();
+  await expect(code).toContainText('$result.DayOfWeek');
+  await panel.getByLabel('other.ps1').check();
+  await code.press('Control+End');
+  await code.press('Enter');
+  await page.keyboard.type('$result.DayO');
+  await expect(dialog.locator('.cm-completionLabel').filter({ hasText: /^DayOfWeek$/ }).first()).toBeVisible();
+  await expect(dialog.locator('.cm-completionDetail').filter({ hasText: 'Runtime ·' })).toHaveCount(0);
+  expect(calls).toEqual(['probe', 'inspect', 'observe']);
+});

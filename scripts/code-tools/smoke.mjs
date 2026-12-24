@@ -1,12 +1,13 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
+import { observationExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
 import { container } from './bridge.mjs';
 
 async function check(language, pairs, action = 'run', position = 0) {
   const files = pairs.map(([name, source]) => ({ name, source }));
-  const job = Buffer.from(JSON.stringify({ action, language, files, position }));
-  const result = await container(job, AbortSignal.timeout(action === 'run' ? 30000 : 45000));
+  const job = Buffer.from(JSON.stringify({ action, language, files, position, completion: action === 'observe' }));
+  const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000));
   assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
   return result;
 }
@@ -59,3 +60,40 @@ const shell = 'answer() { echo 42; }\nanswer';
 const symbol = await check('shell', [['main.sh', shell]], 'inspect', shell.lastIndexOf('answer') + 1);
 assert.ok(symbol.definitions.some(item => item.index === 0 && item.position.line === 0));
 console.log('shell symbol lookup OK');
+
+for (const [language, [ext, source, library, name]] of Object.entries(examples)) {
+  const files = [['main.' + ext, source], [language === 'python' ? 'calc.py' : 'lib/calc.' + ext, library]];
+  const position = source.indexOf(name) + 2;
+  const info = await check(language, files, 'inspect', position);
+  assert.ok(info.hover.includes(name) && info.definitions.some(d => d.index === 1), language);
+  const engine = { java: 'javac', csharp: 'Roslyn', python: 'Pyright' }[language];
+  if (engine) assert.ok(info.hover.startsWith(engine + ' · '), info.hover);
+  if (language === 'lua') assert.match(info.hover, /inferred number/);
+  if (language === 'sql') assert.match(info.hover, /declared INTEGER/);
+  const completion = await check(language, files, 'complete', position);
+  assert.ok(completion.items.some(item => item.insert === name), language);
+  console.log(language, 'project definition and completion OK');
+}
+
+for (const [language, ext, source, lib, type, warning] of semanticExamples) {
+  const files = [['main.' + ext, source], ['calc.' + ext, lib]];
+  const info = await check(language, files, 'inspect', source.lastIndexOf('result') + 2);
+  assert.ok(info.hover.endsWith('inferred ' + type), language + ' ' + info.hover);
+  assert.ok(info.diagnostics.some(d => d.severity === 2 && d.message.includes(warning)), language + ' ' + warning);
+  console.log(language, 'semantic lookup and diagnostic OK');
+}
+
+for (const [language, ext, pkg, main, src, symbol, type] of packageExamples) {
+  const files = pinnedSources(language, ext, pkg, main, src);
+  const info = await check(language, files, 'inspect', main.lastIndexOf(symbol) + 2);
+  assert.ok(info.hover.includes(pkg + '@2.0.0') && info.hover.endsWith(' ' + type), info.hover);
+  assert.deepEqual(info.definitions.map(d => d.index), [3]);
+  console.log(language, 'pinned package lookup OK');
+}
+
+for (const [language, ext, source, first, second] of observationExamples) {
+  const result = await check(language, [['main.' + ext, source]], 'observe', source.indexOf('result') + 2);
+  assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
+  assert.ok(result.hints?.after > result.position && result.hints.until <= source.length, language);
+  console.log(language, 'runtime types and completion scope OK');
+}

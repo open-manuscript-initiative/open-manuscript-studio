@@ -13,7 +13,8 @@ export function packagePins(files: readonly File[], python = false) {
   try {
     const data = JSON.parse(lock.source);
     const packages = python ? data.python : data.packages;
-    if (packages === undefined && (python ? data.packages : data.python)) return pins;
+    if (packages === undefined && ((python ? data.packages : data.python) ||
+        (data.types && typeof data.types === 'object' && !Array.isArray(data.types)))) return pins;
     if (!packages || typeof packages !== 'object' || Array.isArray(packages)) return;
     for (const [name, version] of Object.entries(packages)) {
       if (python) {

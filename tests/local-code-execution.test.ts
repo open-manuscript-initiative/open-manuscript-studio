@@ -692,3 +692,178 @@ test('local language choices match the guest and preserve selected inputs in the
   }
   assert.deepEqual(requests, ['java', 'csharp', 'go', 'php', 'ruby', 'shell', 'powershell', 'jsx', 'tsx']);
 });
+
+test('all runnable modes have an LSP and a custom server can replace a bundled project server', async t => {
+  const { guest } = await import('../scripts/code-tools/guest.mjs');
+  const { connectTools, compiledLanguages } = await import('../src/components/code/runtime/toolchain.ts');
+  const { runnable } = await import('../src/components/code/runtime/protocol.ts');
+  const { lspPrefix } = await import('../src/components/code/checks/complete.ts');
+  const probe = await guest({ action: 'probe' });
+  assert.deepEqual(new Set(probe.servers), new Set([...runnable, ...compiledLanguages]));
+  const signal = new AbortController().signal;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(probe));
+  const pair = () => connectTools('f'.repeat(64), signal);
+  assert.equal((await pair()).projectServers?.length, 10);
+  assert.ok((await pair()).typeServers?.includes('r'));
+  assert.equal((await pair()).typePackages, true);
+  probe.typePackages = 'enabled';
+  await assert.rejects(pair(), /Incompatible/);
+  delete probe.typePackages;
+  assert.equal((await pair()).typePackages, false);
+  const types = probe.typeServers;
+  probe.typeServers = ['cpp'];
+  await assert.rejects(pair(), /Incompatible/);
+  probe.typeServers = types.filter((id: string) => id !== 'java');
+  probe.projectServers = probe.projectServers.filter((id: string) => id !== 'java');
+  assert.ok(!(await pair()).projectServers?.includes('java'));
+  probe.projectServers = ['unknown'];
+  await assert.rejects(pair(), /Incompatible/);
+  for (const [language, input, prefix] of [
+    ['powershell', 'echo Get-To', 'Get-To'], ['r', 'x$total.val', 'total.val'], ['ruby', 'obj.done?', 'done?'],
+    ['julia', 'Lib.change!', 'change!'], ['java', 'Calc.tot', 'tot'], ['php', 'echo $arg', '$arg'],
+  ] as const) assert.equal(lspPrefix(language).exec(input)?.[0], prefix);
+});
+
+test('type-only lock entries keep JS and Python package selection independent', async () => {
+  const { packagePins } = await import('../src/model/projectPackages.ts');
+  const { typePackages } = await import('../scripts/code-tools/project-lsp/packages.mjs');
+  const types = { r: { stats: '2.0.0' } };
+  const lock = { language: 'json', name: 'omi.lock.json', source: JSON.stringify({ types }) };
+  assert.equal(packagePins([lock])?.size, 0);
+  assert.equal(packagePins([lock], true)?.size, 0);
+  lock.source = JSON.stringify({ types, python: { stats: '1.0.0' }, packages: { stats: '3.0.0' } });
+  assert.equal(packagePins([lock])?.get('stats')?.version, '3.0.0');
+  assert.equal(packagePins([lock], true)?.get('stats')?.version, '1.0.0');
+  const libs = [{ name: 'vendor/r/stats/1.0.0/old.R', source: '' }, { name: 'vendor/r/stats/2.0.0/new.R', source: '' }];
+  const active = typePackages('r', [lock, ...libs]);
+  assert.deepEqual([...active.libraries.keys()], [libs[1]!.name]);
+  assert.deepEqual(active.inactive, ['stats@1.0.0']);
+  assert.deepEqual(typePackages('r', [lock]).missing, ['stats@2.0.0']);
+  assert.ok(typePackages('r', [lock, lock, ...libs]).invalid);
+});
+
+test('runtime measurements require explicit support and validate the sample against the cursor', async t => {
+  const { connectTools, observeTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const files = [{ name: 'main.lua', language: 'lua' as const, source: '-- 😀\nlocal result = read()' }];
+  const position = files[0]!.source.indexOf('result');
+  const pairing = { key: 'f'.repeat(64), servers: ['lua'], compilers: [], projectServers: ['lua'], typeServers: ['lua'] };
+  const tools = { files, lsp: true, pairing };
+  const signal = new AbortController().signal;
+  const calls: object[] = [];
+  const types = [{ name: 'string', count: 2 }];
+  const reply = { status: 'done', name: 'result', position, types, truncated: false };
+  let data: object = reply;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)));
+    return Response.json(data);
+  });
+  await assert.rejects(observeTools(tools, position, signal));
+  assert.deepEqual(calls, []);
+  const connected = { ...tools, pairing: { ...pairing, observationServers: ['lua'] } };
+  assert.deepEqual(await observeTools(connected, position, signal), {
+    status: 'done', name: 'result', line: 2, types, truncated: false,
+  });
+  assert.deepEqual(calls, [{ action: 'observe', language: 'lua', completion: true, files: [{ name: 'main.lua', source: files[0]!.source }], position }]);
+  for (const bad of [{ name: 'wrong' }, { position: -1 }, { types: [...types, ...types] },
+    { types: [{ name: 'int\nother', count: 1 }] }, { types: [{ name: 'int', count: 257 }] }]) {
+    data = { ...reply, ...bad };
+    await assert.rejects(observeTools(connected, position, signal));
+  }
+  const hints = { after: files[0]!.source.length, until: files[0]!.source.length, members: ['title'] };
+  for (const invalid of [{ after: 0 }, { until: hints.until + 1 }, { members: ['do()'] }, { members: ['a.b'] },
+    { members: Array(49).fill('title') }]) {
+    data = { ...reply, hints: { ...hints, ...invalid } };
+    await assert.rejects(observeTools(connected, position, signal));
+  }
+  data = { ...reply, hints, truncated: true };
+  assert.ok(!('hint' in await observeTools(connected, position, signal)));
+  data = { version: 1, ...pairing, observationServers: ['java'] };
+  await assert.rejects(connectTools(pairing.key, signal));
+  data = { version: 1, ...pairing };
+  assert.deepEqual((await connectTools(pairing.key, signal)).observationServers, []);
+});
+
+test('automatic suggestions use observed types in seven languages without contacting a bridge', async t => {
+  const { EditorState } = await import('@codemirror/state');
+  const { CompletionContext } = await import('@codemirror/autocomplete');
+  const { syntax } = await import('../src/components/code/codeLanguages.ts');
+  const { runtimeHints, runtimeCompletion, setRuntimeHint } = await import('../src/components/code/checks/runtimeCompletion.ts');
+  const network = t.mock.method(globalThis, 'fetch', async () => { throw Error('Unexpected request'); });
+  for (const [language, source, name, types, members, suffix, expected] of [
+    ['php', '<?php $book = load();', '$book', ['Book'], ['title'], '\n$book?->ti', 'title'],
+    ['php', '<?php $book = load();', '$book', ['string'], [], '\nstrl', 'strlen($book)'],
+    ['powershell', '$result = Get-Date', '$result', ['DateTime'], [], '\n$RESULT.Da', 'DayOfWeek'],
+    ['ruby', 'item = load()', 'item', ['String'], [], '\nitem.up', 'upcase'],
+    ['ruby', 'item = load()', 'item', ['String', 'Integer'], [], '\nitem.to_', 'to_s'],
+    ['julia', 'record = f()', 'record', ['Book'], ['title'], '\nrecord.ti', 'title'],
+    ['julia', 'record = f()', 'record', ['Array'], [], '\nlen', 'length(record)'],
+    ['lua', 'local row = read()', 'row', ['string'], [], '\nrow:up', 'upper'],
+    ['lua', 'local row = read()', 'row', ['table'], ['title'], '\nrow.ti', 'title'],
+    ['r', 'row <- read()', 'row', ['data.frame'], ['title'], '\nrow$ti', 'title'],
+    ['r', 'row <- read()', 'row', ['data.frame'], [], '\nnro', 'nrow(row)'],
+    ['sql', 'SELECT title AS result', 'result', ['TEXT'], [], ' ORDER BY up', 'upper(result)'],
+  ] as const) {
+    const hint = { name, types: [...types], members: [...members], after: source.length, until: source.length };
+    let state = EditorState.create({ doc: source, extensions: [runtimeHints, syntax(language)] });
+    state = state.update({ effects: setRuntimeHint.of(hint) }).state;
+    for (const ch of suffix) state = state.update({ changes: { from: state.doc.length, insert: ch } }).state;
+    const context = new CompletionContext(state, state.doc.length, false);
+    const result = runtimeCompletion(context, language, 'Runtime');
+    const item = result?.options.find(option => option.label === expected);
+    assert.ok(item, language + ' ' + suffix + ' ' + JSON.stringify(result));
+    assert.equal(item.apply, expected);
+    assert.equal(item.detail, 'Runtime · ' + name + ' · ' + types.join(' | '));
+    assert.ok(source.length <= result!.from);
+  }
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test('runtime completion respects scope, reassignments, comments, unions and invalidation', async () => {
+  const { EditorState } = await import('@codemirror/state');
+  const { CompletionContext } = await import('@codemirror/autocomplete');
+  const { syntax } = await import('../src/components/code/codeLanguages.ts');
+  const { runtimeHints, runtimeCompletion, setRuntimeHint } = await import('../src/components/code/checks/runtimeCompletion.ts');
+  const source = 'item = load()';
+  const hint = { name: 'item', types: ['String'], members: [], after: source.length, until: source.length };
+  const initial = EditorState.create({ doc: source, extensions: [runtimeHints, syntax('ruby')] });
+  const start = initial.update({ effects: setRuntimeHint.of(hint) }).state;
+  const suggest = (state: typeof start, suffix: string) => {
+    const next = state.update({ changes: { from: state.doc.length, insert: suffix } }).state;
+    return runtimeCompletion(new CompletionContext(next, next.doc.length, false), 'ruby', 'Runtime');
+  };
+  assert.ok(suggest(start, '\nitem.up'));
+  for (const text of ['.other\nitem.up', '\n# item.up', '\n"item.up', '\nother.up', '\nother.item.up',
+    '\nitem = 42\nitem.up', '\ndef f(item)\nitem.up', '\nend\nitem.up']) assert.equal(suggest(start, text), null, text);
+  const union = start.update({ effects: setRuntimeHint.of({ ...hint, types: ['Integer', 'String'] }) }).state;
+  assert.equal(suggest(union, '\nitem.up'), null);
+  const edit = start.update({ changes: { from: 7, to: 11, insert: 'new' } }).state;
+  assert.equal(suggest(edit, '\nitem.up'), null);
+  assert.equal(suggest(start.update({ effects: setRuntimeHint.of(undefined) }).state, '\nitem.up'), null);
+  const outside = EditorState.create({ doc: source + '\nend\n', extensions: runtimeHints })
+    .update({ effects: setRuntimeHint.of(hint) }).state;
+  assert.equal(suggest(outside, 'item.up'), null);
+});
+
+test('runtime completion checks whole variable names and language-specific casing on writes', async () => {
+  const { EditorState } = await import('@codemirror/state');
+  const { CompletionContext } = await import('@codemirror/autocomplete');
+  const { runtimeHints, runtimeCompletion, setRuntimeHint } = await import('../src/components/code/checks/runtimeCompletion.ts');
+  for (const [language, source, receiver, shadow, other] of [
+    ['php', '<?php $item = read();', '$item->', '$item ??= read();', '$ITEM = 1;'],
+    ['powershell', '$item = Get-Date', '$ITEM.', '$ItEm += 1', '$items = 1'],
+    ['ruby', 'item = load()', 'item.', 'item ||= 1', 'other_item = 1'],
+    ['lua', 'item = read()', 'item.', 'other, item = pair()', 'item2 = 1'],
+  ] as const) {
+    const name = receiver.startsWith('$') ? '$item' : 'item';
+    const hint = { name, types: ['Record'], members: ['title'], after: source.length, until: source.length };
+    const start = EditorState.create({ doc: source, extensions: runtimeHints })
+      .update({ effects: setRuntimeHint.of(hint) }).state;
+    const suggest = (line: string) => {
+      const insert = '\n' + line + '\n' + receiver + 'ti';
+      const state = start.update({ changes: { from: start.doc.length, insert } }).state;
+      return runtimeCompletion(new CompletionContext(state, state.doc.length, false), language, 'Runtime');
+    };
+    assert.equal(suggest(other)?.options[0]?.label, 'title', language);
+    assert.equal(suggest(shadow), null, language);
+  }
+});

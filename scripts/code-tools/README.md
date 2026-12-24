@@ -12,7 +12,7 @@ node scripts/code-tools/smoke.mjs
 node scripts/code-tools/bridge.mjs https://studio.openmanuscript.org
 ```
 
-The smoke check starts real containers for 13 multi-file examples and nine language server checks. Every run example must print 42. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
+The smoke check starts real containers for 13 multi-file examples and checks all 19 runnable language modes for language server support. Every multi-file run example must print 42. A separate smoke check observes two runtime types in each of seven language modes. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
 
 The bridge uses the local Docker socket on Linux and the Docker named pipe on Windows. Set `DOCKER_HOST` to the local Unix socket if it lives elsewhere, for example `unix:///run/user/1000/docker.sock` with rootless Docker. Remote TCP daemons are rejected.
 
@@ -31,15 +31,17 @@ Use the exact origin shown in **Local tools** for your installation, for example
 | C | GCC C17 with selected C units and headers | clangd |
 | C++ | G++ C++20 with selected .cpp, .cc and .c units compiled as C++ | clangd |
 | Rust | rustc, edition 2021, local modules and standard library | rust-analyzer |
-| Julia | Julia 1.10 with local includes and standard library | None by default |
-| Java | OpenJDK 17, selected Java sources, no annotation processing | Optional |
-| C# | .NET 10, C# 14 via Roslyn, selected .cs files | Optional |
+| Julia | Julia 1.10 with local includes and standard library | OMI Project LSP |
+| Java | OpenJDK 17, selected Java sources, no annotation processing | OMI Project LSP + javac |
+| C# | .NET 10, C# 14 via Roslyn, selected .cs files | OMI Project LSP + Roslyn |
 | Go | Go 1.26, local packages and standard library, no cgo | gopls |
-| PHP | PHP 8.2 CLI | Optional |
-| Ruby | Ruby 3.1, gems disabled | Optional |
+| PHP | PHP 8.2 CLI | OMI Project LSP |
+| Ruby | Ruby 3.1, gems disabled | OMI Project LSP |
 | Shell | Bash 5.2 without startup files | bash-language-server |
-| PowerShell | PowerShell 7.6.11 for Linux without profiles | Optional |
+| PowerShell | PowerShell 7.6.11 for Linux without profiles | OMI Project LSP |
 | JSX and TSX | Node.js 24, esbuild 0.28.2, React and React DOM 19.2.8 | typescript-language-server |
+| Python | Existing in-browser engine | OMI Project LSP + Pyright |
+| R, Lua and SQL | Existing in-browser engines | OMI Project LSP |
 | JavaScript and TypeScript | Existing in-browser engines | typescript-language-server |
 
 Use a source file with an appropriate extension as the entry point. The bridge has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
@@ -58,7 +60,141 @@ const Result = ({ value }: { value: number }) => <strong>{value}</strong>;
 console.log(renderToStaticMarkup(<Result value={42} />));
 ```
 
-The program's working directory for compiled languages and JSX/TSX is the selected project root. Other files on your device stay outside the container. A language marked **Optional** needs a separate language server installation for LSP features.
+The program's working directory for compiled languages and JSX/TSX is the selected project root. Other files on your device stay outside the container.
+
+## OMI Project LSP
+
+The image includes a local stdio language server for Java, C#, PHP, Ruby, PowerShell, Julia, Python, R, Lua and SQL. Rebuild the image and reconnect once to enable it. These language modes share a server implementation with a separate Tree-sitter grammar for each language. Python, R, Lua and SQL still run in the browser independently of pairing.
+
+For example, open `main.ps1` with `Get-To` and select `calc.ps1` containing `function Get-Total { 42 }`. Enable **Use LSP on Ctrl+Space** and complete the command. Choose **Inspect at cursor** on the completed name to see its declaration and follow the link to `calc.ps1`.
+
+Each request indexes the active buffer and selected files with matching extensions. It reads unsaved edits from the editor, ignores comments and strings as declaration sources, and reports syntax errors in the active file. Ambiguous names can have several definition links.
+
+### Types at the cursor
+
+- For Java and C#, javac and Roslyn analyze the selected compilation units and platform libraries. Inspect an inferred variable or an overloaded call to see its resolved type, follow the declaration and check the active file for errors. Member completion uses the receiver type. Inspection skips annotation processors, MSBuild, source generators and project package installation.
+- For Python, Pyright follows imports through the selected .py and .pyw files and uses bundled type stubs. Keep module file names consistent with imports. No project configuration file is staged for Pyright. If the engine fails, the declaration index is still available.
+
+### PHP, Ruby, PowerShell, Julia, R, Lua and SQL
+
+The same project snapshot supplies types, completion details, definition links and diagnostics. Inspect a name to see its declared or inferred type. A vertical bar separates possible results, such as `number | string`. A question mark indicates insufficient information. Built-in library suggestions have no link to a project file.
+
+| Language | Examples of supported analysis |
+| --- | --- |
+| PHP | Typed parameters, named arguments, arrow functions, promoted properties, associative arrays, null-safe access and return type warnings |
+| Ruby | Inheritance, constructor arguments and attribute readers, hashes, array element types and map blocks |
+| PowerShell | Typed and named parameters, casts, arrays, hashtables, PSCustomObject fields and string methods |
+| Julia | Method selection, where parameters, parametric structs, numeric promotion and element types |
+| R | Named and default arguments, vector coercion, list and data frame columns, indexed extraction |
+| Lua | Selected module exports, nested tables, indexed elements, anonymous functions and multiple return values |
+| SQL | Selected table schemas, joins, aliases, views, common table expressions, aggregates, casts and computed projections |
+
+For example, select `calc.lua` containing the following module.
+
+```lua
+local M = {}
+function M.pair(x) return x, tostring(x) end
+return M
+```
+
+In another file, inspect `result` in the following code. The module supplies a number and a string in that order. Studio infers `string` for the second variable without loading the module into a Lua runtime.
+
+```lua
+local calc = require("calc")
+local value, result = calc.pair(42)
+```
+
+A simple positive type test can narrow a variable within the tested branch. A new assignment invalidates that fact. Inspecting the active file also checks for supported argument, return, conversion and operator mismatches or ambiguous and missing SQL columns. These are advisory warnings. Select the relevant definitions and schemas first.
+
+The analyzer tracks simple field assignments, constant keys and nested records. For example, after `row.score = 42` in Lua, `row[key]` can resolve to `number` if `key` holds `"score"`. Replacing the whole table discards earlier fields. For alternatives with different shapes, completion offers fields shared by all shapes and inspection combines the possible field types. SQL set expressions combine corresponding projected column types.
+
+### Measuring a runtime type
+
+Rebuild the image, restart the bridge and pair again. Open **Local tools**, check the files the entry point needs, then place the cursor on the variable name on the left of a standalone assignment. Choose **Run and measure type**. Only this button starts an instrumented run. Typing, completion and **Inspect at cursor** never start one. **Stop** cancels the request.
+
+Try the following in a Lua file. Put the cursor on `result`. The panel shows `number × 2` and `string × 1`. The program runs once and the probe reads the assigned variable after each visit. You can also measure the second name in the multi-file Lua example above.
+
+```lua
+for _, value in ipairs({1, "two", 3}) do
+  local result = value
+end
+```
+
+- PHP, Ruby, PowerShell, Julia, R and Lua run a temporary copy in a fresh container. Use a simple identifier. Nested assignments, property targets and arbitrary cursor expressions are unsupported. The label is the PHP debug type, Ruby class, .NET type name, Julia type name without parameters, first R class for objects or storage type otherwise, or Lua type. R and Lua use the image’s Rscript and Lua 5.4. Regular browser execution is unchanged.
+- For SQL, place the cursor on a named output column or alias in the outer SELECT. The guest runs leading `-- omi:include` dependencies from selected files, then preceding statements and the target query in a fresh SQLite database. It counts INTEGER, REAL, NULL, TEXT and BLOB by column position. Use explicit columns instead of wildcards. Statements after the target do not run.
+- Run only trusted programs. All checked files are available to the guest. The `types` pins below control static lookup. They do not install packages or change the runtime’s import rules. Programs must load their own dependencies.
+- Measurements describe this execution path only. An unvisited assignment or empty query yields no samples. Instrumentation can affect behavior, especially if a program overrides built-ins or redirects stderr. Treat labels as untrusted program output. The editor receives the target, scope offsets, type names, counts and selected member names for completion. It does not receive sampled field values or the console transcript. Editing a source or changing the selection of files clears the displayed counts. Measurements never enter the manuscript or override static diagnostics.
+- The panel marks partial results when a limit is reached (256 samples, 16 distinct types, bounded labels or 64 KiB of script stderr). Execution has the same 30-second limit as a normal run.
+
+### Using a measurement for completion
+
+After **Run and measure type**, keep automatic suggestions enabled and type on the next line in the same block. You can also use Ctrl+Space. The **Runtime** label shows the receiver and its observed types. In PowerShell, measure `$result` in `$result = Get-Date`, then type `$result.DayO`. Selecting `DayOfWeek` completes the property. Typing uses the editor's memory without a bridge request. Explicit LSP completion can still supply additional suggestions.
+
+| Language | Examples of suggestions |
+| --- | --- |
+| PHP | Public instance properties and methods after `->` or `?->`, or `strlen($text)` for a string |
+| Ruby | Public methods, including `upcase` on a string |
+| PowerShell | Custom object properties and common DateTime, string, numeric and array members |
+| Julia | Struct fields and calls such as `length(items)` for an array |
+| R | Named fields after `$` and calls such as `nrow(rows)` for a data frame |
+| Lua | Table keys after `.` and string methods after `:` |
+| SQLite | Named column and type-specific calls such as `upper(title)` in a trailing ORDER BY clause before the statement terminator |
+
+The probe considers up to 48 member names per sample. Keys and column names can themselves contain sensitive information. Only identifier-shaped names can become member suggestions. Members must occur in every sample, even across different shapes of the same type. Built-in operations must match every observed type. Empty, failed and truncated samples cannot seed suggestions. Rebuild and reconnect if the image only supports counts.
+
+The active editor keeps at most eight measurements in memory. Hints apply after the assignment within the measured block, up to 4,096 characters away. A conservative check stops suggestions at potential reassignments and scope changes. Editing the assignment or earlier code, changing files, switching language or disconnecting clears affected hints. Use a fresh measurement after changing inputs or program logic. The suggestions describe the sampled execution and cannot predict every path.
+
+### External types from selected sources
+
+Rebuild the local tools image and pair again after updating Studio. For PHP, Ruby, PowerShell, Julia, R, Lua and SQL, supply the relevant library sources, declarations written in the source language or SQL schema files as project files. Use the same language ID as in the table below. Store the files under `vendor/<language>/<package>/<version>/` and pin a single exact version for each package in the `types` section of the root `omi.lock.json`. Existing `packages` and `python` sections can coexist with `types`.
+
+For example, put the following in `omi.lock.json`.
+
+```json
+{"types":{"lua":{"stats":"2.0.0"}}}
+```
+
+Save the following as `vendor/lua/stats/2.0.0/init.lua`.
+
+```lua
+local function make(n) return {data={score=n}} end
+local M={make=make}
+return M
+```
+
+In `main.lua`, use the module in a nested expression.
+
+```lua
+local lib = require("stats")
+local result = lib.make(4).data.score
+```
+
+In **Local tools**, check both the lock file and the matching source. The **External types** section lists active files, missing pins and excluded releases. Inspect `result` to see `number`, then inspect `score` to follow its declaration in `stats@2.0.0`. Selecting both releases of the same package still uses the pinned copy. A missing pin, invalid lock or absent release never activates an alternative vendor copy. To inspect an indirect dependency, pin it too and select its files. The active buffer itself always remains available.
+
+| Language ID | Example of a supported external reference |
+| --- | --- |
+| `php` | `use function Acme\score as calc` with package `Acme` |
+| `ruby` | `Stats.score(2)` with module `Stats` |
+| `powershell` | `Stats\Get-Score 3` with package `Stats` |
+| `julia` | `import Stats as S` followed by `S.score(2)` |
+| `r` | `stats::score(3)` |
+| `lua` | `require("stats")` with a selected `stats.lua` or `init.lua` |
+| `sql` | `SELECT s.score FROM stats.scores s` with table definitions in package `stats` |
+
+The lock is limited to 16,384 characters and 128 pins per language. Use a short package identifier matching the namespace or module and a three-part numeric version. The lock selects source copies for inspection only. Studio does not fetch packages, load binary extensions, invoke package managers or install these dependencies for execution. Ordinary project files remain available through the existing file selection.
+
+The analysis is bounded and covers common language constructs. Runtime-generated members, missing dependency declarations, complex control flow, implicit conversions and dynamic dispatch can leave types unknown or produce inaccurate suggestions. SQL inspection uses selected source declarations without connecting to a database. The SQL grammar can differ from SQLite and the R grammar recognizes constructs outside Studio's executable subset.
+
+Indexing stops at 500,000 syntax nodes or 16,384 symbols per request. Output is limited to 128 completion items, 32 links to definitions and 64 diagnostics. Each new lookup starts a clean process. The existing servers for the other nine modes keep their own analysis rules.
+
+To run the project server tests without Docker, install Node.js 24, JDK 17 and the .NET 10 SDK. Put their executables on PATH and set DOTNET_ROOT to the SDK installation root containing the sdk and packs directories. Run these commands from the repository root. The pretest step builds the two trusted analyzers.
+
+```sh
+npm ci --prefix scripts/code-tools/project-lsp --ignore-scripts
+npm test --prefix scripts/code-tools/project-lsp
+```
+
+Set `OMI_NATIVE_TYPE_TESTS=1` for the additional runtime tests with the fixed fixtures on a development machine that has `php`, `ruby`, `pwsh`, `julia`, `Rscript` and `lua5.4` on PATH. The SQLite tests and probe validation run by default. The Docker smoke check always exercises all seven engines.
 
 ## Boundaries
 
@@ -66,12 +202,8 @@ Keep the pairing key private. Anyone with the key and local access can submit jo
 
 The bridge accepts up to two concurrent jobs. Each uses the named local image with networking disabled, no host directory mount, a read-only root, temporary work and scratch space, a non-root user, dropped capabilities, 2 CPUs, 1 GiB memory and 128 processes. Allow 30 seconds for compilation and execution and 45 seconds for a language request. Output is capped at 64 KiB. Select up to 256 files, 256 KiB each, 4 MiB total, within the editor's path and request limits. Hidden paths and traversal are rejected. Only file names, text, language and the operation with any needed cursor position are sent to the local tools.
 
-## Add a language server
+## Add or replace a language server
 
-Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. For example, after installing Pyright in the image you can add this entry.
-
-```json
-"python": ["pyright-langserver", "--stdio"]
-```
+Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. The value `"project"` selects the bundled project server for supported languages. An explicit command replaces the entire bundled analysis for that language, including any compiler or Pyright integration.
 
 Rebuild, restart and pair again. The server must support UTF-16 positions. Studio opens a fresh workspace for each request and only accepts plain completion text, hover text, selected-file locations and diagnostics. Studio ignores commands and workspace edits. Adding a server does not enable execution for that language.

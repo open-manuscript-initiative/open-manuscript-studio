@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { typePackages } from './project-lsp/packages.mjs';
+import { extensions } from './project-lsp/languages.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const maxMessage = 4 * 1024 * 1024;
@@ -64,12 +66,18 @@ export async function inspect(command, root, { action, files, language, position
     writeFileSync(join(root, 'Cargo.toml'), '[package]\nname="studio"\nversion="0.1.0"\nedition="2021"\n[[bin]]\nname="studio"\npath=' +
       JSON.stringify(entry.name) + '\n', { flag: 'wx' });
   }
-  const child = spawn(command[0], command.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'ignore'] });
+  const project = command === 'project';
+  const packages = project && typePackages(language, files);
+  if (project && !Object.hasOwn(extensions, language)) throw Error('Invalid project language');
+  const args = project ? [process.execPath, fileURLToPath(new URL('./project-lsp/server.mjs', import.meta.url)), language] : command;
+  const child = spawn(args[0], args.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'ignore'] });
   const pending = new Map();
   // rust-analyzer starts indexing after initialize. Querying immediately
   // can return an empty result even for a field in the current file.
   const loadingRust = command[0] === 'rust-analyzer';
   const indexed = Promise.withResolvers();
+  const pyright = command[1]?.endsWith('/pyright/langserver.index.js');
+  const published = Promise.withResolvers();
   let diagnostics = [];
   let serial = 0, failed = false;
   function send(message) {
@@ -95,6 +103,7 @@ export async function inspect(command, root, { action, files, language, position
     if (message.method === 'experimental/serverStatus' && message.params?.quiescent) indexed.resolve();
     if (message.method === 'textDocument/publishDiagnostics' && message.params?.uri === uri &&
         Array.isArray(message.params.diagnostics)) {
+      published.resolve();
       diagnostics = message.params.diagnostics.slice(0, 64).map(d => ({
         position: d.range?.start, message: text(d.message), severity: d.severity,
       }));
@@ -109,7 +118,8 @@ export async function inspect(command, root, { action, files, language, position
     }
     const job = pending.get(message.id);
     pending.delete(message.id);
-    if (job) job.resolve(message.result);
+    if (job && project && message.error) job.reject(Error('Project indexing failed'));
+    else if (job) job.resolve(message.result);
   });
   child.stdout.on('data', chunk => { try { receive(chunk); } catch { stop(); } });
   child.on('error', stop);
@@ -126,7 +136,13 @@ export async function inspect(command, root, { action, files, language, position
     if (!caps || (caps.positionEncoding && caps.positionEncoding !== 'utf-16')) throw Error('Unsupported LSP');
     send({ method: 'initialized', params: {} });
     const languageId = ({ jsx: 'javascriptreact', tsx: 'typescriptreact', shell: 'shellscript' })[language] ?? language;
-    send({ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId, text: entry.source, version: 1 } } });
+    for (const [i, file] of files.entries()) {
+      if (i && (!project || packages.excluded.has(file.name) || !extensions[language].includes(file.name.split('.').pop().toLowerCase()))) continue;
+      send({ method: 'textDocument/didOpen', params: { textDocument: {
+        uri: locations[i], languageId, text: file.source, version: 1,
+        ...(project && { library: packages.libraries.get(file.name) }),
+      } } });
+    }
     if (loadingRust) await Promise.race([indexed.promise, delay(12000, undefined, { ref: false })]);
     const params = { textDocument: { uri }, position: cursor };
     if (action === 'complete') {
@@ -136,17 +152,25 @@ export async function inspect(command, root, { action, files, language, position
     const [hover, target] = await Promise.all([
       caps.hoverProvider && request('textDocument/hover', params),
       caps.definitionProvider && request('textDocument/definition', params),
-      delay(1200),
+      project ? undefined : pyright ? Promise.race([published.promise, delay(4000, undefined, { ref: false })]) : delay(1200),
     ]);
     // TypeScript can publish its first diagnostics after resolving the symbol.
-    if (!diagnostics.length) await delay(500);
+    if (!project && !pyright && !diagnostics.length) await delay(500);
     const contents = [hover?.contents].flat().map(x => text(x?.value ?? x, 4096)).join('\n').slice(0, 4096);
     const definitions = [target].flat().flatMap(item => {
       const index = locations.indexOf(item?.uri ?? item?.targetUri);
       const start = (item?.range ?? item?.targetSelectionRange)?.start;
       return index < 0 || !start ? [] : [{ index, position: start }];
     }).slice(0, 32);
-    return { status: 'done', hover: contents, definitions, diagnostics };
+    if (packages) {
+      const warnings = [];
+      if (packages.invalid) warnings.push('Invalid type package pins in omi.lock.json');
+      if (packages.missing.length) warnings.push('Missing selected type sources: ' + packages.missing.join(', '));
+      if (packages.excluded.size && !packages.libraries.size && !warnings.length)
+        warnings.push('Select omi.lock.json and matching vendor sources for type analysis');
+      for (const message of warnings) diagnostics.push({ position: { line: 0, character: 0 }, message: text(message), severity: 2 });
+    }
+    return { status: 'done', hover: contents, definitions, diagnostics: diagnostics.slice(0, 64) };
   } finally {
     clearTimeout(timer);
     stop();

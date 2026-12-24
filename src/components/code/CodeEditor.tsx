@@ -32,6 +32,7 @@ import { editorTools } from '../../i18n/editorTools';
 import { searchCopy } from '../../i18n/sourceSearch';
 import { SourceSearch, type Lookup } from './checks/SourceSearch';
 import { scripts, type ProjectFile } from './checks/project';
+import { runtimeHints, setRuntimeHint } from './checks/runtimeCompletion';
 import { completions } from './checks/complete';
 import { projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
@@ -266,8 +267,8 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   const searchEnabled = !!(sourceId && project && workspace && destination);
   const symbolsEnabled = searchEnabled && (scripts.includes(language) || language === 'python');
   const suggests = useMemo(() => completions(language, openFiles ?
-    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic, () => activeTools.current),
-    [openFiles, sourceId, sourceName, language, file.name, automatic]);
+    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic, () => activeTools.current, codeTools(lang).measured),
+    [openFiles, sourceId, sourceName, language, file.name, automatic, lang]);
   function inspect(mode: Lookup['mode'] | 'rename') {
     const state = view.current?.state;
     if (!state || !project || !searchEnabled || busy) return;
@@ -311,7 +312,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
 
   useLayoutEffect(() => {
     const extensions = [
-        lineNumbers(), highlightActiveLineGutter(), drawSelection(), highlightActiveLine(),
+        runtimeHints, lineNumbers(), highlightActiveLineGutter(), drawSelection(), highlightActiveLine(),
         EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(), history(), foldGutter(), indentOnInput(), bracketMatching(), closeBrackets(),
         syntaxHighlighting(defaultHighlightStyle), search({ top: true }), settings.of([]),
         keymap.of([{ key: 'F8', run: nextDiagnostic, shift: previousDiagnostic }, ...closeBracketsKeymap, indentWithTab, ...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap]),
@@ -343,6 +344,16 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     editor.focus();
     return () => { editor.destroy(); view.current = null; };
   }, [file, settings, restored, bufferId, setTrail]);
+
+  // Keep the receiver's type while typing after its assignment, but never
+  // carry facts to a different file, pairing or selection of dependencies.
+  useLayoutEffect(() => {
+    const editor = view.current;
+    if (editor?.state.field(runtimeHints).length) {
+      closeCompletion(editor);
+      editor.dispatch({ effects: setRuntimeHint.of(undefined) });
+    }
+  }, [pairing, name, language, included, openFiles, sourceId]);
 
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: settings.reconfigure([
@@ -1128,6 +1139,13 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
               onClick={closePanel}><X /></button>
           </div>
           {tool === 'tools' && <ToolchainPanel tools={external} files={actionFiles} selected={included} include={include}
+            remember={hint => {
+              const editor = view.current;
+              if (editor && editor.state.doc === doc && external === activeTools.current) {
+                closeCompletion(editor);
+                editor.dispatch({ effects: setRuntimeHint.of(hint) });
+              }
+            }}
             lang={lang} busy={busy || !current} enable={enableLsp} pair={next => {
               pair(next); include(new Set()); enableLsp(false);
             }} cursor={() => view.current?.state.selection.main.head ?? 0}
