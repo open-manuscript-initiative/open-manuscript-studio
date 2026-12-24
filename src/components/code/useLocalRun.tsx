@@ -45,6 +45,7 @@ export function useLocalRun(
   const stale = !useSyncExternalStore(workspace?.subscribe ?? subscribeNone, workspace?.current ?? current);
   const native = !preview && compiledLanguages.includes(language);
   const tools = native ? external : undefined;
+  const needsUpdate = !!tools && !tools.pairing.compilers.includes(language);
   const ready = !stale && (!preview || !!entry) && (canRun(language) || native) && length > 0;
   const active = useRef<AbortController | null>(null);
   const compiled = useRef<Pick<Job, 'language' | 'module'> | null>(null);
@@ -71,7 +72,7 @@ export function useLocalRun(
 
   async function run(measure = false) {
     if (!ready || active.current) return;
-    if (native && !tools) { openTools?.(); return; }
+    if (native && (!tools || needsUpdate)) { openTools?.(); return; }
     if (length > maxSource) return publish('tooLarge');
     const controller = new AbortController();
     const { signal } = controller;
@@ -105,8 +106,8 @@ export function useLocalRun(
     result.inputs && project && review && { project, review, output: result.output, inputs: result.inputs };
   const action = rerun && !preview ? copy.rerun : copy.run;
   const connect = native && !tools;
-  const runText = connect ? codeTools(locale).setupRun : action;
-  const title = stale ? copy.stale : connect ? codeTools(locale).setup : canRun(language) || native
+  const runText = needsUpdate ? codeTools(locale).update : connect ? codeTools(locale).setupRun : action;
+  const title = stale ? copy.stale : needsUpdate ? codeTools(locale).rebuild : connect ? codeTools(locale).setup : canRun(language) || native
     ? (entry ? copy.projectRun + ' · ' + entry.name : action) + ' (Ctrl/⌘ + Enter)' : copy.supported;
   return {
     run,

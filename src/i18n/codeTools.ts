@@ -1,4 +1,11 @@
 const en = {
+  update: 'Update local tools', rebuild: 'This image cannot run the active language. Rebuild the image from the latest Studio checkout, then disconnect and pair again.',
+  java: 'Open the file named after the class with main and include the other Java sources.',
+  csharp: 'Select all required .cs files. Only one entry point is allowed. No project build or NuGet restore.',
+  go: 'Open a file in the main package. Select go.mod or use studio as the module name. Only local packages and the standard library are available.',
+  react: 'Node.js runs JSX and TSX without a browser. Use console.log for output and renderToStaticMarkup for React markup.',
+  script: 'Relative paths start in the active script’s directory.',
+
   setupRun: 'Set up local run', timeout: 'Stopped after 30 seconds',
   title: 'Local tools', connect: 'Connect', disconnect: 'Disconnect', key: 'Pairing key',
   setup: 'Build the local Docker image once. Start the bridge on this device and paste the key printed in its terminal. The key stays in this editor session.',
@@ -10,6 +17,13 @@ const en = {
   failed: 'The language server did not respond. Check the local tools installation.',
 };
 const hu: typeof en = {
+  update: 'Helyi eszközök frissítése', rebuild: 'Ez a Docker-kép nem támogatja a kiválasztott nyelv futtatását. Építsd újra a képet a Stúdió friss forrásából, majd válaszd le és párosítsd újra a helyi eszközöket.',
+  java: 'Nyisd meg a main metódust tartalmazó osztállyal azonos nevű fájlt, és jelöld be a többi szükséges Java-forrást.',
+  csharp: 'Jelöld be az összes szükséges .cs fájlt. Egy belépési pont használható. A futtató kihagyja a projektépítést és a NuGet-csomagok letöltését.',
+  go: 'A main csomag egyik fájlját nyisd meg. Jelöld be a go.mod fájlt, vagy használd a studio modulnevet. Csak helyi csomagok és a szabványos könyvtár érhető el.',
+  react: 'A JSX és TSX kód Node.js alatt, böngésző nélkül fut. Kiíráshoz használd a console.log, a React-elemek HTML-é alakításához a renderToStaticMarkup függvényt.',
+  script: 'A relatív elérési utak az aktív szkript könyvtárából indulnak.',
+
   setupRun: 'Helyi futtatás beállítása', timeout: 'A futtatás 30 másodperc után leállt',
   title: 'Helyi eszközök', connect: 'Kapcsolódás', disconnect: 'Leválasztás', key: 'Párosítási kulcs',
   setup: 'Egyszer készítsd el a helyi Docker-képet. Indítsd el a segédprogramot ezen az eszközön, és másold be a terminálban kapott kulcsot. A kulcs a szerkesztő bezárásáig marad meg.',
@@ -21,6 +35,13 @@ const hu: typeof en = {
   failed: 'A nyelvi szerver nem válaszolt. Ellenőrizd a helyi eszközök telepítését.',
 };
 const de: typeof en = {
+  update: 'Lokale Werkzeuge aktualisieren', rebuild: 'Dieses Docker-Image unterstützt die aktive Sprache nicht. Image aus dem aktuellen Studio-Quellcode neu erstellen, Verbindung trennen und erneut koppeln.',
+  java: 'Die nach der Klasse mit der main-Methode benannte Datei öffnen und die weiteren Java-Quelldateien auswählen.',
+  csharp: 'Alle benötigten .cs-Dateien auswählen. Nur ein Einstiegspunkt ist zulässig. Keine Projektbuilds oder NuGet-Downloads.',
+  go: 'Eine Datei im Paket main öffnen. go.mod auswählen oder studio als Modulnamen verwenden. Nur lokale Pakete und die Standardbibliothek sind verfügbar.',
+  react: 'Node.js führt JSX und TSX ohne Browser aus. Für die Ausgabe console.log und für React-Markup renderToStaticMarkup verwenden.',
+  script: 'Relative Pfade beginnen im Verzeichnis des aktiven Skripts.',
+
   setupRun: 'Lokalen Lauf einrichten', timeout: 'Nach 30 Sekunden gestoppt',
   title: 'Lokale Werkzeuge', connect: 'Verbinden', disconnect: 'Trennen', key: 'Kopplungsschlüssel',
   setup: 'Docker-Image einmal lokal erstellen. Die Brücke auf diesem Gerät starten und den Schlüssel aus dem Terminal einfügen. Der Schlüssel gilt nur für diese Editorsitzung.',

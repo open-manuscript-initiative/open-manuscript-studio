@@ -628,6 +628,9 @@ test('local tools pair without source and transmit only selected buffers to loop
   });
   await assert.rejects(connectTools('bad', signal));
   const pairing = await connectTools(key, signal);
+  const java = [{ name: 'Main.java', language: 'java' as const, source: 'class Main {}' }];
+  assert.deepEqual(await runTools({ pairing, files: java, lsp: false }, 'java', signal), { status: 'unavailable' });
+  assert.deepEqual(calls, [{ action: 'probe' }]);
   const main = { name: 'main.cpp', language: 'cpp' as const, source: 'int main(){}', id: 'secret' };
   const sibling = { ...main, name: 'sum.hpp', source: 'int sum();' };
   const files = [main, sibling];
@@ -643,7 +646,7 @@ test('local tools pair without source and transmit only selected buffers to loop
 test('LSP navigation rejects unknown files, out-of-range positions and split surrogate pairs', async t => {
   const { inspectTools, completeTools, lspOffset } = await import('../src/components/code/runtime/toolchain.ts');
   const files = ['main.c', 'sum.h'].map(name => ({ name, source: '😀\nabc', language: 'c' as const }));
-  const tools = { files, lsp: true, pairing: { key: 'b'.repeat(64), servers: ['c'] } };
+  const tools = { files, lsp: true, pairing: { key: 'b'.repeat(64), servers: ['c'], compilers: ['c'] } };
   const { signal } = new AbortController();
   const position = { line: 1, character: 2 };
   assert.equal(lspOffset(files[0]!.source, { line: 0, character: 1 }), undefined);
@@ -657,4 +660,35 @@ test('LSP navigation rejects unknown files, out-of-range positions and split sur
     { label: 'sum.h', index: 1, line: 2, offset: 5 }, { label: 'warning', index: 0, line: 2, offset: 5 },
   ] });
   assert.deepEqual((await completeTools(tools, 5, signal)).map(o => o.apply), ['sum']);
+});
+
+test('local language choices match the guest and preserve selected inputs in the run record', async t => {
+  const { guest } = await import('../scripts/code-tools/guest.mjs');
+  const { compiledLanguages, runTools, connectTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const { runRecord, runtimeName, validRun } = await import('../src/model/runRecord.ts');
+  const { signal } = new AbortController();
+  const probe = await guest({ action: 'probe' });
+  assert.deepEqual(new Set(compiledLanguages), new Set(probe.compilers));
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const job = JSON.parse(String(init.body));
+    if (job.action === 'probe') return Response.json(probe);
+    requests.push(job.language);
+    return Response.json({ status: 'done', output: '42' });
+  });
+  const pairing = await connectTools('a'.repeat(64), signal);
+  for (const name of ['Main.java', 'Main.cs', 'main.go', 'main.php', 'main.rb', 'main.sh', 'main.ps1', 'main.jsx', 'main.tsx']) {
+    const language = languageForFile(name);
+    assert.ok(!canRun(language));
+    const files = [{ name, source: 'example', language }, { name: 'data.json', source: '[42]', language: 'json' as const }];
+    const result = await runTools({ files, pairing, lsp: false }, language, signal);
+    assert.equal(result.status, 'done');
+    assert.deepEqual(result.inputs, ['data.json']);
+    const record = runRecord(language, name, 'a'.repeat(64), result.inputs, files);
+    assert.ok(validRun(record));
+    assert.equal(record.runtime, runtimeName(language));
+    assert.match(record.runtime, /^omi-code-tools:1/);
+    assert.deepEqual(record.inputs.map(input => input.path), ['data.json']);
+  }
+  assert.deepEqual(requests, ['java', 'csharp', 'go', 'php', 'ruby', 'shell', 'powershell', 'jsx', 'tsx']);
 });

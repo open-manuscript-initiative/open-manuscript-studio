@@ -12,7 +12,9 @@ node scripts/code-tools/smoke.mjs
 node scripts/code-tools/bridge.mjs https://studio.openmanuscript.org
 ```
 
-The smoke check starts real containers for four multi-file examples and five language server checks. The bridge uses the local Docker socket on Linux and the Docker named pipe on Windows. Set `DOCKER_HOST` to the local Unix socket if it lives elsewhere, for example `unix:///run/user/1000/docker.sock` with rootless Docker. Remote TCP daemons are rejected.
+The smoke check starts real containers for 13 multi-file examples and nine language server checks. Every run example must print 42. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
+
+The bridge uses the local Docker socket on Linux and the Docker named pipe on Windows. Set `DOCKER_HOST` to the local Unix socket if it lives elsewhere, for example `unix:///run/user/1000/docker.sock` with rootless Docker. Remote TCP daemons are rejected.
 
 Use the exact origin shown in **Local tools** for your installation, for example `http://localhost:5173` for local development. Use only a trusted Studio installation. The browser or webview must permit requests to `http://127.0.0.1:39761`. A browser may ask for local network access. The bridge only listens on IPv4 loopback. Keep the terminal open.
 
@@ -30,9 +32,33 @@ Use the exact origin shown in **Local tools** for your installation, for example
 | C++ | G++ C++20 with selected .cpp, .cc and .c units compiled as C++ | clangd |
 | Rust | rustc, edition 2021, local modules and standard library | rust-analyzer |
 | Julia | Julia 1.10 with local includes and standard library | None by default |
+| Java | OpenJDK 17, selected Java sources, no annotation processing | Optional |
+| C# | .NET 10, C# 14 via Roslyn, selected .cs files | Optional |
+| Go | Go 1.26, local packages and standard library, no cgo | gopls |
+| PHP | PHP 8.2 CLI | Optional |
+| Ruby | Ruby 3.1, gems disabled | Optional |
+| Shell | Bash 5.2 without startup files | bash-language-server |
+| PowerShell | PowerShell 7.6.11 for Linux without profiles | Optional |
+| JSX and TSX | Node.js 24, esbuild 0.28.2, React and React DOM 19.2.8 | typescript-language-server |
 | JavaScript and TypeScript | Existing in-browser engines | typescript-language-server |
 
 Use a source file with an appropriate extension as the entry point. The bridge has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
+
+## Entry files and selection
+
+- For Java, open the file named after the entry class, for example `Main.java` for `demo.Main`. Include all required sources. Use a unique entry class name across packages. If multiple compiled classes match, execution stops.
+- For C#, select the files for a single program with one entry point. Top-level statements and explicit Main methods work. Add explicit using directives or use fully qualified names. Studio does not invoke MSBuild, restore NuGet packages or load project build settings.
+- For Go, open a source file in the main package. Select a root `go.mod` or use the default module name `studio` with Go 1.24 language semantics. For example, import `studio/calc` and select `calc/calc.go`. Studio builds the active directory. It stops if the active file is excluded by a build constraint or is a test file.
+- PHP, Ruby, Bash and PowerShell start in the active script’s directory. Select each imported file. For example, `src/main.sh` can use `source ./calc.sh` when `src/calc.sh` is checked.
+- JSX and TSX run in Node without a DOM. Use console output or React server rendering. For example, open `main.tsx` with the following code. The resulting markup is displayed as text. Transpilation skips type checking, which is available through the editor and LSP.
+
+```tsx
+import { renderToStaticMarkup } from "react-dom/server";
+const Result = ({ value }: { value: number }) => <strong>{value}</strong>;
+console.log(renderToStaticMarkup(<Result value={42} />));
+```
+
+The program's working directory for compiled languages and JSX/TSX is the selected project root. Other files on your device stay outside the container. A language marked **Optional** needs a separate language server installation for LSP features.
 
 ## Boundaries
 

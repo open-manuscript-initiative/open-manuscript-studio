@@ -125,7 +125,8 @@ export async function inspect(command, root, { action, files, language, position
     const caps = init?.capabilities;
     if (!caps || (caps.positionEncoding && caps.positionEncoding !== 'utf-16')) throw Error('Unsupported LSP');
     send({ method: 'initialized', params: {} });
-    send({ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId: language, text: entry.source, version: 1 } } });
+    const languageId = ({ jsx: 'javascriptreact', tsx: 'typescriptreact', shell: 'shellscript' })[language] ?? language;
+    send({ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId, text: entry.source, version: 1 } } });
     if (loadingRust) await Promise.race([indexed.promise, delay(12000, undefined, { ref: false })]);
     const params = { textDocument: { uri }, position: cursor };
     if (action === 'complete') {

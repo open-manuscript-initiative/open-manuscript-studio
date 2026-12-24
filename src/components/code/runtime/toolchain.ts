@@ -1,11 +1,12 @@
 import { readBoundedResponseBlob } from '../../../services/boundedResponseBlob';
+import { toolRuntimes } from '../../../model/runRecord';
 import { validInputs, validProjectPath, type CodeLanguage } from '../../../model/codeFiles';
 import { withinBudget, type ProjectFile } from '../checks/project';
 import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
-export const compiledLanguages = ['c', 'cpp', 'rust', 'julia'];
-export type Pairing = { key: string; servers: string[] };
+export const compiledLanguages = [...toolRuntimes.keys()];
+export type Pairing = { key: string; compilers: string[]; servers: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -28,10 +29,12 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
   const { version, servers, compilers } = await request(key, { action: 'probe' }, signal);
-  if (version !== 1 || !Array.isArray(servers) || servers.length > 64 ||
-      !servers.every(s => typeof s === 'string' && /^[a-z0-9]+$/.test(s)) ||
-      !Array.isArray(compilers) || !compiledLanguages.every(l => compilers.includes(l))) throw Error('Incompatible toolchain');
-  return { key, servers };
+  const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
+    value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
+  if (version !== 1 || !valid(servers) || !valid(compilers)) throw Error('Incompatible toolchain');
+  // Older images still support the original four languages. Never send a run
+  // to an image that did not advertise the active language during pairing.
+  return { key, servers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 export function sources(files: ProjectFile[]) {
@@ -49,7 +52,7 @@ export function sources(files: ProjectFile[]) {
 export async function runTools(tools: Toolchain, language: CodeLanguage, signal: AbortSignal): Promise<LocalOutcome> {
   const files = sources(tools.files);
   if (!files) return { status: 'tooLarge' };
-  if (!compiledLanguages.includes(language) || tools.files[0]?.language !== language) return { status: 'unavailable' };
+  if (!compiledLanguages.includes(language) || !tools.pairing.compilers.includes(language) || tools.files[0]?.language !== language) return { status: 'unavailable' };
   const response = await request(tools.pairing.key, { action: 'run', language, files }, signal);
   if (response.status === 'timeout') return { status: 'timeout' };
   const result = decodeResult(response);

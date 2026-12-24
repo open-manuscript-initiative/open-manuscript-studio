@@ -3,5 +3,9 @@
   "cpp": ["clangd", "-j=2", "--background-index=false", "--clang-tidy=false"],
   "rust": ["rust-analyzer"],
   "typescript": ["typescript-language-server", "--stdio"],
-  "javascript": ["typescript-language-server", "--stdio"]
+  "javascript": ["typescript-language-server", "--stdio"],
+  "go": ["gopls", "serve"],
+  "shell": ["bash-language-server", "start"],
+  "jsx": ["typescript-language-server", "--stdio"],
+  "tsx": ["typescript-language-server", "--stdio"]
 }

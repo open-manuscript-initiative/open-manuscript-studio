@@ -2760,7 +2760,48 @@ test('local C++ tools require pairing and explicit requests, then forget the key
   await dialog.getByRole('button', { name: 'Run locally' }).click();
   await expect(dialog.locator('.code-output')).toContainText('42');
   expect(actions).toEqual(['probe', 'inspect', 'run']);
+  await language.selectOption('java');
+  await dialog.getByRole('button', { name: 'Update local tools' }).click();
+  await expect(dialog.locator('.code-local [role=alert]')).toContainText('Rebuild the image');
+  expect(actions).toEqual(['probe', 'inspect', 'run']);
   await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(dialog.getByLabel('Pairing key')).toHaveValue('');
   await expect(dialog.locator('.code-output')).toHaveCount(0);
+});
+
+test('updated local tools run each newly supported language only on request', async ({ page }) => {
+  const cases = [
+    ['java', 'java'], ['csharp', 'cs'], ['go', 'go'], ['php', 'php'], ['ruby', 'rb'],
+    ['shell', 'sh'], ['powershell', 'ps1'], ['jsx', 'jsx'], ['tsx', 'tsx'],
+  ] as const;
+  const jobs: unknown[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      version: 1, servers: [], compilers: cases.map(([id]) => id),
+    } });
+    jobs.push(job);
+    return route.fulfill({ headers, json: { status: 'done', output: 'result-' + job.language } });
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, language, replace } = controls(page);
+  await language.selectOption('java');
+  await replace('class Main {}');
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('a'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(dialog.getByText('Local tools connected', { exact: true })).toBeVisible();
+  for (const [id, extension] of cases) {
+    await language.selectOption(id);
+    const source = 'example-' + id;
+    await replace(source);
+    expect(jobs).toHaveLength(0);
+    await dialog.getByRole('button', { name: 'Run locally', exact: true }).click();
+    await expect(dialog.locator('.code-output')).toContainText('result-' + id);
+    expect(jobs.shift()).toEqual({ action: 'run', language: id, files: [{ name: expect.stringMatching(new RegExp('\\.' + extension + '$')), source }] });
+  }
 });
