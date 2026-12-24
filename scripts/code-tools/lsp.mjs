@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { typePackages } from './project-lsp/packages.mjs';
 import { extensions } from './project-lsp/languages.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -66,6 +67,7 @@ export async function inspect(command, root, { action, files, language, position
       JSON.stringify(entry.name) + '\n', { flag: 'wx' });
   }
   const project = command === 'project';
+  const packages = project && typePackages(language, files);
   if (project && !Object.hasOwn(extensions, language)) throw Error('Invalid project language');
   const args = project ? [process.execPath, fileURLToPath(new URL('./project-lsp/server.mjs', import.meta.url)), language] : command;
   const child = spawn(args[0], args.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -135,9 +137,10 @@ export async function inspect(command, root, { action, files, language, position
     send({ method: 'initialized', params: {} });
     const languageId = ({ jsx: 'javascriptreact', tsx: 'typescriptreact', shell: 'shellscript' })[language] ?? language;
     for (const [i, file] of files.entries()) {
-      if (i && (!project || !extensions[language].includes(file.name.split('.').pop().toLowerCase()))) continue;
+      if (i && (!project || packages.excluded.has(file.name) || !extensions[language].includes(file.name.split('.').pop().toLowerCase()))) continue;
       send({ method: 'textDocument/didOpen', params: { textDocument: {
         uri: locations[i], languageId, text: file.source, version: 1,
+        ...(project && { library: packages.libraries.get(file.name) }),
       } } });
     }
     if (loadingRust) await Promise.race([indexed.promise, delay(12000, undefined, { ref: false })]);
@@ -159,7 +162,15 @@ export async function inspect(command, root, { action, files, language, position
       const start = (item?.range ?? item?.targetSelectionRange)?.start;
       return index < 0 || !start ? [] : [{ index, position: start }];
     }).slice(0, 32);
-    return { status: 'done', hover: contents, definitions, diagnostics };
+    if (packages) {
+      const warnings = [];
+      if (packages.invalid) warnings.push('Invalid type package pins in omi.lock.json');
+      if (packages.missing.length) warnings.push('Missing selected type sources: ' + packages.missing.join(', '));
+      if (packages.excluded.size && !packages.libraries.size && !warnings.length)
+        warnings.push('Select omi.lock.json and matching vendor sources for type analysis');
+      for (const message of warnings) diagnostics.push({ position: { line: 0, character: 0 }, message: text(message), severity: 2 });
+    }
+    return { status: 'done', hover: contents, definitions, diagnostics: diagnostics.slice(0, 64) };
   } finally {
     clearTimeout(timer);
     stop();

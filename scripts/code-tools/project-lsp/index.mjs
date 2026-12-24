@@ -15,13 +15,14 @@ export async function createIndex(language) {
   const parser = new Parser();
   const wasm = import.meta.resolve('@lumis-sh/wasm-' + language + '/tree-sitter-' + language + '.wasm');
   parser.setLanguage(await Language.load(fileURLToPath(wasm)));
-  const symbols = [];
-  const analysis = language === 'sql' ? sqlAnalysis(symbols) : semantics(language, symbols);
+  const symbols = [], libraries = new Map();
+  const analysis = language === 'sql' ? sqlAnalysis(symbols, libraries) : semantics(language, symbols, libraries);
   let types;
   let active;
   let remaining = 500000;
 
-  function open({ uri, text }) {
+  function open({ uri, text, library }) {
+    if (library) libraries.set(uri, library);
     const tree = parser.parse(text);
     if (!tree) throw Error('Parse cancelled');
     const diagnostics = [];
@@ -49,7 +50,7 @@ export async function createIndex(language) {
             const end = Math.max(decl.name.endIndex, decl.end ?? 0);
             const header = text.slice(node.startIndex, Math.min(end, node.startIndex + 180)).replace(/\s+/gu, ' ').trim();
             const record = { name, key, owner, local, uri, range: range(decl.name), header,
-              at: decl.name.startIndex, kind: decl.kind };
+              at: decl.name.startIndex, start: node.startIndex, end: node.endIndex, kind: decl.kind };
             analysis?.capture(record, node);
             if (record.parameter && parent?.fn?.params?.length < 24) parent.fn.params.push(record);
             symbols.push(record);
@@ -91,7 +92,9 @@ export async function createIndex(language) {
     const key = fold(language, source.slice(from, to));
     if (!partial && !key) return [];
     const qualifier = /(\$?[\p{ID_Continue}]+)(?:\.|::|->|\?->|\$|:)$/u.exec(source.slice(Math.max(0, from - 140), from))?.[1];
-    const owner = qualifier && fold(language, qualifier);
+    const module = ['php', 'powershell'].includes(language) &&
+      /([\p{ID_Continue}]+)\\$/u.exec(source.slice(Math.max(0, from - 140), from))?.[1];
+    const owner = module ? fold(language, module) : qualifier && fold(language, qualifier);
     const offset = active.starts[line] + character;
     let matches = symbols.filter(s => (partial ? s.key.startsWith(key) : s.key === key) &&
       (!s.local || (s.uri === active.uri && offset >= s.local.start && offset < s.local.end)));
@@ -112,6 +115,11 @@ export async function createIndex(language) {
     return matches.sort((a, b) => Number(!!b.local) - Number(!!a.local));
   }
 
+  function detail(s) {
+    const lib = libraries.get(s.uri);
+    const origin = lib ? lib.id + '@' + lib.version + ' · ' : '';
+    return origin + (types?.detail(s) ?? s.header);
+  }
   return {
     open,
     diagnostics() {
@@ -123,15 +131,15 @@ export async function createIndex(language) {
     complete(params) {
       const items = new Map();
       for (const s of lookup(params, true)) {
-        const { name, header } = s;
-        if (!items.has(name)) items.set(name, { label: name, insertText: name, detail: types?.detail(s) ?? header });
+        const { name } = s;
+        if (!items.has(name)) items.set(name, { label: name, insertText: name, detail: detail(s) });
         if (items.size === 128) break;
       }
       return [...items.values()];
     },
     definitions: params => lookup(params, false).filter(s => s.uri && s.range).slice(0, 32).map(({ uri, range }) => ({ uri, range })),
     hover(params) {
-      const value = lookup(params, false).slice(0, 8).map(s => types?.detail(s) ?? s.header).join('\n');
+      const value = lookup(params, false).filter((s, i) => !s.variants || !i).slice(0, 8).map(detail).join('\n');
       return value ? { contents: { kind: 'plaintext', value } } : null;
     },
   };

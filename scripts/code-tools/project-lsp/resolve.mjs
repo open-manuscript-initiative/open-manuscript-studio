@@ -5,7 +5,7 @@ import { fold } from './languages.mjs';
 // separately for each call so two uses of an identity function cannot pollute
 // each other's results. Cycles, unsupported expressions and budget limits fail
 // closed instead of being assigned the type of the first matching declaration.
-export function resolver(language, symbols, { checks, branches, modules, guards, readers }, [integer, real, string, , nil]) {
+export function resolver(language, symbols, { checks, branches, modules, guards, readers, libraries, imports, writes }, [integer, real, string, , nil]) {
   const names = new Map(), owners = new Set(), parents = new Map(), fieldsByOwner = new Map();
   const key = name => fold(language, name);
   for (const s of symbols) {
@@ -21,6 +21,12 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
     if (s.kind === 'type') owners.add(s.key);
     if (s.base) parents.set(s.key, s.base);
   }
+  const packages = new Map();
+  for (const [uri, lib] of libraries) {
+    const name = key(lib.id);
+    if (!packages.has(name)) packages.set(name, new Set());
+    packages.get(name).add(uri);
+  }
   let remaining = 100000;
   const stack = new Set();
   // Per-request structural types. Intern an instantiation separately for each
@@ -32,8 +38,35 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
     shapes.set(id, { kind, fields, env, owner, uri });
     return id;
   }
-  function display(type) {
-    return type?.replace(/#\d+/g, id => shapes.get(id)?.kind ?? '?');
+  // A union inside an array or a generic is one element type, not a
+  // top-level choice of two malformed container names.
+  function alternatives(type) {
+    if (!type) return [];
+    if (!type.includes(' | ')) return [type];
+    const parts = [];
+    let start = 0, depth = 0;
+    for (let i = 0; i < type.length; i++) {
+      if ('<{('.includes(type[i])) depth++;
+      if ('>})'.includes(type[i])) depth--;
+      if (depth === 0 && type.startsWith(' | ', i)) {
+        parts.push(type.slice(start, i));
+        start = i + 3;
+      }
+    }
+    parts.push(type.slice(start));
+    return parts;
+  }
+  function display(type, depth = 0) {
+    if (!type) return;
+    return type.replace(/#\d+/g, id => {
+      const row = shapes.get(id);
+      if (!row) return '?';
+      if (depth >= 2 || !row.fields.length || remaining < 1000) return row.kind;
+      const fields = row.fields.slice(0, 4).map(f =>
+        f.name + ': ' + (display(infer(f, row.env), depth + 1) ?? '?'));
+      if (row.fields.length > 4) fields.push('…');
+      return row.kind + ' { ' + fields.join(', ') + ' }';
+    }).slice(0, 384);
   }
   function narrowed(name, uri, offset) {
     const facts = guards.get(name);
@@ -45,11 +78,16 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
   function visible(name, uri, offset) {
     const items = names.get(name) ?? [];
     if ((remaining -= items.length + 1) < 0) return [];
-    const candidates = items.filter(s => (!s.local || (s.uri === uri && s.local.start <= offset && offset < s.local.end)) &&
+    const candidates = items.filter(s => !(language === 'lua' && s.owner && !s.local) &&
+      (!s.local || (s.uri === uri && s.local.start <= offset && offset < s.local.end)) &&
       (s.kind !== 'variable' || s.uri !== uri || s.owner || s.at <= offset));
     const local = candidates.filter(s => s.local);
     const same = candidates.filter(s => s.uri === uri);
-    const pool = local.length ? local : same.length ? same : candidates;
+    const pkg = libraries.get(uri);
+    const siblings = pkg && candidates.filter(s => libraries.get(s.uri)?.id === pkg.id);
+    const project = candidates.filter(s => !libraries.has(s.uri));
+    const pool = local.length ? local : same.length ? same : siblings?.length ? siblings : project.length ? project :
+      language === 'lua' ? [] : candidates;
     const earlier = pool.filter(s => s.kind === 'variable' && s.uri === uri && s.at <= offset);
     const current = earlier.at(-1);
     if (!current) return pool;
@@ -60,7 +98,22 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
     if (!branch.alternative && prior) choices.unshift(prior);
     return choices;
   }
+  function fromPackage(name, matches) {
+    if (!name) return [];
+    const files = packages.get(key(name));
+    if (!files || (remaining -= matches.length) < 0) return [];
+    return matches.filter(s => files.has(s.uri) && !s.local && (!s.owner || s.owner === key(name)));
+  }
   function members(type, matches, prefix, partial = false) {
+    if (type?.startsWith('package:')) return fromPackage(type.slice(8), matches);
+    const choices = alternatives(type);
+    if (choices.length > 1) {
+      // Only offer fields that exist on all alternatives. Retain each
+      // source location and merge their types in details.
+      const sets = choices.map(t => members(t, matches, prefix, partial));
+      const common = sets.map(items => new Set(items.map(item => item.key)));
+      return sets.flat().filter(item => common.every(set => set.has(item.key)));
+    }
     if (!type) return [];
     const selected = new Map(), record = shapes.get(type);
     const accepts = name => partial ? name.startsWith(prefix) : name === prefix;
@@ -78,6 +131,9 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
       seen.add(owner);
       if ((remaining -= matches.length) < 0) break;
       for (const s of matches) {
+        // A table's fields come from the current value. Reusing the variable
+        // name must not resurrect fields from a previous table literal.
+        if (record && language === 'lua' && s.kind === 'variable') continue;
         if (s.owner !== owner || s.local || (language === 'ruby' && s.key.startsWith('@')) || (record?.uri && s.uri !== record.uri)) continue;
         const value = params && s.declared ? { ...s, declared: substitute(s.declared, new Map(params.map((p, j) => [p, args[j]]))) } : s;
         if (!selected.has(s.key)) selected.set(s.key, [value]);
@@ -88,12 +144,17 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
   }
   function unique(values) {
     if (!values.length || values.some(t => !t)) return;
-    const union = [...new Set(values.flatMap(t => t.split(' | ')))].sort();
+    const union = [...new Set(values.flatMap(alternatives))].sort();
     const type = union.join(' | ');
     if (union.length <= 6 && type.length <= 128) return type;
   }
   function receiverType(receiver, s, env) {
+    if (receiver.namespace) return 'package:' + key(receiver.namespace);
     const name = receiver.ref;
+    const alias = imports.get(s.uri)?.get(name);
+    if (alias?.module) return 'package:' + key(alias.module);
+    if (language !== 'lua' && name && packages.has(name) && !names.get(name)?.some(m => m.uri === s.uri && m.kind === 'variable'))
+      return 'package:' + name;
     if (name === '$this' || name === 'self') return s.owner;
     if (language === 'lua' && name === 'string') return 'string';
     const type = evaluate(receiver, s, env);
@@ -104,20 +165,52 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
     return type;
   }
   function candidates(value, s, env) {
+    const alias = !value.receiver && imports.get(s.uri)?.get(value.ref);
+    const namespace = value.namespace ?? alias?.namespace;
+    if (namespace) return { receiver: 'package:' + key(namespace),
+      matches: fromPackage(namespace, names.get(key(alias?.name ?? value.ref)) ?? []) };
     if (!value.receiver) return { matches: visible(value.ref, s.uri, value.at) };
     const receiver = receiverType(value.receiver, s, env);
-    const matches = members(receiver, names.get(value.ref) ?? [], value.ref);
+    const base = value.safe ? alternatives(receiver).filter(t => t !== nil).join(' | ') : receiver;
+    const matches = members(base, names.get(value.ref) ?? [], value.ref);
     return { matches, receiver };
+  }
+  function updated(type, value, s, env, declarations) {
+    const record = shapes.get(type), changes = writes.get(value.ref);
+    if (!record || !changes || (remaining -= changes.length) < 0) return type;
+    const after = declarations.findLast(d => d.uri === s.uri)?.at ?? -1;
+    const fields = new Map(record.fields.map(f => [f.key, f]));
+    for (const change of changes) {
+      if (change.uri !== s.uri || change.at <= after || change.end > value.at) continue;
+      if (change.fn && (value.at < change.fn.start || value.at >= change.fn.end)) continue;
+      fields.set(change.key, change);
+    }
+    return shape(record.kind, [...fields.values()], record.env ?? env, record.owner, record.uri);
   }
   function evaluate(value, s, env) {
     if (!value || --remaining < 0) return;
     if (typeof value === 'string') return value;
     const sub = child => evaluate(child, s, env);
     if (value.module) {
-      const file = value.module.replaceAll('.', '/') + '.lua';
+      if (!/^[\w-]+(?:\.[\w-]+)*$/.test(value.module)) return;
+      const logical = value.module.replaceAll('.', '/');
+      const file = logical + '.lua';
       if ((remaining -= modules.size) < 0) return;
-      const hits = [...modules].filter(([uri]) => uri.endsWith('/' + file));
-      if (hits.length === 1) return shape('table', [], env, hits[0][1], hits[0][0]);
+      const hits = [...modules].filter(([uri]) => {
+        const lib = libraries.get(uri);
+        if (!lib) return uri.endsWith('/' + file) || uri.endsWith('/' + logical + '/init.lua');
+        if (value.module === lib.id) return [file, 'init.lua', logical + '/init.lua'].includes(lib.path);
+        return value.module.startsWith(lib.id + '.') && [file, file.slice(lib.id.length + 1)].includes(lib.path);
+      });
+      if (hits.length === 1) {
+        const [uri, exported] = hits[0];
+        if (exported.record) return evaluate(exported.record, { uri }, undefined);
+        if (!exported.owner) return;
+        const table = visible(exported.owner, uri, exported.at).findLast(m => m.uri === uri);
+        const type = table && infer(table);
+        const current = type && updated(type, { ref: exported.owner, at: exported.at }, { uri }, undefined, [table]);
+        return shape('table', shapes.get(current)?.fields ?? [], undefined, exported.owner, uri);
+      }
       return;
     }
     if (value.construct) {
@@ -136,13 +229,21 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
       return element(item) ? item : vector(language, [item], unique);
     }
     if (value.element) {
-      const type = sub(value.element), record = shapes.get(type);
-      if (record && value.index) {
-        const match = record.fields.find(f => f.key === key(value.index));
-        if (match) return infer(match, record.env);
+      const type = sub(value.element);
+      let index = value.index;
+      if (value.dynamic?.ref) {
+        const refs = visible(value.dynamic.ref, s.uri, value.dynamic.at);
+        if (refs.length === 1) index = refs[0].constant;
       }
-      if (language === 'r' && ['numeric', 'logical', 'character', 'integer'].includes(type)) return type;
-      return element(type);
+      return unique(alternatives(type).map(part => {
+        const record = shapes.get(part);
+        if (record) {
+          const fields = index !== undefined ? record.fields.filter(f => f.key === key(index)) : record.fields;
+          return unique(fields.map(f => infer(f, record.env)));
+        }
+        if (language === 'r' && ['numeric', 'logical', 'character', 'integer'].includes(part)) return part;
+        return element(part);
+      }));
     }
     if (value.op) {
       const numeric = t => language === 'julia' && t === 'Int' ? 'Int64' : t;
@@ -164,7 +265,7 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
     if (!value.args && !value.receiver) {
       const specific = narrowed(value.ref, s.uri, value.at);
       if (specific) return specific;
-      if (env?.has(value.ref)) return env.get(value.ref);
+      if (env?.has(value.ref)) return updated(env.get(value.ref), value, s, env, []);
     }
     const args = value.args?.map(sub);
     const { matches, receiver } = candidates(value, s, env);
@@ -179,7 +280,8 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
     } else {
       type = unique(overloads(matches, args, value.labels).map(m => infer(m, env, args, value.labels, value.slot)));
     }
-    return value.safe && receiver?.startsWith('?') ? unique([type, nil]) : type;
+    if (!value.args && !value.receiver) type = updated(type, value, s, env, matches);
+    return value.safe && (receiver?.startsWith('?') || alternatives(receiver).includes(nil)) ? unique([type, nil]) : type;
   }
   function overloads(matches, args, labels) {
     if (!args || matches.length < 2) return matches;
@@ -203,6 +305,11 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
     if (stack.size >= 32 || stack.has(s) || --remaining < 0) return;
     stack.add(s);
     try {
+      if (language === 'lua' && args && s.values?.length === 1 && s.values[0]?.ref && !s.values[0].args && !s.values[0].receiver) {
+        const target = s.values[0];
+        const functions = visible(target.ref, s.uri, target.at).filter(t => t.params);
+        if (functions.length) return unique(functions.map(f => infer(f, env, args, labels, slot)));
+      }
       if (s.parameter) return env?.get(s.key) ?? s.declared ?? evaluate(s.fallback, s, env);
       if (s.params) {
         const { ordered, generics, mismatch } = bind(language, s, args ?? [], labels);
@@ -273,6 +380,10 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
       return overloads(matches, args, call.labels).map(s => ({ ...s, callArgs: args, labels: call.labels }));
     },
     detail(s) {
+      if (s.variants) {
+        const types = unique(s.variants.map(item => infer(item)));
+        return s.name + ' · ' + (types ? 'inferred ' + display(types) : '?');
+      }
       if (s.kind === 'type') return s.header;
       const type = display(infer(s, undefined, s.callArgs, s.labels));
       return type ? s.header + ' · ' + (s.declared ? 'declared' : 'inferred') + ' ' + type : s.header + ' · ?';
@@ -280,10 +391,30 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
     select(matches, qualifier, uri, offset, partial, prefix, receiver) {
       if (qualifier || receiver) {
         const owner = receiverType(receiver ?? { ref: qualifier, at: offset }, { uri }, undefined);
-        const found = members(owner, matches, prefix, partial);
+        let found = members(owner, matches, prefix, partial);
+        if (alternatives(owner).length > 1) {
+          const groups = new Map();
+          for (const item of found) {
+            if (!groups.has(item.key)) groups.set(item.key, []);
+            groups.get(item.key).push(item);
+          }
+          found = found.map(item => ({ ...item, variants: groups.get(item.key) }));
+        }
         if (!owner || (!partial && found.length)) return found;
         return [...found, ...libraryItems(prefix, partial, owner)];
       }
+      const aliases = imports.get(uri);
+      const imported = [];
+      for (const [alias, target] of aliases ?? []) {
+        if (!target.name || !(partial ? alias.startsWith(prefix) : alias === prefix)) continue;
+        for (const m of fromPackage(target.namespace, names.get(key(target.name)) ?? []))
+          imported.push({ ...m, name: alias, key: alias, header: alias + ' · ' + m.header });
+      }
+      if (imported.length && !partial) return imported;
+      if (language === 'lua') matches = matches.filter(m => !libraries.has(m.uri) || m.uri === uri);
+      if (!partial && matches.some(m => !libraries.has(m.uri)))
+        matches = matches.filter(m => !libraries.has(m.uri));
+      if (imported.length) matches = [...imported, ...matches];
       const fact = narrowed(prefix, uri, offset);
       if (fact) return visible(prefix, uri, offset).map(s => ({ ...s, narrowed: fact }));
       if (!partial && matches.length && matches.every(s => s.kind === 'variable')) {
@@ -292,7 +423,7 @@ export function resolver(language, symbols, { checks, branches, modules, guards,
       if (partial) {
         // Prefer the latest accessible write for each spelling.
         matches = matches.filter(s => s.uri !== uri || s.kind !== 'variable' || s.owner || s.at <= offset);
-        matches.sort((a, b) => Number(b.uri === uri) - Number(a.uri === uri) || b.at - a.at);
+        matches.sort((a, b) => Number(libraries.has(a.uri)) - Number(libraries.has(b.uri)) || Number(b.uri === uri) - Number(a.uri === uri) || b.at - a.at);
       }
       if (prefix && (partial || !matches.length)) return [...matches, ...libraryItems(prefix, partial)];
       return matches;

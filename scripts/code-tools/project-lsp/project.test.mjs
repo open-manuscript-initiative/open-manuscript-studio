@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { guest } from '../guest.mjs';
-import { examples, semanticExamples } from './examples.mjs';
+import { examples, semanticExamples, packageExamples, pinnedSources } from './examples.mjs';
 import { extensions } from './languages.mjs';
 
 async function query(language, pairs, position, action = 'inspect') {
@@ -324,4 +324,106 @@ test('recursive default arguments and cyclical SQL views stop safely', async () 
   const cyclic = await query('sql', [['main.sql', 'SELECT v.score FROM v;'], ['view.sql',
     'CREATE VIEW v AS SELECT * FROM w; CREATE VIEW w AS SELECT * FROM v;']], 10);
   assert.deepEqual(cyclic.definitions, []);
+});
+
+for (const [id, ext, pkg, main, src, symbol, expected] of packageExamples) {
+  test(id + ' uses the selected package version for types, completion and navigation', async () => {
+    const files = pinnedSources(id, ext, pkg, main, src);
+    const result = await query(id, files, main.lastIndexOf('result') + 2);
+    assert.ok(result.hover.endsWith(' ' + expected), JSON.stringify(result));
+    assert.deepEqual(result.diagnostics, []);
+    const position = main.lastIndexOf(symbol) + 2;
+    const info = await query(id, files, position);
+    assert.deepEqual(info.definitions.map(d => d.index), [3], JSON.stringify(info));
+    assert.ok(info.hover.includes(pkg + '@2.0.0'));
+    const completion = await query(id, files, position, 'complete');
+    assert.ok(completion.items.some(i => i.label === symbol && i.detail.includes(pkg + '@2.0.0')), JSON.stringify(completion));
+    const switched = await query(id, pinnedSources(id, ext, pkg, main, src, '1.0.0'), position);
+    assert.deepEqual(switched.definitions.map(d => d.index), [2]);
+    assert.ok(switched.hover.includes(pkg + '@1.0.0'));
+    assert.ok(!switched.hover.endsWith(' ' + expected), switched.hover);
+  });
+}
+
+test('invalid pins, missing packages and unselected locks never select another version', async () => {
+  const main = 'result <- stats::score(3)';
+  const entry = ['main.R', main], lib = ['vendor/r/stats/2.0.0/stats.R', 'score <- function(x) "bad"'];
+  for (const [source, warning] of [
+    ['', 'Select omi.lock.json'],
+    ['{"types":{"r":{"stats":"3.0.0"}}}', 'Missing selected type sources'],
+    ['{"types":{"r":{"stats":"2.0.0","stats":"1.0.0"}}}', 'Invalid type package'],
+    ['{"types":{"r":{"stats":"^2.0.0"}}}', 'Invalid type package'],
+    ['{"types":{"r":{"../stats":"2.0.0"}}}', 'Invalid type package'],
+    ['{"types":{"r":{"stats":"https://example.invalid"}}}', 'Invalid type package'],
+    ['{', 'Invalid type package'],
+  ]) {
+    const files = source ? [entry, lib, ['omi.lock.json', source]] : [entry, lib];
+    const info = await query('r', files, main.indexOf('score') + 1);
+    assert.deepEqual(info.definitions, []);
+    assert.ok(info.diagnostics.some(d => d.message.startsWith(warning)), JSON.stringify(info));
+  }
+});
+
+test('pinned dependencies resolve transitive calls without mixing similarly named exports', async () => {
+  const main = 'result <- tools::convert(3)';
+  const files = [['main.R', main], ['omi.lock.json', '{"types":{"r":{"tools":"1.0.0","core":"2.0.0"}}}'],
+    ['vendor/r/tools/1.0.0/helpers.R', 'convert <- function(x) core::convert(x)'],
+    ['vendor/r/core/2.0.0/helpers.R', 'convert <- function(x) as.character(x)'],
+    ['project.R', 'convert <- function(x) 1L']];
+  const result = await query('r', files, 2);
+  assert.match(result.hover, /inferred character/);
+  const target = await query('r', files, main.indexOf('convert') + 1);
+  assert.deepEqual(target.definitions.map(d => d.index), [2]);
+});
+
+test('dynamic constant keys, property writes and alternative record types', async () => {
+  for (const [id, ext, source, type] of [
+    ['php', 'php', '<?php $r=[]; $r[\'id\']=2; $key=\'id\'; $result=$r[$key];', 'int'],
+    ['ruby', 'rb', 'row={}\nrow[:score]=2\nkey=:score\nresult=row[key]', 'Integer'],
+    ['lua', 'lua', 'local r={}\nr.score=42\nlocal key="score"\nlocal result=r[key]', 'number'],
+    ['julia', 'jl', 'r=Dict("x"=>1, "z"=>"a")\nk="x"\nresult=r[k]', 'Int64'],
+    ['powershell', 'ps1', '$r=@{}\n$r.Score=42\n$result=$r.Score', 'int'],
+    ['r', 'R', 'x <- list(a=1, b="x")\nx$score <- "ok"\nkey <- "score"\nresult <- x[[key]]', 'character'],
+    ['lua', 'lua', 'local x\nif flag then x={id=1,a=3} else x={id="ok"} end\nlocal result=x.id', 'number | string'],
+    ['lua', 'lua', 'local r={a=1,b="ok"}\nlocal result=r[unknown]', 'number | string'],
+    ['lua', 'lua', 'local r={a=1}\nr.a="new"\nlocal result=r.a\nr.a=5', 'string'],
+    ['lua', 'lua', 'local r={a=1}\nr.a="new"\nr={}\nlocal result=r.a', '?'],
+    ['lua', 'lua', 'local r={a=1}\nfunction f() r.a="new" end\nlocal result=r.a', 'number'],
+    ['lua', 'lua', 'local x\nif flag then x={id=1,a=3} else x={id="ok"} end\nlocal result=x.a', '?'],
+    ['ruby', 'rb', 'result=[[1,"s"]]', 'Array<Array<Integer | String>>'],
+  ]) {
+    const info = await query(id, [['main.' + ext, source]], source.indexOf('result') + 2);
+    assert.ok(info.hover.endsWith(' ' + type), source + ' ' + JSON.stringify(info));
+  }
+});
+
+test('only shared fields of a union are suggested and all source locations survive', async () => {
+  const main = 'local x\nif flag then x={id=1,info=3} else x={id="ok"} end\nprint(x.id)';
+  const files = [['main.lua', main]];
+  const position = main.lastIndexOf('id') + 1;
+  const info = await query('lua', files, position);
+  assert.equal(info.definitions.length, 2);
+  assert.match(info.hover, /number \| string/);
+  const completion = await query('lua', files, position, 'complete');
+  assert.deepEqual(completion.items.map(i => i.label), ['id']);
+  assert.match(completion.items[0].detail, /number \| string/);
+});
+
+test('SQL set expressions combine corresponding columns from independent scopes', async () => {
+  const sql = 'SELECT t.result FROM (SELECT score AS result FROM scores UNION ALL SELECT title AS val FROM titles) t;';
+  const result = await query('sql', [['main.sql', sql], ['tables.sql',
+    'CREATE TABLE scores(score INTEGER);CREATE TABLE titles(title TEXT);']], sql.indexOf('result') + 1);
+  assert.match(result.hover, /INTEGER \| TEXT/);
+  assert.deepEqual(result.diagnostics, []);
+});
+
+test('Lua export tables keep their fields and nested return types across package boundaries', async () => {
+  const main = 'local lib=require("stats")\nlocal result=lib.make(4).data.score';
+  const src = 'local function make(n) return {data={score=n}} end\nlocal M={make=make}\nreturn M';
+  const files = [['main.lua', main], ['vendor/lua/stats/1.0.0/init.lua', src], ['omi.lock.json', '{"types":{"lua":{"stats":"1.0.0"}}}']];
+  const info = await query('lua', files, main.indexOf('result') + 1);
+  assert.match(info.hover, /inferred number/);
+  const target = await query('lua', files, main.lastIndexOf('score') + 1);
+  assert.equal(target.definitions[0].index, 1);
+  assert.match(target.hover, /stats@1.0.0/);
 });

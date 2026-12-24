@@ -106,7 +106,48 @@ local value, result = calc.pair(42)
 
 A simple positive type test can narrow a variable within the tested branch. A new assignment invalidates that fact. Inspecting the active file also checks for supported argument, return, conversion and operator mismatches or ambiguous and missing SQL columns. These are advisory warnings. Select the relevant definitions and schemas first.
 
-The analysis is bounded and covers common language constructs. Runtime-generated members, external packages, complex control flow, implicit conversions and dynamic dispatch can leave types unknown or produce inaccurate suggestions. SQL inspection uses selected source declarations without connecting to a database. The SQL grammar can differ from SQLite and the R grammar recognizes constructs outside Studio's executable subset.
+The analyzer tracks simple field assignments, constant keys and nested records. For example, after `row.score = 42` in Lua, `row[key]` can resolve to `number` if `key` holds `"score"`. Replacing the whole table discards earlier fields. For alternatives with different shapes, completion offers fields shared by all shapes and inspection combines the possible field types. SQL set expressions combine corresponding projected column types.
+
+### External types from selected sources
+
+Rebuild the local tools image and pair again after updating Studio. For PHP, Ruby, PowerShell, Julia, R, Lua and SQL, supply the relevant library sources, declarations written in the source language or SQL schema files as project files. Use the same language ID as in the table below. Store the files under `vendor/<language>/<package>/<version>/` and pin a single exact version for each package in the `types` section of the root `omi.lock.json`. Existing `packages` and `python` sections can coexist with `types`.
+
+For example, put the following in `omi.lock.json`.
+
+```json
+{"types":{"lua":{"stats":"2.0.0"}}}
+```
+
+Save the following as `vendor/lua/stats/2.0.0/init.lua`.
+
+```lua
+local function make(n) return {data={score=n}} end
+local M={make=make}
+return M
+```
+
+In `main.lua`, use the module in a nested expression.
+
+```lua
+local lib = require("stats")
+local result = lib.make(4).data.score
+```
+
+In **Local tools**, check both the lock file and the matching source. The **External types** section lists active files, missing pins and excluded releases. Inspect `result` to see `number`, then inspect `score` to follow its declaration in `stats@2.0.0`. Selecting both releases of the same package still uses the pinned copy. A missing pin, invalid lock or absent release never activates an alternative vendor copy. To inspect an indirect dependency, pin it too and select its files. The active buffer itself always remains available.
+
+| Language ID | Example of a supported external reference |
+| --- | --- |
+| `php` | `use function Acme\score as calc` with package `Acme` |
+| `ruby` | `Stats.score(2)` with module `Stats` |
+| `powershell` | `Stats\Get-Score 3` with package `Stats` |
+| `julia` | `import Stats as S` followed by `S.score(2)` |
+| `r` | `stats::score(3)` |
+| `lua` | `require("stats")` with a selected `stats.lua` or `init.lua` |
+| `sql` | `SELECT s.score FROM stats.scores s` with table definitions in package `stats` |
+
+The lock is limited to 16,384 characters and 128 pins per language. Use a short package identifier matching the namespace or module and a three-part numeric version. The lock selects source copies for inspection only. Studio does not fetch packages, load binary extensions, invoke package managers or install these dependencies for execution. Ordinary project files remain available through the existing file selection.
+
+The analysis is bounded and covers common language constructs. Runtime-generated members, missing dependency declarations, complex control flow, implicit conversions and dynamic dispatch can leave types unknown or produce inaccurate suggestions. SQL inspection uses selected source declarations without connecting to a database. The SQL grammar can differ from SQLite and the R grammar recognizes constructs outside Studio's executable subset.
 
 Indexing stops at 500,000 syntax nodes or 16,384 symbols per request. Output is limited to 128 completion items, 32 links to definitions and 64 diagnostics. Each new lookup starts a clean process. The existing servers for the other nine modes keep their own analysis rules.
 

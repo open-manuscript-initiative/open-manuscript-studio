@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ clangd 
 COPY project-lsp/package*.json /opt/omi/project-lsp/
 RUN npm ci --prefix /opt/omi/project-lsp --omit=dev --ignore-scripts --no-audit --no-fund
 COPY project-lsp/compiler/*.java project-lsp/compiler/*.cs project-lsp/compiler/*.mjs /opt/omi/project-lsp/compiler/
-COPY project-lsp/resolve.mjs project-lsp/type-rules.mjs project-lsp/sql.mjs project-lsp/semantic.mjs project-lsp/compiler.mjs project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
+COPY project-lsp/packages.mjs project-lsp/resolve.mjs project-lsp/type-rules.mjs project-lsp/sql.mjs project-lsp/semantic.mjs project-lsp/compiler.mjs project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
 COPY --from=rust /opt/rust /opt/rust
 COPY --from=julia /usr/local/julia /usr/local/julia
 COPY --from=golang /usr/local/go /usr/local/go

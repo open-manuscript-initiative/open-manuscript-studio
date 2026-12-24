@@ -705,6 +705,11 @@ test('all runnable modes have an LSP and a custom server can replace a bundled p
   const pair = () => connectTools('f'.repeat(64), signal);
   assert.equal((await pair()).projectServers?.length, 10);
   assert.ok((await pair()).typeServers?.includes('r'));
+  assert.equal((await pair()).typePackages, true);
+  probe.typePackages = 'enabled';
+  await assert.rejects(pair(), /Incompatible/);
+  delete probe.typePackages;
+  assert.equal((await pair()).typePackages, false);
   const types = probe.typeServers;
   probe.typeServers = ['cpp'];
   await assert.rejects(pair(), /Incompatible/);
@@ -717,4 +722,22 @@ test('all runnable modes have an LSP and a custom server can replace a bundled p
     ['powershell', 'echo Get-To', 'Get-To'], ['r', 'x$total.val', 'total.val'], ['ruby', 'obj.done?', 'done?'],
     ['julia', 'Lib.change!', 'change!'], ['java', 'Calc.tot', 'tot'], ['php', 'echo $arg', '$arg'],
   ] as const) assert.equal(lspPrefix(language).exec(input)?.[0], prefix);
+});
+
+test('type-only lock entries keep JS and Python package selection independent', async () => {
+  const { packagePins } = await import('../src/model/projectPackages.ts');
+  const { typePackages } = await import('../scripts/code-tools/project-lsp/packages.mjs');
+  const types = { r: { stats: '2.0.0' } };
+  const lock = { language: 'json', name: 'omi.lock.json', source: JSON.stringify({ types }) };
+  assert.equal(packagePins([lock])?.size, 0);
+  assert.equal(packagePins([lock], true)?.size, 0);
+  lock.source = JSON.stringify({ types, python: { stats: '1.0.0' }, packages: { stats: '3.0.0' } });
+  assert.equal(packagePins([lock])?.get('stats')?.version, '3.0.0');
+  assert.equal(packagePins([lock], true)?.get('stats')?.version, '1.0.0');
+  const libs = [{ name: 'vendor/r/stats/1.0.0/old.R', source: '' }, { name: 'vendor/r/stats/2.0.0/new.R', source: '' }];
+  const active = typePackages('r', [lock, ...libs]);
+  assert.deepEqual([...active.libraries.keys()], [libs[1]!.name]);
+  assert.deepEqual(active.inactive, ['stats@1.0.0']);
+  assert.deepEqual(typePackages('r', [lock]).missing, ['stats@2.0.0']);
+  assert.ok(typePackages('r', [lock, lock, ...libs]).invalid);
 });

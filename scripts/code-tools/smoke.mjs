@@ -1,7 +1,7 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
-import { examples, semanticExamples } from './project-lsp/examples.mjs';
+import { examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
 import { container } from './bridge.mjs';
 
 async function check(language, pairs, action = 'run', position = 0) {
@@ -81,4 +81,12 @@ for (const [language, ext, source, lib, type, warning] of semanticExamples) {
   assert.ok(info.hover.endsWith('inferred ' + type), language + ' ' + info.hover);
   assert.ok(info.diagnostics.some(d => d.severity === 2 && d.message.includes(warning)), language + ' ' + warning);
   console.log(language, 'semantic lookup and diagnostic OK');
+}
+
+for (const [language, ext, pkg, main, src, symbol, type] of packageExamples) {
+  const files = pinnedSources(language, ext, pkg, main, src);
+  const info = await check(language, files, 'inspect', main.lastIndexOf(symbol) + 2);
+  assert.ok(info.hover.includes(pkg + '@2.0.0') && info.hover.endsWith(' ' + type), info.hover);
+  assert.deepEqual(info.definitions.map(d => d.index), [3]);
+  console.log(language, 'pinned package lookup OK');
 }

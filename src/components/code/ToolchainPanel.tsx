@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { packageLanguages, typePackages } from '../../../scripts/code-tools/project-lsp/packages.mjs';
 import { canRun } from './runtime/protocol';
 import { toolRuntimes } from '../../model/runRecord';
 import { codeTools } from '../../i18n/codeTools';
@@ -42,6 +43,9 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
   }
   const language = files[0]!.language;
   const engine = language === 'java' ? 'javac' : language === 'csharp' ? 'Roslyn' : language === 'python' ? 'Pyright' : undefined;
+  const packages = useMemo(() => tools?.pairing.projectServers?.includes(language) && packageLanguages.includes(language) &&
+    files.some(f => f.name === 'omi.lock.json' || f.name.startsWith('vendor/' + language + '/'))
+    ? typePackages(language, tools.files) : undefined, [tools, language, files]);
   const runtime = toolRuntimes.get(language);
   const supported = tools?.pairing.servers.includes(language);
   const rebuild = runtime && tools && !tools.pairing.compilers.includes(language);
@@ -81,6 +85,17 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
         {!tools.pairing.typeServers?.includes(language) ? copy.updateTypes :
           engine ? engine + ' · ' + copy.compilerTypes : copy.projectLsp}
       </p>}
+      {packages && <details open={packages.invalid || !!packages.missing.length || !!packages.excluded.size || !tools.pairing.typePackages}>
+        <summary>{copy.dependencies} · {packages.libraries.size}</summary>
+        {!tools.pairing.typePackages ? <p role="alert">{copy.updateTypes}</p> : <>
+          <p>{copy.pinHelp}</p>
+          {packages.invalid && <p role="alert">{copy.badPins}</p>}
+          {!!packages.missing.length && <p role="alert">{copy.missingTypes} · {packages.missing.join(', ')}</p>}
+          {!!packages.inactive.length && <p>{copy.inactiveTypes} · {packages.inactive.join(', ')}</p>}
+          {[...packages.libraries].map(([path, lib]) =>
+            <div key={path}><code>{lib.id}@{lib.version} · {lib.path}</code></div>)}
+        </>}
+      </details>}
       {supported ? <label><input type="checkbox" checked={tools.lsp} disabled={!valid || busy}
         onChange={event => enable(event.target.checked)} />{copy.complete}</label> : <p>{!rebuild && (runtime || canRun(language)) ? copy.updateLsp : copy.noServer}</p>}
     </>}

@@ -20,7 +20,7 @@ function union(types) {
   if (values.length <= 6) return values.join(' | ');
 }
 
-export function sqlAnalysis(symbols) {
+export function sqlAnalysis(symbols, libraries) {
   const scopes = [], byId = new Map(), views = new Map();
   let current, budget = 100000;
   function reference(n) {
@@ -71,11 +71,37 @@ export function sqlAnalysis(symbols) {
       if (parent?.type === 'cte') scope.parent?.ctes.set(key(first(parent)), scope);
       if (parent?.type === 'create_view') {
         const name = key(field(parent.namedChildren.find(c => c.type === 'object_reference'), 'name'));
-        if (name) views.set(name, scope);
+        const library = libraries.get(uri);
+        if (name) {
+          if (library) views.set(library.id.toLowerCase() + '.' + name, scope);
+          if (!library || !views.has(name)) views.set(name, scope);
+          else if (libraries.has(views.get(name)?.uri)) views.set(name, null);
+        }
       }
       if (parent?.type === 'relation' && scope.parent) {
         const source = scope.parent.sources.find(s => s.at === parent.startIndex);
         if (source) source.query = scope;
+      }
+      return;
+    }
+    if (n.type === 'set_operation') {
+      const current = byId.get(n.parent.id);
+      if (current) byId.set(n.id, current);
+      return;
+    }
+    if (n.parent?.type === 'set_operation' && (n.type === 'select' || n.type === 'from')) {
+      const outer = byId.get(n.parent.id);
+      if (!outer) return;
+      outer.arms ??= [];
+      if (n.type === 'select') {
+        const part = { start: n.startIndex, end: n.endIndex, uri, sources: [], refs: [], columns: [], ctes: new Map(), parent: outer };
+        outer.arms.push(part);
+        scopes.push(part);
+      }
+      const part = outer.arms.at(-1);
+      if (part) {
+        part.end = n.endIndex;
+        byId.set(n.id, part);
       }
       return;
     }
@@ -86,7 +112,7 @@ export function sqlAnalysis(symbols) {
     if (!scope) return;
     if (n.type === 'relation') {
       const table = key(field(first(n), 'name'));
-      scope.sources.push({ table, alias: key(field(n, 'alias')) || table, at: n.startIndex });
+      scope.sources.push({ table, schema: key(field(first(n), 'schema')), alias: key(field(n, 'alias')) || table, at: n.startIndex });
     } else if (n.type === 'field') scope.refs.push(reference(n));
     else if (n.parent.type === 'select_expression') {
       const value = field(n, 'value'), alias = field(n, 'alias');
@@ -108,13 +134,28 @@ export function sqlAnalysis(symbols) {
     function columns(scope, source, depth = 0) {
       if (!source || depth > 16 || --remaining < 0) return [];
       let query = source.query;
-      for (let q = scope, i = 0; !query && q && i < 16; ++i, q = q.parent) query = q.ctes.get(source.table);
-      query ??= views.get(source.table);
-      if (!query) return schemas.get(source.table) ?? [];
+      for (let q = scope, i = 0; !query && !source.schema && q && i < 16; ++i, q = q.parent) query = q.ctes.get(source.table);
+      const schema = source.schema || libraries.get(scope.uri)?.id.toLowerCase();
+      if (schema) query ??= views.get(schema + '.' + source.table);
+      if (!source.schema) query ??= views.get(source.table);
+      if (!query) {
+        const list = schemas.get(source.table) ?? [];
+        if (source.schema) return list.filter(c => libraries.get(c.uri)?.id.toLowerCase() === source.schema);
+        const sibling = libraries.get(scope.uri);
+        const preferred = list.filter(c => libraries.get(c.uri)?.id === sibling?.id);
+        return preferred.length ? preferred : list;
+      }
       if (query.expanded) return query.expanded;
       if (pending.has(query)) return [];
       pending.add(query);
       const result = [];
+      if (query.arms?.length) {
+        const arms = query.arms.map(arm => columns(query, { query: arm }, depth + 1));
+        if (arms.every(a => a.length === arms[0].length)) {
+          for (let i = 0; i < arms[0].length && (remaining -= arms.length) > 0; ++i)
+            result.push({ ...arms[0][i], declared: undefined, alternatives: arms.map(a => a[i]) });
+        }
+      }
       for (const col of query.columns) {
         if (--remaining < 0) break;
         if (!col.star) result.push(col);
@@ -166,7 +207,7 @@ export function sqlAnalysis(symbols) {
       if (col.declared) return col.declared;
       if (pending.has(col) || pending.size >= 24) return;
       pending.add(col);
-      try { return evaluate(col.expr, col.scope); } finally { pending.delete(col); }
+      try { return col.alternatives ? union(col.alternatives.map(infer)) : evaluate(col.expr, col.scope); } finally { pending.delete(col); }
     }
     return {
       select(matches, table, uri, offset, partial, name) {
@@ -194,7 +235,7 @@ export function sqlAnalysis(symbols) {
             const hits = candidates(q, ref.table, ref.name);
             if (hits.length === 1) continue;
             const sources = q.sources.filter(s => !ref.table || ref.table === s.alias);
-            if (!sources.length || sources.some(s => !schemas.has(s.table)) || !ref.name) continue;
+            if (!sources.length || sources.some(s => !schemas.has(s.table) || (s.schema && !columns(q, s).length)) || !ref.name) continue;
             if (!ref.table && (q.parent || q.columns.some(c => c.alias && c.key === ref.name))) continue;
             if (remaining > 0) messages.push({ range: ref.range, message: (hits.length ? 'Ambiguous' : 'Unknown') + ' column ' + ref.name });
           }

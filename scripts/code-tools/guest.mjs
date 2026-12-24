@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { runners, prepareGo } from './runners.mjs';
+import { packageLanguages } from './project-lsp/packages.mjs';
 import { analyze, combine, installed } from './project-lsp/compiler.mjs';
 import { inspect } from './lsp.mjs';
 
@@ -49,7 +50,8 @@ export async function guest(job, root) {
   if (job.action === 'probe') return {
     version: 1, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
-    typeServers: [...installed(), 'php', 'ruby', 'powershell', 'julia', 'lua', 'r', 'sql'].filter(id => servers[id] === 'project'),
+    typePackages: true,
+    typeServers: [...installed(), ...packageLanguages].filter(id => servers[id] === 'project'),
   };
   validate(job);
   const { files, language } = job;

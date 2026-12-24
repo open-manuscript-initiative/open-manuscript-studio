@@ -2816,22 +2816,31 @@ test('project LSP replaces a complete PowerShell verb prefix and navigates to a 
     const job = req.postDataJSON();
     calls.push(job.action);
     if (job.action === 'probe') return route.fulfill({ headers, json: {
-      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'], typeServers: ['powershell'],
+      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'], typeServers: ['powershell'], typePackages: true,
     } });
-    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'omi.lock.json',
+      'vendor/powershell/Stats/1.0.0/stats.ps1', 'vendor/powershell/Stats/2.0.0/stats.ps1']);
     if (job.action === 'complete') return route.fulfill({ headers, json: { status: 'done',
       items: [{ label: 'Get-Total', insert: 'Get-Total', detail: 'function Get-Total' }] } });
-    return route.fulfill({ headers, json: { status: 'done', hover: 'function Get-Total',
-      definitions: [{ index: 1, position: { line: 0, character: 9 } }], diagnostics: [] } });
+    return route.fulfill({ headers, json: { status: 'done', hover: 'Stats@2.0.0 · function Get-Total',
+      definitions: [{ index: 3, position: { line: 0, character: 9 } }], diagnostics: [] } });
   });
-  await createProject(page, [['main.ps1', 'Get-To'], ['calc.ps1', 'function Get-Total { 42 }'], ['omit.ps1', 'Get-Other']]);
+  await createProject(page, [['main.ps1', 'Get-To'], ['omi.lock.json', '{"types":{"powershell":{"Stats":"2.0.0"}}}'],
+    ['vendor/powershell/Stats/1.0.0/stats.ps1', 'function Get-Total { "str" }'], ['vendor/powershell/Stats/2.0.0/stats.ps1', 'function Get-Total { 42 }'],
+    ['omit.ps1', 'Get-Other']]);
   const { code, dialog } = controls(page);
   await dialog.getByRole('button', { name: 'Set up local run' }).click();
   await dialog.getByLabel('Pairing key').fill('e'.repeat(64));
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
   const panel = dialog.locator('.code-local').filter({ hasText: 'OMI Project LSP' });
   await expect(panel).toContainText('Declared and inferred types');
-  await panel.getByLabel('calc.ps1').check();
+  await panel.getByLabel('omi.lock.json').check();
+  await expect(panel).toContainText('Missing selected sources');
+  await panel.getByLabel('vendor/powershell/Stats/1.0.0/stats.ps1').check();
+  await expect(panel).toContainText('Excluded versions');
+  await panel.getByLabel('vendor/powershell/Stats/2.0.0/stats.ps1').check();
+  await expect(panel).toContainText('Stats@2.0.0 · stats.ps1');
+  await expect(panel).not.toContainText('Missing selected sources');
   await panel.getByLabel('Use LSP on Ctrl+Space').check();
   expect(calls).toEqual(['probe']);
   await code.press('Control+End');
@@ -2839,8 +2848,8 @@ test('project LSP replaces a complete PowerShell verb prefix and navigates to a 
   await dialog.locator('.cm-completionLabel').filter({ hasText: /^Get-Total$/ }).first().click();
   await expect(code).toHaveText('Get-Total');
   await panel.getByRole('button', { name: 'Inspect at cursor' }).click();
-  await expect(panel.locator('pre')).toContainText('function Get-Total');
-  await panel.getByRole('button', { name: /calc.ps1/ }).click();
-  await expect(dialog.getByLabel('File name')).toHaveValue('calc.ps1');
+  await expect(panel.locator('pre')).toContainText('Stats@2.0.0 · function Get-Total');
+  await panel.getByRole('button', { name: /2.0.0.*stats.ps1/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('vendor/powershell/Stats/2.0.0/stats.ps1');
   expect(calls).toEqual(['probe', 'complete', 'inspect']);
 });

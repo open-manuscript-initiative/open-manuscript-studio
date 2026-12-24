@@ -25,20 +25,52 @@ const indexNodes = new Set(['element_reference', 'index_expression', 'subscript_
 const functions = new Set(['function_definition', 'function_declaration', 'method', 'method_declaration', 'function_statement']);
 const conditionals = new Set(['conditional_expression', 'conditional', 'ternary_expression', 'if', 'if_statement']);
 
-export function semantics(language, symbols) {
+export function semantics(language, symbols, libraries) {
   const types = literalNames[language];
   if (!types) return;
   const [integer, real, string, boolean, nil] = types;
   const key = name => fold(language, name);
   const checks = [], modules = new Map(), branches = new Map(), guards = new Map(), readers = new Map();
+  const writes = new Map(), imports = new Map();
   let activeUri, currentUri;
+  // Only a literal key or a reference to a known constant can identify
+  // a unique field. Do not equate x[key] with x["key"].
+  function literal(n) {
+    if (!n) return;
+    if (['integer', 'number', 'integer_literal', 'simple_symbol', 'hash_key_symbol'].includes(n.type)) return unquote(n);
+    if (!['string', 'encapsed_string', 'string_literal'].includes(n.type)) return;
+    const raw = small(n);
+    if (raw && /^(['"])[^'"\\$#]*\1$/.test(raw)) return unquote(n);
+  }
+  function unpack(n) {
+    while (n?.namedChildCount === 1 && !names.has(n.type) && !access.has(n.type) &&
+      !indexNodes.has(n.type) && !['string', 'string_literal', 'encapsed_string'].includes(n.type)) n = first(n);
+    return n;
+  }
+  function write(n, fn, uri) {
+    let lhs = field(n, 'left') ?? field(n, 'lhs'), rhs = field(n, 'right') ?? field(n, 'rhs') ?? field(n, 'value');
+    if (language === 'lua') { lhs = first(first(n)); rhs = first(last(n)); }
+    if (language === 'powershell') lhs = unpack(first(n));
+    if (language === 'julia') { lhs = first(n); rhs = last(n); }
+    if (!lhs || !rhs || (!access.has(lhs.type) && !indexNodes.has(lhs.type))) return;
+    if (language === 'r' && !['<-', '=', '<<-'].includes(small(n.child(1)))) return;
+    const target = first(lhs), name = unpack(last(lhs));
+    if (!names.has(target?.type) || !small(target)) return;
+    const label = access.has(lhs.type) ? small(last(lhs)) : literal(name);
+    if (!label || label.length > 128) return;
+    const id = key(small(target));
+    if (!writes.has(id)) writes.set(id, []);
+    if (writes.get(id).length >= 256) return;
+    writes.get(id).push({ uri, at: name.startIndex, end: n.endIndex, fn, key: key(label), name: label, header: label,
+      kind: 'variable', range: range(name), values: [expression(rhs)] });
+  }
   function record(n, entries, kind, depth) {
     const fields = [];
     for (const entry of entries.slice(0, 64)) {
       const name = field(entry, 'name') ?? field(entry, 'key') ??
         (entry.type === 'hash_entry' || entry.namedChildCount > 1 ? first(entry) : undefined);
       const label = unquote(name);
-      if (!label) continue;
+      if (!label || /[\p{Cc}]/u.test(label)) continue;
       fields.push({ name: label, key: key(label), kind: 'variable', header: label, range: range(name),
         uri: currentUri, at: name.startIndex, values: [expression(last(entry), depth + 1)] });
     }
@@ -70,7 +102,11 @@ export function semantics(language, symbols) {
       if (language === 'powershell' && ref.toLowerCase() === '$null') return nil;
       return { ref: key(ref), at: n.startIndex };
     }
-    if (type === 'object_creation_expression') return small(first(n));
+    if (type === 'object_creation_expression') {
+      const cls = small(first(n));
+      if (!cls) return;
+      return imports.get(currentUri)?.get(key(cls))?.name ?? cls.split('\\').at(-1);
+    }
     if (type === 'cast_expression') {
       const cast = small(first(n))?.replace(/^\[|\]$/g, '');
       if (cast?.toLowerCase() === 'pscustomobject') return { ...sub(last(n)), kind: 'PSCustomObject' };
@@ -79,7 +115,7 @@ export function semantics(language, symbols) {
     if (type === 'hash_literal_expression') return record(n, first(n)?.namedChildren ?? [], 'Hashtable', depth);
     if (type === 'hash') return record(n, n.namedChildren, 'Hash', depth);
     if (type === 'table_constructor' && (!n.namedChildCount || field(first(n), 'name'))) return record(n, n.namedChildren, 'table', depth);
-    if (type === 'array_creation_expression' && first(n)?.namedChildCount > 1) return record(n, n.namedChildren, 'array', depth);
+    if (type === 'array_creation_expression' && (!n.namedChildCount || first(n)?.namedChildCount > 1)) return record(n, n.namedChildren, 'array', depth);
     if (['array', 'array_creation_expression', 'vector_expression', 'table_constructor'].includes(type) ||
         (type === 'array_literal_expression' && n.namedChildCount > 1)) {
       return { list: n.namedChildren.slice(0, 32).map(sub) };
@@ -90,7 +126,8 @@ export function semantics(language, symbols) {
       if (language === 'julia' && ['Int', 'Int64', 'Float64', 'String', 'Bool'].includes(small(first(n)))) {
         return 'Vector<' + small(first(n)) + '>';
       }
-      return { element: sub(first(n)), index: unquote(index) };
+      const item = unpack(index);
+      return { element: sub(first(n)), index: literal(item), dynamic: names.has(item?.type) ? sub(item) : undefined };
     }
     if (type === 'field' || type === 'script_parameter_default') return sub(last(n));
     if (binaries.has(type) && n.namedChildCount >= 2) {
@@ -104,11 +141,15 @@ export function semantics(language, symbols) {
       const target = psMethod ? n.namedChild(1) : field(n, 'method') ?? field(n, 'name') ?? field(n, 'function') ?? first(n);
       const receiver = psMethod ? first(n) : field(n, 'receiver') ?? field(n, 'object');
       if (!target) return;
-      const qualified = ['dot_index_expression', 'method_index_expression', 'field_expression'].includes(target.type);
-      const name = small(qualified ? last(target) : target);
+      const qualified = ['dot_index_expression', 'method_index_expression', 'field_expression', 'namespace_operator', 'qualified_name'].includes(target.type);
+      let name = small(qualified ? last(target) : target);
+      let namespace;
+      if (['namespace_operator', 'qualified_name'].includes(target.type)) namespace = small(first(target));
+      if (language === 'powershell' && name?.includes('\\')) [namespace, name] = name.split('\\');
       if (!name) return;
       const args = field(n, 'arguments') ?? (last(n)?.id !== target.id ? last(n) : null);
       const nodes = args?.namedChildren.filter(a => !['comma', 'command_argument_sep'].includes(a.type)).slice(0, 48) ?? [];
+      if (language === 'julia' && name === 'Dict') return record(n, nodes, 'Dict', depth);
       const values = [], labels = [];
       let flag;
       for (const arg of nodes) {
@@ -127,7 +168,7 @@ export function semantics(language, symbols) {
       if (language === 'julia' && target.type === 'parametrized_type_expression') return name;
       const block = field(n, 'block');
       const map = block && name === 'map' && { param: small(first(field(block, 'parameters'))), body: sub(field(block, 'body')) };
-      return { ref: key(name), at: n.startIndex, args: values, labels, map,
+      return { ref: key(name), at: n.startIndex, args: values, labels, map, namespace,
         safe: type === 'nullsafe_member_call_expression' || small(field(n, 'operator')) === '&.',
         receiver: sub(receiver ?? (qualified ? first(target) : null)) };
     }
@@ -209,7 +250,10 @@ export function semantics(language, symbols) {
         }
       }
     }
-    if (value) s.values.push(expression(value));
+    if (value) {
+      s.constant = literal(unpack(value));
+      s.values.push(expression(value));
+    }
     if (s.parameter || !value) return;
     let child = n;
     for (let i = 0; i < 10 && child.parent; ++i, child = child.parent) {
@@ -227,6 +271,22 @@ export function semantics(language, symbols) {
   function visit(n, fn, uri, owner) {
     activeUri ??= uri;
     currentUri = uri;
+    if (!imports.has(uri)) imports.set(uri, new Map());
+    const aliases = imports.get(uri);
+    if (n.type === 'namespace_use_clause') {
+      const qualified = n.namedChildren.find(c => c.type === 'qualified_name');
+      const name = small(last(qualified)), alias = small(field(n, 'alias')) ?? name;
+      if (name && alias) aliases.set(key(alias), { name, namespace: small(first(qualified)) });
+    }
+    if (language === 'julia' && n.type === 'import_alias' && small(first(n)) && small(last(n)))
+      aliases.set(key(small(last(n))), { module: small(first(n)) });
+    if (language === 'julia' && n.type === 'selected_import' && small(first(n))) {
+      for (const arg of n.namedChildren.slice(1, 65)) {
+        const name = small(arg);
+        if (name) aliases.set(key(name), { name, namespace: small(first(n)) });
+      }
+    }
+    if (['assignment', 'assignment_expression', 'assignment_statement', 'binary_operator'].includes(n.type)) write(n, fn, uri);
     if (language === 'ruby' && owner && n.type === 'call' && ['attr_reader', 'attr_accessor'].includes(small(field(n, 'method')))) {
       if (!readers.has(owner)) readers.set(owner, new Set());
       for (const arg of field(n, 'arguments')?.namedChildren ?? []) readers.get(owner).add(unquote(arg));
@@ -244,7 +304,8 @@ export function semantics(language, symbols) {
     }
     if (language === 'lua' && n.type === 'return_statement' && n.parent?.type === 'chunk') {
       const exported = first(last(n));
-      if (exported?.type === 'identifier') modules.set(uri, small(exported));
+      if (exported?.type === 'identifier') modules.set(uri, { owner: small(exported), at: exported.startIndex });
+      if (exported?.type === 'table_constructor') modules.set(uri, { record: expression(exported) });
     }
     if (fn && ['return_statement', 'return', 'flow_control_statement'].includes(n.type) && (fn.returns ?? fn.values).length < 32) {
       if (language === 'lua' && last(n)?.type === 'expression_list') {
@@ -280,12 +341,13 @@ export function semantics(language, symbols) {
   }
 
   function receiverAt(token, name) {
+    currentUri = activeUri;
     for (let n = token, i = 0; n && i < 6; n = n.parent, i++) {
       if (!access.has(n.type) && !calls.has(n.type)) continue;
       const item = expression(n);
-      if (item?.ref === name) return item.receiver;
+      if (item?.ref === name) return item.namespace ? { namespace: item.namespace } : item.receiver;
     }
   }
 
-  return { capture, visit, callAt, receiverAt, resolve: () => resolver(language, symbols, { checks, branches, modules, guards, readers }, types) };
+  return { capture, visit, callAt, receiverAt, resolve: () => resolver(language, symbols, { checks, branches, modules, guards, readers, libraries, imports, writes }, types) };
 }
