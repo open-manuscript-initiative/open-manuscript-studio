@@ -2805,3 +2805,41 @@ test('updated local tools run each newly supported language only on request', as
     expect(jobs.shift()).toEqual({ action: 'run', language: id, files: [{ name: expect.stringMatching(new RegExp('\\.' + extension + '$')), source }] });
   }
 });
+
+test('project LSP replaces a complete PowerShell verb prefix and navigates to a selected definition', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'],
+    } });
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
+    if (job.action === 'complete') return route.fulfill({ headers, json: { status: 'done',
+      items: [{ label: 'Get-Total', insert: 'Get-Total', detail: 'function Get-Total' }] } });
+    return route.fulfill({ headers, json: { status: 'done', hover: 'function Get-Total',
+      definitions: [{ index: 1, position: { line: 0, character: 9 } }], diagnostics: [] } });
+  });
+  await createProject(page, [['main.ps1', 'Get-To'], ['calc.ps1', 'function Get-Total { 42 }'], ['omit.ps1', 'Get-Other']]);
+  const { code, dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('e'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const panel = dialog.locator('.code-local').filter({ hasText: 'OMI Project LSP' });
+  await panel.getByLabel('calc.ps1').check();
+  await panel.getByLabel('Use LSP on Ctrl+Space').check();
+  expect(calls).toEqual(['probe']);
+  await code.press('Control+End');
+  await code.press('Control+Space');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^Get-Total$/ }).first().click();
+  await expect(code).toHaveText('Get-Total');
+  await panel.getByRole('button', { name: 'Inspect at cursor' }).click();
+  await expect(panel.locator('pre')).toContainText('function Get-Total');
+  await panel.getByRole('button', { name: /calc.ps1/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('calc.ps1');
+  expect(calls).toEqual(['probe', 'complete', 'inspect']);
+});

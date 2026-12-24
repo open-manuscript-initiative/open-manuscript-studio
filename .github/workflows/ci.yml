@@ -44,6 +44,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test bundled project language servers over stdio
+        working-directory: scripts/code-tools/project-lsp
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+
       - name: Compile PO locales
         run: npm run i18n:po:compile
 

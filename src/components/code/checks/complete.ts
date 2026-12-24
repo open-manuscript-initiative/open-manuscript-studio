@@ -10,6 +10,17 @@ import type { CodeLanguage } from '../../../model/codeFiles';
 import { scripts, withinBudget, type ProjectFile } from './project';
 import { CheckSession } from './workerSession';
 
+// Replace the full typed name, including verb-noun commands and dotted R names.
+export function lspPrefix(language: CodeLanguage) {
+  switch (language) {
+    case 'powershell': return /[\p{ID_Continue}$-]*$/u;
+    case 'r': return /[\p{ID_Continue}.]*$/u;
+    case 'ruby': return /[\p{ID_Continue}@]*[?!]?$/u;
+    case 'julia': return /[\p{ID_Continue}]*!?$/u;
+    default: return /[\p{ID_Continue}$]*$/u;
+  }
+}
+
 export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean, local?: () => Toolchain | undefined) {
   const data = language === 'sql' || language === 'r';
   const script = scripts.includes(language) || language === 'python';
@@ -32,7 +43,7 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
       const options = await completeTools(tools, context.pos, controller.signal).catch(() => []);
       if (controller.signal.aborted || local?.() !== tools) return null;
       if (options.length) {
-        const from = context.matchBefore(/[\p{ID_Continue}$]*$/u)?.from ?? context.pos;
+        const from = context.matchBefore(lspPrefix(language))?.from ?? context.pos;
         return { from, options };
       }
     }

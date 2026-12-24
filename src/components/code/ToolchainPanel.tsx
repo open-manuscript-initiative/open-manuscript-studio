@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { canRun } from './runtime/protocol';
 import { toolRuntimes } from '../../model/runRecord';
 import { codeTools } from '../../i18n/codeTools';
 import { codeEditorCopy } from '../../i18n/codeEditor';
@@ -74,8 +75,9 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
         </label>)}
       </fieldset>}
       {!valid && <p role="alert">{copy.invalid}</p>}
+      {tools.pairing.projectServers?.includes(language) && <p>{copy.projectLsp}</p>}
       {supported ? <label><input type="checkbox" checked={tools.lsp} disabled={!valid || busy}
-        onChange={event => enable(event.target.checked)} />{copy.complete}</label> : <p>{copy.noServer}</p>}
+        onChange={event => enable(event.target.checked)} />{copy.complete}</label> : <p>{!rebuild && (runtime || canRun(language)) ? copy.updateLsp : copy.noServer}</p>}
     </>}
     {current?.pending ? <><span role="status">{copy.waiting}</span>
       <button type="button" onClick={() => { active.current?.abort(); active.current = null; show(undefined); }}>{code.stop}</button>

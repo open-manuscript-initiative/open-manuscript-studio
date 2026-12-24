@@ -1,0 +1,89 @@
+// The keys are Studio language IDs and the suffixes select sibling documents.
+// The active document always uses its explicit language, even before a rename.
+export const extensions = {
+  java: ['java'], csharp: ['cs'], php: ['php'], ruby: ['rb'], powershell: ['ps1', 'psm1'],
+  julia: ['jl'], python: ['py', 'pyw'], r: ['r'], lua: ['lua'], sql: ['sql'],
+};
+
+const field = (node, key) => node?.childForFieldName(key);
+const first = node => node?.firstNamedChild;
+const named = node => field(node, 'name');
+const typeDeclarations = new Set(['class_declaration', 'interface_declaration', 'enum_declaration',
+  'record_declaration', 'struct_declaration', 'class_definition', 'class', 'module_definition']);
+const functions = new Set(['function_definition', 'method_declaration', 'function_declaration',
+  'local_function_statement', 'method', 'singleton_method', 'constructor_declaration']);
+const variables = new Set(['variable_declarator', 'property_declaration', 'formal_parameter',
+  'parameter', 'simple_parameter', 'column_definition', 'enum_member_declaration']);
+
+function symbol(name, kind, end = name?.endIndex, owner) {
+  if (!name || name.isMissing || name.endIndex - name.startIndex > 128) return;
+  return { name, kind, end, owner };
+}
+
+// Only declaration nodes introduce candidates. Never scan arbitrary source
+// lines for identifiers or interpret import paths as additional files.
+export function declaration(id, node) {
+  const type = node.type;
+  if (typeDeclarations.has(type) || (id === 'ruby' && type === 'module')) {
+    return symbol(named(node), 'type');
+  }
+  if (id === 'julia') {
+    if (type === 'struct_definition') return symbol(first(first(node)), 'type');
+    const lhs = first(node);
+    if (type === 'function_definition') return symbol(first(first(lhs)), 'function', lhs?.endIndex);
+    if (type === 'assignment') {
+      if (lhs?.type === 'call_expression') return symbol(first(lhs), 'function', lhs.endIndex);
+      if (lhs?.type === 'identifier') return symbol(lhs, 'variable');
+    }
+    return;
+  }
+  if (id === 'r' && type === 'binary_operator') {
+    const lhs = field(node, 'lhs'), rhs = field(node, 'rhs');
+    if (lhs?.type !== 'identifier' || !rhs || !['<-', '=', '<<-'].includes(node.child(1)?.type)) return;
+    return rhs.type === 'function_definition' ? symbol(lhs, 'function', field(rhs, 'parameters')?.endIndex)
+      : symbol(lhs, 'variable');
+  }
+  if (id === 'powershell') {
+    if (type === 'function_statement') return symbol(first(node), 'function', node.namedChild(1)?.type === 'function_parameter_declaration'
+      ? node.namedChild(1).endIndex : first(node)?.endIndex);
+    if (type === 'script_parameter') return symbol(node.lastNamedChild, 'variable');
+    if (type === 'assignment_expression') {
+      let lhs = first(node);
+      while (lhs?.namedChildCount === 1) lhs = first(lhs);
+      if (lhs?.type === 'variable') return symbol(lhs, 'variable');
+    }
+    return;
+  }
+  if (id === 'sql' && ['create_table', 'create_view', 'create_function'].includes(type)) {
+    const ref = node.namedChildren.find(n => n.type === 'object_reference');
+    return symbol(named(ref), 'type');
+  }
+  if (functions.has(type)) {
+    const name = named(node);
+    const end = field(node, 'return_type')?.endIndex ?? field(node, 'parameters')?.endIndex;
+    if (id === 'lua' && name && name.type !== 'identifier') {
+      return symbol(name.lastNamedChild, 'function', end, first(name)?.text);
+    }
+    return symbol(name, 'function', end);
+  }
+  if (variables.has(type)) return symbol(named(node), 'variable', field(node, 'type')?.endIndex);
+  if (type === 'assignment' || type === 'assignment_expression') {
+    const lhs = field(node, 'left');
+    if (['identifier', 'variable_name', 'constant', 'instance_variable'].includes(lhs?.type)) return symbol(lhs, 'variable');
+  }
+  if (type === 'identifier' && ['parameters', 'method_parameters', 'variable_list'].includes(node.parent?.type)) {
+    return symbol(node, 'variable');
+  }
+}
+
+export function fold(id, name) {
+  return id === 'powershell' || id === 'sql' || (id === 'php' && !name.startsWith('$')) ? name.toLowerCase() : name;
+}
+
+export function wordPattern(id) {
+  if (id === 'powershell') return /[\p{ID_Continue}$-]/u;
+  if (id === 'r') return /[\p{ID_Continue}.]/u;
+  if (id === 'ruby') return /[\p{ID_Continue}@?!]/u;
+  if (id === 'julia') return /[\p{ID_Continue}!]/u;
+  return /[\p{ID_Continue}$]/u;
+}

@@ -12,7 +12,7 @@ node scripts/code-tools/smoke.mjs
 node scripts/code-tools/bridge.mjs https://studio.openmanuscript.org
 ```
 
-The smoke check starts real containers for 13 multi-file examples and nine language server checks. Every run example must print 42. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
+The smoke check starts real containers for 13 multi-file examples and checks all 19 runnable language modes for language server support. Every run example must print 42. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
 
 The bridge uses the local Docker socket on Linux and the Docker named pipe on Windows. Set `DOCKER_HOST` to the local Unix socket if it lives elsewhere, for example `unix:///run/user/1000/docker.sock` with rootless Docker. Remote TCP daemons are rejected.
 
@@ -31,15 +31,16 @@ Use the exact origin shown in **Local tools** for your installation, for example
 | C | GCC C17 with selected C units and headers | clangd |
 | C++ | G++ C++20 with selected .cpp, .cc and .c units compiled as C++ | clangd |
 | Rust | rustc, edition 2021, local modules and standard library | rust-analyzer |
-| Julia | Julia 1.10 with local includes and standard library | None by default |
-| Java | OpenJDK 17, selected Java sources, no annotation processing | Optional |
-| C# | .NET 10, C# 14 via Roslyn, selected .cs files | Optional |
+| Julia | Julia 1.10 with local includes and standard library | OMI Project LSP |
+| Java | OpenJDK 17, selected Java sources, no annotation processing | OMI Project LSP |
+| C# | .NET 10, C# 14 via Roslyn, selected .cs files | OMI Project LSP |
 | Go | Go 1.26, local packages and standard library, no cgo | gopls |
-| PHP | PHP 8.2 CLI | Optional |
-| Ruby | Ruby 3.1, gems disabled | Optional |
+| PHP | PHP 8.2 CLI | OMI Project LSP |
+| Ruby | Ruby 3.1, gems disabled | OMI Project LSP |
 | Shell | Bash 5.2 without startup files | bash-language-server |
-| PowerShell | PowerShell 7.6.11 for Linux without profiles | Optional |
+| PowerShell | PowerShell 7.6.11 for Linux without profiles | OMI Project LSP |
 | JSX and TSX | Node.js 24, esbuild 0.28.2, React and React DOM 19.2.8 | typescript-language-server |
+| Python, R, Lua and SQL | Existing in-browser engines | OMI Project LSP |
 | JavaScript and TypeScript | Existing in-browser engines | typescript-language-server |
 
 Use a source file with an appropriate extension as the entry point. The bridge has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
@@ -58,7 +59,24 @@ const Result = ({ value }: { value: number }) => <strong>{value}</strong>;
 console.log(renderToStaticMarkup(<Result value={42} />));
 ```
 
-The program's working directory for compiled languages and JSX/TSX is the selected project root. Other files on your device stay outside the container. A language marked **Optional** needs a separate language server installation for LSP features.
+The program's working directory for compiled languages and JSX/TSX is the selected project root. Other files on your device stay outside the container.
+
+## OMI Project LSP
+
+The image includes a local stdio language server for Java, C#, PHP, Ruby, PowerShell, Julia, Python, R, Lua and SQL. Rebuild the image and reconnect once to enable it. These language modes share a server implementation with a separate Tree-sitter grammar for each language. Python, R, Lua and SQL still run in the browser independently of pairing.
+
+For example, open `main.ps1` with `Get-To` and select `calc.ps1` containing `function Get-Total { 42 }`. Enable **Use LSP on Ctrl+Space** and complete the command. Choose **Inspect at cursor** on the completed name to see its declaration and follow the link to `calc.ps1`.
+
+Each request indexes the active buffer and selected files with matching extensions. It reads unsaved edits from the editor, ignores comments and strings as declaration sources, and reports syntax errors in the active file. It can show several candidate definitions for an ambiguous name. It uses syntax, simple local scopes and named owners. It does not evaluate code, resolve external packages, infer types, or implement full compiler name resolution. The SQL grammar can differ from SQLite and the R grammar recognizes constructs outside Studio's executable subset.
+
+Indexing stops at 500,000 syntax nodes or 16,384 symbols per request. Output is limited to 128 completion items, 32 links to definitions and 64 diagnostics. Each new lookup starts a clean process. The existing servers for the other nine modes keep their own analysis rules.
+
+To run the project server tests locally with Node.js 24 and no Docker daemon, use the repository root.
+
+```sh
+npm ci --prefix scripts/code-tools/project-lsp --ignore-scripts
+npm test --prefix scripts/code-tools/project-lsp
+```
 
 ## Boundaries
 
@@ -66,9 +84,9 @@ Keep the pairing key private. Anyone with the key and local access can submit jo
 
 The bridge accepts up to two concurrent jobs. Each uses the named local image with networking disabled, no host directory mount, a read-only root, temporary work and scratch space, a non-root user, dropped capabilities, 2 CPUs, 1 GiB memory and 128 processes. Allow 30 seconds for compilation and execution and 45 seconds for a language request. Output is capped at 64 KiB. Select up to 256 files, 256 KiB each, 4 MiB total, within the editor's path and request limits. Hidden paths and traversal are rejected. Only file names, text, language and the operation with any needed cursor position are sent to the local tools.
 
-## Add a language server
+## Add or replace a language server
 
-Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. For example, after installing Pyright in the image you can add this entry.
+Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. The value `"project"` selects the bundled project server for supported languages. For example, after installing Pyright in the image you can replace the existing Python entry with the following.
 
 ```json
 "python": ["pyright-langserver", "--stdio"]

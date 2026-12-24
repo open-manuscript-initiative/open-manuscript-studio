@@ -14,6 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ clangd 
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global typescript@5.9.3 typescript-language-server@4.3.4 bash-language-server@5.8.1 \
     && npm install --prefix /opt/omi esbuild@0.28.2 react@19.2.8 react-dom@19.2.8
+COPY project-lsp/package*.json /opt/omi/project-lsp/
+RUN npm ci --prefix /opt/omi/project-lsp --omit=dev --ignore-scripts --no-audit --no-fund
+COPY project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
 COPY --from=rust /opt/rust /opt/rust
 COPY --from=julia /usr/local/julia /usr/local/julia
 COPY --from=golang /usr/local/go /usr/local/go

@@ -45,7 +45,10 @@ function command(program, args, cwd) {
 }
 
 export async function guest(job, root) {
-  if (job.action === 'probe') return { version: 1, servers: Object.keys(servers), compilers };
+  if (job.action === 'probe') return {
+    version: 1, servers: Object.keys(servers), compilers,
+    projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
+  };
   validate(job);
   const { files, language } = job;
   const paths = files.map(file => join(root, file.name));

@@ -13,6 +13,8 @@ const en = {
   connected: 'Local tools connected', error: 'Check the pairing key, allowed origin, Docker image and local access.',
   files: 'Include other files', invalid: 'Check for duplicate paths, unsupported names or oversized files.',
   inspect: 'Inspect at cursor', complete: 'Use LSP on Ctrl+Space', none: 'No information at this position.',
+  projectLsp: 'OMI Project LSP searches declarations in selected sources and checks syntax. It does not infer types or load external packages.',
+  updateLsp: 'Rebuild the local image from the latest Studio checkout and reconnect to enable LSP for this language.',
   noServer: 'No language server registered for this language.', waiting: 'Waiting for local tools…',
   failed: 'The language server did not respond. Check the local tools installation.',
 };
@@ -31,6 +33,8 @@ const hu: typeof en = {
   connected: 'A helyi eszközök csatlakoztatva', error: 'Ellenőrizd a kulcsot, az engedélyezett címet, a Docker-képet és a helyi hozzáférést.',
   files: 'További fájlok bevonása', invalid: 'Ellenőrizd az ismétlődő útvonalakat, a fájlneveket és a méretkorlátokat.',
   inspect: 'Vizsgálat a kurzornál', complete: 'LSP-kiegészítés a Ctrl+Space billentyűkkel', none: 'A kurzornál nincs további információ.',
+  projectLsp: 'Az OMI Project LSP a kijelölt forrásfájlokban keres deklarációkat, és ellenőrzi a szintaxist. Típuskövetkeztetést nem végez, külső csomagokat nem tölt be.',
+  updateLsp: 'Az LSP használatához építsd újra a helyi Docker-képet a Stúdió friss forrásából, majd csatlakozz újra.',
   noServer: 'Ehhez a nyelvhez nincs beállított nyelvi szerver.', waiting: 'Várakozás a helyi eszközökre…',
   failed: 'A nyelvi szerver nem válaszolt. Ellenőrizd a helyi eszközök telepítését.',
 };
@@ -49,6 +53,8 @@ const de: typeof en = {
   connected: 'Lokale Werkzeuge verbunden', error: 'Schlüssel, erlaubten Ursprung, Docker-Image und lokalen Zugriff prüfen.',
   files: 'Weitere Dateien einbeziehen', invalid: 'Pfade, Dateinamen und Größenbeschränkungen prüfen.',
   inspect: 'Am Cursor prüfen', complete: 'LSP mit Strg+Leertaste', none: 'Keine Angaben an dieser Stelle.',
+  projectLsp: 'OMI Project LSP sucht Deklarationen in ausgewählten Quellen und prüft die Syntax. Es leitet keine Typen ab und lädt keine externen Pakete.',
+  updateLsp: 'Für LSP das lokale Docker-Image aus dem aktuellen Studio-Quellcode neu erstellen und die Verbindung erneut herstellen.',
   noServer: 'Für diese Sprache ist kein Sprachserver registriert.', waiting: 'Warten auf lokale Werkzeuge…',
   failed: 'Der Sprachserver antwortet nicht. Lokale Installation prüfen.',
 };

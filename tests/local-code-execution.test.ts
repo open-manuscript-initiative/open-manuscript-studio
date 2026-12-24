@@ -692,3 +692,24 @@ test('local language choices match the guest and preserve selected inputs in the
   }
   assert.deepEqual(requests, ['java', 'csharp', 'go', 'php', 'ruby', 'shell', 'powershell', 'jsx', 'tsx']);
 });
+
+test('all runnable modes have an LSP and a custom server can replace a bundled project server', async t => {
+  const { guest } = await import('../scripts/code-tools/guest.mjs');
+  const { connectTools, compiledLanguages } = await import('../src/components/code/runtime/toolchain.ts');
+  const { runnable } = await import('../src/components/code/runtime/protocol.ts');
+  const { lspPrefix } = await import('../src/components/code/checks/complete.ts');
+  const probe = await guest({ action: 'probe' });
+  assert.deepEqual(new Set(probe.servers), new Set([...runnable, ...compiledLanguages]));
+  const signal = new AbortController().signal;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(probe));
+  const pair = () => connectTools('f'.repeat(64), signal);
+  assert.equal((await pair()).projectServers?.length, 10);
+  probe.projectServers = probe.projectServers.filter((id: string) => id !== 'java');
+  assert.ok(!(await pair()).projectServers?.includes('java'));
+  probe.projectServers = ['unknown'];
+  await assert.rejects(pair(), /Incompatible/);
+  for (const [language, input, prefix] of [
+    ['powershell', 'echo Get-To', 'Get-To'], ['r', 'x$total.val', 'total.val'], ['ruby', 'obj.done?', 'done?'],
+    ['julia', 'Lib.change!', 'change!'], ['java', 'Calc.tot', 'tot'], ['php', 'echo $arg', '$arg'],
+  ] as const) assert.equal(lspPrefix(language).exec(input)?.[0], prefix);
+});

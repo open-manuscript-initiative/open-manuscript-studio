@@ -6,7 +6,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { key: string; compilers: string[]; servers: string[] };
+export type Pairing = { key: string; compilers: string[]; servers: string[]; projectServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -28,13 +28,14 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, servers, compilers } = await request(key, { action: 'probe' }, signal);
+  const { version, servers, compilers, projectServers = [] } = await request(key, { action: 'probe' }, signal);
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
-  if (version !== 1 || !valid(servers) || !valid(compilers)) throw Error('Incompatible toolchain');
+  if (version !== 1 || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
+      !projectServers.every(id => servers.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, servers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, servers, projectServers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 export function sources(files: ProjectFile[]) {

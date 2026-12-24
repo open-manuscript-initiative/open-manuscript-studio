@@ -1,6 +1,7 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
+import { examples } from './project-lsp/examples.mjs';
 import { container } from './bridge.mjs';
 
 async function check(language, pairs, action = 'run', position = 0) {
@@ -59,3 +60,13 @@ const shell = 'answer() { echo 42; }\nanswer';
 const symbol = await check('shell', [['main.sh', shell]], 'inspect', shell.lastIndexOf('answer') + 1);
 assert.ok(symbol.definitions.some(item => item.index === 0 && item.position.line === 0));
 console.log('shell symbol lookup OK');
+
+for (const [language, [ext, source, library, name]] of Object.entries(examples)) {
+  const files = [['main.' + ext, source], ['lib/calc.' + ext, library]];
+  const position = source.indexOf(name) + 2;
+  const info = await check(language, files, 'inspect', position);
+  assert.ok(info.hover.includes(name) && info.definitions.some(d => d.index === 1), language);
+  const completion = await check(language, files, 'complete', position);
+  assert.ok(completion.items.some(item => item.insert === name), language);
+  console.log(language, 'project definition and completion OK');
+}
