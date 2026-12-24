@@ -1,3 +1,4 @@
+import { runtimeCompletion } from './runtimeCompletion';
 import { completeTools, type Toolchain } from '../runtime/toolchain';
 import type { DataQuery, DataSymbol } from './dataSymbols';
 import { runBoundedLocalWorker, type LocalWorkerPort } from '../../../services/boundedLocalWorker';
@@ -21,11 +22,11 @@ export function lspPrefix(language: CodeLanguage) {
   }
 }
 
-export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean, local?: () => Toolchain | undefined) {
+export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean, local?: () => Toolchain | undefined, measured = 'Runtime') {
   const data = language === 'sql' || language === 'r';
   const script = scripts.includes(language) || language === 'python';
   const filesFor = (state: EditorState): ProjectFile[] => [{ language, name, source: state.doc.toString() }, ...(typeof siblings === 'function' ? siblings() : siblings)];
-  const suggest: CompletionSource = async context => {
+  const base: CompletionSource = async context => {
     if (!context.explicit) {
       if (!automatic) return null;
       const field = language === 'r' && context.matchBefore(/\$[\p{ID_Continue}.]*$/u);
@@ -91,6 +92,16 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
       }
       return options.length ? { from, options } : null;
     } finally { session.dispose(); }
+  };
+  const suggest: CompletionSource = async context => {
+    if (!automatic && !context.explicit) return null;
+    const runtime = runtimeCompletion(context, language, measured);
+    const result = await base(context);
+    if (context.aborted) return null;
+    if (!runtime) return result;
+    if (!result || result.from !== runtime.from) return runtime;
+    const labels = new Set(runtime.options.map(option => option.label));
+    return { ...runtime, options: [...runtime.options, ...result.options.filter(item => !labels.has(item.label))] };
   };
   return [autocompletion({ activateOnTyping: automatic, activateOnTypingDelay: 230 }),
     EditorState.languageData.of(() => [{ autocomplete: suggest }]), script ? functionHelp(filesFor, automatic) : []];

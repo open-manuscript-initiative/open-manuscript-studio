@@ -6,7 +6,7 @@ import { container } from './bridge.mjs';
 
 async function check(language, pairs, action = 'run', position = 0) {
   const files = pairs.map(([name, source]) => ({ name, source }));
-  const job = Buffer.from(JSON.stringify({ action, language, files, position }));
+  const job = Buffer.from(JSON.stringify({ action, language, files, position, completion: action === 'observe' }));
   const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000));
   assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
   return result;
@@ -94,5 +94,6 @@ for (const [language, ext, pkg, main, src, symbol, type] of packageExamples) {
 for (const [language, ext, source, first, second] of observationExamples) {
   const result = await check(language, [['main.' + ext, source]], 'observe', source.indexOf('result') + 2);
   assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
-  console.log(language, 'runtime types OK');
+  assert.ok(result.hints?.after > result.position && result.hints.until <= source.length, language);
+  console.log(language, 'runtime types and completion scope OK');
 }

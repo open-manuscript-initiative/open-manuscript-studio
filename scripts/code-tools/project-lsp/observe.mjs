@@ -54,7 +54,13 @@ function assignment(language, node, position) {
   const dollar = language === 'php' || language === 'powershell';
   if (dollar && !name.startsWith('$')) return;
   if (!identifier.test(dollar ? name.slice(1) : name)) return;
-  return { name, position: left.startIndex, end: statement.endIndex };
+  const block = statement.parent;
+  // Tree-sitter excludes the closing delimiter from a Lua block, a Ruby
+  // body or a PowerShell statement list. Include trailing space for typing.
+  const scope = ['block', 'statement_list', 'body_statement', 'block_body', 'then'].includes(block.type)
+    ? block.parent : block;
+  return { name, position: left.startIndex, end: statement.endIndex, until: !scope.parent ? scope.endIndex :
+    ['}', 'end'].includes(scope.lastChild?.type) ? scope.lastChild.startIndex : scope.endIndex };
 }
 
 function projection(term) {
@@ -69,8 +75,10 @@ function projection(term) {
   const value = term.childForFieldName('value');
   const label = term.childForFieldName('alias') ?? (value?.type === 'field' && value.childForFieldName('name'));
   if (!label || !identifier.test(label.text)) return;
+  const last = statement.lastNamedChild;
+  const order = last?.type === 'from' ? last.namedChildren.find(n => n.type === 'order_by') : undefined;
   return { name: label.text, position: label.startIndex, index, width: terms.length,
-    start: statement.startIndex, end: statement.endIndex };
+    start: statement.startIndex, order: order?.startIndex };
 }
 
 async function locate(language, source, position) {
@@ -82,8 +90,8 @@ async function locate(language, source, position) {
     tree = parser.parse(source);
     if (!tree) return;
     for (const offset of [position, position - 1]) {
-      if (offset < 0) continue;
-      let node = tree.rootNode.descendantForIndex(offset);
+      if (offset < 0 || offset >= source.length) continue;
+      let node = tree.rootNode.descendantForIndex(offset, offset + 1);
       for (let depth = 0; node && depth < 128; depth++, node = node.parent) {
         if (node.hasError || /comment|string|heredoc/.test(node.type)) break;
         const target = language === 'sql' ? node.type === 'term' && projection(node) : assignment(language, node, position);
@@ -93,20 +101,53 @@ async function locate(language, source, position) {
   } finally { tree?.delete(); parser.delete(); }
 }
 
-// Preserve implicit function returns. Emit only a type label on stderr, using
+// Preserve implicit function returns. Emit measurement metadata on stderr using
 // a fresh delimiter to separate probes from normal program output and warnings.
-function probe(language, name, mark) {
+// The completion request may also collect bounded identifier names. Never
+// stringify a property value or call a getter to discover its type.
+function probe(language, name, mark, completion) {
   const prefix = '"\\n' + mark + '"';
   switch (language) {
-    case 'php': return ';\\fwrite(\\STDERR,' + prefix + '.\\get_debug_type(' + name + ')."\\n");';
-    case 'ruby': return ';::STDERR.puts(' + prefix + '+(::Object.instance_method(:class).bind_call(' + name +
-      ').name || "anonymous"));' + name;
-    case 'lua': return ';io.stderr:write(' + prefix + ',type(' + name + '),"\\n");';
-    case 'r': return ';base::cat(' + prefix + ',if(base::is.object(' + name + ')) base::class(' + name +
-      ')[1L] else base::typeof(' + name + '),"\\n",sep="",file=base::stderr());base::invisible(' + name + ')';
-    case 'julia': return ';Base.println(Base.stderr,' + prefix + ',Base.nameof(Base.typeof(' + name + ')));' + name;
-    case 'powershell': return ';if($null -eq ' + name + '){[Console]::Error.WriteLine([Environment]::NewLine+"' + mark +
-      'null")}else{[Console]::Error.WriteLine([Environment]::NewLine+"' + mark + '"+' + name + '.GetType().Name)};';
+    case 'php': {
+      const fields = completion ? '.(static function($v){if(!\\is_object($v))return "";' +
+        '$c=new \\ReflectionObject($v);$s="";$n=0;' +
+        'foreach([$c->getProperties(\\ReflectionProperty::IS_PUBLIC),$c->getMethods(\\ReflectionMethod::IS_PUBLIC)] as $group)foreach($group as $m){' +
+        'if(++$n>48)break 2;if(!$m->isStatic() && \\preg_match("/^[a-zA-Z_][a-zA-Z_0-9]{0,63}$/D",$m->name))$s.="\\t".$m->name;}' +
+        'return $s;})(' + name + ')' : '';
+      return ';\\fwrite(\\STDERR,' + prefix + '.\\get_debug_type(' + name + ')' + fields + '."\\n");';
+    }
+    case 'ruby': {
+      const fields = completion ? '+ k.public_instance_methods(false).take(48).map(&:to_s)' +
+        '.grep(/\\A[A-Za-z_]\\w{0,62}[?!]?\\z/).map{|m| "\\t"+m}.join' : '';
+      return ';::STDERR.puts(' + prefix + '+(->(k){(k.name || "anonymous")' + fields +
+        '}).call(::Object.instance_method(:class).bind_call(' + name + ')));' + name;
+    }
+    case 'lua': {
+      const fields = completion ? ',(function(t) local s="" if type(t)=="table" then local n=0 for k in next,t do ' +
+        'n=n+1 if n>48 then break end if type(k)=="string" and #k<=64 and k:match("^[%a_][%w_]*$") then ' +
+        's=s.."\\t"..k end end end return s end)(' + name + ')' : '';
+      return ';io.stderr:write(' + prefix + ',type(' + name + ')' + fields + ',"\\n");';
+    }
+    case 'r': {
+      const fields = completion ? ',(function(x){n<-base::attr(x,"names",exact=TRUE);' +
+        'if(base::is.null(n))return("");n<-n[base::seq_len(base::min(48L,base::length(n)))];' +
+        'base::paste0("\\t",base::grep("^[[:alpha:]_][[:alnum:]_.]{0,63}$",n,value=TRUE),collapse="")})(' + name + ')' : '';
+      return ';base::cat(' + prefix + ',if(base::is.object(' + name + ')) base::class(' + name +
+        ')[1L] else base::typeof(' + name + ')' + fields + ',"\\n",sep="",file=base::stderr());base::invisible(' + name + ')';
+    }
+    case 'julia': {
+      const fields = completion ? ',(T -> (Base.isstructtype(T) && !(T <: Base.AbstractArray) && !(T <: Base.AbstractString) ? ' +
+        'Base.join(("\\t"*Base.string(k) for k in Base.Iterators.take(Base.fieldnames(T),48) if ' +
+        'Base.isidentifier(Base.string(k)))) : ""))(Base.typeof(' + name + '))' : '';
+      return ';Base.println(Base.stderr,' + prefix + ',Base.nameof(Base.typeof(' + name + '))' + fields + ');' + name;
+    }
+    case 'powershell': {
+      const fields = completion ? '+$(if(' + name + ' -is [System.Management.Automation.PSCustomObject]){' +
+        '[char]9 + ((' + name + '.PSObject.Properties.Name | Microsoft.PowerShell.Utility\\Select-Object -First 48 | ' +
+        'Microsoft.PowerShell.Core\\Where-Object {$_ -cmatch "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$"}) -join [char]9)}else{""})' : '';
+      return ';if($null -eq ' + name + '){[Console]::Error.WriteLine([Environment]::NewLine+"' + mark +
+        'null")}else{[Console]::Error.WriteLine([Environment]::NewLine+"' + mark + '"+' + name + '.GetType().Name' + fields + ')};';
+    }
     default: throw Error('Unsupported runtime');
   }
 }
@@ -138,9 +179,14 @@ async function sqlRows(files, target, record) {
     includeSql(db, files);
     const source = files[0].source;
     db.exec(source.slice(0, target.start));
-    const stmt = db.prepare(source.slice(target.start, target.end));
+    // SQLite compiles only the first statement. Its grammar also accepts
+    // tails (e.g. WHERE without FROM) the generic SQL parser may split off.
+    const stmt = db.prepare(source.slice(target.start));
+    target.until = target.start + stmt.sourceSQL.replace(/;$/, '').length;
     stmt.setReadBigInts(true);
     stmt.setReturnArrays(true);
+    // Edits to FROM, joins or predicates invalidate the observed projection.
+    target.after = target.order ?? target.until;
     if (stmt.columns().length !== target.width) throw Error('Ambiguous projection');
     for (const row of stmt.iterate()) {
       const v = row[target.index];
@@ -150,16 +196,24 @@ async function sqlRows(files, target, record) {
   } finally { db.close(); }
 }
 
-export async function observe({ language, files, position }, root, entry, command) {
+export async function observe({ language, files, position, completion }, root, entry, command) {
   const source = files[0].source;
   const target = await locate(language, source, position);
   if (!target) return unsupported;
   const counts = new Map();
   let total = 0, truncated = false;
-  function record(type) {
+  let shared;
+  function record(type, fields = []) {
     if (!typeName.test(type) || total >= 256 || (!counts.has(type) && counts.size >= 16)) {
       truncated = true;
       return false;
+    }
+    if (completion === true) {
+      // Intersect across samples, even if the runtime class label never changes.
+      const names = new Set(fields.slice(0, 48).filter(field => field.length <= 64 &&
+        (identifier.test(field) || (language === 'ruby' && /^[a-zA-Z_]\w*[?!]$/.test(field)) ||
+          (language === 'r' && /^[\p{L}_][\p{L}\p{N}_.]*$/u.test(field)))));
+      shared = shared ? shared.filter(member => names.has(member)) : [...names];
     }
     total++;
     counts.set(type, (counts.get(type) ?? 0) + 1);
@@ -169,7 +223,7 @@ export async function observe({ language, files, position }, root, entry, comman
     if (language === 'sql') await sqlRows(files, target, record);
     else {
       const mark = 'OMI' + randomBytes(12).toString('hex') + ':';
-      const code = probe(language, target.name, mark);
+      const code = probe(language, target.name, mark, completion === true);
       writeFileSync(entry, source.slice(0, target.end) + code + source.slice(target.end));
       const run = (program, args, cwd) => command(program, args, cwd, true);
       const result = language === 'julia' ? await run('julia', ['--startup-file=no', '--history-file=no', entry], root) :
@@ -179,10 +233,17 @@ export async function observe({ language, files, position }, root, entry, comman
       if (result.status !== 'done' && result.status !== 'overflow') return { status: 'failed' };
       const lines = result.output.split(/\r?\n/);
       lines.pop(); // ignore an incomplete final line on overflow
-      for (const line of lines) if (line.startsWith(mark) && !record(line.slice(mark.length))) break;
+      for (const line of lines) {
+        if (!line.startsWith(mark)) continue;
+        const [type, ...fields] = line.slice(mark.length).split('\t');
+        if (!record(type, fields)) break;
+      }
       if (result.status === 'overflow') truncated = true;
     }
     return { status: 'done', name: target.name, position: target.position, truncated,
+      ...(completion === true && total && !truncated && { hints: {
+        after: target.after ?? target.end, until: target.until, members: shared,
+      } }),
       types: [...counts].map(([name, count]) => ({ name, count })) };
   } catch { return { status: 'failed' }; }
 }

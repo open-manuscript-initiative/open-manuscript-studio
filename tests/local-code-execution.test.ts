@@ -763,14 +763,83 @@ test('runtime measurements require explicit support and validate the sample agai
   assert.deepEqual(await observeTools(connected, position, signal), {
     status: 'done', name: 'result', line: 2, types, truncated: false,
   });
-  assert.deepEqual(calls, [{ action: 'observe', language: 'lua', files: [{ name: 'main.lua', source: files[0]!.source }], position }]);
+  assert.deepEqual(calls, [{ action: 'observe', language: 'lua', completion: true, files: [{ name: 'main.lua', source: files[0]!.source }], position }]);
   for (const bad of [{ name: 'wrong' }, { position: -1 }, { types: [...types, ...types] },
     { types: [{ name: 'int\nother', count: 1 }] }, { types: [{ name: 'int', count: 257 }] }]) {
     data = { ...reply, ...bad };
     await assert.rejects(observeTools(connected, position, signal));
   }
+  const hints = { after: files[0]!.source.length, until: files[0]!.source.length, members: ['title'] };
+  for (const invalid of [{ after: 0 }, { until: hints.until + 1 }, { members: ['do()'] }, { members: ['a.b'] },
+    { members: Array(49).fill('title') }]) {
+    data = { ...reply, hints: { ...hints, ...invalid } };
+    await assert.rejects(observeTools(connected, position, signal));
+  }
+  data = { ...reply, hints, truncated: true };
+  assert.ok(!('hint' in await observeTools(connected, position, signal)));
   data = { version: 1, ...pairing, observationServers: ['java'] };
   await assert.rejects(connectTools(pairing.key, signal));
   data = { version: 1, ...pairing };
   assert.deepEqual((await connectTools(pairing.key, signal)).observationServers, []);
+});
+
+test('automatic suggestions use observed types in seven languages without contacting a bridge', async t => {
+  const { EditorState } = await import('@codemirror/state');
+  const { CompletionContext } = await import('@codemirror/autocomplete');
+  const { syntax } = await import('../src/components/code/codeLanguages.ts');
+  const { runtimeHints, runtimeCompletion, setRuntimeHint } = await import('../src/components/code/checks/runtimeCompletion.ts');
+  const network = t.mock.method(globalThis, 'fetch', async () => { throw Error('Unexpected request'); });
+  for (const [language, source, name, types, members, suffix, expected] of [
+    ['php', '<?php $book = load();', '$book', ['Book'], ['title'], '\n$book?->ti', 'title'],
+    ['php', '<?php $book = load();', '$book', ['string'], [], '\nstrl', 'strlen($book)'],
+    ['powershell', '$result = Get-Date', '$result', ['DateTime'], [], '\n$RESULT.Da', 'DayOfWeek'],
+    ['ruby', 'item = load()', 'item', ['String'], [], '\nitem.up', 'upcase'],
+    ['ruby', 'item = load()', 'item', ['String', 'Integer'], [], '\nitem.to_', 'to_s'],
+    ['julia', 'record = f()', 'record', ['Book'], ['title'], '\nrecord.ti', 'title'],
+    ['julia', 'record = f()', 'record', ['Array'], [], '\nlen', 'length(record)'],
+    ['lua', 'local row = read()', 'row', ['string'], [], '\nrow:up', 'upper'],
+    ['lua', 'local row = read()', 'row', ['table'], ['title'], '\nrow.ti', 'title'],
+    ['r', 'row <- read()', 'row', ['data.frame'], ['title'], '\nrow$ti', 'title'],
+    ['r', 'row <- read()', 'row', ['data.frame'], [], '\nnro', 'nrow(row)'],
+    ['sql', 'SELECT title AS result', 'result', ['TEXT'], [], ' ORDER BY up', 'upper(result)'],
+  ] as const) {
+    const hint = { name, types: [...types], members: [...members], after: source.length, until: source.length };
+    let state = EditorState.create({ doc: source, extensions: [runtimeHints, syntax(language)] });
+    state = state.update({ effects: setRuntimeHint.of(hint) }).state;
+    for (const ch of suffix) state = state.update({ changes: { from: state.doc.length, insert: ch } }).state;
+    const context = new CompletionContext(state, state.doc.length, false);
+    const result = runtimeCompletion(context, language, 'Runtime');
+    const item = result?.options.find(option => option.label === expected);
+    assert.ok(item, language + ' ' + suffix + ' ' + JSON.stringify(result));
+    assert.equal(item.apply, expected);
+    assert.equal(item.detail, 'Runtime · ' + name + ' · ' + types.join(' | '));
+    assert.ok(source.length <= result!.from);
+  }
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test('runtime completion respects scope, reassignments, comments, unions and invalidation', async () => {
+  const { EditorState } = await import('@codemirror/state');
+  const { CompletionContext } = await import('@codemirror/autocomplete');
+  const { syntax } = await import('../src/components/code/codeLanguages.ts');
+  const { runtimeHints, runtimeCompletion, setRuntimeHint } = await import('../src/components/code/checks/runtimeCompletion.ts');
+  const source = 'item = load()';
+  const hint = { name: 'item', types: ['String'], members: [], after: source.length, until: source.length };
+  const initial = EditorState.create({ doc: source, extensions: [runtimeHints, syntax('ruby')] });
+  const start = initial.update({ effects: setRuntimeHint.of(hint) }).state;
+  const suggest = (state: typeof start, suffix: string) => {
+    const next = state.update({ changes: { from: state.doc.length, insert: suffix } }).state;
+    return runtimeCompletion(new CompletionContext(next, next.doc.length, false), 'ruby', 'Runtime');
+  };
+  assert.ok(suggest(start, '\nitem.up'));
+  for (const text of ['.other\nitem.up', '\n# item.up', '\n"item.up', '\nother.up', '\nother.item.up',
+    '\nitem = 42\nitem.up', '\ndef f(item)\nitem.up', '\nend\nitem.up']) assert.equal(suggest(start, text), null, text);
+  const union = start.update({ effects: setRuntimeHint.of({ ...hint, types: ['Integer', 'String'] }) }).state;
+  assert.equal(suggest(union, '\nitem.up'), null);
+  const edit = start.update({ changes: { from: 7, to: 11, insert: 'new' } }).state;
+  assert.equal(suggest(edit, '\nitem.up'), null);
+  assert.equal(suggest(start.update({ effects: setRuntimeHint.of(undefined) }).state, '\nitem.up'), null);
+  const outside = EditorState.create({ doc: source + '\nend\n', extensions: runtimeHints })
+    .update({ effects: setRuntimeHint.of(hint) }).state;
+  assert.equal(suggest(outside, 'item.up'), null);
 });

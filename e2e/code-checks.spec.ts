@@ -2854,7 +2854,7 @@ test('project LSP replaces a complete PowerShell verb prefix and navigates to a 
   expect(calls).toEqual(['probe', 'complete', 'inspect']);
 });
 
-test('runtime types require a separate click and disappear on edit', async ({ page }) => {
+test('runtime types feed automatic completion without another request and reset on input changes', async ({ page }) => {
   const calls: string[] = [];
   await page.route('http://127.0.0.1:39761/v1', async route => {
     const req = route.request();
@@ -2871,7 +2871,9 @@ test('runtime types require a separate click and disappear on edit', async ({ pa
       status: 'done', hover: '$result', definitions: [], diagnostics: [],
     } });
     expect(job.position).toBe(1);
+    expect(job.completion).toBe(true);
     return route.fulfill({ headers, json: { status: 'done', position: 0, name: '$result',
+      hints: { after: 18, until: 18, members: [] },
       types: [{ name: 'DateTime', count: 1 }], truncated: false } });
   });
   await createProject(page, [['main.ps1', '$result = Get-Date'], ['other.ps1', '$x = 0']]);
@@ -2889,7 +2891,19 @@ test('runtime types require a separate click and disappear on edit', async ({ pa
   await panel.getByRole('button', { name: 'Run and measure type' }).click();
   await expect(panel).toContainText('DateTime × 1');
   await code.press('Control+End');
-  await code.press('Space');
+  await code.press('Enter');
   await expect(panel).not.toContainText('DateTime × 1');
+  await page.keyboard.type('$result.DayO');
+  const item = dialog.locator('.cm-completionLabel').filter({ hasText: /^DayOfWeek$/ });
+  await expect(item).toBeVisible();
+  await expect(dialog.locator('.cm-completionDetail').filter({ hasText: 'Runtime · $result · DateTime' }).first()).toBeVisible();
+  await item.click();
+  await expect(code).toContainText('$result.DayOfWeek');
+  await panel.getByLabel('other.ps1').check();
+  await code.press('Control+End');
+  await code.press('Enter');
+  await page.keyboard.type('$result.DayO');
+  await expect(dialog.locator('.cm-completionLabel').filter({ hasText: /^DayOfWeek$/ }).first()).toBeVisible();
+  await expect(dialog.locator('.cm-completionDetail').filter({ hasText: 'Runtime ·' })).toHaveCount(0);
   expect(calls).toEqual(['probe', 'inspect', 'observe']);
 });

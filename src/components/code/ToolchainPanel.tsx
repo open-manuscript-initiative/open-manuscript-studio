@@ -4,16 +4,16 @@ import { canRun } from './runtime/protocol';
 import { toolRuntimes } from '../../model/runRecord';
 import { codeTools } from '../../i18n/codeTools';
 import { codeEditorCopy } from '../../i18n/codeEditor';
-import { connectTools, inspectTools, observeTools, sources, type Pairing, type Toolchain } from './runtime/toolchain';
+import { connectTools, inspectTools, observeTools, sources, type Pairing, type RuntimeHint, type Toolchain } from './runtime/toolchain';
 import type { ProjectFile } from './checks/project';
 
 type Props = {
   tools?: Toolchain; files: (ProjectFile & { id: string })[]; selected: Set<string>; lang: string; busy: boolean;
   pair: (value?: Pairing) => void; include: (ids: Set<string>) => void; enable: (checked: boolean) => void;
-  cursor: () => number; go: (file: ProjectFile, offset: number) => void;
+  remember: (hint?: RuntimeHint) => void; cursor: () => number; go: (file: ProjectFile, offset: number) => void;
 };
 
-export function ToolchainPanel({ tools, files, selected, lang, busy, pair, include, enable, cursor, go }: Props) {
+export function ToolchainPanel({ tools, files, selected, lang, busy, pair, include, enable, remember, cursor, go }: Props) {
   const copy = codeTools(lang);
   const code = codeEditorCopy(lang);
   const input = useRef<HTMLInputElement>(null);
@@ -32,7 +32,10 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
     try {
       if (tools && measure) {
         const observation = await observeTools(tools, cursor(), signal);
-        if (!signal.aborted) show({ tools, observation });
+        if (!signal.aborted) {
+          remember(observation.status === 'done' ? observation.hint : undefined);
+          show({ tools, observation });
+        }
       } else if (tools) {
         const result = await inspectTools(tools, cursor(), signal);
         if (!signal.aborted) show({ tools, result, observation });
@@ -43,6 +46,7 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
         if (!signal.aborted) { show(undefined); pair(pairing); }
       }
     } catch {
+      if (measure && !signal.aborted) remember();
       if (!signal.aborted) show(measure ? { tools, observation: { status: 'failed' } } : { tools, failed: true });
     }
     finally { if (active.current === controller) active.current = null; }
@@ -119,6 +123,8 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
       <strong>{copy.observed} · {observation.name} · {observation.line}</strong>
       {observation.types.map(type => <div key={type.name}><code>{type.name}</code> × {type.count}</div>)}
       {!observation.types.length && !observation.truncated && <p>{copy.noSamples}</p>}
+      {!!observation.types.length && !observation.truncated &&
+        <p>{observation.hint ? copy.hintsReady : copy.updateObservation}</p>}
       {observation.truncated && <p>{copy.truncated}</p>}
     </div> : <p role="alert">{observation.status === 'unsupported' ? copy.target :
       observation.status === 'timeout' ? copy.timeout : copy.measureFailed}</p>)}

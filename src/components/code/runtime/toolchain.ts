@@ -120,8 +120,9 @@ export async function inspectTools(tools: Toolchain, position: number, signal: A
   return { hover: typeof data.hover === 'string' ? data.hover.slice(0, 4096) : '', links };
 }
 
-type Observation = { status: 'failed' | 'unsupported' | 'timeout' } | {
-  status: 'done'; name: string; line: number; types: { name: string; count: number }[]; truncated: boolean;
+export type RuntimeHint = { name: string; types: string[]; after: number; until: number; members: string[] };
+export type Observation = { status: 'failed' | 'unsupported' | 'timeout' } | {
+  status: 'done'; name: string; line: number; hint?: RuntimeHint; types: { name: string; count: number }[]; truncated: boolean;
 };
 
 // Execution is deliberately separate from lsp(), even when completion is enabled.
@@ -132,8 +133,8 @@ export async function observeTools(tools: Toolchain, position: number, signal: A
   if (!language || !packageLanguages.includes(language) || !tools.pairing.observationServers?.includes(language) ||
       source === undefined || !Number.isSafeInteger(position) || position < 0 || position > source.length ||
       /[\uDC00-\uDFFF]/.test(source.charAt(position))) throw Error('Invalid observation');
-  const { status, name, position: start, types, truncated } =
-    await request(tools.pairing.key, { action: 'observe', language, files, position }, signal);
+  const { status, name, position: start, types, truncated, hints } =
+    await request(tools.pairing.key, { action: 'observe', language, files, position, completion: true }, signal);
   if (status === 'unsupported' || status === 'timeout' || status === 'failed') return { status };
   if (status !== 'done' || typeof name !== 'string' || !/^\$?[\p{L}_][\p{L}\p{M}\p{N}_]{0,95}$/u.test(name) ||
       typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0 || !source.startsWith(name, start) ||
@@ -148,5 +149,18 @@ export async function observeTools(tools: Toolchain, position: number, signal: A
     seen.add(item.name);
     return { name: String(item.name), count: Number(item.count) };
   });
-  return { status, name, line: source.slice(0, start).split('\n').length, types: samples, truncated };
+  // Older guests can still display counts. Only complete from a successful,
+  // bounded observation tied to a statement and its enclosing block.
+  let hint: RuntimeHint | undefined;
+  if (hints !== undefined && !truncated && samples.length) {
+    if (!hints || typeof hints !== 'object') throw Error('Invalid hints');
+    const { after, until, members } = hints as Reply;
+    if (typeof after !== 'number' || typeof until !== 'number' || !Number.isSafeInteger(after) ||
+        !Number.isSafeInteger(until) || after < start + name.length || after > until || until > source.length ||
+        !Array.isArray(members) || members.length > 48 || !members.every(member => typeof member === 'string' &&
+          member.length <= 64 && (language === 'ruby' ? /^[a-zA-Z_]\w*[?!]?$/ : language === 'r'
+            ? /^[\p{L}_][\p{L}\p{N}_.]*$/u : /^[\p{L}_][\p{L}\p{M}\p{N}_]*$/u).test(member))) throw Error('Invalid hints');
+    hint = { name, types: [...seen], after, until, members: [...new Set<string>(members)] };
+  }
+  return { status, name, ...(hint && { hint }), line: source.slice(0, start).split('\n').length, types: samples, truncated };
 }

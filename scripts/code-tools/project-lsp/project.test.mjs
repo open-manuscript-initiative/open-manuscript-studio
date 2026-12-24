@@ -7,11 +7,11 @@ import { guest } from '../guest.mjs';
 import { observationExamples, examples, semanticExamples, packageExamples, pinnedSources } from './examples.mjs';
 import { extensions } from './languages.mjs';
 
-async function query(language, pairs, position, action = 'inspect') {
+async function query(language, pairs, position, action = 'inspect', completion = false) {
   const root = mkdtempSync(join(tmpdir(), 'omi-project-'));
   try {
     const files = pairs.map(([name, source]) => ({ name, source }));
-    return await guest({ language, files, action, position }, root);
+    return await guest({ language, files, action, position, completion }, root);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -533,4 +533,35 @@ test('all script probes use the staged source, suppress stdout and bound the acc
       assert.equal(result.truncated, true);
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('completion metadata includes only common member identifiers from the measured values',
+  { skip: !process.env.OMI_NATIVE_TYPE_TESTS }, async () => {
+    for (const [language, ext, source] of [
+      ['php', 'php', '<?php class Book { public $title = "secret"; private $hidden; public static $shared; } $result = new Book();'],
+      ['ruby', 'rb', 'class Book\n def title; "secret"; end\n private\n def hidden; 1; end\nend\nresult = Book.new'],
+      ['powershell', 'ps1', '$result = [pscustomobject]@{title="secret"; "bad name"=0}'],
+      ['julia', 'jl', 'struct Book\n title::String\nend\nresult = Book("secret")'],
+      ['r', 'R', 'result <- data.frame(title="secret")'],
+      ['lua', 'lua', 'for _,v in ipairs({{title="secret", hidden=2},{title=3,other=1}}) do\n local result = v\nend'],
+    ]) {
+      const result = await query(language, [['main.' + ext, source]], source.indexOf('result'), 'observe', true);
+      assert.deepEqual(result.hints?.members, ['title'], language);
+      assert.ok(result.hints.after > result.position && result.hints.until <= source.length);
+      assert.ok(!JSON.stringify(result).includes('secret'));
+      if (language === 'lua') assert.equal(result.hints.until, source.indexOf('end'));
+    }
+  });
+
+test('observation hints are scoped to one SQL statement and require complete nonempty samples', async () => {
+  const sample = async source => query('sql', [['main.sql', source]], source.indexOf('result'), 'observe', true);
+  const sql = 'SELECT 1 AS result; SELECT 2 AS result;';
+  assert.deepEqual((await sample(sql)).hints, { after: sql.indexOf(';'), until: sql.indexOf(';'), members: [] });
+  const ordered = "SELECT value AS result FROM json_each('[1,2]') ORDER BY result;";
+  const orderedResult = await sample(ordered);
+  assert.equal(orderedResult.hints.after, ordered.indexOf('ORDER'));
+  const empty = await sample('SELECT 1 AS result WHERE 0;');
+  assert.deepEqual(empty.types, []);
+  assert.equal(empty.hints, undefined);
+  assert.equal((await sample('SELECT value AS result FROM json_each(\'' + JSON.stringify(Array(257).fill(1)) + '\');')).hints, undefined);
 });

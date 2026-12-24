@@ -123,8 +123,26 @@ end
 - PHP, Ruby, PowerShell, Julia, R and Lua run a temporary copy in a fresh container. Use a simple identifier. Nested assignments, property targets and arbitrary cursor expressions are unsupported. The label is the PHP debug type, Ruby class, .NET type name, Julia type name without parameters, first R class for objects or storage type otherwise, or Lua type. R and Lua use the image’s Rscript and Lua 5.4. Regular browser execution is unchanged.
 - For SQL, place the cursor on a named output column or alias in the outer SELECT. The guest runs leading `-- omi:include` dependencies from selected files, then preceding statements and the target query in a fresh SQLite database. It counts INTEGER, REAL, NULL, TEXT and BLOB by column position. Use explicit columns instead of wildcards. Statements after the target do not run.
 - Run only trusted programs. All checked files are available to the guest. The `types` pins below control static lookup. They do not install packages or change the runtime’s import rules. Programs must load their own dependencies.
-- Measurements describe this execution path only. An unvisited assignment or empty query yields no samples. Instrumentation can affect behavior, especially if a program overrides built-ins or redirects stderr. Treat labels as untrusted program output. The panel receives the target, type names and counts, without sampled values or the console transcript. Editing a source or changing the selection of files clears the result. Measurements never enter the manuscript or override static diagnostics.
+- Measurements describe this execution path only. An unvisited assignment or empty query yields no samples. Instrumentation can affect behavior, especially if a program overrides built-ins or redirects stderr. Treat labels as untrusted program output. The editor receives the target, scope offsets, type names, counts and selected member names for completion. It does not receive sampled field values or the console transcript. Editing a source or changing the selection of files clears the displayed counts. Measurements never enter the manuscript or override static diagnostics.
 - The panel marks partial results when a limit is reached (256 samples, 16 distinct types, bounded labels or 64 KiB of script stderr). Execution has the same 30-second limit as a normal run.
+
+### Using a measurement for completion
+
+After **Run and measure type**, keep automatic suggestions enabled and type on the next line in the same block. You can also use Ctrl+Space. The **Runtime** label shows the receiver and its observed types. In PowerShell, measure `$result` in `$result = Get-Date`, then type `$result.DayO`. Selecting `DayOfWeek` completes the property. Typing uses the editor's memory without a bridge request. Explicit LSP completion can still supply additional suggestions.
+
+| Language | Examples of suggestions |
+| --- | --- |
+| PHP | Public instance properties and methods after `->` or `?->`, or `strlen($text)` for a string |
+| Ruby | Public methods, including `upcase` on a string |
+| PowerShell | Custom object properties and common DateTime, string, numeric and array members |
+| Julia | Struct fields and calls such as `length(items)` for an array |
+| R | Named fields after `$` and calls such as `nrow(rows)` for a data frame |
+| Lua | Table keys after `.` and string methods after `:` |
+| SQLite | Named column and type-specific calls such as `upper(title)` in a trailing ORDER BY clause before the statement terminator |
+
+The probe considers up to 48 member names per sample. Keys and column names can themselves contain sensitive information. Only identifier-shaped names can become member suggestions. Members must occur in every sample, even across different shapes of the same type. Built-in operations must match every observed type. Empty, failed and truncated samples cannot seed suggestions. Rebuild and reconnect if the image only supports counts.
+
+The active editor keeps at most eight measurements in memory. Hints apply after the assignment within the measured block, up to 4,096 characters away. A conservative check stops suggestions at potential reassignments and scope changes. Editing the assignment or earlier code, changing files, switching language or disconnecting clears affected hints. Use a fresh measurement after changing inputs or program logic. The suggestions describe the sampled execution and cannot predict every path.
 
 ### External types from selected sources
 
