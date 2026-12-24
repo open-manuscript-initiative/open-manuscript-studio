@@ -43,15 +43,15 @@ function filters(input = '') {
 }
 
 export function searchScope<T extends { id: string; name: string }>(
-  files: T[], options: SearchScope, openIds: readonly string[],
+  files: T[], options: SearchScope, openIds: readonly string[], activeId = files[0]?.id,
 ) {
   const include = filters(options.include), exclude = filters(options.exclude);
   if (!include || !exclude) return;
   const open = new Set(openIds);
   const indices: number[] = [];
   const sources = files.filter(({ id, name }, index) => {
-    // The active buffer is always first, even before its tab is registered.
-    if (index && (options.scope === 'current' || (options.scope === 'open' && !open.has(id)))) return false;
+    // The active buffer can precede its registration as an open tab.
+    if (id !== activeId && (options.scope === 'current' || (options.scope === 'open' && !open.has(id)))) return false;
     const path = name.normalize().split('/');
     const matches = (pattern: string[]) => wildcard(pattern, path, '**', component);
     if ((include.length && !include.some(matches)) || exclude.some(matches)) return false;

@@ -1,4 +1,5 @@
 const en = {
+  previousHit: 'Previous project match', nextHit: 'Next project match',
   presets: 'Saved searches', presetName: 'Search name', onlyFilters: 'File filters only', savePreset: 'Save search',
   choosePreset: 'Choose saved search', loadPreset: 'Load search', removePreset: 'Delete search',
   confirmRemove: 'Confirm deletion', cancel: 'Cancel', saved: 'Search saved.', removed: 'Search deleted.',
@@ -28,6 +29,7 @@ const en = {
   review: 'Literal replacement includes comments and strings. Review the selected changes.',
 };
 const hu: typeof en = {
+  previousHit: 'Előző találat a projektben', nextHit: 'Következő találat a projektben',
   presets: 'Mentett keresések', presetName: 'Keresés neve', onlyFilters: 'Csak a fájlszűrők', savePreset: 'Keresés mentése',
   choosePreset: 'Mentett keresés kiválasztása', loadPreset: 'Keresés betöltése', removePreset: 'Keresés törlése',
   confirmRemove: 'Törlés megerősítése', cancel: 'Mégse', saved: 'Keresés elmentve.', removed: 'Keresés törölve.',
@@ -57,6 +59,7 @@ const hu: typeof en = {
   review: 'A szöveges csere a megjegyzésekre és a karakterláncokra is kiterjed. Ellenőrizd a kijelölt módosításokat.',
 };
 const de: typeof en = {
+  previousHit: 'Vorheriger Projekttreffer', nextHit: 'Nächster Projekttreffer',
   presets: 'Gespeicherte Suchen', presetName: 'Name der Suche', onlyFilters: 'Nur Dateifilter', savePreset: 'Suche speichern',
   choosePreset: 'Gespeicherte Suche auswählen', loadPreset: 'Suche laden', removePreset: 'Suche löschen',
   confirmRemove: 'Löschen bestätigen', cancel: 'Abbrechen', saved: 'Suche gespeichert.', removed: 'Suche gelöscht.',

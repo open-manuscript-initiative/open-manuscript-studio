@@ -1,9 +1,10 @@
 import { SearchPresets } from './SearchPresets';
+import { resultKeys, sameResults, stepResult, type SearchVisit } from '../../../model/projectSearchNavigation';
 import { searchScope } from '../../../model/projectSearchScope';
 import { usePattern } from './usePattern';
 import { substitution } from '../../../model/projectRegex';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { X } from 'lucide-react';
+import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { previewResultStatus, type SourceUnit } from '../../../editor/codeDocument';
 import { searchCopy } from '../../../i18n/sourceSearch';
 import { findSources, previewChanges, type FindOptions, type Location, type SearchReport, type SourceChange } from '../../../model/projectSearch';
@@ -11,13 +12,14 @@ import type { CodeTarget } from '../useCodeEditor';
 import { withinBudget } from './project';
 import { CheckSession } from './workerSession';
 
-export type Lookup = { mode: 'find'; options: FindOptions } |
+export type Lookup = { mode: 'find'; options: FindOptions; visit?: SearchVisit } |
   { mode: 'definition' | 'references'; position: number; files: SourceUnit[] };
 
 type Props = {
+  activeId?: string; steps?: Ref<(backwards: boolean) => void>;
   storage?: string; openIds: readonly string[]; files: SourceUnit[]; lang: string; workspace: NonNullable<NonNullable<CodeTarget>['workspace']>;
   lookup: Lookup; busy: boolean; draft: boolean; close: () => void;
-  jump: (hit: Location, find?: FindOptions) => void; apply: (changes: SourceChange[]) => void;
+  jump: (hit: Location, find?: SearchVisit) => void; apply: (changes: SourceChange[]) => void;
 };
 
 // Calculate line and column in one forward scan per file, including for
@@ -45,9 +47,12 @@ function MatchToggle({ label, selected, total, toggle }: {
     onChange={event => toggle(event.target.checked)} />{label} · {selected}/{total}</label>;
 }
 
-export function SourceSearch({ files, storage, openIds, lang, workspace, lookup, draft, busy, close, jump, apply }: Props) {
+export function SourceSearch({ files, storage, openIds, activeId, steps, lang, workspace, lookup, draft, busy, close, jump, apply }: Props) {
   const copy = searchCopy(lang);
   const input = useRef<HTMLInputElement>(null);
+  const visit = lookup.mode === 'find' ? lookup.visit : undefined;
+  const [active, activate] = useState(visit?.active);
+  const currentRow = useRef<HTMLButtonElement>(null);
   const current = useSyncExternalStore(workspace.subscribe, workspace.current);
   const available = useMemo(() => withinBudget(files), [files]);
   const [options, setOptions] = useState<FindOptions>(lookup.mode === 'find' ? lookup.options :
@@ -57,11 +62,14 @@ export function SourceSearch({ files, storage, openIds, lang, workspace, lookup,
   const [presetsOpen, showPresets] = useState(false);
   const [filtersOpen, showFilters] = useState(filtered);
   const [replace, setReplace] = useState<{ matches: ReturnType<typeof rows>; open: boolean }>();
-  const [replacement, setReplacement] = useState('');
-  const [excluded, exclude] = useState(new Set<number>());
+  const [replacement, setReplacement] = useState(visit?.review?.replacement ?? '');
+  const [excluded, exclude] = useState(() => new Set(visit?.review?.excluded));
   const literal = lookup.mode === 'find';
   const stale = !current || (!literal && lookup.files !== files);
-  useEffect(() => { input.current?.select(); }, []);
+  useEffect(() => {
+    if (!visit) input.current?.select();
+    else if (visit.focusQuery) input.current?.focus();
+  }, [visit]);
   useEffect(() => {
     if (lookup.mode === 'find' || stale || !available) return;
     const controller = new AbortController();
@@ -72,8 +80,8 @@ export function SourceSearch({ files, storage, openIds, lang, workspace, lookup,
     });
     return () => { controller.abort(); session.dispose(); };
   }, [lookup, stale, available]);
-  const scope = useMemo(() => literal && available ? searchScope(files, options, openIds) : undefined,
-    [literal, available, files, options, openIds]);
+  const scope = useMemo(() => literal && available ? searchScope(files, options, openIds, activeId) : undefined,
+    [literal, available, files, options, openIds, activeId]);
   const pattern = usePattern(scope?.sources ?? files, options, !!options.regex && !!scope?.sources.length && !stale);
   const report = useMemo(() => {
     if (!literal) return !stale ? symbols : undefined;
@@ -83,7 +91,30 @@ export function SourceSearch({ files, storage, openIds, lang, workspace, lookup,
   }, [pattern, literal, scope, options, symbols, stale]);
   const matches = useMemo(() => report ? rows(files, report) : [], [files, report]);
   const canReplace = !!(literal && !draft && !stale && report && !report.truncated && matches.length);
-  const preview = replace?.matches === matches && replace.open && canReplace;
+  const keys = useMemo(() => resultKeys(files, matches), [files, matches]);
+  const position = active === undefined ? -1 : keys.indexOf(active);
+  const resumed = !replace && visit?.options === options && visit.review && sameResults(visit.review.keys, keys)
+    ? visit.review : undefined;
+  const review = replace?.matches === matches ? replace : resumed;
+  const preview = !!review?.open && canReplace;
+  function go(index: number, focusQuery = false) {
+    const row = matches[index];
+    if (!row || busy || stale || !workspace.current()) return;
+    if (!literal) return jump(row.hit);
+    const key = keys[index]!;
+    activate(key);
+    jump(row.hit, { options, active: key, focusQuery, review: canReplace && review
+      ? { keys, excluded, replacement, open: review.open } : undefined });
+    if (focusQuery) input.current?.focus();
+  }
+  function step(backwards: boolean, focusQuery = false) {
+    const index = stepResult(matches.length, position, backwards);
+    if (index !== undefined) go(index, focusQuery);
+  }
+  useImperativeHandle(steps, () => step);
+  useEffect(() => {
+    if (position >= 0) currentRow.current?.scrollIntoView({ block: 'nearest' });
+  }, [position, active]);
   const groups = useMemo(() => {
     const grouped = new Map<number, number[]>();
     matches.forEach(({ hit }, i) => {
@@ -118,7 +149,7 @@ export function SourceSearch({ files, storage, openIds, lang, workspace, lookup,
       r.before !== 'outdated' && r.after === 'outdated').length;
   }, [changes, files, workspace]);
   function update(patch: Partial<FindOptions>) {
-    setOptions({ ...options, ...patch }); setReplace(undefined);
+    setOptions({ ...options, ...patch }); setReplace(undefined); activate(undefined);
   }
   const title = lookup.mode === 'find' ? copy.search : copy[lookup.mode];
   return <section className="code-search" aria-label={title}>
@@ -126,6 +157,11 @@ export function SourceSearch({ files, storage, openIds, lang, workspace, lookup,
       <strong>{title}</strong>
       {literal && <>
         <input ref={input} aria-label={copy.query} placeholder={copy.query} value={options.query} maxLength={256}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+            event.preventDefault();
+            if (!event.repeat) step(event.shiftKey, true);
+          }}
           onChange={event => update({ query: event.target.value })} />
         <label><input type="checkbox" checked={options.exact} onChange={() => update({ exact: !options.exact })} />{copy.exact}</label>
         <label><input type="checkbox" checked={!!options.regex} onChange={() => update({ regex: !options.regex })} />{copy.regex}</label>
@@ -139,9 +175,15 @@ export function SourceSearch({ files, storage, openIds, lang, workspace, lookup,
       <span role="status">{stale ? copy.stale : !available ? copy.size : literal && !scope ? copy.invalidFilter :
         literal && !scope?.sources.length ? copy.noFiles : report === null ? copy.failed :
         typeof pattern === 'string' ? copy[pattern] : options.regex && !report ? copy.searching :
-        !report ? copy.loading : copy.matches + ' · ' + matches.length + (report.truncated ? '+ ' + copy.limit : '')}</span>
+        !report ? copy.loading : copy.matches + ' · ' + (position < 0 ? '' : (position + 1) + '/') + matches.length + (report.truncated ? '+ ' + copy.limit : '')}</span>
+      {literal && !stale && !!matches.length && <>
+        <button type="button" disabled={busy} aria-label={copy.previousHit} aria-keyshortcuts="Shift+F4"
+          title={copy.previousHit + ' (Shift+F4)'} onClick={() => step(true)}><ChevronUp size={16} /></button>
+        <button type="button" disabled={busy} aria-label={copy.nextHit} aria-keyshortcuts="F4"
+          title={copy.nextHit + ' (F4)'} onClick={() => step(false)}><ChevronDown size={16} /></button>
+      </>}
       {canReplace && <button type="button" aria-expanded={preview} onClick={() => {
-        if (replace?.matches !== matches) exclude(new Set());
+        if (!review) exclude(new Set());
         setReplace({ matches, open: !preview });
       }}>{copy.replace}</button>}
       <button type="button" aria-label={copy.close} onClick={close}><X /></button>
@@ -189,12 +231,12 @@ export function SourceSearch({ files, storage, openIds, lang, workspace, lookup,
         {preview && <MatchToggle label={files[index]!.name} total={indices.length}
           selected={indices.filter(i => !excluded.has(i)).length} toggle={checked => select(indices, checked)} />}
         <ol>{indices.map(i => {
-          const { hit, label, before, match, after } = matches[i]!;
+          const { label, before, match, after } = matches[i]!;
           return <li key={i}>
             {preview && <input type="checkbox" aria-label={label} checked={!excluded.has(i)}
               onChange={event => select([i], event.target.checked)} />}
-            <button type="button" disabled={busy}
-              onClick={() => jump(hit, literal ? options : undefined)}>
+            <button type="button" disabled={busy} aria-current={position === i ? 'location' : undefined}
+              ref={position === i ? currentRow : undefined} onClick={() => go(i)}>
               <b>{label}</b> <code>{before}<mark>{match || '│'}</mark>{after}</code>
               {preview && !excluded.has(i) && <code> → {inserts[i] === undefined ? copy.badGroup : inserts[i] ? <ins>{inserts[i]}</ins> : copy.remove}</code>}
             </button>

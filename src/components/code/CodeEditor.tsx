@@ -166,8 +166,14 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
     { id: sourceId ?? appendId ?? '', name: sourceName, source: doc.toString(), language },
     ...openFiles!.filter(file => file.id !== sourceId),
   ] : undefined, [doc, language, workspace, sourceName, sourceId, appendId, openFiles]);
+  const searchStep = useRef<((backwards: boolean) => void) | null>(null);
   const [lookup, explore] = useState<Lookup | RenameLookup | undefined>(() => checksFocus?.find ?
-    { mode: 'find', options: checksFocus.find } : undefined);
+    { mode: 'find', options: checksFocus.find.options, visit: checksFocus.find } : undefined);
+  // Checks and symbol lookups use entry-first indices. Keep text searches in
+  // document order so switching buffers cannot reorder or truncate other hits.
+  const searchFiles = useMemo(() => lookup?.mode === 'find' && project && openFiles && sourceId
+    ? openFiles.map(file => file.id === sourceId ? project[0]! : file) : project,
+  [lookup?.mode, project, openFiles, sourceId]);
   const [selection, setSelection] = useState<Selection>();
   const actionFiles = useMemo(() => project ?? [{ id: '', name, language, source: doc.toString() }],
     [project, name, language, doc]);
@@ -786,6 +792,10 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
         add(nav.local, () => showQuick('local'), 'Ctrl+Shift+O');
         add(nav.project, () => showQuick('project'), 'Ctrl+Alt+O');
         add(labels.search, () => inspect('find'), 'Ctrl+Shift+F');
+        if (lookup?.mode === 'find') {
+          add(labels.nextHit, () => searchStep.current?.(false), 'F4');
+          add(labels.previousHit, () => searchStep.current?.(true), 'Shift+F4');
+        }
         if (symbolsEnabled) {
           add(labels.definition, () => inspect('definition'), 'F12');
           add(labels.references, () => inspect('references'), 'Shift+F12');
@@ -823,6 +833,14 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
       }}
       onKeyDownCapture={event => {
         if (quick || palette) return;
+        if (event.key === 'F4' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing &&
+            lookup?.mode === 'find' && searchStep.current &&
+            (host.current?.contains(event.target as Node) || (event.target as Element).closest('.code-search'))) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) searchStep.current(event.shiftKey);
+          return;
+        }
         if (cellCommands.current && event.shiftKey && event.key === 'Enter' && !event.ctrlKey && !event.altKey &&
             !event.metaKey && !event.nativeEvent.isComposing && view.current?.contentDOM.contains(event.target as Node)) {
           event.preventDefault();
@@ -1104,10 +1122,11 @@ function EditorBuffer({ target, store, testHistory, locale, onClose, checksFocus
               if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
               else setError(copy.stale);
             }} />}
-          {searchEnabled && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision} openIds={tabs.order} files={project} lang={lang}
+          {searchEnabled && searchFiles && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision}
+            openIds={tabs.order} activeId={sourceId} files={searchFiles} lang={lang} steps={searchStep}
             storage={store?.localKey('searches', '')} workspace={workspace}
             lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
-            jump={({ index, from, to }, find) => jump(project[index]!.id, { from, to }, undefined, find)}
+            jump={({ index, from, to }, find) => jump(searchFiles[index]!.id, { from, to }, undefined, find)}
             apply={changes => {
               if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
               else setError(copy.stale);

@@ -1260,6 +1260,36 @@ test('project search keeps file filters across jumps and applies only selected f
   await expect(sources).toHaveText(['old = 0', 'old = 1\nprint(old)', 'edited = 2']);
 });
 
+test('project hit shortcuts wrap in document order and preserve the reviewed subset across files', async ({ page }) => {
+  await createProject(page, [['a.py', 'old = 1'], ['b.py', 'old = 2'], ['c.py', 'old = 3']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+Shift+f');
+  const search = dialog.getByRole('region', { name: 'Search project' });
+  const query = search.getByLabel('Find text');
+  const active = search.locator('[aria-current="location"]');
+  await query.fill('old');
+  await query.press('Enter');
+  await expect(active).toContainText('a.py');
+  await search.getByRole('button', { name: 'Preview replacement' }).click();
+  await search.getByLabel('Replace with').fill('new');
+  await search.getByLabel('b.py · 1:1').uncheck();
+  await code.press('F4');
+  await expect(active).toContainText('b.py');
+  await expect(search.getByLabel('b.py · 1:1')).not.toBeChecked();
+  await code.press('F4');
+  await expect(active).toContainText('c.py');
+  await expect(search.getByRole('status')).toContainText('3/3');
+  await search.getByRole('button', { name: 'Next project match' }).click();
+  await expect(active).toContainText('a.py');
+  await code.press('Shift+F4');
+  await expect(active).toContainText('c.py');
+  await expect(search.getByLabel('Replace with')).toHaveValue('new');
+  await expect(search).toContainText('Files to change · 2');
+  await search.getByRole('button', { name: 'Apply selected replacements' }).click();
+  const sources = page.locator('.omi-continuous-tiptap-editor').first().locator('pre code');
+  await expect(sources).toHaveText(['new = 1', 'old = 2', 'new = 3']);
+});
+
 test('saved project searches reuse file filters without carrying replacements or saving private queries', async ({ page }) => {
   await createProject(page, [['main.py', 'old = 1'], ['lib/a.py', 'old = 2']]);
   const { dialog, code } = controls(page);

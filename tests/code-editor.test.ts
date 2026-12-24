@@ -1,3 +1,4 @@
+import { resultKeys, sameResults, stepResult } from '../src/model/projectSearchNavigation.ts';
 import { makePreset, presetLimit, readPresets, recallPreset } from '../src/model/projectSearchPresets.ts';
 import { searchScope, type SearchScope } from '../src/model/projectSearchScope.ts';
 import { samplePlot, validPlotCells } from '../src/model/functionPlot.ts';
@@ -1195,6 +1196,37 @@ test('add/add, edit/delete, empty files and oversized diff regions are explicit'
   }
   assert.deepEqual(reconcile('before', 'before', null), []);
   assert.deepEqual(reconcile('before', 'before', ''), ['']);
+});
+
+test('project match navigation wraps in either direction and rejects stale review positions', () => {
+  assert.equal(stepResult(0, -1, false), undefined);
+  assert.equal(stepResult(1, 0, true), 0);
+  assert.equal(stepResult(3, -1, true), 2);
+  assert.equal(stepResult(3, -1, false), 0);
+  assert.equal(stepResult(3, 0, true), 2);
+  assert.equal(stepResult(3, 2, false), 0);
+  assert.equal(stepResult(3, 1, true), 0);
+  const files = [{ id: 'a', name: 'same.py' }, { id: 'b', name: 'same.py' }];
+  const rows = [0, 1].map(index => ({ hit: { index, from: 4, to: 4 } }));
+  const keys = resultKeys(files, rows);
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(sameResults(keys, resultKeys(files, rows)), true);
+  assert.equal(sameResults(keys, resultKeys(files.slice().reverse(), rows)), false);
+  assert.equal(sameResults(keys, keys.slice(1)), false);
+  rows[1]!.hit.to++;
+  assert.equal(sameResults(keys, resultKeys(files, rows)), false);
+});
+
+test('project search keeps document order and cap as the active tab changes', () => {
+  const files = ['a', 'b', 'c'].map(id => ({ id, name: id + '.py', source: id === 'c' ? 'x'.repeat(hitLimit) : 'x' }));
+  for (const active of ['a', 'b', 'c']) {
+    const scope = searchScope(files, {}, [], active)!;
+    const report = scope.restore(findSources(scope.sources, { query: 'x', word: false, exact: true }));
+    assert.equal(report.truncated, true);
+    assert.deepEqual(report.hits.slice(0, 3).map(hit => hit.index), [0, 1, 2]);
+    assert.deepEqual(searchScope(files, { scope: 'current' }, [], active)?.sources.map(f => f.id), [active]);
+  }
+  assert.deepEqual(searchScope(files, { scope: 'open' }, ['a'], 'c')?.sources.map(f => f.id), ['a', 'c']);
 });
 
 test('saved searches restore all options while filter-only presets preserve the active query', () => {

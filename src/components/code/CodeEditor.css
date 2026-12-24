@@ -446,6 +446,10 @@
   overflow-wrap: anywhere;
 }
 .omi-code-editor .code-search li button:hover { background: #e7eef1; }
+.omi-code-editor .code-search li button[aria-current=location] {
+  background: #e6f3f0;
+  border-color: #185e52;
+}
 .omi-code-editor .code-search code { white-space: pre-wrap; color: #25282d; }
 .omi-code-editor .code-search mark { background: #ffe2a8; }
 .omi-code-editor .code-search ins { color: #135338; background: #dbf5e1; }
