@@ -2,9 +2,18 @@ import { fileIndex, type CodeLanguage } from './codeFiles';
 import { sha256HexSync } from './stateDigest';
 import type { OmiCodeRun } from '../types/omi';
 
-const engines = new Map([
+export const toolRuntimes = new Map([
   ['c', 'omi-code-tools:1 · GCC C17'], ['cpp', 'omi-code-tools:1 · GCC C++20'],
   ['rust', 'omi-code-tools:1 · rustc 2021 edition'], ['julia', 'omi-code-tools:1 · Julia 1.10'],
+  ['java', 'omi-code-tools:1 · Java 17'], ['csharp', 'omi-code-tools:1 · C# 14 / .NET 10'],
+  ['go', 'omi-code-tools:1 · Go 1.26'], ['php', 'omi-code-tools:1 · PHP 8.2'],
+  ['ruby', 'omi-code-tools:1 · Ruby 3.1'], ['shell', 'omi-code-tools:1 · Bash 5.2'],
+  ['powershell', 'omi-code-tools:1 · PowerShell 7.6.11'],
+  ['jsx', 'omi-code-tools:1 · Node 24 / esbuild 0.28.2 / React 19.2.8'],
+  ['tsx', 'omi-code-tools:1 · Node 24 / esbuild 0.28.2 / React 19.2.8'],
+]);
+const engines = new Map([
+  ...toolRuntimes,
   ['r', 'R numeric subset 1 · python-wasi 3.12.0'], ['python', 'python-wasi 3.12.0'], ['lua', 'lua-wasi 5.4.6'], ['sql', 'sqlite-wasi 3.44.2'],
   ['javascript', 'quickjs-wasi 3.10.0'], ['typescript', 'quickjs-wasi 3.10.0 + sucrase 3.35.1'],
 ]);

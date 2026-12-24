@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { toolRuntimes } from '../../model/runRecord';
 import { codeTools } from '../../i18n/codeTools';
 import { codeEditorCopy } from '../../i18n/codeEditor';
 import { connectTools, inspectTools, sources, type Pairing, type Toolchain } from './runtime/toolchain';
@@ -38,18 +39,30 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
     } catch { if (!signal.aborted) show({ tools, failed: true }); }
     finally { if (active.current === controller) active.current = null; }
   }
-  const supported = tools?.pairing.servers.includes(files[0]!.language);
+  const language = files[0]!.language;
+  const runtime = toolRuntimes.get(language);
+  const supported = tools?.pairing.servers.includes(language);
+  const rebuild = runtime && tools && !tools.pairing.compilers.includes(language);
+  const build = 'docker build -t omi-code-tools:1 scripts/code-tools';
   const valid = tools && !!sources(tools.files);
   return <section className="code-local" aria-label={copy.title}>
     {!tools ? <>
       <p>{copy.setup}</p>
-      <pre>docker build -t omi-code-tools:1 scripts/code-tools{'\n'}node scripts/code-tools/bridge.mjs {window.location.protocol === 'tauri:' ? 'tauri://localhost' : window.location.origin}</pre>
+      <pre>{build}{'\n'}node scripts/code-tools/bridge.mjs {window.location.protocol === 'tauri:' ? 'tauri://localhost' : window.location.origin}</pre>
       <label>{copy.key}<input type="password" autoComplete="off" ref={input} spellCheck={false} maxLength={64} /></label>
     </> : <>
       <strong>{copy.connected}</strong>
       <button type="button" onClick={() => pair()}>{copy.disconnect}</button>
       <p>{copy.privacy}</p>
       <code>{tools.files[0]!.name}</code>
+      {rebuild ? <div role="alert"><p>{copy.rebuild}</p><pre>{build}</pre></div> : runtime && <>
+        <p>{runtime}</p>
+        {language === 'java' && <p>{copy.java}</p>}
+        {language === 'go' && <p>{copy.go}</p>}
+        {language === 'csharp' && <p>{copy.csharp}</p>}
+        {(language === 'jsx' || language === 'tsx') && <p>{copy.react}</p>}
+        {['php', 'ruby', 'shell', 'powershell'].includes(language) && <p>{copy.script}</p>}
+      </>}
       {files.length > 1 && <fieldset disabled={busy}>
         <legend>{copy.files}</legend>
         {files.slice(1).map(file => <label key={file.id}>

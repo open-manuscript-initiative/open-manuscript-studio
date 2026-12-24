@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { broker, container } from '../scripts/code-tools/bridge.mjs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runners, prepareGo } from '../scripts/code-tools/runners.mjs';
 import { guest } from '../scripts/code-tools/guest.mjs';
 import { completionItems, frames } from '../scripts/code-tools/lsp.mjs';
 
@@ -74,7 +78,9 @@ test('local Docker job accepts source on stdin only and removes its own containe
 
 test('guest rejects invalid files before writing or running a tool', async () => {
   const profile = await guest({ action: 'probe' });
-  assert.deepEqual(profile.compilers, ['c', 'cpp', 'rust', 'julia']);
+  assert.deepEqual(profile.compilers, ['c', 'cpp', 'rust', 'julia', 'java', 'csharp', 'go',
+    'php', 'ruby', 'shell', 'powershell', 'jsx', 'tsx']);
+  for (const id of ['go', 'shell', 'jsx', 'tsx']) assert.ok(profile.servers.includes(id));
   for (const name of ['../test', '/etc/test', '.config', 'sub/.hidden', 'c:\\file', 'a//b', 'x\n']) {
     await assert.rejects(guest({ action: 'run', files: [{ name, source: '' }] }), /Invalid source/);
   }
@@ -104,4 +110,101 @@ test('LSP completion returns bounded plain text without accepting server edits o
     { label: 'long', insertText: 'a'.repeat(257) },
     { label: 'control', insertText: 'a\nb' },
   ] }), [{ label: 'sum', insert: 'sum', detail: '' }]);
+});
+
+test('interpreter flags are fixed and even unusual paths are one argument relative to the script directory', async () => {
+  for (const [language, program, flags] of [
+    ['php', 'php', ['-f']], ['ruby', 'ruby', ['--disable-gems', '--']],
+    ['powershell', 'pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File']],
+    ['shell', 'bash', ['--noprofile', '--norc', '--']],
+  ]) {
+    const dir = join(tmpdir(), 'nested files');
+    const entry = join(dir, '-test ; $HOME');
+    const calls = [];
+    await runners[language](tmpdir(), [entry, 'ignore'], (...args) => calls.push(args));
+    assert.deepEqual(calls, [[program, [...flags, entry], dir]]);
+  }
+});
+
+test('Java finds the compiled package and rejects ambiguous entry classes', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omi-java-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const packages of [['one'], ['one', 'two']]) {
+    const dir = join(root, packages.at(-1));
+    mkdirSync(dir);
+    const calls = [];
+    const result = await runners.java(dir, [join(dir, 'Main.java'), join(dir, 'ignored.txt')], (cmd, args) => {
+      calls.push(cmd);
+      if (cmd === 'javac') {
+        assert.ok(args.includes('-proc:none'));
+        assert.ok(!args.includes(join(dir, 'ignored.txt')));
+        for (const pkg of packages) {
+          mkdirSync(join(dir, '.classes', pkg));
+          writeFileSync(join(dir, '.classes', pkg, 'Main.class'), '');
+        }
+      } else assert.equal(args.at(-1), 'one.Main');
+      return { status: 'done' };
+    });
+    assert.equal(result.status, packages.length === 1 ? 'done' : 'failed');
+    assert.deepEqual(calls, packages.length === 1 ? ['javac', 'java'] : ['javac']);
+  }
+});
+
+test('Go preserves selected module metadata and never runs a package excluding the active source', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omi-go-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  prepareGo(root, []);
+  const path = join(root, 'go.mod');
+  assert.match(readFileSync(path, 'utf8'), /^module studio/);
+  writeFileSync(path, 'module example.org/demo');
+  prepareGo(root, [{ name: 'go.mod' }]);
+  assert.equal(readFileSync(path, 'utf8'), 'module example.org/demo');
+  const calls = [];
+  const result = await runners.go(root, [join(root, 'other_test.go')], (cmd, args) => {
+    calls.push([cmd, args[0]]);
+    return { status: 'done', output: 'main.go\n' };
+  });
+  assert.equal(result.status, 'failed');
+  assert.deepEqual(calls, [['go', 'list']]);
+});
+
+test('a failed transpile never starts Node and no project config is passed as a command', async () => {
+  for (const language of ['jsx', 'tsx']) {
+    const calls = [];
+    const result = await runners[language]('/work', ['/work/main.' + language, '/work/package.json'], (cmd, args) => {
+      calls.push(cmd);
+      assert.ok(args.includes('--tsconfig-raw={}'));
+      assert.ok(!args.includes('/work/package.json'));
+      return { status: 'failed', output: 'bad syntax' };
+    });
+    assert.equal(result.output, 'bad syntax');
+    assert.deepEqual(calls, ['esbuild']);
+  }
+});
+
+test('C# compiles only selected source with the SDK compiler and stops on errors', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omi-dotnet-'));
+  const prev = process.env.DOTNET_ROOT;
+  t.after(() => {
+    if (prev === undefined) delete process.env.DOTNET_ROOT;
+    else process.env.DOTNET_ROOT = prev;
+    rmSync(root, { recursive: true, force: true });
+  });
+  process.env.DOTNET_ROOT = root;
+  mkdirSync(join(root, 'sdk/10.0.100'), { recursive: true });
+  const ref = join(root, 'packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0');
+  mkdirSync(ref, { recursive: true });
+  writeFileSync(join(ref, 'System.Console.dll'), '');
+  const files = ['Main.cs', 'lib/Calc.cs', 'build.csproj', 'compiler.rsp'].map(file => join(root, file));
+  const calls = [];
+  const result = await runners.csharp(root, files, (cmd, args) => {
+    calls.push(cmd);
+    assert.equal(args[0], join(root, 'sdk/10.0.100/Roslyn/bincore/csc.dll'));
+    assert.ok(args.includes('-noconfig'));
+    assert.ok(args.includes('-r:' + join(ref, 'System.Console.dll')));
+    assert.deepEqual(args.filter(arg => files.includes(arg)), files.slice(0, 2));
+    return { status: 'failed', output: 'compiler error' };
+  });
+  assert.equal(result.output, 'compiler error');
+  assert.deepEqual(calls, ['dotnet']);
 });

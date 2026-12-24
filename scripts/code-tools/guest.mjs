@@ -2,10 +2,11 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { runners, prepareGo } from './runners.mjs';
 import { inspect } from './lsp.mjs';
 
 const servers = JSON.parse(readFileSync(new URL('servers.json', import.meta.url), 'utf8'));
-const compilers = ['c', 'cpp', 'rust', 'julia'];
+const compilers = ['c', 'cpp', 'rust', 'julia', ...Object.keys(runners)];
 const limit = 65536;
 
 function validate(job) {
@@ -53,10 +54,12 @@ export async function guest(job, root) {
     writeFileSync(path, files[i].source, { flag: 'wx' });
   }
   const entry = paths[0];
+  if (language === 'go') prepareGo(root, files);
   if (['inspect', 'complete'].includes(job.action) && Object.hasOwn(servers, language)) {
     return inspect(servers[language], root, job);
   }
   if (job.action !== 'run' || !compilers.includes(language)) throw Error('Unsupported request');
+  if (Object.hasOwn(runners, language)) return runners[language](root, paths, command);
   if (language === 'julia') return command('julia', ['--startup-file=no', '--history-file=no', entry], root);
   const binary = join(root, '.program');
   const cpp = language === 'cpp';

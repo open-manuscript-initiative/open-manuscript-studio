@@ -12,6 +12,19 @@ async function check(language, pairs, action = 'run', position = 0) {
 }
 
 const programs = {
+  java: [['src/Main.java', 'package demo; public class Main { public static void main(String[] args) { System.out.println(Calc.value()); } }'],
+    ['src/Calc.java', 'package demo; class Calc { static int value() { return 42; } }']],
+  csharp: [['Main.cs', 'System.Console.WriteLine(Calc.Value());'], ['lib/Calc.cs', 'static class Calc { public static int Value() => 42; }']],
+  go: [['cmd/main.go', 'package main\nimport ("fmt"; "studio/calc")\nfunc main(){fmt.Println(calc.Value())}'],
+    ['calc/calc.go', 'package calc\nfunc Value() int { return 42 }']],
+  php: [['src/main.php', '<?php require __DIR__ . "/calc.php"; echo value(), PHP_EOL;'], ['src/calc.php', '<?php function value(){return 42;}']],
+  ruby: [['src/main.rb', 'require_relative "calc"\nputs value'], ['src/calc.rb', 'def value; 42; end']],
+  shell: [['src/main.sh', 'source ./calc.sh\necho "$((value+2))"'], ['src/calc.sh', 'value=40']],
+  powershell: [['src/main.ps1', '. "$PSScriptRoot/calc.ps1"\nWrite-Output ($value+2)'], ['src/calc.ps1', '$value=40']],
+  jsx: [['main.jsx', 'import {renderToStaticMarkup} from "react-dom/server"; import {Value} from "./value"; console.log(renderToStaticMarkup(<Value/>))'],
+    ['value.jsx', 'export function Value(){return <>42</>}']],
+  tsx: [['main.tsx', 'import {renderToStaticMarkup} from "react-dom/server"; import {Value} from "./value"; console.log(renderToStaticMarkup(<Value n={42}/>))'],
+    ['value.tsx', 'export function Value({n}: {n:number}){return <>{n}</>}']],
   c: [['src/main.c', '#include <stdio.h>\n#include "sum.h"\nint main(void){printf("%d\\n",sum(40,2));}'],
     ['src/sum.h', 'int sum(int,int);'], ['src/sum.c', 'int sum(int a,int b){return a+b;}']],
   cpp: [['main.cpp', '#include <iostream>\n#include "sum.hpp"\nint main(){std::cout << sum(40,2) << std::endl;}'],
@@ -25,6 +38,9 @@ for (const [language, files] of Object.entries(programs)) {
 }
 
 for (const [language, name, source] of [
+  ['go', 'main.go', 'package main\nfunc main(){data := struct{ total int }{}; _ = data.to}'],
+  ['tsx', 'main.tsx', 'const data: {total: number} = {total: 42};\ndata.to'],
+  ['jsx', 'main.jsx', 'const data = { total: 42 };\ndata.to'],
   ['cpp', 'main.cpp', 'struct Data { int total; };\nint main(){Data data;return data.to;}'],
   ['rust', 'main.rs', 'struct Data { total: i32 }\nfn main(){ let data = Data { total: 42 }; data.to }'],
   ['typescript', 'main.ts', 'const data = { total: 42 };\ndata.to'],
@@ -38,3 +54,8 @@ const c = 'int answer(void){return 42;}\nint main(){return answer();}';
 const info = await check('c', [['main.c', c]], 'inspect', c.indexOf('answer();') + 1);
 assert.ok(info.hover.includes('answer') && info.definitions.length);
 console.log('c symbol lookup OK');
+
+const shell = 'answer() { echo 42; }\nanswer';
+const symbol = await check('shell', [['main.sh', shell]], 'inspect', shell.lastIndexOf('answer') + 1);
+assert.ok(symbol.definitions.some(item => item.index === 0 && item.position.line === 0));
+console.log('shell symbol lookup OK');
