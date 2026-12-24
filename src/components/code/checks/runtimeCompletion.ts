@@ -82,9 +82,16 @@ function reachable(language: CodeLanguage, hint: RuntimeHint, context: Completio
       !(language === 'php' && context.state.sliceDoc(after - 1, after) === ';')) return false;
   if (/[{}]|<\?|\?>|\b(?:function|class|struct|def|end|do|begin|for|while|if|else|let|local|param|catch)\b/i.test(text)) return false;
   // Do not carry measurements across writes or a potential rebinding.
-  const key = name.replace('$', '\\$');
-  return !new RegExp('(?:^|[^\\p{ID_Continue}$])' + key +
-    '\\s*(?:[+*/%&|.-]?=(?!=)|<-|\\+\\+|--|\\[|,)', language === 'powershell' ? 'iu' : 'u').test(text);
+  // Compare whole identifiers as data, including the PHP/PowerShell sigil.
+  const fold = (id: string) => language === 'powershell' ? id.toLowerCase() : id;
+  const key = fold(name);
+  const identifiers = /[\p{ID_Continue}$]+/gu;
+  for (const match of text.matchAll(identifiers)) {
+    if (fold(match[0]) !== key) continue;
+    const tail = text.slice(match.index + match[0].length);
+    if (/^\s*(?:(?:[+*/%&|.-]|\?\?|\|\||&&)?=(?!=)|<-|\+\+|--|\[|,)/.test(tail)) return false;
+  }
+  return true;
 }
 
 export function runtimeCompletion(context: CompletionContext, language: CodeLanguage, origin: string): CompletionResult | null {

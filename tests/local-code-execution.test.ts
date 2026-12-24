@@ -843,3 +843,27 @@ test('runtime completion respects scope, reassignments, comments, unions and inv
     .update({ effects: setRuntimeHint.of(hint) }).state;
   assert.equal(suggest(outside, 'item.up'), null);
 });
+
+test('runtime completion checks whole variable names and language-specific casing on writes', async () => {
+  const { EditorState } = await import('@codemirror/state');
+  const { CompletionContext } = await import('@codemirror/autocomplete');
+  const { runtimeHints, runtimeCompletion, setRuntimeHint } = await import('../src/components/code/checks/runtimeCompletion.ts');
+  for (const [language, source, receiver, shadow, other] of [
+    ['php', '<?php $item = read();', '$item->', '$item ??= read();', '$ITEM = 1;'],
+    ['powershell', '$item = Get-Date', '$ITEM.', '$ItEm += 1', '$items = 1'],
+    ['ruby', 'item = load()', 'item.', 'item ||= 1', 'other_item = 1'],
+    ['lua', 'item = read()', 'item.', 'other, item = pair()', 'item2 = 1'],
+  ] as const) {
+    const name = receiver.startsWith('$') ? '$item' : 'item';
+    const hint = { name, types: ['Record'], members: ['title'], after: source.length, until: source.length };
+    const start = EditorState.create({ doc: source, extensions: runtimeHints })
+      .update({ effects: setRuntimeHint.of(hint) }).state;
+    const suggest = (line: string) => {
+      const insert = '\n' + line + '\n' + receiver + 'ti';
+      const state = start.update({ changes: { from: start.doc.length, insert } }).state;
+      return runtimeCompletion(new CompletionContext(state, state.doc.length, false), language, 'Runtime');
+    };
+    assert.equal(suggest(other)?.options[0]?.label, 'title', language);
+    assert.equal(suggest(shadow), null, language);
+  }
+});
