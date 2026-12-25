@@ -3006,3 +3006,68 @@ test('paired F2 maps selected files to the project, previews changes and undoes 
   await expect(sources.nth(2)).toHaveText('function Get-Total { 42 }');
   expect(calls).toEqual(['probe', 'rename', 'rename']);
 });
+
+test('automatic call help switches project overloads without leaving the editor', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (request.url().startsWith('http://127.0.0.1:39761/')) requests.push(request.url());
+  });
+  await createProject(page, [['Main.java', 'Calc.combine'], ['Calc.java',
+    'class Calc {\n/** Add numbers. */\nstatic int combine(int first, int second) {return first+second;}\n' +
+    '/** Join strings. */\nstatic String combine(String left, String right) {return left+right;}\n}']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+End');
+  await page.keyboard.type('(');
+  const help = dialog.locator('.code-function-help');
+  await expect(help).toContainText('Add numbers.');
+  await expect(help.locator('strong')).toContainText('first');
+  await help.getByRole('button', { name: 'Next overload' }).click();
+  await expect(help).toContainText('Join strings.');
+  await expect(help.locator('strong')).toContainText('left');
+  await expect(code).toBeFocused();
+  await code.press('Alt+PageUp');
+  await expect(help).toContainText('Add numbers.');
+  await page.keyboard.type('1, ');
+  await expect(help.locator('strong')).toContainText('second');
+  await code.press('Escape');
+  await expect(help).toHaveCount(0);
+  await dialog.getByLabel('Automatic suggestions').uncheck();
+  await code.press('Control+Shift+Space');
+  await expect(help.locator('strong')).toContainText('second');
+  expect(requests).toEqual([]);
+});
+
+test('automatic call help tracks space-separated arguments in a PowerShell command', async ({ page }) => {
+  await createProject(page, [['main.ps1', 'Get-Total'], ['lib.ps1',
+    '# Sum values.\nfunction Get-Total { param([int]$first,[int]$second) $first + $second }']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+End');
+  await page.keyboard.type(' ');
+  const help = dialog.locator('.code-function-help');
+  await expect(help).toContainText('Sum values.');
+  await expect(help.locator('strong')).toContainText('first');
+  await page.keyboard.type('10 ');
+  await expect(help.locator('strong')).toContainText('second');
+  await page.keyboard.type('20;');
+  await expect(help).toHaveCount(0);
+});
+
+test('automatic call help follows language changes in the standalone editor', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { language, dialog, replace, code } = controls(page);
+  for (const [mode, source, first] of [
+    ['c', 'printf(', 'format'], ['cpp', 'std::max(', 'const T& a'], ['go', 'fmt.Printf(', 'format'],
+    ['rust', 'println!(', 'format'], ['julia', 'println(', 'values'], ['csharp', 'Console.WriteLine(', 'value'],
+    ['sql', 'SELECT ROUND(', 'value'], ['r', 'mean(', 'x'], ['lua', 'table.insert(', 'list'],
+    ['php', '<?php substr(', 'string'], ['ruby', 'puts(', 'objects'], ['shell', 'printf ', 'format'],
+    ...['javascript', 'jsx', 'tsx'].map(mode => [mode, '/** Add */\nfunction add(left, right) {return left+right}\nadd(', 'left']),
+  ]) {
+    await test.step(mode, async () => {
+      await language.selectOption(mode);
+      await replace(source);
+      await expect(dialog.locator('.code-function-help strong')).toContainText(first, { timeout: 15000 });
+      await code.press('Escape');
+    });
+  }
+});

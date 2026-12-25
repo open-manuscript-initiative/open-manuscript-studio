@@ -2,29 +2,84 @@ import { StateEffect, StateField, type EditorState } from '@codemirror/state';
 import { syntaxTree } from '@codemirror/language';
 import { hoverTooltip, keymap, showTooltip, ViewPlugin, type EditorView, type Tooltip, type ViewUpdate } from '@codemirror/view';
 import type { Help } from './symbols';
-import { withinBudget, type ProjectFile } from './project';
+import { editorTools } from '../../../i18n/editorTools';
+import type { CodeLanguage } from '../../../model/codeFiles';
+import { scripts, withinBudget, type ProjectFile } from './project';
 import { CheckSession } from './workerSession';
 
-const display = StateEffect.define<Tooltip | null>();
-function tooltip(pos: number, hint: Help['hint']): Tooltip {
-  return { pos, above: true, create() {
+type Tip = Tooltip & { cycle?: (step: number) => boolean };
+const display = StateEffect.define<Tip | null>();
+function tooltip(pos: number, help: Help, lang: string): Tip {
+  const hints = [help.hint, ...(help.overloads ?? [])];
+  const tip: Tip = { pos, above: true, create(view) {
     const dom = document.createElement('div');
     dom.className = 'code-function-help';
     dom.setAttribute('role', 'tooltip');
+    const counter = document.createElement('span');
+    if (hints.length > 1) {
+      const copy = editorTools(lang);
+      const nav = dom.appendChild(document.createElement('nav'));
+      const button = (step: number, title: string) => {
+        const control = nav.appendChild(document.createElement('button'));
+        control.type = 'button';
+        control.textContent = step < 0 ? '‹' : '›';
+        control.setAttribute('aria-label', title);
+        control.title = title + (step < 0 ? ' (Alt+PageUp)' : ' (Alt+PageDown)');
+        control.onmousedown = event => event.preventDefault();
+        control.onclick = () => tip.cycle?.(step);
+      };
+      button(-1, copy.previousOverload);
+      nav.append(counter);
+      button(1, copy.nextOverload);
+    }
     const label = dom.appendChild(document.createElement('code'));
-    label.append(hint.prefix);
-    hint.parameters.forEach((value, i) => {
-      if (i) label.append(', ');
-      if (hint.active === i) label.appendChild(document.createElement('strong')).textContent = value;
-      else label.append(value);
-    });
-    label.append(hint.suffix);
-    if (hint.documentation) dom.appendChild(document.createElement('div')).textContent = hint.documentation;
+    const docs = dom.appendChild(document.createElement('div'));
+    let index = 0;
+    function render() {
+      const hint = hints[index]!;
+      counter.textContent = (index + 1) + ' / ' + hints.length;
+      label.replaceChildren(hint.prefix);
+      hint.parameters.forEach((value, i) => {
+        if (i) label.append(hint.separator ?? ', ');
+        if (hint.active === i) label.appendChild(document.createElement('strong')).textContent = value;
+        else label.append(value);
+      });
+      label.append(hint.suffix);
+      docs.textContent = hint.documentation;
+      docs.hidden = !hint.documentation;
+      dom.scrollTop = 0;
+    }
+    render();
+    if (hints.length > 1) tip.cycle = step => {
+      index = (index + step + hints.length) % hints.length;
+      render();
+      view.requestMeasure();
+      return true;
+    };
     return { dom };
   } };
+  return tip;
 }
 
-function inCall(state: EditorState, pos: number) {
+function inCall(state: EditorState, pos: number, language: CodeLanguage) {
+  if (!scripts.includes(language) && language !== 'python') {
+    // Cheap gate only. The worker handles quotes, nesting and command syntax.
+    const recent = state.sliceDoc(Math.max(0, pos - 8192), pos);
+    if (language === 'shell' || language === 'powershell') return /\S[ \t]/.test(recent.slice(recent.lastIndexOf('\n') + 1));
+    if (!recent.includes('(')) return false;
+    let closed = 0;
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const c = recent[i]!;
+      if (c === ')') closed++;
+      if (c === '(') {
+        if (!closed) return true;
+        closed--;
+      }
+      // Quotes and comment markers may hide delimiters. Defer to the worker.
+      if (closed && /["'\x60/#*-]/.test(c)) return true;
+    }
+    return false;
+  }
   for (let node = syntaxTree(state).resolveInner(pos, -1); node; node = node.parent!) {
     if (node.name.includes('Comment')) return false;
     if (node.name === 'ArgList' && node.parent?.name === 'CallExpression' &&
@@ -33,10 +88,10 @@ function inCall(state: EditorState, pos: number) {
   return false;
 }
 
-export function functionHelp(filesFor: (state: EditorState) => ProjectFile[], automatic: boolean) {
+export function functionHelp(filesFor: (state: EditorState) => ProjectFile[], automatic: boolean, language: CodeLanguage, lang: string) {
   // Scope the field to these files and settings. Unrelated reconfigurations
   // (e.g. the first set of lint diagnostics) must not dismiss a manual hint.
-  const tip = StateField.define<Tooltip | null>({
+  const tip = StateField.define<Tip | null>({
     create: () => null,
     update(value, tr) {
       for (const effect of tr.effects) if (effect.is(display)) return effect.value;
@@ -64,7 +119,7 @@ export function functionHelp(filesFor: (state: EditorState) => ProjectFile[], au
       this.cancel();
       const { state, view } = update;
       const pos = state.selection.main.head;
-      if (automatic && view.hasFocus && state.selection.main.empty && inCall(state, pos)) {
+      if (automatic && view.hasFocus && state.selection.main.empty && inCall(state, pos, language)) {
         this.timer = setTimeout(() => void this.request(pos, 'signature'), 300);
       } else if (!view.hasFocus && state.field(tip)) {
         this.timer = setTimeout(() => view.dispatch({ effects: display.of(null) }), 0);
@@ -86,7 +141,10 @@ export function functionHelp(filesFor: (state: EditorState) => ProjectFile[], au
       try {
         const response = await session.symbols({ files, position, mode }, signal);
         if (signal.aborted || view.state.doc !== state.doc || !response || !('hint' in response)) return null;
-        const result = tooltip(position, response.hint);
+        const current = filesFor(view.state);
+        if (current.length !== files.length || current.some((file, i) => file.source !== files[i]?.source ||
+            file.name !== files[i]?.name || file.language !== files[i]?.language)) return null;
+        const result = tooltip(position, response, lang);
         if (hover) return result;
         if (view.hasFocus) view.dispatch({ effects: display.of(result) });
       } finally {
@@ -97,7 +155,7 @@ export function functionHelp(filesFor: (state: EditorState) => ProjectFile[], au
     }
   });
   return [tip, hints, hoverTooltip((view, pos, side) => {
-    if (view.state.field(tip)) return null;
+    if ((!scripts.includes(language) && language !== 'python') || view.state.field(tip)) return null;
     const token = syntaxTree(view.state).resolveInner(pos, side);
     if (!/^(VariableName|PropertyName|VariableDefinition|PropertyDefinition|TypeName)$/.test(token.name)) return null;
     return view.plugin(hints)?.request(token.from, 'info', true) ?? null;
@@ -105,10 +163,15 @@ export function functionHelp(filesFor: (state: EditorState) => ProjectFile[], au
   keymap.of([
     { key: 'Ctrl-Shift-Space', run(view) {
       const pos = view.state.selection.main.head;
-      void view.plugin(hints)?.request(pos, inCall(view.state, pos) ? 'signature' : 'info');
+      const signature = inCall(view.state, pos, language);
+      if (!signature && !scripts.includes(language) && language !== 'python') return false;
+      void view.plugin(hints)?.request(pos, signature ? 'signature' : 'info');
       return true;
     } },
+    { key: 'Alt-PageUp', run: view => view.state.field(tip)?.cycle?.(-1) ?? false },
+    { key: 'Alt-PageDown', run: view => view.state.field(tip)?.cycle?.(1) ?? false },
     { key: 'Escape', run(view) {
+      view.plugin(hints)?.cancel();
       if (!view.state.field(tip)) return false;
       view.dispatch({ effects: display.of(null) });
       return true;

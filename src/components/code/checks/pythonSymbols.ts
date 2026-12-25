@@ -5,9 +5,10 @@ import { parser } from '@lezer/python';
 import type { SyntaxNode } from '@lezer/common';
 import { hitLimit, type Location, type SearchReport } from '../../../model/projectSearch';
 import { fits, withinBudget } from './project';
+import { literalMatches, pythonBuiltin } from './functionCatalog';
 import { pythonHelp } from './pythonHelp';
 import { pythonRename, type PythonIndex } from './pythonRename';
-import type { Help, Suggestions, SymbolRequest } from './symbols';
+import { signatureList, maxSignatures, type Help, type Suggestions, type SymbolRequest } from './symbols';
 
 type Scope = { fn?: Binding; parent?: Scope; names: Map<string, Binding>; owner?: Binding };
 type Binding = {
@@ -17,6 +18,7 @@ type Binding = {
   primitive?: string;
   explicit?: boolean;
   declaration?: SyntaxNode;
+  overloads?: SyntaxNode[];
   parameters?: Map<string, Binding>;
   members?: Scope;
   alias?: () => Binding | undefined;
@@ -251,6 +253,11 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
       if (id && (node.name === 'ClassDefinition' || node.name === 'FunctionDefinition')) {
         const item = bind(env, id);
         if (item.declaration) unsafe = true;
+        if (mode === 'signature' && node.name === 'FunctionDefinition' && node.parent?.name === 'DecoratedStatement' &&
+            node.parent.getChildren('Decorator').some(d => /^@\s*(?:typing\.)?overload\b/.test(text(d)))) {
+          item.overloads ??= [];
+          if (item.overloads.length < maxSignatures) item.overloads.push(node);
+        }
         item.declaration = node;
         const nested = scope(env.owner ? env.parent : env);
         if (node.name === 'ClassDefinition') {
@@ -362,9 +369,42 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
   if (mode === 'info' || mode === 'signature') {
     const fn = mode === 'info' ? target : call?.fn();
     const item = mode === 'signature' ? fn?.members?.names.get('__init__') ?? fn : fn;
+    if (mode === 'signature' && call && item && !item.site) {
+      const name = [...builtins.names].find(([, binding]) => binding === item)?.[0];
+      if (!name) return;
+      const parts = children(call.args).filter(child => child.from < position);
+      const active = parts.filter(child => child.name === ',').length;
+      const key = parts.slice(parts.map(child => child.name).lastIndexOf(',') + 1)
+        .find(child => child.name === 'VariableName' && child.nextSibling?.name === 'AssignOp');
+      return signatureList(pythonBuiltin(name, active, key && files[0].source.slice(key.from, key.to)));
+    }
     if (!item?.site || !item.declaration) return;
-    return pythonHelp(item.declaration, files[item.site.index]!.source, mode === 'signature' ? call?.args : undefined,
-      position, files[0].source);
+    const source = files[item.site.index]!.source;
+    const describe = (node: SyntaxNode) => pythonHelp(node, source, mode === 'signature' ? call?.args : undefined,
+      position, files[0].source).hint;
+    const primary = describe(item.declaration);
+    if (mode !== 'signature' || !item.overloads?.length) return { hint: primary };
+    const overloads = item.overloads.map(node => {
+      const hint = describe(node);
+      return { ...hint, documentation: hint.documentation || primary.documentation };
+    });
+    const args: string[] = [];
+    if (call) {
+      let start = call.args.from + 1;
+      for (const part of children(call.args)) {
+        if (part.from >= position || args.length >= 64) break;
+        if (part.name !== ',') continue;
+        args.push(files[0].source.slice(start, part.from).trim());
+        start = part.to;
+      }
+      args.push(files[0].source.slice(start, position).trim());
+    }
+    const rank = (h: Help['hint']) => {
+      const params = h.parameters.filter(p => p !== '/' && p !== '*');
+      const valid = h.active >= 0 && h.active < h.parameters.length;
+      return (valid ? 100 : 0) + params.filter((param, i) => literalMatches(args[i] ?? '', param)).length;
+    };
+    return signatureList(overloads.sort((a, b) => rank(b) - rank(a)));
   }
   const hits: Location[] = [];
   if (target?.site) {

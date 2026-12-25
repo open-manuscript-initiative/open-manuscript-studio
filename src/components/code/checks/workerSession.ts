@@ -2,7 +2,7 @@ import { readActions, type ActionRequest } from './actionProtocol';
 import { readOutline } from '../navigation';
 import { readSymbols, type SymbolRequest } from './symbols';
 import { readRename } from '../../../model/codeRename';
-import { readProject, type ProjectFile, type ProjectInput } from './project';
+import { scripts, readProject, type ProjectFile, type ProjectInput } from './project';
 import { readReport, type CheckInput, type Report } from './protocol';
 
 // One request at a time per worker. Only a successfully completed worker can
@@ -64,6 +64,8 @@ export class CheckSession {
           ? new Worker(new URL('./outline.worker.ts', import.meta.url), { type: 'module', name: 'omi-source-outline' })
           : 'mode' in input && input.files[0]?.language === 'python'
           ? new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'omi-python-symbols' })
+          : 'mode' in input && input.mode === 'signature' && !scripts.includes(input.files[0]?.language ?? '')
+          ? new Worker(new URL('./callHelp.worker.ts', import.meta.url), { type: 'module', name: 'omi-signature-help' })
           : this.types
           ? new Worker(new URL('./types.worker.ts', import.meta.url), { type: 'module', name: 'omi-type-check' })
           : new Worker(new URL('./check.worker.ts', import.meta.url), { type: 'module', name: 'omi-code-check' });

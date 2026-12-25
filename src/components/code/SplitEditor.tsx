@@ -40,8 +40,8 @@ export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, si
   // language extension stable and read sibling drafts when a lookup starts.
   const currentFiles = useRef(files);
   useLayoutEffect(() => { currentFiles.current = files; }, [files]);
-  const suggests = useMemo(() => completions(language, () => currentFiles.current.filter(f => f.id !== id), name, automatic),
-    [id, name, language, automatic]);
+  const suggests = useMemo(() => completions(language, () => currentFiles.current.filter(f => f.id !== id), name, automatic, undefined, undefined, lang),
+    [id, name, language, automatic, lang]);
   useLayoutEffect(() => {
     const extensions = [
       EditorState.allowMultipleSelections.of(true), rectangularSelection(), crosshairCursor(),

@@ -278,7 +278,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     navigation.current?.(mode);
   }
   const suggests = useMemo(() => completions(language, openFiles ?
-    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic, () => activeTools.current, codeTools(lang).measured),
+    openFiles.filter(file => file.id !== sourceId) : [], sourceName ?? file.name, automatic, () => activeTools.current, codeTools(lang).measured, lang),
     [openFiles, sourceId, sourceName, language, file.name, automatic, lang]);
   function inspect(mode: Lookup['mode'] | 'rename') {
     const state = view.current?.state;

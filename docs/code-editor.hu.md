@@ -121,7 +121,11 @@ A listában a fájlnév, a sor, az oszlop és egy rövid kódrészlet látható.
 
 ### Függvényparaméterek és dokumentáció
 
-Python, JavaScript, TypeScript, JSX és TSX esetén a függvényhívás nyitó zárójele után megjelenhet a paraméterlista. A kiemelés követi az aktuális argumentumot. Ha a függvényhez Python-dokumentációs szöveg vagy JSDoc-leírás tartozik, azt is elolvashatod. A súgó a helyi elemzővel azonosítható függvényekhez érhető el.
+Az **Automatikus javaslatok** bekapcsolásával mind a 19 futtatható nyelvi módban megjelenhet a paramétersúgó. A függvénynév után írj nyitó zárójelet, Bash- és PowerShell-parancsok után szóközt. Rövid szünet után a szerkesztő kiemeli az aktuális paramétert, és megmutatja a hozzáférhető dokumentációt. A **Ctrl+Shift+Space** akkor is megnyitja a súgót, ha kikapcsoltad az automatikus javaslatokat. Az **Esc** bezárja.
+
+Ha egy függvény többféle paraméterezéssel is hívható, a súgó tetején láthatod az aktuális változat sorszámát. A nyílgombokkal vagy az **Alt+PageUp** és **Alt+PageDown** billentyűkkel legfeljebb 12 változat között válthatsz. Gépeléskor a szerkesztő újraértékeli a hívást.
+
+A súgó az eszközödön dolgozik, a kód futtatása és a helyi híd indítása nélkül. A JavaScript, JSX, TypeScript és TSX hívásait a TypeScript nyelvi szolgáltatása elemzi. A Python-elemző a dokumentációs szövegeket és az `@overload` deklarációkat is olvassa. A többi módban a szerkesztő a kijelölt projektforrásokban keres deklarációkat és hozzájuk tartozó megjegyzéseket. A Ruby és a Lua esetén a YARD, illetve a LuaLS `@overload` megjegyzéseit is felismeri. Néhány gyakori könyvtári függvényhez beépített leírás is van. Azonos nevű függvények, makrók és futás közben létrehozott metódusok esetén a lista hiányos lehet, vagy másik változat kerülhet előre.
 
 Próbáld ki az alábbi függvényt egy `calc.py` fájlban.
 
@@ -131,7 +135,7 @@ def combine(first: int, second: int = 0) -> int:
     return first + second
 ```
 
-A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép. Az azonosító fölé vitt egérrel is kérhetsz információt. A **Ctrl+Shift+Space** kézzel nyitja meg a súgót, az **Esc** bezárja.
+A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép. Python, JavaScript, TypeScript, JSX és TSX esetén az egérmutatót az azonosító fölé mozgatva is kérhetsz információt.
 
 ### Automatikus import és gyorsjavítások
 
@@ -983,6 +987,7 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Kódkiegészítés | Ctrl+Space |
 | Gyorsjavítás és refaktorálás | Ctrl+. |
 | Paraméterek és dokumentáció | Ctrl+Shift+Space |
+| Előző vagy következő túlterhelés | Alt+PageUp vagy Alt+PageDown |
 | Definíció, hivatkozások a projektben vagy párosított nyelvi szerverrel | F12, Shift+F12 |
 | Azonosító átnevezése | F2 |
 | Aktuális cella futtatása nyitott munkafüzetben | Shift+Enter |
