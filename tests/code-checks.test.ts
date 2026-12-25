@@ -1750,9 +1750,10 @@ test('complex import groups resolve all local declarations without fetching exte
 });
 
 function webQuery(first: [string, string], ...rest: [string, string][]) {
-  const position = first[1].indexOf('|');
-  assert.ok(position >= 0);
-  const { files } = project([first[0], first[1].replace('|', '')], ...rest);
+  const parts = first[1].split('|');
+  assert.equal(parts.length, 2, 'Expected exactly one cursor marker in the active web fixture');
+  const position = parts[0].length;
+  const { files } = project([first[0], parts.join('')], ...rest);
   const request = { files, position, mode: 'complete' } as const;
   const result = readWebOptions(webSymbols(request), request);
   const lookup = (mode: 'definition' | 'references') => {
