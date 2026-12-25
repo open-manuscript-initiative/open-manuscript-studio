@@ -1078,3 +1078,42 @@ test('runtime import instrumentation evaluates once, counts repeated paths and b
   assert.deepEqual(await trace('const name = "./a.ts"; for(let i=0;i<257;i++) await import(name);'),
     { status: 'done', truncated: true, samples: [{ site: 0, value: './a.ts', count: 256 }] });
 });
+
+test('extended import forms isolate only the loader argument in eight modes', async () => {
+  const { extendedImports, exampleJob } = await import('../scripts/code-tools/importExamples.mjs');
+  const { runtimeSites } = await import('../src/components/code/runtime/importSamples.ts');
+  for (const language of Object.keys(extendedImports)) {
+    const { job } = exampleJob(language, extendedImports);
+    assert.deepEqual(runtimeSites({ ...job.files[0], language }), { sites: job.sites, truncated: false }, language);
+  }
+  for (const [language, source, argument] of [
+    ['go', 'package main\nimport alt "plugin"\nfunc f(){alt.Open(getPath())}', 'getPath()'],
+    ['powershell', 'Import-Module -Force -Name (Join-Path $folder $mod) -PassThru', '(Join-Path $folder $mod)'],
+    ['powershell', '. $file -Verbose # text', '$file'],
+    ['csharp', 'System.Type.GetType(throwOnError: true, typeName: names[i]);', 'names[i]'],
+    ['r', 'sys.source(envir = target, file = paths[i, 2])', 'paths[i, 2]'],
+    ['ruby', 'require build_path(n) unless skip', 'build_path(n)'],
+    ['ruby', 'require_relative(path) if ok', 'path'],
+    ['php', '<?php $v = require_once($paths[$i]);', '$paths[$i]'],
+    ['julia', 'Base.include(mapper, Main, paths[1],)', 'paths[1]'],
+  ] as const) {
+    const { sites } = runtimeSites({ name: 'main', language, source });
+    assert.deepEqual(sites.map(s => source.slice(s.from, s.to)), [argument], source);
+  }
+});
+
+test('runtime import detection skips unrelated names, macros and raw Rust pointers', async () => {
+  const { runtimeSites } = await import('../src/components/code/runtime/importSamples.ts');
+  for (const [language, source] of [
+    ['go', 'package main\nimport plugin "os"\nfunc f(){plugin.Open(name)}'],
+    ['go', 'package main\nimport plug "plugin"\nfunc f(){plug := object; plug.Open(name)}'],
+    ['go', 'package main\nimport "os"\nfunc f(){os.Open(name)}'],
+    ['ruby', 'def load(x)\nend\nobj.load(path)\nrequire "json"\nload = 1'],
+    ['rust', 'extern "C"{fn dlmopen(ns:isize,ptr:*const u8,flags:i32);}\nunsafe{dlmopen(0,ptr,1);}'],
+    ['powershell', '# Import-Module $path\nImport-Module -Verbose'],
+    ['r', 'source(local = TRUE)'],
+    ['php', '<?php // include($path)\n$s = "require $file";'],
+  ] as const) {
+    assert.deepEqual(runtimeSites({ name: 'main', language, source }).sites, [], source);
+  }
+});

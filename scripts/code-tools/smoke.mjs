@@ -1,7 +1,7 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
-import { importExamples, exampleJob } from './importExamples.mjs';
+import { importExamples, extendedImports, exampleJob } from './importExamples.mjs';
 import { observationExamples, renameExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
 import { container, resolveImage } from './bridge.mjs';
 
@@ -119,12 +119,12 @@ for (const [language, files] of renameExamples) {
   console.log(language, 'cross-file rename OK');
 }
 
-for (const language of Object.keys(importExamples)) {
-  const { job, expected } = exampleJob(language);
+for (const examples of [importExamples, extendedImports]) for (const language of Object.keys(examples)) {
+  const { job, expected, count } = exampleJob(language, examples);
   const result = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(30000), undefined, imageId);
   assert.equal(result.imageId, imageId);
   assert.equal(result.status, 'done', language + ' import probe ' + JSON.stringify(result));
   assert.equal(result.truncated, false);
-  assert.deepEqual(result.samples, [{ site: 0, value: expected, count: job.files[0].source.includes('await import') ? 2 : 1 }], language);
+  assert.deepEqual(result.samples, [{ site: 0, value: expected, count }], language);
   console.log(language, 'runtime import request OK');
 }

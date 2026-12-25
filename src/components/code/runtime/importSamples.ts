@@ -13,8 +13,8 @@ export function runtimeSites(file: ProjectFile) {
   const sites: Range[] = [];
   let truncated = false;
   const found = importExpressions(file);
-  for (const { from, to, module, compileTime, package: group } of found) {
-    if (group || compileTime || module !== undefined) continue;
+  for (const { from, to, module, skipProbe, package: group } of found) {
+    if (group || skipProbe || module !== undefined) continue;
     const expr = file.source.slice(from, to);
     if (/^(?:"[^"$#\\]*"|'[^'\\]*')$/.test(expr)) continue;
     if (to - from > 512 || from < (sites.at(-1)?.to ?? 0) || sites.length === discoveryLimit) {
