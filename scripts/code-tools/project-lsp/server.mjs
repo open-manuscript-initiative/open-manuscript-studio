@@ -12,7 +12,7 @@ connection.onInitialize(() => ({
   serverInfo: { name: 'OMI Project LSP' },
   capabilities: {
     positionEncoding: 'utf-16', textDocumentSync: { openClose: true, change: TextDocumentSyncKind.None },
-    completionProvider: {}, hoverProvider: true, definitionProvider: true, referencesProvider: true,
+    completionProvider: {}, hoverProvider: true, definitionProvider: true, referencesProvider: true, renameProvider: true,
   },
 }));
 connection.onDidOpenTextDocument(({ textDocument }) => {
@@ -26,7 +26,7 @@ const query = method => params => {
   if (failed) throw Error('Project indexing failed');
   // All selected buffers arrive before the first query. Publish a single
   // combined snapshot so diagnostics can use declarations in sibling files.
-  if (uri && method !== index.complete && method !== index.references) {
+  if (uri && method !== index.complete && method !== index.references && method !== index.rename) {
     connection.sendDiagnostics({ uri, diagnostics: index.diagnostics() });
     uri = undefined;
   }
@@ -36,4 +36,5 @@ connection.onCompletion(query(index.complete));
 connection.onHover(query(index.hover));
 connection.onDefinition(query(index.definitions));
 connection.onReferences(query(index.references));
+connection.onRenameRequest(query(index.rename));
 connection.listen();

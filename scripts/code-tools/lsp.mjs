@@ -61,7 +61,35 @@ export function completionItems(result) {
   return [...labels.values()];
 }
 
-export async function inspect(command, root, { action, files, language, position }) {
+// Accept only plain replacements in selected, opened documents. File
+// operations, annotations, commands and edits to external paths fail closed.
+export function renameLocations(edit, next, locations, opened) {
+  if (!edit || typeof edit !== 'object' || Object.keys(edit).length !== 1) throw RangeError();
+  const references = [];
+  function add(uri, edits) {
+    const index = locations.indexOf(uri);
+    if (index < 0 || !opened.includes(uri) || !Array.isArray(edits) || !edits.length) throw RangeError();
+    for (const item of edits) {
+      if (item?.newText !== next || Object.keys(item).length !== 2 || !item.range?.start || !item.range.end ||
+          references.length >= 128) throw RangeError();
+      references.push({ index, position: item.range.start, end: item.range.end });
+    }
+  }
+  if (edit.changes && typeof edit.changes === 'object') {
+    for (const [uri, rows] of Object.entries(edit.changes)) add(uri, rows);
+  } else if (Array.isArray(edit.documentChanges)) {
+    for (const row of edit.documentChanges) {
+      if (row?.kind || Object.keys(row).length !== 2 || (row.textDocument?.version != null &&
+          row.textDocument.version !== 1)) throw RangeError();
+      add(row.textDocument?.uri, row.edits);
+    }
+  }
+  if (!references.length) throw RangeError();
+  return { status: 'done', references, truncated: false };
+}
+
+export async function inspect(command, root, { action, files, language, position, next }) {
+  const renaming = action === 'rename';
   const locations = files.map(file => pathToFileURL(join(root, file.name)).href);
   const uri = locations[0];
   const entry = files[0];
@@ -126,7 +154,7 @@ export async function inspect(command, root, { action, files, language, position
     }
     const job = pending.get(message.id);
     pending.delete(message.id);
-    if (job && (project || action === 'references') && message.error) job.reject(Error('Project indexing failed'));
+    if (job && (project || action === 'references' || renaming) && message.error) job.reject(Error('Project indexing failed'));
     else if (job) job.resolve(message.result);
   });
   child.stdout.on('data', chunk => { try { receive(chunk); } catch { stop(); } });
@@ -139,7 +167,7 @@ export async function inspect(command, root, { action, files, language, position
       ...(command[0] === 'clangd' && language === 'c' && { initializationOptions: { fallbackFlags: ['-xc'] } }),
       ...(loadingRust && { initializationOptions: { cargo: { buildScripts: { enable: false } }, procMacro: { enable: false } } }),
       capabilities: { ...(loadingRust && { experimental: { serverStatusNotification: true } }),
-        general: { positionEncodings: ['utf-16'] }, workspace: { workspaceFolders: true },
+        general: { positionEncodings: ['utf-16'] }, workspace: { workspaceFolders: true, ...(renaming && { workspaceEdit: { documentChanges: true } }) },
         textDocument: { publishDiagnostics: { relatedInformation: false }, completion: { completionItem: { snippetSupport: false } }, hover: { contentFormat: ['plaintext'] } } } });
     const caps = init?.capabilities;
     if (!caps || (caps.positionEncoding && caps.positionEncoding !== 'utf-16')) throw Error('Unsupported LSP');
@@ -152,7 +180,7 @@ export async function inspect(command, root, { action, files, language, position
         const ext = file.name.split('.').pop().toLowerCase();
         if (project) {
           if (packages.excluded.has(file.name) || !extensions[language].includes(ext)) continue;
-        } else if (action !== 'references') continue;
+        } else if (action !== 'references' && !renaming) continue;
         else if (command[0] === 'typescript-language-server') {
           if (!scriptIds.has(ext)) continue;
           languageId = scriptIds.get(ext);
@@ -166,12 +194,16 @@ export async function inspect(command, root, { action, files, language, position
     }
     if (loadingRust) await Promise.race([indexed.promise, delay(12000, undefined, { ref: false })]);
     const params = { textDocument: { uri }, position: cursor };
-    if (action === 'references') {
-      if (!caps.referencesProvider) return { status: 'unsupported' };
+    if (action === 'references' || renaming) {
+      if (renaming ? !caps.renameProvider : !caps.referencesProvider) return { status: 'unsupported' };
       // clangd indexes each open document asynchronously. Wait for the
       // sibling ASTs before querying uses from a header or another unit.
       if (command[0] === 'clangd' && caps.documentSymbolProvider) {
         await Promise.all(opened.slice(1).map(uri => request('textDocument/documentSymbol', { textDocument: { uri } })));
+      }
+      if (renaming) {
+        const edit = await request('textDocument/rename', { ...params, newName: next });
+        return renameLocations(edit, next, locations, opened);
       }
       if (pyright) await Promise.race([published.promise, delay(4000, undefined, { ref: false })]);
       // Pyright removes the cursor occurrence when includeDeclaration is

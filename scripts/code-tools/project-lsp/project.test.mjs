@@ -625,3 +625,61 @@ test('references retain original file indices for pinned inputs and report trunc
   assert.deepEqual(small.references.map(hit => hit.index), [0, 4]);
   assert.equal(small.truncated, false);
 });
+
+async function rename(language, entries, position, next) {
+  const root = mkdtempSync(join(tmpdir(), 'omi-rename-test-'));
+  const files = entries.map(([name, source]) => ({ name, source }));
+  try {
+    const result = await guest({ language, files, action: 'rename', position, next }, root);
+    for (const { name, source } of files) assert.equal(readFileSync(join(root, name), 'utf8'), source);
+    return result;
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+for (const [language, [ext, source, library, name]] of Object.entries(examples)) {
+  if (language === 'python') continue; // Python retains its browser language service.
+  test(language + ' rename verifies both the selected declaration and its call after a length change', async () => {
+    const files = [['main.' + ext, source], ['ignored.txt', source], ['lib/Calc.' + ext, library]];
+    const from = source.indexOf(name), target = library.indexOf(name);
+    const result = await rename(language, files, from + 1, language === 'powershell' ? 'Get-Amount' : 'amount');
+    assert.deepEqual(result, { status: 'done', edits: [
+      { index: 0, from, to: from + name.length }, { index: 2, from: target, to: target + name.length },
+    ] });
+  });
+}
+
+test('rename distinguishes overloads in javac and Roslyn and excludes strings and comments', async () => {
+  for (const [language, ext, type] of [['java', 'java', 'String'], ['csharp', 'cs', 'string']]) {
+    const source = 'class Calc { static int total(int x) { return x; } static int total(' + type +
+      ' x) { return 1; } /* 😀 total */ int n = total(2) + total("total"); }';
+    const result = await rename(language, [['Calc.' + ext, source]], source.indexOf('total') + 1, 'amount');
+    assert.deepEqual(result.edits?.map(e => e.from), [source.indexOf('total'), source.indexOf('total(2)')], language);
+  }
+});
+
+test('rename refuses ambiguity, shadow capture, truncated edits and vendor declarations', async () => {
+  const target = ['calc.ps1', 'function Get-Total { 42 }'];
+  for (const files of [
+    [['main.ps1', 'Get-Total'], target, ['other.ps1', target[1]]],
+    [['main.ps1', 'Get-Total'], target, ['other.ps1', 'function get-amount { 2 }']],
+    [['main.ps1', 'Get-Total\n'.repeat(128)], target],
+    [['main.ps1', 'Get-Total'], ['omi.lock.json', '{"types":{"powershell":{"Stats":"2.0.0"}}}'],
+      ['vendor/powershell/Stats/2.0.0/stats.ps1', target[1]]],
+  ]) assert.equal((await rename('powershell', files, 1, 'Get-Amount')).status, 'conflict');
+});
+
+test('rename tracks multiple case-folded uses through UTF-16 offsets and ignores comments', async () => {
+  const source = 'function Get-Total { 42 }\r\n"😀"; get-total; GET-TOTAL # Get-Total';
+  const result = await rename('powershell', [['calc.ps1', source]], 11, 'Get-CountValue');
+  assert.deepEqual(result.edits?.map(edit => source.slice(edit.from, edit.to)), ['Get-Total', 'get-total', 'GET-TOTAL']);
+});
+
+test('rename separates equal SQL columns, local Ruby bindings and PHP variables', async () => {
+  const sql = await rename('sql', [['main.sql', 'SELECT s.total FROM sales s; SELECT p.total FROM products p;'],
+    ['schema.sql', 'CREATE TABLE sales(total INTEGER); CREATE TABLE products(total INTEGER);']], 10, 'amount');
+  assert.deepEqual(sql.edits, [{ index: 0, from: 9, to: 14 }, { index: 1, from: 19, to: 24 }]);
+  const ruby = await rename('ruby', [['main.rb', 'def local(total)\n total\nend\ndef other(total)\n total\nend']], 11, 'amount');
+  assert.deepEqual(ruby.edits?.map(e => e.from), [10, 18]);
+  const php = await rename('php', [['main.php', '<?php $total=1; echo $total;']], 8, '$amount');
+  assert.deepEqual(php.edits?.map(e => e.from), [6, 21]);
+});

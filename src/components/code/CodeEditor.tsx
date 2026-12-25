@@ -268,6 +268,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   const symbolsEnabled = searchEnabled && (scripts.includes(language) || language === 'python');
   const navigation = useRef<LocalNavigation>(null);
   const localNavigation = !symbolsEnabled && !!external?.pairing.servers.includes(language);
+  const canRename = symbolsEnabled || (searchEnabled && external?.pairing.renameServers?.includes(language));
   const canDefine = symbolsEnabled || localNavigation;
   const canReference = symbolsEnabled || (localNavigation && external?.pairing.references);
   function navigateSymbol(mode: 'definition' | 'references') {
@@ -287,6 +288,8 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     if (mode === 'find') {
       const selection = to - from <= 256 ? state.sliceDoc(from, to) : '';
       explore({ mode, options: { query: selection, exact: false, word: false } });
+    } else if (mode === 'rename' && canRename) {
+      explore({ mode, position: from, files: project, local: !symbolsEnabled });
     } else if (symbolsEnabled) explore({ mode, position: from, files: project });
     advance(value => value + 1);
   }
@@ -876,7 +879,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
           add(labels.nextHit, () => searchStep.current?.(false), 'F4');
           add(labels.previousHit, () => searchStep.current?.(true), 'Shift+F4');
         }
-        if (symbolsEnabled) add(tools.rename, () => inspect('rename'), 'F2');
+        if (canRename) add(tools.rename, () => inspect('rename'), 'F2');
         if (!secondary && project.length > 1) add(tools.split, () => split(project[1]!.id));
       }
       if (canDefine) add(labels.definition, () => navigateSymbol('definition'), 'F12');
@@ -1007,7 +1010,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
         }
         if (!event.nativeEvent.isComposing && !event.altKey && searchEnabled) {
           const find = (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f';
-          const symbolKey = symbolsEnabled && event.key === 'F2';
+          const symbolKey = canRename && event.key === 'F2';
           if (find || (symbolKey && host.current?.contains(event.target as Node))) {
             event.preventDefault();
             event.stopPropagation();
@@ -1103,7 +1106,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
           {searchEnabled && <div className="code-action-group">
             <button type="button" title={labels.search + ' (Ctrl+Shift+F)'} aria-label={labels.search}
               aria-pressed={lookup?.mode === 'find'} onClick={() => lookup?.mode === 'find' ? explore(undefined) : inspect('find')}><Files /></button>
-            {symbolsEnabled && <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
+            {canRename && <button type="button" title={tools.rename + ' (F2)'} aria-label={tools.rename}
                 onClick={() => inspect('rename')}><PencilLine /></button>}
             {canDefine && <button type="button" title={labels.definition + ' (F12)'} aria-label={labels.definition}
                 onClick={() => navigateSymbol('definition')}><MapPin /></button>}
@@ -1233,6 +1236,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
             }}
             draft={draft || otherDrafts} busy={busy} apply={applyPlan} close={() => { setSelection(undefined); view.current?.focus(); }} />}
           {searchEnabled && lookup?.mode === 'rename' && <SymbolRenamePanel key={revision} files={project} lang={lang}
+            tools={lookup.local ? external : undefined}
             workspace={workspace} lookup={lookup} busy={busy} draft={draft || otherDrafts}
             close={() => { explore(undefined); view.current?.focus(); }}
             apply={changes => {

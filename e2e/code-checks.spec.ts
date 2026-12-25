@@ -2952,3 +2952,57 @@ test('paired F12 and Shift+F12 open selected files, highlight uses and discard s
   await expect(dialog.getByLabel('File name')).toHaveValue('calc.ps1');
   expect(calls).toEqual(['probe', 'references', 'inspect']);
 });
+
+test('paired F2 maps selected files to the project, previews changes and undoes both sources together', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      version: 1, servers: ['powershell'], compilers: ['powershell'], renameServers: ['powershell'],
+    } });
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
+    expect(job.position).toBe(1);
+    expect(job.next).toBe('Get-Amount');
+    return route.fulfill({ headers, json: { status: 'done', edits: [
+      { index: 0, from: 0, to: 9 }, { index: 1, from: 9, to: 18 },
+    ] } });
+  });
+  await createProject(page, [['main.ps1', 'Get-Total'], ['skip.ps1', '# Get-Total'], ['calc.ps1', 'function Get-Total { 42 }']]);
+  const { code, dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('d'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const local = dialog.locator('.code-local');
+  await local.getByLabel('calc.ps1').check();
+  await code.press('Control+Home');
+  await code.press('ArrowRight');
+  await code.press('F2');
+  const panel = dialog.getByRole('region', { name: 'Rename symbol' });
+  await expect(panel).toContainText('2 / 3');
+  await panel.getByLabel('New identifier').fill('Get-Amount');
+  expect(calls).toEqual(['probe']);
+  await panel.getByRole('button', { name: 'Preview rename' }).click();
+  await expect(panel).toContainText('Files to change · 2');
+  await local.getByLabel('calc.ps1').uncheck();
+  await expect(panel.getByRole('button', { name: 'Apply symbol rename' })).toHaveCount(0);
+  await local.getByLabel('calc.ps1').check();
+  await code.press('F2');
+  await panel.getByLabel('New identifier').fill('Get-Amount');
+  await panel.getByRole('button', { name: 'Preview rename' }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const sources = editor.locator('pre code');
+  await expect(sources.first()).toHaveText('Get-Total');
+  await panel.getByRole('button', { name: 'Apply symbol rename' }).click();
+  await expect(sources.first()).toHaveText('Get-Amount');
+  await expect(sources.nth(1)).toHaveText('# Get-Total');
+  await expect(sources.nth(2)).toHaveText('function Get-Amount { 42 }');
+  await editor.press('Control+z');
+  await expect(sources.first()).toHaveText('Get-Total');
+  await expect(sources.nth(2)).toHaveText('function Get-Total { 42 }');
+  expect(calls).toEqual(['probe', 'rename', 'rename']);
+});

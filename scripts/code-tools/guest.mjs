@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { runners, prepareGo } from './runners.mjs';
 import { packageLanguages } from './project-lsp/packages.mjs';
 import { analyze, combine, installed } from './project-lsp/compiler.mjs';
+import { planRename } from './rename.mjs';
+import { renameLanguages } from './project-lsp/rename.mjs';
 import { inspect } from './lsp.mjs';
 
 const servers = JSON.parse(readFileSync(new URL('servers.json', import.meta.url), 'utf8'));
@@ -51,12 +53,22 @@ export async function guest(job, root) {
     version: 1, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
     typePackages: true, references: true,
+    renameServers: renameLanguages.filter(id => Object.hasOwn(servers, id) &&
+      (!['java', 'csharp'].includes(id) || installed().includes(id))),
     observationServers: packageLanguages.filter(id => servers[id] === 'project'),
     typeServers: [...installed(), ...packageLanguages].filter(id => servers[id] === 'project'),
   };
+  if (job.action === 'rename') {
+    if (!renameLanguages.includes(job.language) || !Object.hasOwn(servers, job.language)) return { status: 'unsupported' };
+    return planRename(job, root, processJob).catch(() => ({ status: 'conflict' }));
+  }
+  return processJob(job, root);
+}
+
+async function processJob(job, root) {
   validate(job);
   const { files, language } = job;
-  const isLookup = ['inspect', 'complete', 'references'].includes(job.action) && Object.hasOwn(servers, language);
+  const isLookup = ['inspect', 'complete', 'references', 'rename'].includes(job.action) && Object.hasOwn(servers, language);
   const semantic = isLookup && servers[language] === 'project' && installed().includes(language) &&
     (language !== 'python' || /\.pyw?$/i.test(files[0].name));
   const paths = files.map(file => join(root, file.name));
@@ -72,7 +84,8 @@ export async function guest(job, root) {
     return observe(job, root, entry, command);
   }
   if (isLookup) {
-    if (job.action === 'references' && semantic) {
+    if (job.action === 'rename' && ['java', 'csharp'].includes(language) && !semantic) return { status: 'unsupported' };
+    if ((job.action === 'references' || job.action === 'rename') && semantic) {
       if (!Number.isSafeInteger(job.position) || job.position < 0 || job.position > files[0].source.length)
         throw Error('Invalid cursor');
       return analyze(job, root, inspect);

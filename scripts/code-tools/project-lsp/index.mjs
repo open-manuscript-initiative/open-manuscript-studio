@@ -24,13 +24,14 @@ export async function createIndex(language) {
   const analysis = language === 'sql' ? sqlAnalysis(symbols, libraries) : semantics(language, symbols, libraries);
   let types;
   let active;
-  let remaining = 500000;
+  let remaining = 500000, syntaxError = false;
 
   function open({ uri, text, library }) {
     sources.set(uri, text);
     if (library) libraries.set(uri, library);
     const tree = parser.parse(text);
     if (!tree) throw Error('Parse cancelled');
+    syntaxError ||= tree.rootNode.hasError;
     const diagnostics = [];
     const scope = [];
     const cursor = tree.walk();
@@ -125,7 +126,8 @@ export async function createIndex(language) {
 
   // Spelling only narrows the search. Accept a use when the ordinary
   // definition lookup in its own file resolves uniquely to the same location.
-  function references(params) {
+  function references(params, strict = false) {
+    if (strict && syntaxError) return [];
     const { line, character } = params.position;
     const offset = active.starts[line] + character;
     const declared = symbols.filter(s => s.uri === active.uri && s.at <= offset && offset <= s.at + s.name.length);
@@ -135,6 +137,9 @@ export async function createIndex(language) {
     const same = s => s.uri === target.uri && s.range?.start.line === target.range.start.line &&
       s.range.start.character === target.range.start.character;
     const canonical = symbols.find(same) ?? target;
+    if (strict && canonical.kind === 'variable' && symbols.some(s => s !== canonical &&
+        s.key === canonical.key && s.uri === canonical.uri && s.owner === canonical.owner &&
+        s.local?.start === canonical.local?.start)) return [];
     const word = wordPattern(language), hits = [];
     let budget = 4096;
     if (params.context?.includeDeclaration) hits.push({ uri: target.uri, range: target.range });
@@ -144,6 +149,7 @@ export async function createIndex(language) {
         if (item.name && fold(language, item.name) === canonical.key) keys.add(alias);
       }
       const candidates = symbols.filter(s => keys.has(s.key));
+      const declarations = new Set(candidates.filter(s => s.uri === uri).map(s => s.at));
       let doc = uri === active.uri ? active : undefined;
       try {
         for (let at = 0; at < text.length;) {
@@ -151,6 +157,7 @@ export async function createIndex(language) {
           const start = at++;
           while (at < text.length && word.test(text[at])) at++;
           if (at - start > 128 || !keys.has(fold(language, text.slice(start, at)))) continue;
+          if (declarations.has(start)) continue;
           if (--budget < 0) throw Error('Reference search limit reached');
           doc ??= buffer(uri, parser.parse(text));
           const token = doc.tree.rootNode.descendantForIndex(start, start + 1);
@@ -159,6 +166,7 @@ export async function createIndex(language) {
           if (same({ uri, range: { start: position } })) continue;
           const end = { line: row, character: at - doc.starts[row] };
           const matches = lookup({ textDocument: { uri }, position: end }, false, doc, candidates);
+          if (strict && matches.length > 1 && matches.some(same)) return [];
           if (matches.length !== 1 || !same(matches[0])) continue;
           hits.push({ uri, range: { start: position, end } });
           if (hits.length >= 129) return hits;
@@ -176,6 +184,13 @@ export async function createIndex(language) {
   return {
     open,
     references,
+    rename(params) {
+      const hits = references({ ...params, context: { includeDeclaration: true } }, true);
+      if (!hits.length || hits.length > 128 || hits.some(hit => libraries.has(hit.uri))) return null;
+      const changes = Object.create(null);
+      for (const { uri, range } of hits) (changes[uri] ??= []).push({ range, newText: params.newName });
+      return { changes };
+    },
     diagnostics() {
       if (!active) return [];
       types ??= analysis?.resolve();

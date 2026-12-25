@@ -30,6 +30,14 @@ Rebuild the image, restart the bridge and pair again to enable **References in s
 
 The bridge requests references only on demand. Java and C# compare compiler symbols and Python uses Pyright. The seven other project analyzers resolve candidate uses to a unique declaration in the selected snapshot, including active pinned dependencies. They skip ambiguous matches and stop with an error after 4,096 candidates. Other servers control their own indexing and may lack reference support. The editor accepts up to 128 locations in selected files, validates UTF-16 ranges, and derives previews from the local drafts. Edits and selection changes invalidate the list. Dynamic names and incomplete projects can leave uses undiscovered.
 
+## Semantic rename in stored project files
+
+Rebuild the image, restart the bridge and pair again. Select every affected source and header in **Local tools**. In the primary editor, use **F2**, enter the new identifier and choose **Preview rename**. Only this explicit request sends the active file and checked siblings. Expand the selected-file list to check coverage before applying. Changing the selection, switching the connection or editing the snapshot invalidates the plan. Applying the reviewed changes uses one undoable project transaction.
+
+- Java and C# compare compiler symbols including overloads. PHP, Ruby, Julia, PowerShell, R, Lua and SQL use the OMI project index. C, C++, Go, Rust and Bash use their paired language servers. The five browser modes (Python, JS, TS, JSX and TSX) keep their existing project-wide F2 implementation.
+- The guest accepts only literal, bounded identifier replacements inside the supplied buffers. It rejects resource operations, edits to vendor files, overlaps, ambiguous resolutions and plans larger than 128 edits. A second analysis of the proposed sources must find the same locations after accounting for length changes. The editor checks the ranges independently and constructs replacements from the typed name.
+- This analysis can miss dynamic references, generated code and uses outside the selection. It can also reject safe changes, including names already used elsewhere in a selected source, mixed alias spellings and renames requiring file moves. Keep language-specific prefixes such as the dollar sign on PHP variables. Review the project before publishing.
+
 ## Scope
 
 | Language | Execution | Bundled language server |

@@ -1,12 +1,12 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
-import { observationExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
+import { observationExamples, renameExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
 import { container } from './bridge.mjs';
 
-async function check(language, pairs, action = 'run', position = 0) {
+async function check(language, pairs, action = 'run', position = 0, next) {
   const files = pairs.map(([name, source]) => ({ name, source }));
-  const job = Buffer.from(JSON.stringify({ action, language, files, position, completion: action === 'observe' }));
+  const job = Buffer.from(JSON.stringify({ action, language, files, position, next, completion: action === 'observe' }));
   const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000));
   assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
   return result;
@@ -79,6 +79,10 @@ for (const [language, [ext, source, library, name]] of Object.entries(examples))
   assert.ok(completion.items.some(item => item.insert === name), language);
   const uses = await check(language, files, 'references', position);
   assert.deepEqual(uses.references.map(hit => hit.index), [0], language);
+  if (language !== 'python') {
+    const plan = await check(language, files, 'rename', position, language === 'powershell' ? 'Get-Amount' : 'amount');
+    assert.deepEqual(plan.edits.map(edit => edit.index), [0, 1], language);
+  }
   console.log(language, 'project definition, references and completion OK');
 }
 
@@ -103,4 +107,10 @@ for (const [language, ext, source, first, second] of observationExamples) {
   assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
   assert.ok(result.hints?.after > result.position && result.hints.until <= source.length, language);
   console.log(language, 'runtime types and completion scope OK');
+}
+
+for (const [language, files] of renameExamples) {
+  const plan = await check(language, files, 'rename', files[0][1].indexOf('total') + 1, 'amount');
+  assert.deepEqual(plan.edits.map(edit => edit.index), files.map((_, i) => i), language);
+  console.log(language, 'cross-file rename OK');
 }

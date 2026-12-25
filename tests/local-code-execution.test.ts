@@ -895,3 +895,30 @@ test('local references require a new pairing and use only bounded, verified rang
   reply = { version: 1, servers: [], compilers: [], references: 'false' };
   await assert.rejects(connectTools(pairing.key, signal));
 });
+
+test('paired rename verifies every range and remaps only selected project members', async t => {
+  const { connectTools, renameTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const project = ['main.c', 'notes.c', 'lib.h'].map(name => ({ name, source: 'int sum();', language: 'c' as const }));
+  const files = [project[0]!, project[2]!];
+  const pairing = { key: 'a'.repeat(64), servers: ['c'], compilers: ['c'], renameServers: [] as string[] };
+  const tools = { pairing, files, lsp: false };
+  const { signal } = new AbortController();
+  const hit = { index: 0, from: 4, to: 7 }, other = { ...hit, index: 1 };
+  let reply: object = { status: 'done', edits: [other, { ...hit, after: 'injected' }] };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  const preview = (next = 'amount') => renameTools(tools, project, 5, next, signal);
+  assert.equal(await preview(), null);
+  pairing.renameServers = ['c'];
+  assert.equal(await preview('bad name'), null);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.deepEqual(await preview(), { edits: [{ ...hit, after: 'amount' }, { ...other, index: 2, after: 'amount' }] });
+  for (const edits of [[hit, hit], [other], [hit, { ...other, to: 10 }], [hit, { ...other, index: 2 }],
+    [hit, { ...other, from: 5 }], [hit, { ...other, to: 99 }], Array(129).fill(hit)]) {
+    reply = { status: 'done', edits };
+    assert.equal(await preview(), null);
+  }
+  reply = { status: 'done', edits: [hit], truncated: true };
+  assert.equal(await preview(), null);
+  reply = { version: 1, ...pairing, renameServers: ['rust'] };
+  await assert.rejects(connectTools(pairing.key, signal));
+});

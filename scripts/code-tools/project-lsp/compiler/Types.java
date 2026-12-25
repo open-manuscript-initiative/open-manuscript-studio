@@ -67,13 +67,23 @@ public final class Types {
             var path = best[0];
             if (path != null) {
                 var element = trees.getElement(path);
-                if (args[1].equals("references")) {
+                if (args[1].equals("references") || args[1].equals("rename")) {
                     if (element == null || trees.getPath(element) == null) return;
                     String name = element.getSimpleName().toString();
                     int left = pos, right = pos;
                     while (left > 0 && Character.isJavaIdentifierPart(source.charAt(left - 1))) left--;
                     while (right < source.length() && Character.isJavaIdentifierPart(source.charAt(right))) right++;
                     if (name.isEmpty() || !source.substring(left, right).equals(name)) return;
+                    if (args[1].equals("rename")) {
+                        if (errors.getDiagnostics().stream().anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR)) return;
+                        var declaration = trees.getPath(element);
+                        var file = declaration.getCompilationUnit();
+                        var tree = declaration.getLeaf();
+                        if (!(tree instanceof MethodTree || tree instanceof VariableTree || tree instanceof ClassTree)) return;
+                        int index = paths.indexOf(Path.of(file.getSourceFile().toUri()));
+                        if (index < 0) return;
+                        send("declaration", index, positions.getStartPosition(file, tree), positions.getEndPosition(file, tree));
+                    }
                     // Scan uses only. Declaration names are not IdentifierTree nodes.
                     int[] count = {0};
                     for (var file : units) {

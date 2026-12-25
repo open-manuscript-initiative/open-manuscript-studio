@@ -24,6 +24,25 @@ function point(source, offset) {
   return { line: lines.length - 1, character: lines.at(-1).length };
 }
 
+// javac locates a declaration tree, not the name within it. Restrict
+// Tree-sitter's name lookup to that exact node and reject ambiguous fields.
+async function javaName(source, start, end) {
+  const { createParser } = await import('./index.mjs');
+  const parser = await createParser('java');
+  const tree = parser.parse(source);
+  try {
+    let node = tree.rootNode.descendantForIndex(start, end);
+    if (node.type === 'field_declaration' || node.type === 'local_variable_declaration') {
+      const fields = node.namedChildren.filter(n => n.type === 'variable_declarator');
+      if (fields.length !== 1) throw RangeError();
+      node = fields[0];
+    }
+    const name = node.childForFieldName('name');
+    if (!name || name.startIndex < start || name.endIndex > end) throw RangeError();
+    return [name.startIndex, name.endIndex];
+  } finally { tree.delete(); parser.delete(); }
+}
+
 export async function analyze(job, root, inspect) {
   const { files, language, position, action } = job;
   if (language === 'python') {
@@ -36,13 +55,16 @@ export async function analyze(job, root, inspect) {
   const [cmd, ...args] = commands[language];
   const { stdout } = await execute(cmd, [...args, String(position), action, ...indices.map(i => join(root, files[i].name))],
     { timeout: 24000, killSignal: 'SIGKILL', maxBuffer: 256 * 1024, cwd: bin });
-  if (action === 'references') {
+  if (action === 'references' || action === 'rename') {
     const references = [];
     for (const row of stdout.split('\n')) {
-      const [kind, file, start, end] = row.split('\t');
-      if (kind !== 'reference' || indices[file] === undefined) continue;
+      if (!row) continue;
+      const [kind, file, a, b] = row.split('\t');
+      if (action === 'references' && kind !== 'reference') continue;
+      if (indices[file] === undefined || !['reference', 'declaration'].includes(kind)) throw RangeError();
       const index = indices[file], source = files[index].source;
-      if (!(+start >= 0 && +end > +start && +end <= source.length)) continue;
+      if (!(+a >= 0 && +b > +a && +b <= source.length)) throw RangeError();
+      const [start, end] = kind === 'declaration' ? await javaName(source, +a, +b) : [+a, +b];
       if (references.length === 128) return { status: 'done', references, truncated: true };
       references.push({ index, position: point(source, +start), end: point(source, +end) });
     }

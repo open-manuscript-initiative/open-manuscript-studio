@@ -59,3 +59,12 @@ export const observationExamples = [
   ['lua', 'lua', 'for _, v in ipairs({1,"x",2}) do\n local result = v\nend', 'number', 'string'],
   ['sql', 'sql', 'SELECT 1 AS result UNION ALL SELECT \'x\' UNION ALL SELECT 2;', 'INTEGER', 'TEXT'],
 ];
+
+// Exercise multi-file workspace edits from the five paired external providers.
+export const renameExamples = [
+  ...['c', 'cpp'].map(id => [id, [['main.' + id, '#include "lib.h"\nint main(){return total();}'],
+    ['lib.h', 'int total(void);'], ['calc.' + id, '#include "lib.h"\nint total(void){return 1;}']]]),
+  ['shell', [['main.sh', 'source ./calc.sh\ntotal'], ['calc.sh', 'total() { echo 42; }']]],
+  ['go', [['main.go', 'package main\nfunc main(){println(total())}'], ['calc.go', 'package main\nfunc total() int {return 1}']]],
+  ['rust', [['main.rs', 'mod calc;\nfn main(){calc::total();}'], ['calc.rs', 'pub fn total()->i32 {42}']]],
+];

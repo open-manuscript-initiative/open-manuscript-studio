@@ -7,25 +7,28 @@ import { previewChanges, type SourceChange } from '../../../model/projectSearch'
 import type { CodeTarget } from '../useCodeEditor';
 import type { RenamePlan } from './symbolRename';
 import { CheckSession } from './workerSession';
+import { renameTools, type Toolchain } from '../runtime/toolchain';
 import { withinBudget } from './project';
 
-export type RenameLookup = { mode: 'rename'; files: SourceUnit[]; position: number };
+export type RenameLookup = { mode: 'rename'; local?: boolean; files: SourceUnit[]; position: number };
 
-export function SymbolRenamePanel({ lang, lookup, files, workspace, draft, busy, apply, close }: {
-  lang: string; lookup: RenameLookup; files: SourceUnit[];
+export function SymbolRenamePanel({ lang, tools, lookup, files, workspace, draft, busy, apply, close }: {
+  lang: string; tools?: Toolchain; lookup: RenameLookup; files: SourceUnit[];
   workspace: NonNullable<NonNullable<CodeTarget>['workspace']>; draft: boolean; busy: boolean;
   apply: (changes: SourceChange[]) => void; close: () => void;
 }) {
   const copy = editorTools(lang);
   const search = searchCopy(lang);
   const current = useSyncExternalStore(workspace.subscribe, workspace.current);
-  const stale = !current || lookup.files !== files;
+  const [snapshot] = useState(tools?.files);
+  const stale = !current || lookup.files !== files || (lookup.local && (!tools || snapshot !== tools.files));
   const [next, setName] = useState('');
   const [plan, setPlan] = useState<RenamePlan | null>();
   const [running, setRunning] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   useEffect(() => { field.current?.focus(); return () => active.current?.abort(); }, []);
+  useEffect(() => { if (stale) active.current?.abort(); }, [stale]);
   const preview = useMemo(() => {
     if (!plan || stale) return;
     const changes = previewChanges(files, plan.edits, edit => edit.after);
@@ -43,11 +46,14 @@ export function SymbolRenamePanel({ lang, lookup, files, workspace, draft, busy,
     active.current = controller;
     setRunning(true);
     setPlan(undefined);
-    const worker = new CheckSession(true);
+    const worker = lookup.local ? undefined : new CheckSession(true);
     try {
-      const result = await worker.symbols({ ...lookup, next }, controller.signal);
+      const result = worker ? await worker.symbols({ ...lookup, next }, controller.signal) :
+        await renameTools(tools!, files, lookup.position, next, controller.signal);
       if (!controller.signal.aborted) setPlan(result && 'edits' in result ? result : null);
-    } finally { worker.dispose(); setRunning(false); }
+    } catch {
+      if (!controller.signal.aborted) setPlan(null);
+    } finally { worker?.dispose(); setRunning(false); }
   }
   return <section className="code-search" aria-label={copy.rename}>
     <div>
@@ -62,6 +68,10 @@ export function SymbolRenamePanel({ lang, lookup, files, workspace, draft, busy,
         plan === null || (plan && !preview) ? copy.conflict : ''}</span>
       <button type="button" aria-label={search.close} onClick={close}><X /></button>
     </div>
+    {lookup.local && tools && !stale && <details>
+      <summary>{copy.localRename} · {tools.files.length} / {files.length}</summary>
+      <ul>{tools.files.map(file => <li key={file.name}>{file.name}</li>)}</ul>
+    </details>}
     {!draft && preview && plan && <>
       <div>
         <span>{search.changes} · {preview.changes.length} · {search.results} · {preview.outdated}</span>
