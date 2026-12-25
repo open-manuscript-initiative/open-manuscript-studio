@@ -163,7 +163,7 @@ Mind a 19 módban kérhetsz importot a projekt többi forrásából. Írd be a n
 | Java, C# | Nyilvános típushoz vagy statikus metódushoz tartozó `import` vagy `using` sort. |
 | Go | A projekt alkönyvtárában lévő csomagot a `go.mod` modulnevével, ennek hiányában a Stúdió `studio` modulnevével. A függvény neve elé bekerülhet a csomagnév is, például `calc.Increase`. |
 | Rust | Azonos könyvtárban lévő modul nyilvános nevét a `use` és szükség esetén a `mod` sorral. |
-| PHP, Ruby, Julia | A névtér nélküli PHP-forráshoz `require_once`, Rubyhoz `require_relative`, Juliához `include` utasítást. |
+| PHP, Ruby, Julia | PHP-forráshoz `require_once`, Rubyhoz `require_relative`, Juliához `include` utasítást. |
 | Bash, R, PowerShell | A helyi fájl betöltését a `source` utasítással, PowerShellben ponttal és a szkript útvonalával. |
 | Lua | A modul által visszaadott tábla vagy annak egyik mezője a `require` hívással válik elérhetővé. |
 | SQL | Táblára vagy nézetre hivatkozásnál a Stúdió `-- omi:include` sorát. Ez a Stúdió futtatójának szól. |
@@ -172,7 +172,24 @@ C, C++, Java, C#, Go és Rust esetén néhány gyakori szabványkönyvtári név
 
 **Ha több fájlban is szerepel ugyanaz a név**, gépelés közben a szerkesztő nem választ forrást. Írd be a teljes nevet, állj rá a kurzorral, majd nyomd meg a **Ctrl+.** billentyűket. A panelen a fájl útvonala mellett láthatod az importot. Ha például a `first/calc.py` és a `second/calc.py` is tartalmaz `increase` függvényt, a másodikra kattintva a `from second.calc import increase` sort kapod. Azonos elérési út vagy egymástól megkülönböztethetetlen deklarációk esetén kézzel kell pontosítanod a forrást.
 
-Pythonban, JavaScriptben, TypeScriptben, JSX-ben, TSX-ben és Go nyelven a szerkesztő a felismert importlistát is tudja bővíteni. Megőrzi a meglévő álneveket. Például az `import calc as ops` sor után az `increase` kiegészítése `ops.increase` lehet. Ha egy helyi változó elfedi az álnevet, a javaslat elmaradhat. Go esetén a ponttal vagy aláhúzással importált csomagokra nem javasol új hivatkozást.
+#### Meglévő importok és álnevek
+
+Mind a 19 módban bővíthető a fájl elején felismert importblokk. A szerkesztő a meglévő névlistába illeszti az új nevet, vagy külön sorral egészíti ki a betöltési utasításokat. Megőrzi a korábbi sorrendet. A javaslat kiválasztása előtt nézd meg a beillesztendő sort vagy a név mellett látható helyettesítést.
+
+| Nyelv | Hogyan használja a szerkesztő a meglévő neveket? |
+| --- | --- |
+| Python, JavaScript, TypeScript, JSX, TSX, Go | Megőrzi az importált modul vagy név álnevét. Pythonban az `import calc as ops` után az `increase` kiegészítése `ops.increase` lehet. Go nyelven a ponttal vagy aláhúzással importált csomagokra nem javasol új hivatkozást. |
+| C, C++ | A fejléc betöltése után felismeri az egyszerű `#define inc increase` névhelyettesítést. C++-ban a `namespace ops = calc;` alapján a `calc` névtér függvényére `ops::increase` alakban hivatkozhatsz. |
+| Java | A Java nem támogat importálnevet. Ha a `Calc` osztályt már importáltad, a szerkesztő a statikus metódushoz a `Calc.increase` alakot kínálja. |
+| C# | A névtér és az osztály `using` álnevét is felismeri. A `using Ops = Lib.Calc;` után az `Ops.Increase` alakot ajánlja. |
+| Rust | A `use calc::{keep as k};` csoportba új név kerülhet. A már meglévő `as` álnevet a hivatkozásban is felhasználhatod. |
+| PHP, Julia | A már betöltött modulhoz tartozó egyszerű `use function`, `use`, illetve `using` és `import` névlisták és álnevek használhatók. |
+| Bash, PowerShell | Bashben a `shopt -s expand_aliases` után érvényes egyszerű parancsálneveket kezeli. PowerShellben a `Set-Alias` és a `New-Alias` közvetlen névpárjait ismeri fel. |
+| Ruby, R | A betöltött függvényhez a Ruby `alias inc increase` vagy az R `inc <- increase` alakját is használhatod. Az R helyi futtatója is kezeli a projektfüggvények ilyen álneveit. |
+| Lua | A `local ops = require("calc")` után az `ops.increase` alakot vagy a már külön néven elmentett mezőt javasolja. |
+| SQL | Az új `omi:include` sor a meglévők után kerül. Egy egyszerű lekérdezésben a `FROM books AS b` mellett a `books.id` hivatkozást a **Ctrl+.** segítségével `b.id` alakra javíthatod. |
+
+Az elemzés a betöltési blokk egyszerű, statikusan azonosítható alakjait ismeri fel. Feltételes betöltés, dinamikus útvonal, összetett névtér vagy elfedett álnév esetén szükség lehet kézi szerkesztésre. SQL-ben az álnév az adott lekérdezéshez tartozik, másik utasításra nem alkalmazható.
 
 A JavaScript nyelvcsaládban az átnevezett exportok nyilvános neve és a névvel ellátott alapértelmezett függvények és osztályok is megjelenhetnek. A `vendor/` alatti JavaScript-csomagokból a szerkesztő az `omi.lock.json` fájlban rögzített verzió egyértelmű belépési pontját használja.
 

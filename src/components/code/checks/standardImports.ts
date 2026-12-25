@@ -2,7 +2,7 @@ import type { CodeLanguage } from '../../../model/codeFiles';
 
 // A small offline catalog. These snippets only depend on the language's
 // standard library. The same ambiguity checks apply to project exports.
-export type Candidate = { name: string; statement: string; replacement?: string };
+export type Candidate = { name: string; statement: string; replacement?: string; scope?: string };
 function entries(names: string, statement: string, prefix = ''): Candidate[] {
   return names.split(' ').map(name => ({ name, statement: statement.replace('{}', name), replacement: prefix + name }));
 }

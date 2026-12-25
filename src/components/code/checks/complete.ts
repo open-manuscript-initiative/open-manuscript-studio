@@ -88,7 +88,8 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
     if (prefix && prefix.text.length >= 2 && (language === 'r' || !context.matchBefore(/\.[\p{ID_Continue}$]*$/u))) {
       const files = filesFor(context.state);
       const from = prefix.from;
-      const possible = files.length > 1 || standardImports[language]?.some(item => item.name.startsWith(prefix.text));
+      const possible = files.length > 1 || (language === 'sql' && context.state.sliceDoc(context.pos, context.pos + 1) === '.') ||
+        standardImports[language]?.some(item => item.name.startsWith(prefix.text));
       if (possible && withinBudget(files)) {
         const imports = new CheckSession(false);
         const controller = new AbortController();

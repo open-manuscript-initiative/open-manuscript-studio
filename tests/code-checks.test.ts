@@ -1008,6 +1008,7 @@ test('R completions use sourced signatures and table fields without evaluating t
   assert.deepEqual(suggest('df$').map(item => item.label), ['year', 'n']);
   assert.deepEqual(suggest('rows <- omi.data("input.json")\nrows$').map(item => item.label), ['city', 'size']);
   assert.equal(suggest('total(ra').find(item => item.label === 'rate')?.apply, 'rate = ');
+  assert.equal(suggest('alias <- total\nalias(ra').find(item => item.label === 'rate')?.apply, 'rate = ');
   assert.ok(!suggest('hi').some(item => item.label === 'hidden'));
 });
 
@@ -1514,4 +1515,106 @@ test('auto-imports use the uniquely pinned package entry point and ignore other 
   const text = 'import inc from "./calc";\nincrease()';
   const [alias] = importFix('app.js', text, 'increase', [['calc.js', 'export default function increase() {}']]);
   assert.equal(editedSource(text, alias!.edits), 'import inc from "./calc";\ninc()');
+});
+
+for (const [ext, library, body, name, existing, directive, aliasStart, replacement] of [
+  ['c', 'calc.h', 'int increase(int x);', 'increase', '#include <stdio.h> // untouched\n', '#include "calc.h"',
+    '#include "calc.h"\n#define inc increase\n', 'inc'],
+  ['cpp', 'calc.hpp', 'namespace calc {\nint increase(int);\n}', 'increase', '#include <vector>\n', '#include "calc.hpp"',
+    '#include "calc.hpp"\nnamespace ops = calc;\n', 'ops::increase'],
+  ['java', 'lib/Calc.java', 'package lib;\npublic class Calc { public static int increase(int x){return x+1;} }', 'increase',
+    'package app;\nimport java.util.List;\n', 'import static lib.Calc.increase;', 'package app;\nimport lib.Calc;\n', 'Calc.increase'],
+  ['cs', 'Calc.cs', 'namespace Lib;\npublic static class Calc { public static int Increase(int x) => x+1; }', 'Increase',
+    'global using System;\nusing System.IO;\n', 'using static Lib.Calc;', 'using Ops = Lib.Calc;\n', 'Ops.Increase'],
+  ['rs', 'calc.rs', 'pub fn increase(x:i32) -> i32 {x+1}', 'increase', 'mod calc;\nuse std::fmt;\n', 'use calc::increase;',
+    'mod calc;\nuse calc::{keep, increase as inc};\n', 'inc'],
+  ['php', 'calc.php', '<?php\nnamespace Lib;\nfunction increase($x) {return $x+1;}', 'increase',
+    "<?php\nnamespace App;\nrequire_once __DIR__ . '/base.php';\n", "require_once __DIR__ . '/calc.php';",
+    "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\increase as inc;\n", 'inc'],
+  ['sh', 'calc.sh', 'increase() { echo "$1"; }', 'increase', '#!/usr/bin/env bash\nsource "./base.sh"\n', 'source "./calc.sh"',
+    'shopt -s expand_aliases\nsource "./calc.sh"\nalias inc=increase\n', 'inc'],
+  ['ps1', 'calc.ps1', 'function Get-Increase { 42 }', 'Get-Increase', 'param([int]$x)\n. "$PSScriptRoot/base.ps1"\n',
+    '. "$PSScriptRoot/calc.ps1"', '. "$PSScriptRoot/calc.ps1"\nSet-Alias -Name Get-Inc -Value Get-Increase\n', 'Get-Inc'],
+  ['rb', 'calc.rb', 'def increase(x)\nx+1\nend', 'increase', "# frozen_string_literal: true\nrequire_relative 'base'\n",
+    "require_relative 'calc.rb'", "require_relative 'calc'\nalias :inc :increase\n", 'inc'],
+  ['jl', 'calc.jl', 'module Calc\nincrease(x) = x+1\nend', 'increase', 'include("base.jl")\n', 'include("calc.jl")',
+    'include("calc.jl")\nimport .Calc as Ops\n', 'Ops.increase'],
+  ['r', 'calc.r', 'increase <- function(x) x+1', 'increase', 'source("base.r")\n', 'source("calc.r")',
+    'source("calc.r")\ninc <- increase\n', 'inc'],
+  ['lua', 'calc.lua', 'local M = {}\nfunction M.increase(x) return x+1 end\nreturn M', 'increase',
+    'local lib = require("./base.lua")\n', 'local increase = require("./calc.lua").increase',
+    'local ops = require("./calc.lua")\n', 'ops.increase'],
+  ['sql', 'schema.sql', 'CREATE TABLE increases(id INTEGER);', 'increases', '-- header\n-- omi:include ./base.sql\n',
+    '-- omi:include ./schema.sql', '-- omi:include ./schema.sql\nSELECT * FROM increases AS i WHERE ', 'i'],
+] as const) {
+  test('leading import blocks and alias reuse in .' + ext, () => {
+    const libs: [string, string][] = [[library, body]];
+    for (const suggest of [false, true]) {
+      const prefix = ext === 'sql' ? 'SELECT * FROM ' : '';
+      const word = suggest ? name.slice(0, 5) : name;
+      const source = existing + prefix + word;
+      const add = importFix('main.' + ext, source, word, libs, suggest).find(plan => plan.title === (suggest ? name : directive));
+      assert.ok(add, 'extend ' + ext);
+      const qualified = ext === 'cpp' ? 'calc::' : ext === 'php' ? '\\Lib\\' : ext === 'jl' ? 'Calc.' : '';
+      assert.equal(editedSource(source, add.edits), existing + directive + '\n' + prefix + qualified + name);
+      const suffix = ext === 'sql' ? '.id > 1' : '';
+      const withAlias = aliasStart + word + suffix;
+      const [reuse] = importFix('main.' + ext, withAlias, word, libs, suggest);
+      assert.ok(reuse, 'alias ' + ext);
+      assert.equal(reuse.edits.length, 1);
+      assert.equal(editedSource(withAlias, reuse.edits), aliasStart + replacement + suffix);
+    }
+  });
+}
+
+test('flat grouped imports retain their existing aliases, comments and indentation', () => {
+  for (const [ext, lib, body, before, expected] of [
+    ['rs', 'calc.rs', 'pub fn increase() {}', 'mod calc;\nuse calc::{\n    keep as k, // kept\n};\n',
+      'mod calc;\nuse calc::{\n    increase,\n    keep as k, // kept\n};\n'],
+    ['php', 'calc.php', '<?php namespace Lib; function increase() {}', "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\{keep as k};\n",
+      "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\{increase, keep as k};\n"],
+    ['jl', 'calc.jl', 'module Calc\nincrease(x) = x+1\nend', 'include("calc.jl")\nusing .Calc: keep as k\n',
+      'include("calc.jl")\nusing .Calc: increase, keep as k\n'],
+  ] as const) {
+    for (const suggest of [true, false]) {
+      const word = suggest ? 'incr' : 'increase';
+      const suffix = ext === 'php' ? '(1);' : '(1)';
+      const text = before + word + suffix;
+      const [plan] = importFix('main.' + ext, text, word, [[lib, body]], suggest);
+      assert.ok(plan, ext);
+      assert.equal(editedSource(text, plan.edits), expected + 'increase' + suffix);
+    }
+  }
+});
+
+test('alias guards ignore shadowed and competing bindings, inactive Bash aliases and other SQL scopes', () => {
+  const lua: [string, string][] = [['calc.lua', 'return { increase = 1 }']];
+  for (const header of ['local ops = require("calc")\nlocal ops = 1',
+    'local ops = require("calc")\nlocal ops = require("other")',
+    'local a = require("calc")\nlocal b = require("calc")']) {
+    assert.deepEqual(importFix('app.lua', header + '\nincrease', 'increase', lua), []);
+  }
+  assert.deepEqual(importFix('app.sh', 'source "./calc.sh"\nalias inc=increase\nincrease', 'increase',
+    [['calc.sh', 'increase(){ true; }']]), []);
+  for (const sql of ['SELECT * FROM increases AS i; SELECT increases.id FROM other',
+    'SELECT * FROM increases a JOIN increases b ON increases.id=b.id',
+    'SELECT * FROM increases AS a WHERE EXISTS (SELECT increases.id FROM other)',
+    'SELECT * FROM increases WHERE increases.id=1', "SELECT 'increases.id' FROM increases AS i"]) {
+    const from = sql.indexOf('increases.id');
+    const { files } = project(['main.sql', sql]);
+    assert.deepEqual(codeActions({ files, action: 'quick', from, to: from }), []);
+  }
+});
+
+test('direct Lua fields and Rust module aliases reuse the original binding', () => {
+  for (const [main, lib, body, start, replacement] of [
+    ['main.lua', 'calc.lua', 'return { increase = 1 }', 'local inc=require("calc").increase\n', 'inc'],
+    ['main.lua', 'calc.lua', 'return { increase = 1 }', 'local ops=require("calc")\nlocal inc=ops.increase\n', 'inc'],
+    ['main.rs', 'calc.rs', 'pub fn increase() {}', 'mod calc;\nuse calc as ops;\n', 'ops::increase'],
+  ] as const) {
+    const source = start + 'increase';
+    const [plan] = importFix(main, source, 'increase', [[lib, body]]);
+    assert.ok(plan, start);
+    assert.equal(editedSource(source, plan.edits), start + replacement);
+  }
 });

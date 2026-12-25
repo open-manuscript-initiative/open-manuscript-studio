@@ -214,10 +214,16 @@ def runRows(file,rows,echo,local):
             _,key,item=expr
             if item[0]=='fn':
                 check(local is env)
+                env.pop(key,None)
                 functions[key]=(file,item[1],item[2],item[3])
+                continue
+            if local is env and item[0]=='var' and item[1] in functions:
+                env.pop(key,None)
+                functions[key]=functions[item[1]]
                 continue
             value=evaluate(file,item,local)
             check(value is not None)
+            if local is env: functions.pop(key,None)
             local[key]=value
         else:
             try: value=evaluate(file,expr,local)

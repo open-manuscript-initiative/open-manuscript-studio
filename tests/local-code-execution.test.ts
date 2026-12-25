@@ -947,3 +947,25 @@ test('paired rename verifies every range and remaps only selected project member
   reply = { version: 1, ...pairing, renameServers: ['rust'] };
   await assert.rejects(connectTools(pairing.key, signal));
 });
+
+test('project alias suggestions execute against the selected R, Lua and SQL dependencies', async () => {
+  const { codeActions } = await import('../src/components/code/checks/codeActions.ts');
+  const { editedSource } = await import('../src/components/code/checks/actionProtocol.ts');
+  for (const [entry, draft, library, body, replacement] of [
+    ['app.r', 'source("calc.r")\ninc <- increase\nprint(increase(41))', 'calc.r', 'increase <- function(x) x+1', 'inc(41)'],
+    ['app.lua', 'local ops=require("./calc.lua")\nprint(increase(41))', 'calc.lua', 'return { increase = function(x) return x+1 end }', 'ops.increase(41)'],
+    ['app.sql', '-- omi:include ./calc.sql\nSELECT increase.id FROM increase AS i;', 'calc.sql', 'CREATE TABLE increase(id INTEGER); INSERT INTO increase VALUES(42);', 'i.id'],
+  ] as const) {
+    const files = [{ name: entry, language: languageForFile(entry), source: draft },
+      { name: library, language: languageForFile(library), source: body }];
+    const from = draft.indexOf(entry.endsWith('sql') ? 'increase.id' : 'increase(41)');
+    const plan = codeActions({ files, action: 'quick', from, to: from }).find(p => p.title.includes('→'));
+    assert.ok(plan, entry);
+    const source = editedSource(draft, plan.edits);
+    assert.ok(source.includes(replacement), source);
+    const result = await runProject([entry, source], [library, body]);
+    assert.equal(result.status, 'done', result.output);
+    assert.match(result.output, /42/);
+    assert.deepEqual(result.inputs, [library]);
+  }
+});

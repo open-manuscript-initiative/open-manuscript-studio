@@ -3263,3 +3263,38 @@ test('completion reuses namespaces and extends grouped imports in a single undo 
     await expect(code.locator('.cm-line')).toHaveText([start, 'incr']);
   }
 });
+
+for (const [main, library, body, before, expected] of [
+  ['main.rs', 'calc.rs', 'pub fn increase() {}\npub fn keep() {}', 'mod calc;\nuse calc::{keep as k};\nfn main() { ',
+    'mod calc;\nuse calc::{increase, keep as k};\nfn main() { increase'],
+  ['app.lua', 'calc.lua', 'return { increase = 1 }', 'local ops=require("calc")\nlocal x = ', 'local ops=require("calc")\nlocal x = ops.increase'],
+  ['app.php', 'calc.php', '<?php namespace Lib; function increase() {}', "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\{keep as k};\n",
+    "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\{increase, keep as k};\nincrease"],
+] as const) {
+  test('extended import block completion and undo in ' + main, async ({ page }) => {
+    await createProject(page, [[main, '1'], [library, body]]);
+    const { dialog, replace, code } = controls(page);
+    await replace(before + 'incr');
+    await dialog.locator('.cm-completionLabel').filter({ hasText: /^increase$/ }).first().click({ timeout: 15000 });
+    await expect(code.locator('.cm-line')).toHaveText(expected.split('\n'));
+    await code.press('Control+z');
+    await expect(code.locator('.cm-line')).toHaveText((before + 'incr').split('\n'));
+  });
+}
+
+test('SQL table alias fix stays inside the active query and does not add another include', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, language, code, replace } = controls(page);
+  await language.selectOption('sql');
+  const prefix = 'SELECT * FROM books AS b WHERE ';
+  await replace(prefix + 'books.id');
+  await code.press('ArrowLeft');
+  await code.press('ArrowLeft');
+  await code.press('ArrowLeft');
+  await code.press('Control+.');
+  const panel = dialog.getByRole('region', { name: 'Quick fixes and refactoring' });
+  await panel.getByRole('button', { name: 'books → b' }).click();
+  await expect(code).toHaveText(prefix + 'b.id');
+  await code.press('Control+z');
+  await expect(code).toHaveText(prefix + 'books.id');
+});
