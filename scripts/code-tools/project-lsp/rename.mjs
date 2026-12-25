@@ -62,7 +62,7 @@ export function checkedRename(language, files, position, next, ranges) {
   if (!cursor) return;
   // Conservative capture guard, including existing unresolved uses. Recheck
   // the binding on a second snapshot in the guest before offering any edit.
-  const escaped = next.replace(/[.$?]/g, '\\$&');
+  const escaped = next.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const insensitive = ['powershell', 'sql'].includes(language) || (language === 'php' && !next.startsWith('$'));
   const collision = new RegExp('(?<!' + boundary.source + ')' + escaped + '(?!' + boundary.source + ')', insensitive ? 'iu' : 'u');
   if (files.some((file, i) => relevant(i) && collision.test(file.source))) return;

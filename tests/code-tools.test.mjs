@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { runners, prepareGo } from '../scripts/code-tools/runners.mjs';
 import { guest } from '../scripts/code-tools/guest.mjs';
 import { completionItems, frames, renameLocations } from '../scripts/code-tools/lsp.mjs';
+import { checkedRename } from '../scripts/code-tools/project-lsp/rename.mjs';
 
 test('loopback requires the exact origin, path, key and a supported operation', async t => {
   const origin = 'https://studio.example';
@@ -209,6 +210,23 @@ test('C# compiles only selected source with the SDK compiler and stops on errors
   });
   assert.equal(result.output, 'compiler error');
   assert.deepEqual(calls, ['dotnet']);
+});
+
+test('rename collision checks match literal punctuation and reject backslashes', () => {
+  for (const [language, extension, old, next, distinct] of [
+    ['r', 'r', 'total', 'unit.cost', 'unitXcost'],
+    ['ruby', 'rb', 'ready?', 'valid?', 'valid'],
+    ['php', 'php', '$total', '$value', 'value'],
+  ]) {
+    const range = { index: 0, from: 0, to: old.length };
+    const preview = (name, other) => checkedRename(language, [
+      { name: 'main.' + extension, source: old },
+      { name: 'other.' + extension, source: other },
+    ], 1, name, [range]);
+    assert.deepEqual(preview(next, distinct), [{ ...range, after: next }]);
+    assert.equal(preview(next, next), undefined);
+    assert.equal(preview(next + '\\suffix', distinct), undefined);
+  }
 });
 
 test('LSP rename rejects whole workspace edits with external paths, commands or stale document versions', () => {
