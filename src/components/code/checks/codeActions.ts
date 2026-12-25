@@ -1,3 +1,4 @@
+import { importPlan, importSites } from './importGroups';
 import { projectModes } from './editingModes';
 import { localFixes } from './localFixes';
 import { literalRepair } from './literalRepair';
@@ -29,7 +30,7 @@ function broken(tree: Tree) {
   return error;
 }
 
-function importText(from: ProjectFile, target: ProjectFile, name: string) {
+function importText(from: ProjectFile, target: ProjectFile, name: string, specifier?: string) {
   if (!validProjectPath(target.name) || !validProjectPath(from.name)) return;
   if (from.language === 'python') {
     const path = target.name.replace(/\.py$/, '').split('/');
@@ -39,7 +40,7 @@ function importText(from: ProjectFile, target: ProjectFile, name: string) {
   const base = from.name.split('/').slice(0, -1), path = target.name.split('/');
   while (base.length && base[0] === path[0]) { base.shift(); path.shift(); }
   const spec = (base.length ? '../'.repeat(base.length) : './') + path.join('/');
-  return 'import { ' + name + ' } from ' + JSON.stringify(spec) + ';';
+  return 'import { ' + name + ' } from ' + (specifier ?? JSON.stringify(spec)) + ';';
 }
 
 // Keep shebangs, Python module docstrings, future imports and JS directives first.
@@ -55,13 +56,14 @@ function insertion(tree: Tree, source: string) {
   return pos;
 }
 
-function bound(tree: Tree, name: string, source: string) {
+function bound(tree: Tree, name: string, source: string, except = -1) {
   let found = false;
   tree.iterate({ enter(ref) {
     if (found) return false;
     const n = ref.node;
     if (n.name === 'ImportStatement' && n.getChild('*')) found = true;
-    if (n.to - n.from !== name.length || slice(source, n) !== name) return;
+    if (n.from === except || n.to - n.from !== name.length || slice(source, n) !== name) return;
+    if (n.nextSibling?.name === 'as' && ['ImportStatement', 'ImportGroup'].includes(n.parent?.name ?? '')) return;
     const parent = n.parent;
     if (/^(VariableDefinition|TypeDefinition)$/.test(n.name) || parent && (
         ['ParamList', 'FunctionDefinition', 'ClassDefinition', 'ImportStatement', 'ImportDeclaration', 'ImportGroup'].includes(parent.name) ||
@@ -114,38 +116,74 @@ function quick(request: ActionRequest, tree: Tree) {
   const pos = insertion(tree, source);
   if (pos === undefined || pos > token.from) return plans;
   const index = fileIndex(files);
-  const candidates = new Map<string, number[]>();
+  const sites = importSites(tree, file, index, pos);
+  const packages = new Map<number, string>();
+  if (!py) for (const key of index.pins?.keys() ?? []) {
+    const targets = index.script(key);
+    if (targets.length === 1) packages.set(targets[0]!, JSON.stringify(key));
+  }
+  const candidates = new Map<string, Map<number, 'named' | 'default' | 'duplicate'>>();
   files.forEach((unit, i) => {
     if (!i || (py ? unit.language !== 'python' : !scripts.includes(unit.language)) ||
         index.lookup(unit.name).length !== 1 || !unit.source.includes(word)) return;
     if (py) {
       const key = index.pythonPath(unit.name);
       if (!key || index.python(key).length !== 1) return;
-    }
+    } else if (unit.name.startsWith('vendor/') && !packages.has(i)) return;
     const other = parse(unit);
     if (!other || broken(other)) return;
+    function add(id: SyntaxNode, kind: 'named' | 'default') {
+      const name = slice(unit.source, id);
+      if (!valid(name) || !(action === 'quick' ? name === word : name.startsWith(word))) return;
+      const hits = candidates.get(name) ?? new Map<number, 'named' | 'default' | 'duplicate'>();
+      hits.set(i, hits.has(i) ? 'duplicate' : kind);
+      candidates.set(name, hits);
+    }
     for (let root = other.topNode.firstChild; root; root = root.nextSibling) {
-      if (!py && (root.name !== 'ExportDeclaration' || root.getChild('default'))) continue;
+      if (!py && root.name !== 'ExportDeclaration') continue;
+      const group = !py && !root.getChild('type') && root.getChild('ExportGroup');
+      if (group && !root.getChild('from')) {
+        for (const id of group.getChildren('VariableName')) {
+          if (id.nextSibling?.name !== 'as' && id.prevSibling?.name !== 'type' &&
+              id.prevSibling?.prevSibling?.prevSibling?.name !== 'type') add(id, 'named');
+        }
+        continue;
+      }
       const decl = py ? root : root.lastChild;
       if (!decl || !['ClassDefinition','FunctionDefinition','FunctionDeclaration','ClassDeclaration','VariableDeclaration'].includes(decl.name)) continue;
       for (const id of decl.getChildren(py ? 'VariableName' : 'VariableDefinition')) {
-        const name = slice(unit.source, id);
-        if (!valid(name) || !(action === 'quick' ? name === word : name.startsWith(word))) continue;
-        const hits = candidates.get(name) ?? [];
-        hits.push(i);
-        candidates.set(name, hits);
+        add(id, root.getChild('default') ? 'default' : 'named');
       }
     }
   });
+  const suggest = action === 'suggest';
   for (const [name, hits] of candidates) {
-    if (plans.length >= 100) break;
-    if (hits.length !== 1 || (word !== name && bound(tree, name, source))) continue;
-    const unit = files[hits[0]!]!;
-    const statement = importText(file, py ? { ...unit, name: index.pythonPath(unit.name)! } : unit, name);
-    if (!statement) continue;
-    const edits: Edit[] = [{ index: 0, from: pos, to: pos, insert: statement + '\n' }];
-    if (action === 'suggest') edits.push(replace(token, name));
-    plans.push({ title: action === 'quick' ? statement : name, edits });
+    if ((hits.size > 1 && (suggest || !request.includeAlternatives)) || (word !== name && bound(tree, name, source))) continue;
+    for (const [i, kind] of hits) {
+      if (plans.length >= 100) return plans;
+      if (kind === 'duplicate') continue;
+      const unit = files[i]!, site = sites.get(i);
+      const statement = importText(file, py ? { ...unit, name: index.pythonPath(unit.name)! } : unit,
+        name, site?.specifier ?? packages.get(i));
+      if (!statement || statement.length > 512) continue;
+      const alias = kind === 'named' ? site?.aliases.get(name) : site?.defaultBinding;
+      const binding = alias || site?.namespace;
+      const range = { start: token.from, end: token.to };
+      let plan: Plan;
+      if (binding) {
+        if (bound(tree, binding.name, source, binding.at)) continue;
+        const qualified = alias ? alias.name : binding.name + '.' + (kind === 'default' ? 'default' : name);
+        if (qualified.length > 256) continue;
+        plan = importPlan(suggest, range, name, name + ' → ' + qualified, undefined, qualified);
+      } else {
+        const detail = kind === 'default' ? statement.replace('{ ' + name + ' }', name) : statement;
+        const header = (kind === 'named' && site?.insert?.(name)) ||
+          { index: 0, from: pos, to: pos, insert: detail + '\n' };
+        plan = importPlan(suggest, range, name, detail, header);
+      }
+      if (hits.size > 1) plan.provider = i;
+      plans.push(plan);
+    }
   }
   return plans;
 }

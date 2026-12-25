@@ -168,7 +168,15 @@ Mind a 19 módban kérhetsz importot a projekt többi forrásából. Írd be a n
 | Lua | A modul által visszaadott tábla vagy annak egyik mezője a `require` hívással válik elérhetővé. |
 | SQL | Táblára vagy nézetre hivatkozásnál a Stúdió `-- omi:include` sorát. Ez a Stúdió futtatójának szól. |
 
-C, C++, Java, C#, Go és Rust esetén néhány gyakori szabványkönyvtári név önálló fájlban is elérhető. Például a C nyelvű `printf` mellé kérheted a `#include <stdio.h>` sort. Ha több forrás is kínálja ugyanazt a nevet, vagy az elemző nem ismeri fel a deklarációt, írd be kézzel az importot. A javaslatok keresése nem telepít csomagot és nem futtatja a forrást. Futtatás előtt ellenőrizd a kiválasztott fájlt is, mert betöltéskor a benne lévő utasítások végrehajtódhatnak.
+C, C++, Java, C#, Go és Rust esetén néhány gyakori szabványkönyvtári név önálló fájlban is elérhető. Például a C nyelvű `printf` mellé kérheted a `#include <stdio.h>` sort.
+
+**Ha több fájlban is szerepel ugyanaz a név**, gépelés közben a szerkesztő nem választ forrást. Írd be a teljes nevet, állj rá a kurzorral, majd nyomd meg a **Ctrl+.** billentyűket. A panelen a fájl útvonala mellett láthatod az importot. Ha például a `first/calc.py` és a `second/calc.py` is tartalmaz `increase` függvényt, a másodikra kattintva a `from second.calc import increase` sort kapod. Azonos elérési út vagy egymástól megkülönböztethetetlen deklarációk esetén kézzel kell pontosítanod a forrást.
+
+Pythonban, JavaScriptben, TypeScriptben, JSX-ben, TSX-ben és Go nyelven a szerkesztő a felismert importlistát is tudja bővíteni. Megőrzi a meglévő álneveket. Például az `import calc as ops` sor után az `increase` kiegészítése `ops.increase` lehet. Ha egy helyi változó elfedi az álnevet, a javaslat elmaradhat. Go esetén a ponttal vagy aláhúzással importált csomagokra nem javasol új hivatkozást.
+
+A JavaScript nyelvcsaládban az átnevezett exportok nyilvános neve és a névvel ellátott alapértelmezett függvények és osztályok is megjelenhetnek. A `vendor/` alatti JavaScript-csomagokból a szerkesztő az `omi.lock.json` fájlban rögzített verzió egyértelmű belépési pontját használja.
+
+A javaslatok keresése nem telepít csomagot és nem futtatja a forrást. Futtatás előtt ellenőrizd a kiválasztott fájlt is, mert betöltéskor a benne lévő utasítások végrehajtódhatnak.
 
 A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például hiányzó importot, Pythonban blokkot nyitó kettőspontot, Lua esetén a fájl végén egy hiányzó zárójelet is beilleszthet. Az elérhető javítások a nyelvtől és a kurzor helyétől függenek. A módosítás a piszkozatba kerül.
 

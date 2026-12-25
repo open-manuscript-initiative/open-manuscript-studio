@@ -3227,3 +3227,39 @@ test('standalone C completion inserts the standard header and name together', as
   await code.press('Control+z');
   await expect(code).toHaveText('int main(){ prin');
 });
+
+for (const [main, lib, body] of [
+  ['app.py', 'calc.py', 'def increase(x): return x+1'],
+  ['main.rb', 'calc.rb', 'def increase(x)\nx+1\nend'],
+] as const) {
+  test('quick fixes let the user choose a source for an ambiguous name in ' + main, async ({ page }) => {
+    await createProject(page, [[main, '1'], ['first/' + lib, body], ['second/' + lib, body]]);
+    const { dialog, replace, code } = controls(page);
+    await replace('increase');
+    await code.press('Control+.');
+    const panel = dialog.getByRole('region', { name: 'Quick fixes and refactoring' });
+    await expect(panel).toContainText('Several sources');
+    await expect(panel.getByRole('button', { name: 'first/' + lib })).toBeVisible();
+    await expect(code).toHaveText('increase');
+    await panel.getByRole('button', { name: 'second/' + lib }).click();
+    await expect(code.locator('.cm-line').first()).toContainText('second');
+    await expect(code).not.toContainText('first');
+    await code.press('Control+z');
+    await expect(code).toHaveText('increase');
+  });
+}
+
+test('completion reuses namespaces and extends grouped imports in a single undo step', async ({ page }) => {
+  await createProject(page, [['app.ts', '1'], ['calc.ts', 'export function increase() {} export const keep = 0;']]);
+  const { dialog, replace, code } = controls(page);
+  for (const [start, expected] of [
+    ['import * as ops from "./calc";', ['import * as ops from "./calc";', 'ops.increase']],
+    ['import { keep as k } from "./calc";', ['import { increase, keep as k } from "./calc";', 'increase']],
+  ] as const) {
+    await replace(start + '\nincr');
+    await dialog.locator('.cm-completionLabel').filter({ hasText: /^increase$/ }).first().click({ timeout: 15000 });
+    await expect(code.locator('.cm-line')).toHaveText([...expected]);
+    await code.press('Control+z');
+    await expect(code.locator('.cm-line')).toHaveText([start, 'incr']);
+  }
+});

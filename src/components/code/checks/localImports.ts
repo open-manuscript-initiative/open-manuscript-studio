@@ -1,9 +1,10 @@
 import { validProjectPath, relativePath, type CodeLanguage } from '../../../model/codeFiles';
-import type { ActionRequest, Edit, Plan } from './actionProtocol';
+import type { ActionRequest, Plan } from './actionProtocol';
 import { ambiguousLiteral, mask } from './callContext';
 import { fileIndex, fits, type ProjectFile } from './project';
-
+import { goImports, importPlan } from './importGroups';
 import { standardImports, type Candidate } from './standardImports';
+
 type Token = { start: number; end: number; name: string };
 
 // The path becomes a source literal. Accept only simple virtual paths,
@@ -185,39 +186,70 @@ export function localImports(request: ActionRequest, text: string, token: Token,
   const words = language === 'powershell' ? /[\w-]+/g : language === 'r' ? /[\p{ID_Continue}.]+/gu : /[\p{ID_Continue}]+[!?]?/gu;
   for (const match of text.matchAll(words)) if (match.index !== token.start) known.add(fold(match[0]));
   const index = fileIndex(files);
-  const choices = new Map<string, Candidate | null>();
+  type Choice = { candidate: Candidate; provider: number };
+  const choices = new Map<string, Map<string, Choice | null>>();
+  function offer(key: string, candidate: Candidate, provider: number) {
+    const group = choices.get(key) ?? new Map<string, Choice | null>();
+    const previous = group.get(candidate.statement);
+    if (previous === undefined) group.set(candidate.statement, { candidate, provider });
+    // Several Go files can legitimately provide the same package name.
+    // An identical directive for distinct declarations cannot disambiguate them.
+    else if (previous && previous.provider !== provider && (language !== 'go' || candidate.replacement)) {
+      group.set(candidate.statement, null);
+    }
+    choices.set(key, group);
+  }
   const matches = (key: string) => !known.has(key) && (action === 'quick' ? key === word : key.startsWith(word));
   for (const candidate of standardImports[language] ?? []) {
-    if (matches(candidate.name)) choices.set(candidate.name, std ? { ...candidate, replacement: candidate.name } : candidate);
+    if (matches(candidate.name)) offer(candidate.name, std ? { ...candidate, replacement: candidate.name } : candidate, 0);
   }
-  for (const unit of std ? [] : files.slice(1)) {
+  for (let i = 1; !std && i < files.length; i++) {
+    const unit = files[i]!;
     const header = language === 'cpp' && unit.language === 'c' && unit.name.endsWith('.h');
     if ((!header && unit.language !== language) || !fits(unit.source)) continue;
     const path = localPath(current, unit.name);
     if (!path || index.lookup(unit.name).length !== 1 || ambiguousLiteral(unit.source, unit.language)) continue;
     const masked = mask(unit.source, unit.language);
     if (masked.unfinished) continue;
-    const seen = new Set<string>();
     for (const candidate of exportsOf(language, unit, path, masked.text, files)) {
       const key = fold(candidate.name);
       if (!matches(key)) continue;
-      const id = key + '\n' + candidate.statement;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const old = choices.get(key);
-      if (language === 'go' && old?.statement === candidate.statement) continue;
-      choices.set(key, old === undefined ? candidate : null);
+      offer(key, candidate, i);
     }
   }
   const plans: Plan[] = [];
-  for (const candidate of choices.values()) {
-    if (!candidate || candidate.statement.length > 512 || alreadyImported(source, candidate.statement)) continue;
-    const { name, statement, replacement = name } = candidate;
-    const prefix = at && source[at - 1] !== '\n' ? '\n' : '';
-    const edits: Edit[] = [{ index: 0, from: at, to: at, insert: prefix + statement + '\n' }];
-    if (action === 'suggest' || replacement !== token.name) edits.push({ index: 0, from: token.start, to: token.end, insert: replacement });
-    plans.push({ title: action === 'quick' ? statement : name, edits });
-    if (plans.length === 100) break;
+  const go = language === 'go' && choices.size ? goImports(source) : undefined;
+  for (const group of choices.values()) {
+    const multiple = group.size > 1;
+    if (multiple && (action !== 'quick' || !request.includeAlternatives)) continue;
+    for (const choice of group.values()) {
+      if (!choice) continue;
+      const { candidate, provider } = choice;
+      const { name, statement, replacement = name } = candidate;
+      if (statement.length > 512) continue;
+      const literal = go && statement.slice('import '.length);
+      const path = literal?.slice(1, -1);
+      const existing = path && go?.names.get(path);
+      let plan: Plan;
+      if (existing !== undefined && go) {
+        const pkg = existing || replacement.split('.')[0]!;
+        if (!/^[A-Za-z_]\w*$/.test(pkg) || pkg === '_' || go.declared.has(pkg)) continue;
+        const qualified = replacement === name ? pkg : pkg + '.' + name;
+        if (qualified === token.name || qualified.length > 256) continue;
+        plan = importPlan(action === 'suggest', token, name, name + ' → ' + qualified, undefined, qualified);
+      } else {
+        if (alreadyImported(source, statement)) continue;
+        if (go && go.declared.has(replacement.split('.')[0]!)) continue;
+        const prefix = at && source[at - 1] !== '\n' ? '\n' : '';
+        const header = (literal && go?.insert?.(literal)) ||
+          { index: 0, from: at, to: at, insert: prefix + statement + '\n' };
+        if (header.from > token.start) continue;
+        plan = importPlan(action === 'suggest', token, name, statement, header, replacement);
+      }
+      if (multiple) plan.provider = provider;
+      plans.push(plan);
+      if (plans.length === 100) return plans;
+    }
   }
   return plans;
 }
