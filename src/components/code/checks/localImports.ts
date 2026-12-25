@@ -1,4 +1,4 @@
-import { validProjectPath, relativePath, type CodeLanguage } from '../../../model/codeFiles';
+import { localPath, type CodeLanguage } from '../../../model/codeFiles';
 import type { ActionRequest, Plan } from './actionProtocol';
 import { ambiguousLiteral, mask } from './callContext';
 import { fileIndex, fits, type ProjectFile } from './project';
@@ -8,17 +8,6 @@ import { loadedModules } from './importDiscovery';
 import { standardImports, type Candidate } from './standardImports';
 
 type Token = { start: number; end: number; name: string };
-
-// The path becomes a source literal. Accept only simple virtual paths,
-// never arbitrary shell text, URLs, generated dependencies or vendor code.
-function localPath(from: string, name: string) {
-  if (!validProjectPath(name) || !validProjectPath(from) ||
-      !/^[\p{L}\p{N}_./-]+$/u.test(name) || /(?:^|\/)(?:vendor|node_modules)\//i.test(name)) return;
-  const dir = from.split('/').slice(0, -1), path = name.split('/');
-  while (dir.length && dir[0] === path[0]) { dir.shift(); path.shift(); }
-  const spec = '../'.repeat(dir.length) + path.join('/');
-  return relativePath(from, spec) === name ? spec : undefined;
-}
 
 function position(language: CodeLanguage, source: string, text: string) {
   // Leave the interpreter line, encoding declarations and leading comments

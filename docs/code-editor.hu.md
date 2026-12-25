@@ -116,9 +116,13 @@ A formázott fájl és a bemenet legfeljebb 256 KiB lehet. Sikertelen formázás
 
 ## Kódkiegészítés és navigáció
 
-Az **Automatikus javaslatok** alapértelmezés szerint be van kapcsolva. A Stúdió rövid gépelési szünet után felajánlja az illeszkedő neveket. A projektből származó javaslatokat a név első két karaktere vagy a tagelérő pont után keresi. A nyílbillentyűkkel választhatsz, az **Enter** beilleszti a javaslatot, az **Esc** bezárja a listát. A beállítás mindkét szerkesztőoldalra érvényes az aktuális munkamenetben.
+Az **Automatikus javaslatok** alapértelmezés szerint be van kapcsolva. A Stúdió rövid gépelési szünet után felajánlja az illeszkedő neveket. A programnyelveknél a projektből származó javaslatokat a név első két karaktere vagy a tagelérő pont után keresi. A nyílbillentyűkkel választhatsz, az **Enter** beilleszti a javaslatot, az **Esc** bezárja a listát. A beállítás mindkét szerkesztőoldalra érvényes az aktuális munkamenetben.
 
 A kapcsoló kikapcsolása után is kérhetsz kézi kiegészítést. A **Kódkiegészítés** gombbal vagy a **Ctrl+Space** billentyűkkel kérhetsz javaslatot a kurzornál. A javaslatokat a szerkesztő a saját eszközödön állítja össze. A nyelvtől függően a fájlban szereplő szavak, nyelvi elemek és kódrészletek közül választhatsz. JavaScript, TypeScript, JSX és TSX esetén a típusok és a projektből importált elemek is segítik a kiegészítést.
+
+**HTML és CSS** esetén a fájlnév is látszik a projektből származó javaslat mellett. Ha az oldalhoz kapcsolt stíluslapban szerepel a `.cikk-cim` szelektor, a `class="kiemelt ci"` értékben a `ci` után választhatod a `cikk-cim` nevet. A `kiemelt` megmarad. Fordítva is működik, a CSS-ben a `.` vagy a `#` után a kapcsolódó HTML-fájlok osztályai és azonosítói közül választhatsz. Üres értéknél használd a **Ctrl+Space** billentyűket.
+
+A szerkesztő a `<style>` blokkokat és a helyi `<link rel="stylesheet">` hivatkozásokat is figyeli, az egymásba ágyazott `@import` utasításokat is követi. A `var(` után a CSS-változók nevét a `style` attribútumban is kiegészíti. A `href="#…"`, `for` és több ARIA-attribútum értékénél az oldal saját azonosítóit kínálja fel. Helyi oldalra, stíluslapra és szkriptre mutató hivatkozásnál relatív fájlnevet javasol. Az **F12** a definíciókat vagy a hivatkozott fájlt mutatja, a **Shift+F12** a használati helyeket. A keresés a projekt forrásszövegére támaszkodik. A külső címeket nem tölti le, a JavaScript futása közben létrehozott neveket és a CSS-szabályok tényleges érvényesülését nem vizsgálja.
 
 Ha például a `math.ts` egy számot visszaadó `sum` függvényt exportál, a `main.ts` fájlban az import után a `sum(2).toF` végén kérj kiegészítést. A listából kiválaszthatod a `toFixed` metódust.
 

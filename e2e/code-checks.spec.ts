@@ -3373,3 +3373,54 @@ test('runtime import requests use the selection only on demand and expire with e
   await expect(results).toHaveCount(0);
   expect(calls).toEqual(['probe', 'imports', 'imports']);
 });
+
+test('web project completes a class in HTML and navigates to the imported CSS and back', async ({ page }) => {
+  await createProject(page, [
+    ['main.html', '<link rel="stylesheet" href="style.css">\n<div class="block old"></div>'],
+    ['style.css', '@import "base.css";'], ['base.css', '.project-title { color: red; }'],
+    ['other.css', '.project-secret {}'],
+  ]);
+  const { code, dialog } = controls(page);
+  await code.press('Control+End');
+  for (let i = 0; i < 'old"></div>'.length; i++) await code.press('ArrowLeft');
+  await page.keyboard.type('pr');
+  const label = dialog.locator('.cm-completionLabel');
+  await expect(label.filter({ hasText: /^project-title$/ })).toBeVisible({ timeout: 15000 });
+  await expect(label.filter({ hasText: /^project-secret$/ })).toHaveCount(0);
+  await label.filter({ hasText: /^project-title$/ }).click();
+  await expect(code.locator('.cm-line').last()).toHaveText('<div class="block project-title"></div>');
+  await code.press('F12');
+  await dialog.getByRole('region', { name: 'Go to definition' }).getByRole('button', { name: /base.css/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('base.css');
+  await code.press('Shift+F12');
+  await dialog.getByRole('region', { name: 'Find references' }).getByRole('button', { name: /main.html/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.html');
+  await expect(code).toContainText('block project-title');
+});
+
+test('web project completes selectors in CSS from linked HTML on demand', async ({ page }) => {
+  await createProject(page, [
+    ['main.css', '.art {}'], ['page.html', '<link rel="stylesheet" href="main.css"><p class="article-title"></p>'],
+  ]);
+  const { code, dialog } = controls(page);
+  await code.press('Control+Home');
+  for (let i = 0; i < 4; i++) await code.press('ArrowRight');
+  await code.press('Control+Space');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^article-title$/ }).click({ timeout: 15000 });
+  await expect(code).toHaveText('.article-title {}');
+  await code.press('Control+z');
+  await expect(code).toHaveText('.art {}');
+});
+
+test('web project inserts a linked CSS variable in an inline HTML style', async ({ page }) => {
+  await createProject(page, [
+    ['page.html', '<style>@import "vars.css";</style>\n<p style="color: var(--pa)">Title</p>'],
+    ['vars.css', ':root { --paper-ink: #123; }'],
+  ]);
+  const { code, dialog } = controls(page);
+  await code.press('Control+End');
+  for (let i = 0; i < ')">Title</p>'.length; i++) await code.press('ArrowLeft');
+  await code.press('Control+Space');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^--paper-ink$/ }).click({ timeout: 15000 });
+  await expect(code.locator('.cm-line').last()).toHaveText('<p style="color: var(--paper-ink)">Title</p>');
+});

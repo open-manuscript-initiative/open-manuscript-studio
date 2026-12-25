@@ -1,3 +1,4 @@
+import { parser as css } from '@lezer/css';
 import { validProjectPath, relativePath, scriptKey, type fileIndex } from '../../../model/codeFiles';
 import type { Node } from '@babel/types';
 import type { SyntaxNode, SyntaxNodeRef } from '@lezer/common';
@@ -102,6 +103,11 @@ export function grammarReference(language: string, ref: SyntaxNodeRef, source: s
     const expr = ref.node.lastChild;
     const path = expr?.name === 'ParenthesizedExpression' ? expr.getChild('String') : expr;
     if (path?.name === 'String' && !text(path).includes('$')) file(path);
+  } else if (language === 'html' && ref.name === 'StyleText') {
+    const body = text(ref.node);
+    css.parse(body).iterate({ enter(child) {
+      grammarReference('css', child, body, item => collect({ ...item, from: ref.from + item.from, to: ref.from + item.to }));
+    } });
   } else if (language === 'html' && ['OpenTag', 'SelfClosingTag'].includes(ref.name)) {
     const tag = ref.node.getChild('TagName');
     if (!tag) return;
@@ -115,6 +121,6 @@ export function grammarReference(language: string, ref: SyntaxNodeRef, source: s
     }
     const rel = attrs.get('rel');
     if (name === 'script') file(attrs.get('src'));
-    else if (rel && unquote(rel).toLowerCase() === 'stylesheet') file(attrs.get('href'));
+    else if (rel && unquote(rel).toLowerCase().split(/\s+/).includes('stylesheet')) file(attrs.get('href'));
   }
 }
