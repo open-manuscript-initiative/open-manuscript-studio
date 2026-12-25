@@ -2907,3 +2907,167 @@ test('runtime types feed automatic completion without another request and reset 
   await expect(dialog.locator('.cm-completionDetail').filter({ hasText: 'Runtime ·' })).toHaveCount(0);
   expect(calls).toEqual(['probe', 'inspect', 'observe']);
 });
+
+test('paired F12 and Shift+F12 open selected files, highlight uses and discard stale results', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      version: 1, servers: ['powershell'], compilers: ['powershell'], references: true,
+    } });
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
+    expect(job.position).toBe(1);
+    if (job.action === 'references') return route.fulfill({ headers, json: { status: 'done', truncated: false,
+      references: [0, 1].map(line => ({ index: 0, position: { line, character: 0 }, end: { line, character: 9 } })) } });
+    return route.fulfill({ headers, json: { status: 'done', hover: 'Get-Total',
+      definitions: [{ index: 1, position: { line: 0, character: 9 } }],
+      diagnostics: [{ position: { line: 0, character: 0 }, message: 'unrelated' }] } });
+  });
+  await createProject(page, [['main.ps1', 'Get-Total 1\nGet-Total 2'], ['calc.ps1', 'function Get-Total { 42 }'],
+    ['omit.ps1', 'Get-Total 3']]);
+  const { code, dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('e'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const panel = dialog.locator('.code-local');
+  await panel.getByLabel('calc.ps1').check();
+  await dialog.getByRole('button', { name: /Close tool/ }).click();
+  await code.press('Control+Home');
+  await code.press('ArrowRight');
+  expect(calls).toEqual(['probe']);
+  await code.press('Shift+F12');
+  const second = panel.getByRole('button', { name: /main\.ps1:2:1.*Get-Total 2/ });
+  await second.click();
+  await page.keyboard.type('Test');
+  await expect(code.locator('.cm-line').nth(1)).toHaveText('Test 2');
+  await expect(second).toHaveCount(0);
+  await code.press('Control+Home');
+  await code.press('ArrowRight');
+  await code.press('F12');
+  await expect(dialog.getByLabel('File name')).toHaveValue('calc.ps1');
+  expect(calls).toEqual(['probe', 'references', 'inspect']);
+});
+
+test('paired F2 maps selected files to the project, previews changes and undoes both sources together', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      version: 1, servers: ['powershell'], compilers: ['powershell'], renameServers: ['powershell'],
+    } });
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
+    expect(job.position).toBe(1);
+    expect(job.next).toBe('Get-Amount');
+    return route.fulfill({ headers, json: { status: 'done', edits: [
+      { index: 0, from: 0, to: 9 }, { index: 1, from: 9, to: 18 },
+    ] } });
+  });
+  await createProject(page, [['main.ps1', 'Get-Total'], ['skip.ps1', '# Get-Total'], ['calc.ps1', 'function Get-Total { 42 }']]);
+  const { code, dialog } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('d'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const local = dialog.locator('.code-local');
+  await local.getByLabel('calc.ps1').check();
+  await code.press('Control+Home');
+  await code.press('ArrowRight');
+  await code.press('F2');
+  const panel = dialog.getByRole('region', { name: 'Rename symbol' });
+  await expect(panel).toContainText('2 / 3');
+  await panel.getByLabel('New identifier').fill('Get-Amount');
+  expect(calls).toEqual(['probe']);
+  await panel.getByRole('button', { name: 'Preview rename' }).click();
+  await expect(panel).toContainText('Files to change · 2');
+  await local.getByLabel('calc.ps1').uncheck();
+  await expect(panel.getByRole('button', { name: 'Apply symbol rename' })).toHaveCount(0);
+  await local.getByLabel('calc.ps1').check();
+  await code.press('F2');
+  await panel.getByLabel('New identifier').fill('Get-Amount');
+  await panel.getByRole('button', { name: 'Preview rename' }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  const sources = editor.locator('pre code');
+  await expect(sources.first()).toHaveText('Get-Total');
+  await panel.getByRole('button', { name: 'Apply symbol rename' }).click();
+  await expect(sources.first()).toHaveText('Get-Amount');
+  await expect(sources.nth(1)).toHaveText('# Get-Total');
+  await expect(sources.nth(2)).toHaveText('function Get-Amount { 42 }');
+  await editor.press('Control+z');
+  await expect(sources.first()).toHaveText('Get-Total');
+  await expect(sources.nth(2)).toHaveText('function Get-Total { 42 }');
+  expect(calls).toEqual(['probe', 'rename', 'rename']);
+});
+
+test('automatic call help switches project overloads without leaving the editor', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (request.url().startsWith('http://127.0.0.1:39761/')) requests.push(request.url());
+  });
+  await createProject(page, [['Main.java', 'Calc.combine'], ['Calc.java',
+    'class Calc {\n/** Add numbers. */\nstatic int combine(int first, int second) {return first+second;}\n' +
+    '/** Join strings. */\nstatic String combine(String left, String right) {return left+right;}\n}']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+End');
+  await page.keyboard.type('(');
+  const help = dialog.locator('.code-function-help');
+  await expect(help).toContainText('Add numbers.');
+  await expect(help.locator('strong')).toContainText('first');
+  await help.getByRole('button', { name: 'Next overload' }).click();
+  await expect(help).toContainText('Join strings.');
+  await expect(help.locator('strong')).toContainText('left');
+  await expect(code).toBeFocused();
+  await code.press('Alt+PageUp');
+  await expect(help).toContainText('Add numbers.');
+  await page.keyboard.type('1, ');
+  await expect(help.locator('strong')).toContainText('second');
+  await code.press('Escape');
+  await expect(help).toHaveCount(0);
+  await dialog.getByLabel('Automatic suggestions').uncheck();
+  await code.press('Control+Shift+Space');
+  await expect(help.locator('strong')).toContainText('second');
+  expect(requests).toEqual([]);
+});
+
+test('automatic call help tracks space-separated arguments in a PowerShell command', async ({ page }) => {
+  await createProject(page, [['main.ps1', 'Get-Total'], ['lib.ps1',
+    '# Sum values.\nfunction Get-Total { param([int]$first,[int]$second) $first + $second }']]);
+  const { dialog, code } = controls(page);
+  await code.press('Control+End');
+  await page.keyboard.type(' ');
+  const help = dialog.locator('.code-function-help');
+  await expect(help).toContainText('Sum values.');
+  await expect(help.locator('strong')).toContainText('first');
+  await page.keyboard.type('10 ');
+  await expect(help.locator('strong')).toContainText('second');
+  await page.keyboard.type('20;');
+  await expect(help).toHaveCount(0);
+});
+
+test('automatic call help follows language changes in the standalone editor', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { language, dialog, replace, code } = controls(page);
+  for (const [mode, source, first] of [
+    ['c', 'printf(', 'format'], ['cpp', 'std::max(', 'const T& a'], ['go', 'fmt.Printf(', 'format'],
+    ['rust', 'println!(', 'format'], ['julia', 'println(', 'values'], ['csharp', 'Console.WriteLine(', 'value'],
+    ['sql', 'SELECT ROUND(', 'value'], ['r', 'mean(', 'x'], ['lua', 'table.insert(', 'list'],
+    ['php', '<?php substr(', 'string'], ['ruby', 'puts(', 'objects'], ['shell', 'printf ', 'format'],
+    ...['javascript', 'jsx', 'tsx'].map(mode => [mode, '/** Add */\nfunction add(left, right) {return left+right}\nadd(', 'left']),
+  ]) {
+    await test.step(mode, async () => {
+      await language.selectOption(mode);
+      await replace(source);
+      await expect(dialog.locator('.code-function-help strong')).toContainText(first, { timeout: 15000 });
+      await code.press('Escape');
+    });
+  }
+});

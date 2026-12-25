@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runners, prepareGo } from '../scripts/code-tools/runners.mjs';
 import { guest } from '../scripts/code-tools/guest.mjs';
-import { completionItems, frames } from '../scripts/code-tools/lsp.mjs';
+import { completionItems, frames, renameLocations } from '../scripts/code-tools/lsp.mjs';
+import { checkedRename } from '../scripts/code-tools/project-lsp/rename.mjs';
 
 test('loopback requires the exact origin, path, key and a supported operation', async t => {
   const origin = 'https://studio.example';
@@ -36,7 +37,9 @@ test('loopback requires the exact origin, path, key and a supported operation', 
   assert.equal((await post({}, 'probe', '?key=x')).status, 403);
   assert.equal((await post({}, 'shell')).status, 400);
   assert.deepEqual(await (await post()).json(), { version: 1 });
-  assert.deepEqual(jobs, [{ action: 'probe' }]);
+  assert.equal((await post({}, 'references')).status, 200);
+  assert.equal((await post({}, 'rename')).status, 200);
+  assert.deepEqual(jobs, [{ action: 'probe' }, { action: 'references' }, { action: 'rename' }]);
 });
 
 test('local Docker job accepts source on stdin only and removes its own container on stop', async t => {
@@ -207,4 +210,38 @@ test('C# compiles only selected source with the SDK compiler and stops on errors
   });
   assert.equal(result.output, 'compiler error');
   assert.deepEqual(calls, ['dotnet']);
+});
+
+test('rename collision checks match literal punctuation and reject backslashes', () => {
+  for (const [language, extension, old, next, distinct] of [
+    ['r', 'r', 'total', 'unit.cost', 'unitXcost'],
+    ['ruby', 'rb', 'ready?', 'valid?', 'valid'],
+    ['php', 'php', '$total', '$value', 'value'],
+  ]) {
+    const range = { index: 0, from: 0, to: old.length };
+    const preview = (name, other) => checkedRename(language, [
+      { name: 'main.' + extension, source: old },
+      { name: 'other.' + extension, source: other },
+    ], 1, name, [range]);
+    assert.deepEqual(preview(next, distinct), [{ ...range, after: next }]);
+    assert.equal(preview(next, next), undefined);
+    assert.equal(preview(next + '\\suffix', distinct), undefined);
+  }
+});
+
+test('LSP rename rejects whole workspace edits with external paths, commands or stale document versions', () => {
+  const uri = 'file:///work/main.rs';
+  const position = { line: 1, character: 2 }, end = { line: 1, character: 5 };
+  const change = { range: { start: position, end }, newText: 'newValue' };
+  const changes = { [uri]: [change] };
+  const accept = edit => renameLocations(edit, 'newValue', [uri, 'file:///work/notes.txt'], [uri]);
+  const expected = { status: 'done', truncated: false, references: [{ index: 0, position, end }] };
+  assert.deepEqual(accept({ changes }), expected);
+  assert.deepEqual(accept({ documentChanges: [{ textDocument: { uri, version: 1 }, edits: [change] }] }), expected);
+  for (const edit of [
+    { changes, command: 'ignored' }, { changes: { ...changes, 'file:///work/notes.txt': [change] } },
+    { changes: { ...changes, 'file:///elsewhere': [change] } }, { changes: { [uri]: [{ ...change, newText: 'other' }] } },
+    { documentChanges: [{ textDocument: { uri, version: 2 }, edits: [change] }] },
+    { documentChanges: [{ kind: 'delete', uri }] }, { changes: { [uri]: Array(129).fill(change) } },
+  ]) assert.throws(() => accept(edit));
 });

@@ -1,5 +1,5 @@
 import { runtimeCompletion } from './runtimeCompletion';
-import { completeTools, type Toolchain } from '../runtime/toolchain';
+import { compiledLanguages, completeTools, type Toolchain } from '../runtime/toolchain';
 import type { DataQuery, DataSymbol } from './dataSymbols';
 import { runBoundedLocalWorker, type LocalWorkerPort } from '../../../services/boundedLocalWorker';
 import { isolateHistory } from '@codemirror/commands';
@@ -22,7 +22,7 @@ export function lspPrefix(language: CodeLanguage) {
   }
 }
 
-export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean, local?: () => Toolchain | undefined, measured = 'Runtime') {
+export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean, local?: () => Toolchain | undefined, measured = 'Runtime', lang = 'en') {
   const data = language === 'sql' || language === 'r';
   const script = scripts.includes(language) || language === 'python';
   const filesFor = (state: EditorState): ProjectFile[] => [{ language, name, source: state.doc.toString() }, ...(typeof siblings === 'function' ? siblings() : siblings)];
@@ -104,5 +104,6 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
     return { ...runtime, options: [...runtime.options, ...result.options.filter(item => !labels.has(item.label))] };
   };
   return [autocompletion({ activateOnTyping: automatic, activateOnTypingDelay: 230 }),
-    EditorState.languageData.of(() => [{ autocomplete: suggest }]), script ? functionHelp(filesFor, automatic) : []];
+    EditorState.languageData.of(() => [{ autocomplete: suggest }]),
+    script || data || language === 'lua' || compiledLanguages.includes(language) ? functionHelp(filesFor, automatic, language, lang) : []];
 }

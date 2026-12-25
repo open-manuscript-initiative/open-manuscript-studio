@@ -3,17 +3,33 @@ import { hitLimit, type SearchReport } from '../../../model/projectSearch';
 import type { ProjectFile } from './project';
 
 export type SymbolRequest = { files: ProjectFile[]; position: number; } & ({ mode: 'definition' | 'references' | 'complete' | 'signature' | 'info' } | { mode: 'rename'; next: string });
-export type Help = { hint: { prefix: string; parameters: string[]; suffix: string; active: number; documentation: string } };
+export type SignatureHint = { separator?: ' '; prefix: string; parameters: string[]; suffix: string; active: number; documentation: string };
+export type Help = { hint: SignatureHint; overloads?: SignatureHint[] };
+export const maxSignatures = 12;
+
+function validHint(hint: unknown): hint is SignatureHint {
+  if (!hint || typeof hint !== 'object') return false;
+  const { prefix, suffix, documentation, parameters, active } = hint as SignatureHint;
+  return ((hint as SignatureHint).separator === undefined || (hint as SignatureHint).separator === ' ') &&
+    [prefix, suffix, documentation].every(s => typeof s === 'string' && s.length <= 2048) &&
+    Array.isArray(parameters) && parameters.length <= 64 &&
+    parameters.every(s => typeof s === 'string' && s.length <= 512) &&
+    Number.isInteger(active) && active >= -1 && active <= 64;
+}
+
+export function signatureList(items: SignatureHint[]): Help | undefined {
+  const [hint, ...overloads] = items.filter(validHint).slice(0, maxSignatures);
+  return hint ? { hint, ...(overloads.length && { overloads }) } : undefined;
+}
+
 export type Suggestions = { names: string[] };
 export function readSymbols(data: unknown, request: SymbolRequest): SearchReport | Suggestions | RenamePlan | Help | undefined {
   if (!data || typeof data !== 'object') return;
   if (request.mode === 'signature' || request.mode === 'info') {
-    const { hint } = data as Partial<Help>;
-    if (hint && [hint.prefix, hint.suffix, hint.documentation].every(s => typeof s === 'string' && s.length <= 2048) &&
-        Array.isArray(hint.parameters) && hint.parameters.length <= 64 &&
-        hint.parameters.every(s => typeof s === 'string' && s.length <= 512) &&
-        Number.isInteger(hint.active) && hint.active >= -1 && hint.active <= 64) return { hint };
-    return;
+    const { hint, overloads } = data as Partial<Help>;
+    if (!validHint(hint) || (overloads !== undefined && (!Array.isArray(overloads) ||
+        overloads.length >= maxSignatures || !overloads.every(validHint)))) return;
+    return { hint, ...(overloads && { overloads }) };
   }
   if (request.mode === 'rename') {
     if (!('edits' in data) || !Array.isArray(data.edits) || !data.edits.length || data.edits.length > hitLimit) return;

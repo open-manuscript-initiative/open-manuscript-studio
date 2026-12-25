@@ -1,29 +1,35 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { packageLanguages, typePackages } from '../../../scripts/code-tools/project-lsp/packages.mjs';
 import { canRun } from './runtime/protocol';
 import { toolRuntimes } from '../../model/runRecord';
 import { codeTools } from '../../i18n/codeTools';
 import { codeEditorCopy } from '../../i18n/codeEditor';
-import { connectTools, inspectTools, observeTools, sources, type Pairing, type RuntimeHint, type Toolchain } from './runtime/toolchain';
+import { connectTools, inspectTools, observeTools, referenceTools, sources, type Pairing, type RuntimeHint, type Toolchain } from './runtime/toolchain';
 import type { ProjectFile } from './checks/project';
 
+export type LocalNavigation = (mode: 'definition' | 'references') => void;
+
 type Props = {
+  navigation: Ref<LocalNavigation>;
   tools?: Toolchain; files: (ProjectFile & { id: string })[]; selected: Set<string>; lang: string; busy: boolean;
   pair: (value?: Pairing) => void; include: (ids: Set<string>) => void; enable: (checked: boolean) => void;
-  remember: (hint?: RuntimeHint) => void; cursor: () => number; go: (file: ProjectFile, offset: number) => void;
+  remember: (hint?: RuntimeHint) => void; cursor: () => number; go: (file: ProjectFile, offset: number, end?: number) => void;
 };
 
-export function ToolchainPanel({ tools, files, selected, lang, busy, pair, include, enable, remember, cursor, go }: Props) {
+export function ToolchainPanel({ navigation, tools, files, selected, lang, busy, pair, include, enable, remember, cursor, go }: Props) {
   const copy = codeTools(lang);
   const code = codeEditorCopy(lang);
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
-  const [last, show] = useState<{ tools?: Toolchain; pending?: boolean; failed?: boolean;
+  const [last, show] = useState<{ tools?: Toolchain; pending?: boolean; failed?: boolean; unsupported?: boolean;
+    references?: Awaited<ReturnType<typeof referenceTools>>;
     observation?: Awaited<ReturnType<typeof observeTools>>; result?: Awaited<ReturnType<typeof inspectTools>> }>();
   const current = last?.tools === tools ? last : undefined;
   const observation = current?.observation;
   useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, [tools]);
-  async function request(measure = false) {
+  useImperativeHandle(navigation, () => mode => { if (tools) void request(mode); });
+  async function request(mode: 'inspect' | 'observe' | 'definition' | 'references' = 'inspect') {
+    const measure = mode === 'observe';
     if (busy || active.current) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -36,9 +42,17 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
           remember(observation.status === 'done' ? observation.hint : undefined);
           show({ tools, observation });
         }
+      } else if (tools && mode === 'references') {
+        const references = await referenceTools(tools, cursor(), signal);
+        if (!signal.aborted) show({ tools, references, observation, unsupported: !references });
       } else if (tools) {
-        const result = await inspectTools(tools, cursor(), signal);
-        if (!signal.aborted) show({ tools, result, observation });
+        const result = await inspectTools(tools, cursor(), signal, mode === 'definition');
+        if (signal.aborted) return;
+        show({ tools, result, observation });
+        if (mode === 'definition' && result.links.length === 1) {
+          const link = result.links[0]!;
+          go(tools.files[link.index]!, link.offset);
+        }
       } else {
         const key = input.current!.value.trim();
         input.current!.value = '';
@@ -114,10 +128,21 @@ export function ToolchainPanel({ tools, files, selected, lang, busy, pair, inclu
     </> : (!tools || supported) && <button type="button" disabled={busy || (!!tools && !valid)} onClick={() => void request()}>
       {tools ? copy.inspect : copy.connect}
     </button>}
+    {supported && tools?.pairing.references && !current?.pending &&
+      <button type="button" disabled={busy || !valid} onClick={() => void request('references')}>{copy.references}</button>}
+    {current?.unsupported && <p role="status">{copy.noProvider}</p>}
+    {tools && current?.references && <>
+      <p role="status">{copy.references} · {current.references.hits.length}
+        {current.references.truncated && ' · ' + copy.moreReferences}</p>
+      {current.references.hits.map(hit => <button type="button" key={[hit.index, hit.offset, hit.end].join(':')}
+        disabled={busy} onClick={() => go(tools.files[hit.index]!, hit.offset, hit.end)}>
+        {tools.files[hit.index]!.name}:{hit.line}:{hit.column} · <code>{hit.preview}</code>
+      </button>)}
+    </>}
     {tools?.pairing.projectServers?.includes(language) && packageLanguages.includes(language) && !current?.pending &&
       (tools.pairing.observationServers?.includes(language) ? <>
         <p>{copy.observeHelp}</p>
-        <button type="button" disabled={busy || !valid} onClick={() => void request(true)}>{copy.observe}</button>
+        <button type="button" disabled={busy || !valid} onClick={() => void request('observe')}>{copy.observe}</button>
       </> : <p>{copy.updateObservation}</p>)}
     {observation && (observation.status === 'done' ? <div role="status">
       <strong>{copy.observed} · {observation.name} · {observation.line}</strong>

@@ -1,3 +1,5 @@
+import { readSymbols } from '../src/components/code/checks/symbols.ts';
+import { callHelp } from '../src/components/code/checks/callHelp.ts';
 import { neighbourhood, projectGuide } from '../src/components/code/checks/projectGuide.ts';
 import { codeActions } from '../src/components/code/checks/codeActions.ts';
 import { editedSource, readActions } from '../src/components/code/checks/actionProtocol.ts';
@@ -1034,4 +1036,144 @@ test('project documentation uses parsed declarations and escapes Markdown from u
   assert.match(doc, /Hivatkozott fájlok.*lib\.py/);
   assert.ok(doc.includes('sum') && doc.includes('Sum !\\[bad\\]'));
   assert.ok(!doc.includes('<img>') && !doc.includes('return 1'));
+});
+
+for (const [extension, entry, body] of [
+  ['c', 'combine(1, ', '/** Add values. */\nint combine(int first, int second) {return first+second;}'],
+  ['cpp', 'combine(1, ', '/** Add values. */\nint combine(int first, int second) {return first+second;}'],
+  ['java', 'Calc.combine(1, ', 'class Calc {\n/** Add values. */\nstatic int combine(int first, int second){ return first+second; }\n}'],
+  ['cs', 'Calc.combine(1, ', 'class Calc {\n/// <summary>Add values.</summary>\npublic static int combine(int first, int second) => first+second;\n}'],
+  ['go', 'combine(1, ', 'package main\n// Add values.\nfunc combine(first, second int) int { return first+second }'],
+  ['rs', 'combine(1, ', '/// Add values.\nfn combine(first: i32, second: i32) -> i32 {first+second}'],
+  ['php', '<?php combine(1, ', '<?php\n/** Add values. */\nfunction combine($first,$second) {return $first+$second;}'],
+  ['lua', 'combine(1, ', '-- Add values.\nfunction combine(first,second) return first+second end'],
+  ['r', 'combine(1, ', '# Add values.\ncombine <- function(first,second) first+second'],
+  ['jl', 'combine(1, ', '"""Add values."""\ncombine(first,second)=first+second'],
+  ['rb', 'combine(1, ', '# Add values.\ndef combine(first,second)\nfirst+second\nend'],
+  ['sql', 'SELECT combine(1, ', '-- Add values.\nCREATE FUNCTION combine(first INT, second INT) RETURNS INT RETURN first+second;'],
+  ['ps1', 'Get-Total 1 ', '# Add values.\nfunction Get-Total { param([int]$first,[int]$second) $first + $second }'],
+  ['sh', 'combine 1 ', '# Add values.\ncombine() { local first="$1"; local second="$2"; echo "$first $second"; }'],
+] as const) {
+  test('call help reads project signatures and documentation for .' + extension, () => {
+    const { files } = project(['main.' + extension, entry], ['lib.' + extension, body]);
+    const result = callHelp({ files, mode: 'signature', position: entry.length });
+    assert.ok(result);
+    assert.equal(result.hint.active, 1);
+    assert.match(result.hint.parameters[1]!, /second/);
+    assert.equal(result.hint.documentation, 'Add values.');
+  });
+}
+
+for (const ext of ['js', 'jsx', 'ts', 'tsx']) {
+  test('call help uses the TypeScript service in .' + ext, () => {
+    const entry = '/** Add values. */\nfunction combine(first, second) {return first+second}\ncombine(1, ';
+    const { files } = project(['main.' + ext, entry]);
+    const result = typeCheck.symbols({ files, mode: 'signature', position: entry.length });
+    assert.ok(result && 'hint' in result);
+    assert.equal(result.hint.active, 1);
+    assert.match(result.hint.parameters[1]!, /second/);
+    assert.equal(result.hint.documentation, 'Add values.');
+  });
+}
+
+test('call help lists typing overloads and keeps implementation documentation', () => {
+  const entry = 'from lib import combine\ncombine(1, ';
+  const { files } = project(['main.py', entry], ['lib.py', 'from typing import overload\n' +
+    '@overload\ndef combine(first: int, second: int) -> int: ...\n' +
+    '@overload\ndef combine(first: str, second: str) -> str: ...\n' +
+    'def combine(first, second):\n    """Add values."""\n    return first+second']);
+  const help = pythonSymbols({ files, mode: 'signature', position: entry.length });
+  assert.ok(help && 'hint' in help);
+  assert.equal(help.hint.active, 1);
+  assert.equal(help.hint.documentation, 'Add values.');
+  assert.equal(help.overloads?.length, 1);
+  assert.match(help.overloads[0]!.parameters[1]!, /str/);
+  const stringCall = entry.replace('1', '"x"');
+  const text = pythonSymbols({ files: [{ ...files[0]!, source: stringCall }, files[1]!], mode: 'signature', position: stringCall.length });
+  assert.ok(text && 'hint' in text);
+  assert.match(text.hint.parameters[1]!, /str/);
+});
+
+test('Java overloads prefer matching receivers and literals, ignoring nested commas and comments', () => {
+  const lib = 'class Other { int combine(int value) {return value;} }\nclass Calc {\n' +
+    '/** Numbers */\nint combine(int a, int b) {return a+b;}\n' +
+    '/** Strings */\nString combine(String x, String y) {return x+y;}\n}';
+  function lookup(entry: string) {
+    const { files } = project(['Main.java', entry], ['Calc.java', lib]);
+    return callHelp({ files, mode: 'signature', position: entry.length });
+  }
+  const help = lookup('Calc.combine("a,)", /* ignored, */ inner(1,2)');
+  assert.equal(help?.hint.documentation, 'Strings');
+  assert.equal(help?.hint.active, 1);
+  assert.equal(help?.overloads?.length, 1);
+  assert.equal(help.overloads[0]!.documentation, 'Numbers');
+  assert.equal(lookup('Calc.combine(1, // ignored'), undefined);
+  assert.equal(lookup('Calc.combine(1, 2)'), undefined);
+  assert.equal(lookup('String name = "Calc.combine('), undefined);
+});
+
+test('call help distinguishes command flags, named arguments, overload arity and variadic calls', () => {
+  function hint(name: string, entry: string) {
+    return callHelp({ files: project([name, entry]).files, mode: 'signature', position: entry.length })?.hint;
+  }
+  assert.equal(hint('x.ps1', 'Get-Content -TotalCount ')?.active, 2);
+  assert.equal(hint('x.r', 'mean(na.rm = ')?.active, 2);
+  assert.equal(hint('x.php', '<?php substr(length: ')?.active, 2);
+  assert.equal(hint('x.sql', 'SELECT round(coalesce(a, b), ')?.parameters[1], 'digits');
+  assert.equal(hint('x.sh', 'printf "%s %s" a b ')?.active, 1);
+  assert.equal(hint('x.rs', 'println!("{}", x, ')?.active, 1);
+  assert.equal(hint('x.c', 'printf("%s, %s", "a", ')?.active, 1);
+  assert.equal(hint('x.jl', 'round(1; digits=')?.active, 1);
+});
+
+test('built-in Python overloads respect shadowing and the active argument', () => {
+  const signature = (entry: string) => {
+    const result = pythonSymbols({ files: project(['main.py', entry]).files, mode: 'signature', position: entry.length });
+    assert.ok(result && 'hint' in result);
+    return result;
+  };
+  const builtin = signature('range(1, ');
+  assert.equal(builtin.hint.parameters[1], 'stop');
+  assert.equal(builtin.overloads?.length, 1);
+  const local = signature('def range(other): pass\nrange(');
+  assert.deepEqual(local.hint.parameters, ['other']);
+  assert.equal(local.overloads, undefined);
+});
+
+test('TypeScript overloads retain per-signature docs and reject malformed worker results', () => {
+  const entry = '/** Numeric */\ndeclare function parse(value: number): number;\n' +
+    '/** Text */\ndeclare function parse(value: string): string;\nparse("sample"';
+  const request = { files: project(['main.ts', entry]).files, mode: 'signature' as const, position: entry.length };
+  const result = typeCheck.symbols(request);
+  assert.ok(result && 'hint' in result);
+  assert.equal(result.hint.documentation, 'Text');
+  assert.equal(result.overloads?.[0]?.documentation, 'Numeric');
+  assert.deepEqual(readSymbols(result, request), result);
+  assert.equal(readSymbols({ ...result, overloads: [null] }, request), undefined);
+  assert.equal(readSymbols({ ...result, overloads: Array(12).fill(result.hint) }, request), undefined);
+});
+
+test('call help only reads pinned versions of selected library sources', () => {
+  const entry = 'total(';
+  const { files } = project(['main.lua', entry], ['omi.lock.json', '{"types":{"lua":{"stats":"2.0.0"}}}'],
+    ['vendor/lua/stats/1.0.0/lib.lua', '-- Old code.\nfunction total(count) end'],
+    ['vendor/lua/stats/2.0.0/lib.lua', '-- New code.\nfunction total(values, weights) end']);
+  const help = callHelp({ files, mode: 'signature', position: entry.length });
+  assert.equal(help?.hint.documentation, 'New code.');
+  assert.equal(help?.overloads, undefined);
+});
+
+test('YARD and LuaLS overload tags expose documented signatures for a variadic implementation', () => {
+  for (const [ext, body] of [
+    ['lua', '--- Find values.\n---@overload fun(name: string): string\n---@overload fun(id: number, index: number): number\nfunction find(...) end'],
+    ['rb', '# Find values.\n# @overload find(name)\n# @overload find(id, index)\ndef find(*args)\nend'],
+  ] as const) {
+    const entry = 'find(1, ';
+    const { files } = project(['main.' + ext, entry], ['lib.' + ext, body]);
+    const help = callHelp({ files, mode: 'signature', position: entry.length });
+    assert.equal(help?.hint.documentation, 'Find values.');
+    assert.equal(help?.hint.active, 1);
+    assert.match(help.hint.parameters[1]!, /index/);
+    assert.match(help.overloads![0]!.parameters[0]!, /name/);
+  }
 });

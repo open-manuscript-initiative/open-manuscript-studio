@@ -92,7 +92,7 @@ export function broker(origin, key, execute = container) {
       }
       const body = Buffer.concat(chunks);
       const job = JSON.parse(body.toString());
-      if (!['probe', 'run', 'inspect', 'complete', 'observe'].includes(job?.action)) return reject(400);
+      if (!['probe', 'run', 'inspect', 'complete', 'references', 'rename', 'observe'].includes(job?.action)) return reject(400);
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(['run', 'observe'].includes(job.action) ? 30000 : 45000)]);
       const result = await execute(body, signal);
       res.setHeader('Content-Type', 'application/json');

@@ -27,6 +27,36 @@ var token = root.FindToken(pos);
 if (pos > 0 && !token.IsKind(SyntaxKind.IdentifierToken)) token = root.FindToken(pos - 1);
 var node = token.Parent;
 var symbol = model.GetDeclaredSymbol(node) ?? model.GetSymbolInfo(node).Symbol;
+if (args[1] is "references" or "rename") {
+    static ISymbol Original(ISymbol value) =>
+        (value is IMethodSymbol method ? method.ReducedFrom ?? method : value)?.OriginalDefinition;
+    if (symbol == null || !token.IsKind(SyntaxKind.IdentifierToken) || !token.Span.Contains(pos) && token.Span.End != pos) return;
+    var target = Original(symbol);
+    int count = 0;
+    if (args[1] == "rename") {
+        // A selected library need not have an executable entry point.
+        if (target.IsOverride || target.IsVirtual || target.IsAbstract ||
+            target.ContainingType?.TypeKind == TypeKind.Interface ||
+            compilation.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error && d.Id != "CS5001")) return;
+        if (target.Locations.IsEmpty || target.Locations.Any(loc => !loc.IsInSource)) return;
+        foreach (var location in target.Locations) {
+            Send("reference", Array.IndexOf(trees, location.SourceTree), location.SourceSpan.Start,
+                location.SourceSpan.End.ToString());
+            if (++count == 129) return;
+        }
+    }
+    for (int i = 0; i < trees.Length; ++i) {
+        var current = compilation.GetSemanticModel(trees[i]);
+        foreach (var use in trees[i].GetRoot().DescendantNodes().OfType<SimpleNameSyntax>()) {
+            if (use.Identifier.ValueText != symbol.Name) continue;
+            var found = Original(current.GetSymbolInfo(use).Symbol);
+            if (!SymbolEqualityComparer.Default.Equals(target, found)) continue;
+            Send("reference", i, use.Identifier.Span.Start, use.Identifier.Span.End.ToString());
+            if (++count == 129) return;
+        }
+    }
+    return;
+}
 var type = symbol switch {
     ILocalSymbol local => local.Type,
     IMethodSymbol method => method.ReturnType,

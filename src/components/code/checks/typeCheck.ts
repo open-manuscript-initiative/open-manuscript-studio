@@ -1,6 +1,6 @@
 import { renameSymbol, type RenamePlan } from './symbolRename';
 import { hitLimit, type SearchReport } from '../../../model/projectSearch';
-import type { SymbolRequest, Suggestions, Help } from './symbols';
+import { signatureList, maxSignatures, type SymbolRequest, type Suggestions, type Help } from './symbols';
 import { fileIndex, fits, isTyped, withinBudget, type FileReport, type ProjectInput } from './project';
 import ts from 'typescript';
 import { issueLimit, type CheckInput, type Report, type TypeRule } from './protocol';
@@ -122,11 +122,15 @@ export function createTypeCheck(declarations: Record<string, string>) {
         const result = service.getSignatureHelpItems(path, position, undefined);
         const item = result?.items[result.selectedItemIndex];
         if (!result || !item) return;
-        const active = item.isVariadic ? Math.min(result.argumentIndex, item.parameters.length - 1) : result.argumentIndex;
-        const docs = [item.documentation, item.parameters[active]?.documentation].map(d => ts.displayPartsToString(d));
-        return { hint: { prefix: ts.displayPartsToString(item.prefixDisplayParts), suffix: ts.displayPartsToString(item.suffixDisplayParts),
-          parameters: item.parameters.map(p => ts.displayPartsToString(p.displayParts)), active,
-          documentation: docs.filter(Boolean).join('\n').slice(0, 2048) } };
+        const ordered = [item, ...result.items.filter(candidate => candidate !== item)];
+        return signatureList(ordered.slice(0, maxSignatures).map(signature => {
+          const index = result.argumentIndex;
+          const active = index < signature.parameters.length ? index : signature.isVariadic ? signature.parameters.length - 1 : -1;
+          const docs = [signature.documentation, signature.parameters[active]?.documentation].map(d => ts.displayPartsToString(d));
+          return { prefix: ts.displayPartsToString(signature.prefixDisplayParts), suffix: ts.displayPartsToString(signature.suffixDisplayParts),
+            parameters: signature.parameters.map(p => ts.displayPartsToString(p.displayParts)), active,
+            documentation: docs.filter(Boolean).join('\n').slice(0, 2048) };
+        }));
       }
       if (mode === 'complete') {
         const result = service.getCompletionsAtPosition(path, position, { includeCompletionsForModuleExports: false });

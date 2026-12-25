@@ -1,12 +1,12 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
-import { observationExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
+import { observationExamples, renameExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
 import { container } from './bridge.mjs';
 
-async function check(language, pairs, action = 'run', position = 0) {
+async function check(language, pairs, action = 'run', position = 0, next) {
   const files = pairs.map(([name, source]) => ({ name, source }));
-  const job = Buffer.from(JSON.stringify({ action, language, files, position, completion: action === 'observe' }));
+  const job = Buffer.from(JSON.stringify({ action, language, files, position, next, completion: action === 'observe' }));
   const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000));
   assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
   return result;
@@ -55,6 +55,11 @@ const c = 'int answer(void){return 42;}\nint main(){return answer();}';
 const info = await check('c', [['main.c', c]], 'inspect', c.indexOf('answer();') + 1);
 assert.ok(info.hover.includes('answer') && info.definitions.length);
 console.log('c symbol lookup OK');
+for (const language of ['c', 'cpp']) {
+  const uses = await check(language, [['lib.h', 'int total(void);'],
+    ['main.' + language, '#include "lib.h"\nint main(){return total();}']], 'references', 5);
+  assert.deepEqual(uses.references.map(hit => hit.index), [1], language);
+}
 
 const shell = 'answer() { echo 42; }\nanswer';
 const symbol = await check('shell', [['main.sh', shell]], 'inspect', shell.lastIndexOf('answer') + 1);
@@ -72,7 +77,13 @@ for (const [language, [ext, source, library, name]] of Object.entries(examples))
   if (language === 'sql') assert.match(info.hover, /declared INTEGER/);
   const completion = await check(language, files, 'complete', position);
   assert.ok(completion.items.some(item => item.insert === name), language);
-  console.log(language, 'project definition and completion OK');
+  const uses = await check(language, files, 'references', position);
+  assert.deepEqual(uses.references.map(hit => hit.index), [0], language);
+  if (language !== 'python') {
+    const plan = await check(language, files, 'rename', position, language === 'powershell' ? 'Get-Amount' : 'amount');
+    assert.deepEqual(plan.edits.map(edit => edit.index), [0, 1], language);
+  }
+  console.log(language, 'project definition, references and completion OK');
 }
 
 for (const [language, ext, source, lib, type, warning] of semanticExamples) {
@@ -96,4 +107,10 @@ for (const [language, ext, source, first, second] of observationExamples) {
   assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
   assert.ok(result.hints?.after > result.position && result.hints.until <= source.length, language);
   console.log(language, 'runtime types and completion scope OK');
+}
+
+for (const [language, files] of renameExamples) {
+  const plan = await check(language, files, 'rename', files[0][1].indexOf('total') + 1, 'amount');
+  assert.deepEqual(plan.edits.map(edit => edit.index), files.map((_, i) => i), language);
+  console.log(language, 'cross-file rename OK');
 }

@@ -113,11 +113,19 @@ Ha például a `math.ts` egy számot visszaadó `sum` függvényt exportál, a `
 
 Pythonban az elemző a projektben megadott importokat és álneveket, a függvények helyi neveit, az egyszerű típusjelöléseket és az osztályok közvetlenül megadott tagjait követi. Ha például a `lib.py` fájlban a `Report` osztálynak van egy `amount` metódusa, a `from lib import Report as R` és az `r = R()` sorok után az `r.am` végén a **Ctrl+Space** felajánlja az `amount` nevet. Az elemző a füleken lévő piszkozatokat is figyelembe veszi. A kódot nem futtatja. Külső csomagok, öröklés, dinamikus mezők és összetett típusok esetén hiányozhatnak találatok.
 
-Projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Ezek a műveletek Python-, JavaScript-, TypeScript-, JSX- és TSX-fájlokban érhetők el. A fájlváltás megőrzi a piszkozatot. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
+Projektforrásban állj a függvény vagy változó nevére. Az **Ugrás a definícióhoz** (F12) megmutatja a deklaráció helyét. A **Hivatkozások keresése** (Shift+F12) az azonosító használati helyeit listázza. A találatot kiválasztva a szerkesztő megnyitja a fájlt és kijelöli a megfelelő részletet. Python-, JavaScript-, TypeScript-, JSX- és TSX-projektfájlokban mindkét parancs közvetlenül a böngészőben működik. A fájlváltás megőrzi a piszkozatot. A Stúdió csak a projekten belüli helyeket mutatja. A típusvizsgálat fájlonkénti korlátja 256 KiB.
+
+A többi futtatható nyelvnél párosítsd a **Helyi eszközök** panelen a frissített eszközkészletet, majd jelöld be a kereséshez szükséges társított fájlokat. A korábbi telepítést a konténerkép újraépítésével, a helyi híd újraindításával és új párosítással frissítheted. Az **F12** egyetlen definíciónál rögtön odaugrik, több lehetséges cél esetén listát mutat. A **Shift+F12** a nyelvi szerver által felismert használati helyeket keresi. A panel **Hivatkozások a kijelölt fájlokban** gombjával külön is kérheted a helyi szerver eredményét.
+
+A listában a fájlnév, a sor, az oszlop és egy rövid kódrészlet látható. A keresés az aktuális piszkozatot és a kijelölt fájlokat használja, a program futtatása nélkül. Szerkesztés vagy a fájlkijelölés módosítása után indíts új keresést. Legfeljebb 128 találat jelenik meg. Hiányzó függőségek, dinamikus hívások és többértelmű nevek esetén a lista hiányos lehet. A külső nyelvi szerverek képességei és az általuk indexelt fájlok köre eltérhet.
 
 ### Függvényparaméterek és dokumentáció
 
-Python, JavaScript, TypeScript, JSX és TSX esetén a függvényhívás nyitó zárójele után megjelenhet a paraméterlista. A kiemelés követi az aktuális argumentumot. Ha a függvényhez Python-dokumentációs szöveg vagy JSDoc-leírás tartozik, azt is elolvashatod. A súgó a helyi elemzővel azonosítható függvényekhez érhető el.
+Az **Automatikus javaslatok** bekapcsolásával mind a 19 futtatható nyelvi módban megjelenhet a paramétersúgó. A függvénynév után írj nyitó zárójelet, Bash- és PowerShell-parancsok után szóközt. Rövid szünet után a szerkesztő kiemeli az aktuális paramétert, és megmutatja a hozzáférhető dokumentációt. A **Ctrl+Shift+Space** akkor is megnyitja a súgót, ha kikapcsoltad az automatikus javaslatokat. Az **Esc** bezárja.
+
+Ha egy függvény többféle paraméterezéssel is hívható, a súgó tetején láthatod az aktuális változat sorszámát. A nyílgombokkal vagy az **Alt+PageUp** és **Alt+PageDown** billentyűkkel legfeljebb 12 változat között válthatsz. Gépeléskor a szerkesztő újraértékeli a hívást.
+
+A súgó az eszközödön dolgozik, a kód futtatása és a helyi híd indítása nélkül. A JavaScript, JSX, TypeScript és TSX hívásait a TypeScript nyelvi szolgáltatása elemzi. A Python-elemző a dokumentációs szövegeket és az `@overload` deklarációkat is olvassa. A többi módban a szerkesztő a kijelölt projektforrásokban keres deklarációkat és hozzájuk tartozó megjegyzéseket. A Ruby és a Lua esetén a YARD, illetve a LuaLS `@overload` megjegyzéseit is felismeri. Néhány gyakori könyvtári függvényhez beépített leírás is van. Azonos nevű függvények, makrók és futás közben létrehozott metódusok esetén a lista hiányos lehet, vagy másik változat kerülhet előre.
 
 Próbáld ki az alábbi függvényt egy `calc.py` fájlban.
 
@@ -127,7 +135,7 @@ def combine(first: int, second: int = 0) -> int:
     return first + second
 ```
 
-A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép. Az azonosító fölé vitt egérrel is kérhetsz információt. A **Ctrl+Shift+Space** kézzel nyitja meg a súgót, az **Esc** bezárja.
+A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép. Python, JavaScript, TypeScript, JSX és TSX esetén az egérmutatót az azonosító fölé mozgatva is kérhetsz információt.
 
 ### Automatikus import és gyorsjavítások
 
@@ -158,17 +166,25 @@ Az eszköz bizonytalan hatókör, külső változó, névütközés vagy nem tá
 
 ### Azonosító szemantikus átnevezése
 
-1. A mentett Python-, JavaScript-, TypeScript-, JSX- vagy TSX-forrásban állj egy változó, függvény vagy más azonosító nevére. Nyomd meg az **F2** billentyűt, vagy válaszd az **Azonosító átnevezése** gombot.
+Az átnevezés mind a 19 futtatható nyelvi módban elérhető a projekt mentett forrásain. A Python, a JavaScript, a TypeScript, a JSX és a TSX elemzése közvetlenül a böngészőben működik.
+
+C, C++, C#, Java, Go, Rust, Bash, PHP, Ruby, PowerShell, Julia, R, Lua és SQL esetén előbb frissítsd és párosítsd a **Helyi eszközök** panelen a helyi eszközkészletet. Jelöld be az összes érintett forrást, a fejléceket és a szükséges függőségeket is. A ki nem jelölt fájlok kimaradnak az ellenőrzésből és az átnevezésből. A **Ctrl+Space** kiegészítést ehhez nem kell bekapcsolni.
+
+1. A mentett projektforrásban állj egy változó, függvény vagy más azonosító nevére. Nyomd meg az **F2** billentyűt, vagy válaszd az **Azonosító átnevezése** gombot.
 2. Írd be az új azonosítót, majd válaszd az **Átnevezés előnézete** lehetőséget. Ellenőrizd az érintett sorokat, fájlokat és az elavuló eredmények számát.
 3. Az **Azonosító átnevezésének alkalmazása** gomb egyben frissíti az összetartozó előfordulásokat. A teljes módosítás egy lépésben visszavonható a kéziratban.
 
-A típusellenőrző megkülönbözteti az eltérő hatókörű, azonos nevű változókat, követi az importokat és megőrzi az átnevezett exporthoz tartozó helyi álnevet. Például a `count` export átnevezésekor az `import {count as size}` alakból `import {total as size}` lesz. A megjegyzések és a szövegben szereplő példák kimaradnak. Dinamikusan összeállított neveket külön ellenőrizz.
+A helyi előnézetben kinyithatod a kijelölt fájlok listáját. Például a `main.ps1` fájlban állj a `Get-Total` hívásra, jelöld be a függvényt tartalmazó `calc.ps1` fájlt, majd nyomd meg az **F2**-t. Az új név legyen `Get-Amount`. Az előnézetben ellenőrizd a függvény fejléce és a hívás módosítását is. Ha megváltoztatod a kijelölést vagy a forrást, indíts új előnézetet.
+
+A helyi eszköz egy ideiglenes másolaton újra feloldja a módosított nevet. Legfeljebb 128 előfordulást enged egyben átnevezni. Elutasítja a fájlműveletet, a külső függőség módosítását és az eltérő visszaellenőrzési eredményt. Bizonytalan névfeloldás, az új név meglévő előfordulása vagy hibás forrás miatt egyébként helyes átnevezést is elutasíthat. A dinamikusan összeállított neveket és a kijelölésen kívüli hívásokat külön ellenőrizd.
+
+A JavaScript és a TypeScript típusellenőrzője megkülönbözteti az eltérő hatókörű, azonos nevű változókat, követi az importokat és megőrzi az átnevezett exporthoz tartozó helyi álnevet. Például a `count` export átnevezésekor az `import {count as size}` alakból `import {total as size}` lesz. A megjegyzések és a szövegben szereplő példák kimaradnak. Dinamikusan összeállított neveket külön ellenőrizz.
 
 Pythonban az eredeti név és a helyi álnév külön átnevezhető. Ha a `from calc import combine as add` sorban a `combine` nevet módosítod, a definíció és a hozzá tartozó importok, illetve a `calc.combine` alakú hivatkozások is frissülnek. Az `add` álnév és annak hívásai változatlanok maradnak. Ha az `add` néven nyomsz **F2**-t, az álnév és az ahhoz kötött használatok változnak. Egy paraméter átnevezésekor a felismert név szerinti argumentumok is követik a módosítást.
 
 A Python-elemzés statikus. Szintaktikai hiba, csillagos import, nem egyértelmű névfeloldás vagy nem támogatott hatókör esetén az előnézet leállhat. Ilyen például a `global`, a `nonlocal`, a lambda vagy a listakifejezés saját hatóköre. A szöveges kulcsok, a futás közben létrehozott attribútumok és a projekten kívüli használatok ellenőrzése a szerző feladata.
 
-A Stúdió visszaellenőrzi a javasolt változatban a hivatkozásokat. Névütközés, érvénytelen név, hiányos vizsgálat vagy 300-nál több érintett hely esetén nem kínál részleges átnevezést.
+A böngészőben elemzett öt nyelvi módnál a Stúdió visszaellenőrzi a javasolt változatban a hivatkozásokat. Névütközés, érvénytelen név, hiányos vizsgálat vagy 300-nál több érintett hely esetén nem kínál részleges átnevezést.
 
 ## Kódsablonok és saját gyorsparancsok
 
@@ -971,7 +987,8 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Kódkiegészítés | Ctrl+Space |
 | Gyorsjavítás és refaktorálás | Ctrl+. |
 | Paraméterek és dokumentáció | Ctrl+Shift+Space |
-| Definíció, hivatkozások a projektben | F12, Shift+F12 |
+| Előző vagy következő túlterhelés | Alt+PageUp vagy Alt+PageDown |
+| Definíció, hivatkozások a projektben vagy párosított nyelvi szerverrel | F12, Shift+F12 |
 | Azonosító átnevezése | F2 |
 | Aktuális cella futtatása nyitott munkafüzetben | Shift+Enter |
 | Egyszerű töréspont be- és kikapcsolása projektforrásban | F9 |
