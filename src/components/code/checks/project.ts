@@ -1,3 +1,4 @@
+import type { Discovery } from './importDiscovery';
 export { fileIndex } from '../../../model/codeFiles';
 import { languageForFile } from '../../../model/codeFiles';
 import { checkLimit, readReport, type CheckInput, type Report, type Issue } from './protocol';
@@ -6,7 +7,7 @@ export type ProjectFile = CheckInput & { name: string };
 export type ProjectInput = { pythonTypes?: boolean; files: ProjectFile[]; typed: boolean; js: boolean };
 export type LinkRange = Pick<Issue, 'from' | 'to'>;
 // One location per distinct dependency, in the same order as links.
-export type FileReport = Report & { links: number[]; locations: LinkRange[]; status?: 'limit' | 'unavailable' | 'typeSkipped' | 'typeFailed' };
+export type FileReport = Report & { links: number[]; locations: LinkRange[]; discoveries?: Discovery[]; status?: 'limit' | 'unavailable' | 'typeSkipped' | 'typeFailed' };
 export type ProjectReport = FileReport[];
 export const projectLimit = 4 * 1024 * 1024;
 export const fileLimit = 256;
@@ -27,7 +28,7 @@ export function missingSourceName(file: ProjectFile, item: Issue) {
 }
 
 export function localReferenceName(file: ProjectFile, item: Issue) {
-  if (file.name.includes('/') || item.pythonBinding === 'nested' || item.to - item.from > 256) return;
+  if (item.computed || file.name.includes('/') || item.pythonBinding === 'nested' || item.to - item.from > 256) return;
   const literal = file.source.slice(item.from, item.to);
   const script = file.language === 'javascript' || file.language === 'typescript';
   let name: string;
@@ -72,7 +73,17 @@ export function readProject(value: unknown, files: ProjectFile[], types: boolean
         range && Number.isInteger(range.from) && Number.isInteger(range.to) &&
         range.from >= 0 && range.from < range.to && range.to <= files[i]!.source.length) ||
       (entry.status !== undefined && !['limit', 'unavailable', 'typeFailed'].includes(entry.status))) return;
-    reports.push({ ...report, links: entry.links, locations: entry.locations, ...(entry.status ? { status: entry.status } : {}) });
+    const items: Discovery[] | undefined = entry.discoveries;
+    if (items !== undefined && (!Array.isArray(items) || items.length > 64 || !items.every(item =>
+      item && Number.isInteger(item.from) && Number.isInteger(item.to) && item.from >= 0 &&
+      item.to > item.from && item.to <= files[i]!.source.length &&
+      ['resolved', 'possible', 'runtime', 'unmatched'].includes(item.state) &&
+      Array.isArray(item.targets) && item.targets.length <= files.length &&
+      new Set(item.targets).size === item.targets.length &&
+      item.targets.every((j: number) => Number.isInteger(j) && j >= 0 && j < files.length) &&
+      (item.state === 'resolved' ? item.targets.length && item.targets.every((j: number) => entry.links.includes(j)) :
+        item.state === 'possible' || !item.targets.length)))) return;
+    reports.push({ ...report, ...(items && { discoveries: items }), links: entry.links, locations: entry.locations, ...(entry.status ? { status: entry.status } : {}) });
   }
   return reports;
 }

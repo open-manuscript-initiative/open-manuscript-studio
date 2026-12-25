@@ -115,7 +115,7 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
     {files.length > 1 && <ImpactPanel impact={impact} files={files} copy={copy} go={go} review={review} />}
     {reports.map((report, i) => {
       const file = files[i]!;
-      const text = report.issues.length ? Text.of(file.source.split('\n')) : undefined;
+      const text = report.issues.length || report.discoveries?.length ? Text.of(file.source.split('\n')) : undefined;
       const usedBy = impact.inbound[i]!;
       return <div key={file.id} className="code-file-report">
         <div>{i === 0 ? <strong>{file.name}</strong> : names([i])}
@@ -125,7 +125,17 @@ export function ProjectReview({ files, reports, copy, review, settings, jump, re
         </div>
         {!!report.links.length && <div>{copy.links} {names(report.links)}</div>}
         {!!usedBy.length && <div>{copy.usedBy} {names(usedBy, i)}</div>}
-        {text && <ol>{report.issues.map((item, index) => {
+        {text && !!report.discoveries?.length && <details>
+          <summary>{copy.discoveries} ({report.discoveries.length})</summary>
+          {report.discoveries.map((item, k) => <div key={k}>
+            <button type="button" disabled={i !== 0 && (review.draft || review.busy)}
+              onClick={() => go(i, { from: item.from, to: item.to })}>
+              {copy.importState[item.state]} · {text.lineAt(item.from).number} · <code>{file.source.slice(item.from, Math.min(item.to, item.from + 96))}</code>
+            </button>
+            {names(item.targets.slice(0, 16))}{item.targets.length > 16 && <span>+{item.targets.length - 16}</span>}
+          </div>)}
+        </details>}
+        {text && !!report.issues.length && <ol>{report.issues.map((item, index) => {
           const line = text.lineAt(item.from);
           const error = severity(item.rule) === 'error';
           const fix = !i && literalRepair(file.source, item);

@@ -12,7 +12,7 @@ export function importers(reports: ProjectReport) {
 // each importer one shortest route, even with diamonds and circular links.
 export function dependencyImpact(reports: ProjectReport) {
   const inbound = importers(reports);
-  const incomplete = reports.some(report => report.truncated || report.status === 'limit' ||
+  const incomplete = reports.some(report => report.truncated || report.discoveries?.some(item => item.state !== 'resolved') || report.status === 'limit' ||
     report.status === 'unavailable' || report.issues.some(issue => !issue.code && severity(issue.rule) === 'error'));
   const next = new Map<number, number>();
   const direct: number[] = [];

@@ -1,3 +1,4 @@
+import { discoveryLimit, importExpressions, importResolver } from './importDiscovery';
 import { analyze } from './analyze';
 import { streamReferences } from './streamReferences';
 import { resolveReference, type Reference } from './dependencies';
@@ -20,14 +21,22 @@ function scan(file: ProjectFile) {
 export function planRename(files: ProjectFile[], previous: string): RenameReport {
   if (!withinBudget(files) || !validRename(previous, files[0]!.name)) return 'unsupported';
   const name = files[0]!.name;
-  const old = fileIndex([{ ...files[0]!, name: previous }, ...files.slice(1)]);
+  const original = [{ ...files[0]!, name: previous }, ...files.slice(1)];
+  const old = fileIndex(original);
   const next = fileIndex(files);
   if (old.lookup(previous).length !== 1 || next.lookup(name).length !== 1) return 'conflict';
+  const before = importResolver(original, old), afterRename = importResolver(files, next);
   const edits: RenameEdit[] = [];
   const updated = files.slice();
   for (const [index, file] of files.entries()) {
     const refs = scan(file);
     if (!refs) return 'incomplete';
+    const sites = importExpressions(file, undefined, new Set(refs.map(ref => ref.from)));
+    if (sites.length > discoveryLimit) return 'incomplete';
+    for (const site of sites) {
+      if (refs.some(ref => ref.from >= site.from && ref.to <= site.to)) continue;
+      if (before(index, site)?.targets.includes(0) || afterRename(index, site)?.targets.includes(0)) return 'unsupported';
+    }
     const pieces: string[] = [];
     let offset = 0;
     for (const ref of refs) {

@@ -7,8 +7,8 @@ export type Call = {
 // Retain UTF-16 offsets while hiding delimiters inside strings and comments.
 // This runs in a bounded worker and also handles an unfinished final argument.
 export function mask(source: string, language: CodeLanguage, protect?: (from: number, to: number) => void) {
-  const hash = ['php', 'r', 'ruby', 'powershell', 'shell', 'julia'].includes(language);
-  const slash = ['java', 'c', 'cpp', 'csharp', 'go', 'rust', 'php'].includes(language);
+  const hash = ['python', 'php', 'r', 'ruby', 'powershell', 'shell', 'julia'].includes(language);
+  const slash = ['javascript', 'typescript', 'jsx', 'tsx', 'java', 'c', 'cpp', 'csharp', 'go', 'rust', 'php'].includes(language);
   const dash = language === 'sql' || language === 'lua';
   const lines = [];
   let previous = 0, comment = false, unfinished = false;

@@ -3298,3 +3298,33 @@ test('SQL table alias fix stays inside the active query and does not add another
   await code.press('Control+z');
   await expect(code).toHaveText(prefix + 'books.id');
 });
+
+test('computed project imports distinguish resolved, conditional and runtime values without running code', async ({ page }) => {
+  const sent: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('never-load.invalid') || request.url().startsWith('http://127.0.0.1:39761/')) sent.push(request.url());
+  });
+  await createProject(page, [['main.js', 'const part = "a";\nimport("./" + part);\nimport(flag ? "./a" : "./b");\nimport(getName());\nimport("https://never-load.invalid/" + "x");'],
+    ['a.js', 'export const a = 1;'], ['b.js', 'export const b = 1;']]);
+  const { dialog, panel } = controls(page);
+  const imports = panel.locator('details').filter({ hasText: 'Import analysis' });
+  await imports.locator('summary').click();
+  await expect(imports.getByRole('button', { name: /Resolved in project/ })).toHaveCount(1);
+  await expect(imports.getByRole('button', { name: /Possible targets/ })).toHaveCount(1);
+  await expect(imports.getByRole('button', { name: /No matching project file/ })).toHaveCount(1);
+  await imports.getByRole('button', { name: /Runtime value needed/ }).click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 4');
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
+test('computed module completion uses the existing alias in one undo step', async ({ page }) => {
+  await createProject(page, [['main.ts', '1'], ['calc.ts', 'export function increase() {}']]);
+  const { dialog, replace, code } = controls(page);
+  const start = 'const ops = await import("./" + "calc");';
+  await replace(start + '\nincr');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^increase$/ }).first().click({ timeout: 15000 });
+  await expect(code.locator('.cm-line')).toHaveText([start, 'ops.increase']);
+  await code.press('Control+z');
+  await expect(code.locator('.cm-line')).toHaveText([start, 'incr']);
+});

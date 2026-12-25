@@ -498,7 +498,41 @@ A fájlok közös névtérben vannak, a kis- és nagybetűk számítanak. A Stú
 | R | A `source("adat.R")` forrást és az `omi.data("data/adat.json")` adatfájlt követi. |
 | Julia, Ruby, LaTeX, Shell, PowerShell | Egysoros, közvetlen fájlhivatkozások, például `include("szamitas.jl")`, `require_relative`, `\input`, `\include` és a ponttal betöltött szkriptek. |
 
-A többi nyelvnél a szokásos szintaktikai vagy alapellenőrzés fut. Az ellenőrző csak a kódban közvetlenül megadott fájlneveket követi. Az együttes ellenőrzés határa 256 fájl és a fájlnevekkel együtt 4 MiB. A kihagyott vagy csak részben vizsgált forrásokról a panel tájékoztat.
+Az együttes ellenőrzés határa 256 fájl és a fájlnevekkel együtt 4 MiB. A kihagyott vagy csak részben vizsgált forrásokról a panel tájékoztat.
+
+#### Összetett és dinamikus importok
+
+Válaszd a **Projekt ellenőrzése** parancsot. A **Kódellenőrzés** panelen nyisd le az érintett fájl alatt az **Importok elemzése** részt. A kifejezésre kattintva az előforduláshoz ugorhatsz. A fájlnév a célfájlt nyitja meg.
+
+- **A projektben feloldva** – A felismerhető útvonalhoz vagy csomaghoz tartozó fájlok a függőségek és az érintett fájlok között is megjelennek.
+- **Lehetséges célok** – A kifejezésnek több ága van, vagy a fájlnévnek csak egy része ismert. A lista segít az ellenőrzésben. A szerkesztő ezek közül egyetlen fájlt sem választ ki automatikusan.
+- **Futásidejű érték szükséges** – A név például felhasználói bemenettől vagy egy ismeretlen függvény eredményétől függ. A panel a betöltés helyét mutatja.
+- **Nincs megfelelő projektfájl** – A felismert névhez nincs helyi találat. Ellenőrizd az útvonalat és a projektbe felvett fájlokat.
+
+Például ha a `main.ts` és a `calc.ts` azonos mappában van, az alábbi kódnál a szerkesztő megtalálja a `calc.ts` fájlt. Az abban exportált `increase` függvényhez az `ops.increase` hivatkozást ajánlhatja.
+
+```typescript
+const part = "calc";
+const ops = await import("./" + part);
+```
+
+| Nyelv | Példák a felismert alakokra |
+| --- | --- |
+| JavaScript, TypeScript, JSX, TSX | `import()` és `require()` szövegösszefűzéssel, egyszerű sablonváltozóval vagy feltételes kifejezéssel |
+| Python | `importlib.import_module()` és `__import__()` pontozott modulnévvel, egyszerű f-stringgel |
+| C, C++ | Makróval megadott `#include`, valamint `dlopen` és `LoadLibrary` hívás |
+| Java, C# | Csomagok, névterek, statikus importok, `Class.forName`, `Type.GetType` és `Assembly.LoadFrom` |
+| Go | Csoportos import a projekt modulútvonalával, `plugin.Open` |
+| Rust | `#[path]`, `include!`, `include_str!`, `include_bytes!` és `concat!` |
+| PHP, Ruby | `__DIR__` és összefűzött útvonal, illetve `require_relative` és `File.join` |
+| Julia, R | `include(joinpath(...))`, illetve `source(file.path(...))` és `paste0` |
+| Bash, PowerShell | Változót tartalmazó `source`, ponttal betöltött szkript, `Join-Path` és `Import-Module` |
+| Lua | Összefűzött modulnév a `require`, `dofile` és `loadfile` hívásban |
+| SQL | `ATTACH DATABASE` és `load_extension` útvonala, a meglévő `omi:include` hivatkozások mellett |
+
+Az elemzés helyben fut. Nem hajtja végre a vizsgált kódot, nem olvas környezeti változókat és nem tölt le csomagokat. A találat a forrásból levezetett kapcsolatot jelzi. A futtató továbbra is a saját szabályai szerint engedélyezi a betöltést. A Stúdió nem írja át automatikusan az összetett kifejezéseket fájlátnevezéskor.
+
+Fájlonként legfeljebb 64 betöltési helyet, kifejezésenként legfeljebb nyolc változatot vizsgál. Egyetlen ismeretlen fájlnévrészhez legfeljebb 16 helyi jelöltet mutat. Összetett hatókörök, feltételes hozzárendelések, egyedi betöltők és futás közben keletkező fájlok esetén kézi ellenőrzésre lehet szükség.
 
 ## Kód a kéziratban
 

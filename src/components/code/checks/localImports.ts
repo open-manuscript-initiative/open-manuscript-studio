@@ -4,6 +4,7 @@ import { ambiguousLiteral, mask } from './callContext';
 import { fileIndex, fits, type ProjectFile } from './project';
 import { goImports, importPlan } from './importGroups';
 import { blockPlan, importBlock, sqlAlias } from './importBlocks';
+import { loadedModules } from './importDiscovery';
 import { standardImports, type Candidate } from './standardImports';
 
 type Token = { start: number; end: number; name: string };
@@ -193,6 +194,10 @@ export function localImports(request: ActionRequest, text: string, token: Token,
   const fold = (s: string) => ['sql', 'powershell', 'php'].includes(language) ? s.toLowerCase() : s;
   const word = fold(token.name);
   const known = new Set<string>(), conflicts = new Set<string>();
+  const index = fileIndex(files);
+  const loaded = loadedModules(files, index, token.start, undefined, block.at);
+  const assigned = new Set<number>();
+  for (const binding of loaded.values()) if (binding) assigned.add(binding.at);
   const words = language === 'powershell' ? /[\w-]+/g : language === 'r' ? /[\p{ID_Continue}.]+/gu : /[\p{ID_Continue}]+[!?]?/gu;
   for (const match of text.matchAll(words)) {
     if (match.index < at || match.index === token.start) continue;
@@ -200,9 +205,8 @@ export function localImports(request: ActionRequest, text: string, token: Token,
     known.add(key);
     // Previous uses of a receiver don't shadow its import binding.
     const end = match.index + match[0].length;
-    if (text[end] !== '.' && !text.startsWith('::', end)) conflicts.add(key);
+    if (!assigned.has(match.index) && text[end] !== '.' && !text.startsWith('::', end)) conflicts.add(key);
   }
-  const index = fileIndex(files);
   type Choice = { candidate: Candidate; provider: number };
   const choices = new Map<string, Map<string, Choice | null>>();
   function offer(key: string, candidate: Candidate, provider: number) {
@@ -245,6 +249,17 @@ export function localImports(request: ActionRequest, text: string, token: Token,
       const { name, statement, replacement = name } = candidate;
       if (statement.length > 512) continue;
       if (!go) {
+        if (provider && loaded.has(provider)) {
+          const binding = loaded.get(provider);
+          if (language === 'lua' && binding && !conflicts.has(binding.name) && statement.endsWith(').' + name)) {
+            const qualified = binding.name + '.' + name;
+            const plan = importPlan(action === 'suggest', token, name, name + ' → ' + qualified, undefined, qualified);
+            if (multiple) plan.provider = provider;
+            plans.push(plan);
+            if (plans.length === 100) return plans;
+          }
+          continue;
+        }
         const plan = blockPlan(language, block, candidate, token, conflicts, action === 'suggest', source);
         if (!plan) continue;
         if (multiple) plan.provider = provider;

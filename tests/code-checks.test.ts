@@ -1618,3 +1618,132 @@ test('direct Lua fields and Rust module aliases reuse the original binding', () 
     assert.equal(editedSource(source, plan.edits), start + replacement);
   }
 });
+
+for (const [main, code, target, body, runtime] of [
+  ['app.py', 'part = "calc"\nops = importlib.import_module(f"pkg.{part}")', 'pkg/calc.py', 'n = 1', '__import__(input())'],
+  ...['js', 'ts', 'jsx', 'tsx'].map(ext => ['app.' + ext, 'const part = "calc"; const ops = await import(\x60./lib/\x24{part}\x60);',
+    'lib/calc.' + ext, 'export const n = 1;', 'require(getPath());']),
+  ['app.c', '#define HEADER "calc.h"\n#include HEADER\n', 'calc.h', 'int n;', '#include RUNTIME_HEADER\n'],
+  ['app.cpp', '#define HEADER "lib/calc.hpp"\n#include HEADER\n', 'lib/calc.hpp', 'int n;', 'dlopen(path, 1);'],
+  ['Main.java', 'class Main { void f() { Class.forName("pkg." + "Calc"); } }', 'src/Calc.java', 'package pkg; public class Calc {}', 'Class.forName(args[0]);'],
+  ['Main.cs', 'const string part = "Calc";\nType.GetType("Lib." + part);', 'src/Calc.cs', 'namespace Lib; public class Calc {}', 'Assembly.Load(name);'],
+  ['main.go', 'package main\nimport (\n ops "studio/calc"\n)\nfunc main(){}', 'calc/lib.go', 'package calc\nfunc Add(){}', 'plugin.Open(os.Getenv("MOD"))'],
+  ['main.rs', 'include!(concat!("lib/", "calc.rs"));', 'lib/calc.rs', 'pub fn f() {}', 'include!(env!("FILE"));'],
+  ['main.php', '<?php\n$part = "calc";\nrequire_once __DIR__ . "/" . $part . ".php";', 'calc.php', '<?php function f() {}', '<?php require_once getenv("LIB");'],
+  ['app.rb', 'part = "calc"\nrequire_relative "lib/#{part}"', 'lib/calc.rb', 'n = 1', 'require_relative ENV["MOD"]'],
+  ['app.jl', 'part = "calc.jl"\ninclude(joinpath(@__DIR__, "lib", part))', 'lib/calc.jl', 'n = 1', 'include(readline())'],
+  ['app.sh', 'base="./lib"\nsource "$base/calc.sh"', 'lib/calc.sh', 'n=1', 'source "$RUNTIME"'],
+  ['app.ps1', '$name = "calc.ps1"\n. (Join-Path $PSScriptRoot $name)', 'calc.ps1', '$n = 1', '. $env:MODULE'],
+  ['app.lua', 'local part = "calc"\nlocal ops = require("./lib/" .. part)', 'lib/calc.lua', 'return {}', 'require(get_name())'],
+  ['app.r', 'part <- "calc"\nsource(paste0(part, ".r"))', 'calc.r', 'n <- 1', 'source(readline())'],
+  ['app.sql', "ATTACH DATABASE 'calc' || '.db' AS local;", 'calc.db', '', 'ATTACH DATABASE ? AS local;'],
+] as [string, string, string, string, string][]) {
+  test('computed project imports and runtime-only sites in ' + main, () => {
+    const input = project([main, code], [target, body]);
+    const reports = analyzeProject(input);
+    const first = reports[0]!;
+    assert.deepEqual(first.links, [1], JSON.stringify(first));
+    const site = first.discoveries?.[0];
+    assert.equal(site?.state, 'resolved', JSON.stringify(first));
+    assert.deepEqual(site?.targets, [1]);
+    assert.deepEqual(readProject(reports, input.files, false), reports);
+    assert.ok(code.slice(site!.from, site!.to).length);
+    const unknown = analyzeProject(project([main, runtime], [target, body]))[0]!;
+    assert.deepEqual(unknown.links, []);
+    assert.equal(unknown.discoveries?.[0]?.state, 'runtime', JSON.stringify(unknown));
+  });
+}
+
+test('computed alternatives stay separate from confirmed links and respect package pins', () => {
+  const input = project(['app.ts', 'const flag = env(); const m = import(flag ? "./a" : "./b");'],
+    ['a.ts', ''], ['b.ts', '']);
+  const reports = analyzeProject(input);
+  const item = reports[0]!.discoveries![0]!;
+  assert.equal(item.state, 'possible');
+  assert.deepEqual(item.targets, [1, 2]);
+  assert.deepEqual(reports[0]!.links, []);
+  assert.ok(dependencyImpact(reports).incomplete);
+  item.targets.push(5);
+  assert.equal(readProject(reports, input.files, false), undefined);
+  const pins = project(['app.js', 'const lib = "math"; require(lib);'],
+    ['omi.lock.json', '{"packages":{"math":"2.0.0"}}'], ['vendor/math/1.0.0/index.js', ''], ['vendor/math/2.0.0/index.js', '']);
+  assert.deepEqual(analyzeProject(pins)[0]!.links, [3, 1]);
+});
+
+test('computed imports ignore comments, JSX text, regex and shadowed or reassigned paths', () => {
+  const input = project(['main.tsx', 'const a = /require(foo)/; const b = <div>import(foo)</div>; // import(foo)\nconst c = "require(foo)";']);
+  assert.equal(analyzeProject(input)[0]!.discoveries, undefined);
+  for (const [file, code] of [
+    ['main.py', 'lib = "calc"\nlib = input()\n__import__(lib)'],
+    ['main.py', 'lib = "calc"\ndef f(lib): return __import__(lib)'],
+    ['main.py', 'lib = "calc"\nlib += input()\n__import__(lib)'],
+    ['main.py', 'if flag:\n    lib = "calc"\n__import__(lib)'],
+    ['main.js', 'const lib = "./calc"; function f(lib){ return import(lib); }'],
+    ['main.lua', 'local name="calc"\nname = next()\nrequire(name)'],
+  ] as const) {
+    const report = analyzeProject(project([file, code], ['calc.' + file.split('.')[1], '']))[0]!;
+    assert.deepEqual(report.links, []);
+    assert.equal(report.discoveries?.[0]?.state, 'runtime');
+  }
+  const rust = project(['lib.rs', '#[path = "real.rs"]\nmod calc;'], ['real.rs', ''], ['calc.rs', '']);
+  assert.deepEqual(analyzeProject(rust)[0]!.links, [1]);
+});
+
+test('computed imports retain their budget after literal require calls and read typed constants', () => {
+  const input = project(['app.ts', 'require("./util");\n'.repeat(70) + 'const name: string = "./calc";\nimport(name);'],
+    ['util.ts', ''], ['calc.ts', '']);
+  const report = analyzeProject(input)[0]!;
+  assert.equal(report.truncated, false);
+  assert.deepEqual(report.links, [1, 2]);
+  assert.equal(report.discoveries?.length, 1);
+});
+
+test('computed path fragments expose bounded choices without inventing a dependency', () => {
+  const input = project(['main.js', 'const m = import(\x60./plugins/\x24{lang}.js\x60);'],
+    ['plugins/en.js', ''], ['plugins/hu.js', ''], ['plugins/sub/fr.js', ''], ['other.js', '']);
+  const report = analyzeProject(input)[0]!;
+  assert.deepEqual(report.links, []);
+  assert.equal(report.discoveries![0]!.state, 'possible');
+  assert.deepEqual(report.discoveries![0]!.targets, [1, 2]);
+  const missing = project(['lib/a.lua', 'local x = require("../../" .. "secret")'], ['secret.lua', '']);
+  assert.equal(analyzeProject(missing)[0]!.discoveries![0]!.state, 'unmatched');
+  const many = analyzeProject(project(['app.js', 'import(unknown);\n'.repeat(80)]))[0]!;
+  assert.equal(many.truncated, true);
+  assert.equal(many.discoveries?.length, 64);
+});
+
+test('computed imports reuse direct module bindings, avoid duplicate loads and block unsafe renames', () => {
+  for (const [main, lib, body, start] of [
+    ['main.js', 'calc.js', 'export function increase() {}', 'const ops = await import("./" + "calc");\n'],
+    ['main.ts', 'calc.ts', 'export function increase() {}', 'const lib = "./calc";\nconst ops = require(lib);\n'],
+    ['main.py', 'calc.py', 'def increase(): pass', 'part = "calc"\nops = importlib.import_module(part)\n'],
+    ['main.lua', 'calc.lua', 'return { increase = 1 }', 'local part = "calc"\nlocal ops = require("./" .. part)\n'],
+  ] as const) {
+    for (const suggest of [false, true]) {
+      const word = suggest ? 'incr' : 'increase';
+      const source = start + word;
+      const [plan] = importFix(main, source, word, [[lib, body]], suggest);
+      assert.ok(plan, main);
+      assert.equal(editedSource(source, plan.edits), start + 'ops.increase');
+    }
+  }
+  assert.deepEqual(importFix('main.r', 'source(paste0("calc",".r"))\nincrease', 'increase',
+    [['calc.r', 'increase <- function(x) x+1']]), []);
+  const cycle = project(['app.js', 'import("./" + "calc")'], ['calc.js', 'import "./app.js"']);
+  const reports = analyzeProject(cycle);
+  assert.equal(reports[0]!.issues[0]?.rule, 'cycle');
+  assert.deepEqual(repairOptions(cycle.files, reports)(reports[0]!.issues[0]!), []);
+  assert.ok(readProject(reports, cycle.files, false));
+  assert.equal(planRename(project(['new.js', ''], ['app.js', 'import("./" + "calc")']).files, 'calc.js'), 'unsupported');
+});
+
+test('complex import groups resolve all local declarations without fetching external libraries', () => {
+  for (const [file, code, a, b, body] of [
+    ['Main.java', 'package app; import lib.*;', 'One.java', 'Two.java', 'package lib;'],
+    ['Main.cs', 'using Lib;', 'One.cs', 'Two.cs', 'namespace Lib;'],
+    ['main.go', 'package main\nimport "studio/lib"', 'lib/one.go', 'lib/two.go', 'package lib'],
+  ] as const) {
+    const report = analyzeProject(project([file, code], [a, body], [b, body]))[0]!;
+    assert.deepEqual(report.links, [1, 2]);
+  }
+});

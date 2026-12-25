@@ -1,4 +1,5 @@
 import { importPlan, importSites } from './importGroups';
+import { loadedModules } from './importDiscovery';
 import { projectModes } from './editingModes';
 import { localFixes } from './localFixes';
 import { literalRepair } from './literalRepair';
@@ -117,6 +118,7 @@ function quick(request: ActionRequest, tree: Tree) {
   if (pos === undefined || pos > token.from) return plans;
   const index = fileIndex(files);
   const sites = importSites(tree, file, index, pos);
+  const loaded = loadedModules(files, index, token.from, tree);
   const packages = new Map<number, string>();
   if (!py) for (const key of index.pins?.keys() ?? []) {
     const targets = index.script(key);
@@ -167,7 +169,8 @@ function quick(request: ActionRequest, tree: Tree) {
         name, site?.specifier ?? packages.get(i));
       if (!statement || statement.length > 512) continue;
       const alias = kind === 'named' ? site?.aliases.get(name) : site?.defaultBinding;
-      const binding = alias || site?.namespace;
+      const binding = alias || site?.namespace || loaded.get(i);
+      if (binding === null) continue;
       const range = { start: token.from, end: token.to };
       let plan: Plan;
       if (binding) {

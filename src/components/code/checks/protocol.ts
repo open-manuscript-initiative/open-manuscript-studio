@@ -22,7 +22,7 @@ export const rules = [
   'conflict', 'duplicateKey', 'direction', 'debugger',
 ] as const;
 export type Rule = typeof rules[number];
-export type Issue = { pythonBinding?: 'implicit' | 'nested'; from: number; to: number; rule: Rule; code?: number; detail?: string };
+export type Issue = { computed?: true; pythonBinding?: 'implicit' | 'nested'; from: number; to: number; rule: Rule; code?: number; detail?: string };
 export type CheckInput = { pythonTypes?: boolean; language: CodeLanguage; source: string };
 export type Report = { issues: Issue[]; truncated: boolean };
 
@@ -43,6 +43,7 @@ export function readReport(data: unknown, length: number, types = false): Report
         item.code! <= 99999 && typeof item.detail === 'string' && item.detail.length <= 320
         : !typeRules.some(rule => rule === item.rule) && item.code === undefined &&
           (item.rule.startsWith('py') ? typeof item.detail === 'string' && item.detail.length <= 160 : item.detail === undefined)) &&
+      (item.computed === undefined || item.computed === true && item.rule === 'cycle') &&
       (item.pythonBinding === undefined || (!types && (item.rule === 'missing' || item.rule === 'cycle') &&
         (item.pythonBinding === 'implicit' || item.pythonBinding === 'nested'))) &&
       Number.isInteger(item.from) &&
