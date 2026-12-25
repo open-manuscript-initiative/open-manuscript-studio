@@ -91,6 +91,40 @@ function commandCall(text: string, language: CodeLanguage): Call | undefined {
   return { name: command[1]!, start: start + line.indexOf(command[1]!), args, command: true, named };
 }
 
+// Use the same identifier rules for the bounded editor hit test and
+// the worker's masked source, including punctuation in command names.
+export function nameAt(text: string, position: number, language: CodeLanguage, side = 0) {
+  const pattern = language === 'shell' || language === 'powershell' ? /[\p{ID_Continue}_.-]+/gu :
+    language === 'r' ? /[\p{ID_Continue}.]+/gu : /[\p{ID_Continue}]+[!?]?/gu;
+  const offset = Math.max(0, position - 129);
+  for (const match of text.slice(offset, position + 129).matchAll(pattern)) {
+    const start = offset + match.index;
+    const name = match[0], end = start + name.length;
+    if (start > position) break;
+    if (end < position || (side < 0 && start === position) || (side > 0 && end === position)) continue;
+    if (name.length <= 128 && /[\p{ID_Start}_]/u.test(name)) return { name, start, end };
+  }
+}
+
+function receiver(prefix: string) {
+  return /([\p{ID_Continue}]+)(?:\.|::|->|:|\$)$/u.exec(prefix)?.[1];
+}
+
+// Hover describes the name under the pointer, never the outer argument
+// list. A bare name is only eligible if it is itself a declaration.
+export function infoContext(source: string, position: number, language: CodeLanguage) {
+  const { text } = mask(source, language);
+  const token = nameAt(text, position, language);
+  if (!token) return;
+  const { start, end, name } = token;
+  const command = language === 'shell' || language === 'powershell';
+  const after = text.slice(end, end + 512).trimStart();
+  const callable = command ? commandCall(text.slice(0, end) + ' ', language)?.start === start :
+    after.startsWith('(') || (['java', 'cpp', 'csharp', 'rust'].includes(language) && /^(?:::)?<[^<>]{1,200}>\s*\(/.test(after));
+  const owner = receiver(text.slice(Math.max(0, start - 256), start));
+  return { name, start, owner, command, callable, args: [] };
+}
+
 export function callContext(source: string, position: number, language: CodeLanguage): Call | undefined {
   const { text, comment } = mask(source.slice(0, position), language);
   if (comment) return;
@@ -117,7 +151,7 @@ export function callContext(source: string, position: number, language: CodeLang
     if (!name || name.length > 128 || /^(?:if|while|for|switch|catch|return|function|param|sizeof|typeof|new)$/i.test(name)) continue;
     const prefix = head.slice(0, -name.length);
     if (/\b(?:def|fn|func|function|class|sub|new\s+class)\s+$/i.test(prefix)) return;
-    const owner = /([\p{ID_Continue}]+)(?:\.|::|->|:|\$)$/u.exec(prefix)?.[1];
+    const owner = receiver(prefix);
     const args = [at, ...commas].map((p, index) => source.slice(p + 1, commas[index] ?? position).trim());
     const named = /^(?:\$)?([\p{ID_Start}_][\p{ID_Continue}.]*)\s*(?::(?!:)|=(?!=))/u.exec(args.at(-1)!)?.[1];
     return { name, owner, start: at - window.length + head.length - name.length, args, named };

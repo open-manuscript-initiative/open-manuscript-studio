@@ -253,7 +253,7 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
       if (id && (node.name === 'ClassDefinition' || node.name === 'FunctionDefinition')) {
         const item = bind(env, id);
         if (item.declaration) unsafe = true;
-        if (mode === 'signature' && node.name === 'FunctionDefinition' && node.parent?.name === 'DecoratedStatement' &&
+        if ((mode === 'signature' || mode === 'info') && node.name === 'FunctionDefinition' && node.parent?.name === 'DecoratedStatement' &&
             node.parent.getChildren('Decorator').some(d => /^@\s*(?:typing\.)?overload\b/.test(text(d)))) {
           item.overloads ??= [];
           if (item.overloads.length < maxSignatures) item.overloads.push(node);
@@ -369,9 +369,11 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
   if (mode === 'info' || mode === 'signature') {
     const fn = mode === 'info' ? target : call?.fn();
     const item = mode === 'signature' ? fn?.members?.names.get('__init__') ?? fn : fn;
-    if (mode === 'signature' && call && item && !item.site) {
+    if (item && !item.site) {
       const name = [...builtins.names].find(([, binding]) => binding === item)?.[0];
       if (!name) return;
+      if (mode === 'info') return signatureList(pythonBuiltin(name, -1).map(hint => ({ ...hint, active: -1 })));
+      if (!call) return;
       const parts = children(call.args).filter(child => child.from < position);
       const active = parts.filter(child => child.name === ',').length;
       const key = parts.slice(parts.map(child => child.name).lastIndexOf(',') + 1)
@@ -379,15 +381,19 @@ function analyzePython({ files, position, mode }: SymbolRequest, diagnostics?: {
       return signatureList(pythonBuiltin(name, active, key && files[0].source.slice(key.from, key.to)));
     }
     if (!item?.site || !item.declaration) return;
-    const source = files[item.site.index]!.source;
-    const describe = (node: SyntaxNode) => pythonHelp(node, source, mode === 'signature' ? call?.args : undefined,
-      position, files[0].source).hint;
+    const { index } = item.site;
+    const source = files[index]!.source;
+    const describe = (node: SyntaxNode) => {
+      const hint = pythonHelp(node, source, mode === 'signature' ? call?.args : undefined, position, files[0].source).hint;
+      return mode === 'info' ? { ...hint, origin: { index, from: node.from } } : hint;
+    };
     const primary = describe(item.declaration);
-    if (mode !== 'signature' || !item.overloads?.length) return { hint: primary };
+    if (!item.overloads?.length) return { hint: primary };
     const overloads = item.overloads.map(node => {
       const hint = describe(node);
       return { ...hint, documentation: hint.documentation || primary.documentation };
     });
+    if (mode === 'info') return signatureList(overloads);
     const args: string[] = [];
     if (call) {
       let start = call.args.from + 1;

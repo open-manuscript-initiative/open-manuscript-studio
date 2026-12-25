@@ -3,7 +3,7 @@ import { hitLimit, type SearchReport } from '../../../model/projectSearch';
 import type { ProjectFile } from './project';
 
 export type SymbolRequest = { files: ProjectFile[]; position: number; } & ({ mode: 'definition' | 'references' | 'complete' | 'signature' | 'info' } | { mode: 'rename'; next: string });
-export type SignatureHint = { separator?: ' '; prefix: string; parameters: string[]; suffix: string; active: number; documentation: string };
+export type SignatureHint = { origin?: { index: number; from: number }; separator?: ' '; prefix: string; parameters: string[]; suffix: string; active: number; documentation: string };
 export type Help = { hint: SignatureHint; overloads?: SignatureHint[] };
 export const maxSignatures = 12;
 
@@ -27,8 +27,14 @@ export function readSymbols(data: unknown, request: SymbolRequest): SearchReport
   if (!data || typeof data !== 'object') return;
   if (request.mode === 'signature' || request.mode === 'info') {
     const { hint, overloads } = data as Partial<Help>;
-    if (!validHint(hint) || (overloads !== undefined && (!Array.isArray(overloads) ||
-        overloads.length >= maxSignatures || !overloads.every(validHint)))) return;
+    const valid = (item: unknown): item is SignatureHint => {
+      if (!validHint(item)) return false;
+      const at = item.origin;
+      return at === undefined || (!!at && Number.isInteger(at.index) && !!request.files[at.index] &&
+        Number.isSafeInteger(at.from) && at.from >= 0 && at.from < request.files[at.index]!.source.length);
+    };
+    if (!valid(hint) || (overloads !== undefined && (!Array.isArray(overloads) ||
+        overloads.length >= maxSignatures || !overloads.every(valid)))) return;
     return { hint, ...(overloads && { overloads }) };
   }
   if (request.mode === 'rename') {

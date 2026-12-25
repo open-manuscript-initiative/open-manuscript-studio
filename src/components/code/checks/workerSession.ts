@@ -64,7 +64,7 @@ export class CheckSession {
           ? new Worker(new URL('./outline.worker.ts', import.meta.url), { type: 'module', name: 'omi-source-outline' })
           : 'mode' in input && input.files[0]?.language === 'python'
           ? new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'omi-python-symbols' })
-          : 'mode' in input && input.mode === 'signature' && !scripts.includes(input.files[0]?.language ?? '')
+          : 'mode' in input && (input.mode === 'signature' || input.mode === 'info') && !scripts.includes(input.files[0]?.language ?? '')
           ? new Worker(new URL('./callHelp.worker.ts', import.meta.url), { type: 'module', name: 'omi-signature-help' })
           : this.types
           ? new Worker(new URL('./types.worker.ts', import.meta.url), { type: 'module', name: 'omi-type-check' })

@@ -112,19 +112,31 @@ export function createTypeCheck(declarations: Record<string, string>) {
     const path = paths[0]!;
     try {
       if (mode === 'rename') return renameSymbol(files, { paths, service }, position, request.next, languageService);
-      if (mode === 'info') {
-        const info = service.getQuickInfoAtPosition(path, position);
-        if (!info) return;
-        return { hint: { prefix: ts.displayPartsToString(info.displayParts).slice(0, 2048), parameters: [], suffix: '',
-          active: -1, documentation: ts.displayPartsToString(info.documentation).slice(0, 2048) } };
-      }
-      if (mode === 'signature') {
-        const result = service.getSignatureHelpItems(path, position, undefined);
+      if (mode === 'info' || mode === 'signature') {
+        const info = mode === 'info' ? service.getQuickInfoAtPosition(path, position) : undefined;
+        if (mode === 'info' && !info) return;
+        // Only ask for overloads at this exact call. Asking at the pointer
+        // inside another argument list would return the enclosing function.
+        let at = position;
+        if (info) {
+          const end = info.textSpan.start + info.textSpan.length;
+          const open = /^\s*\(/.exec(files[0]!.source.slice(end, end + 128));
+          at = open ? end + open[0].length : -1;
+        }
+        const result = at < 0 ? undefined : service.getSignatureHelpItems(path, at, undefined);
+        if (info && (!result || result.items.length < 2)) {
+          const definitions = service.getDefinitionAtPosition(path, position);
+          const def = definitions?.length === 1 ? definitions[0] : undefined;
+          const index = def ? paths.indexOf(def.fileName.replace(/^\//, '')) : -1;
+          return { hint: { prefix: ts.displayPartsToString(info.displayParts).slice(0, 2048), parameters: [], suffix: '',
+            ...(def && index >= 0 && { origin: { index, from: def.textSpan.start } }),
+            active: -1, documentation: ts.displayPartsToString(info.documentation).slice(0, 2048) } };
+        }
         const item = result?.items[result.selectedItemIndex];
         if (!result || !item) return;
         const ordered = [item, ...result.items.filter(candidate => candidate !== item)];
         return signatureList(ordered.slice(0, maxSignatures).map(signature => {
-          const index = result.argumentIndex;
+          const index = info ? -1 : result.argumentIndex;
           const active = index < signature.parameters.length ? index : signature.isVariadic ? signature.parameters.length - 1 : -1;
           const docs = [signature.documentation, signature.parameters[active]?.documentation].map(d => ts.displayPartsToString(d));
           return { prefix: ts.displayPartsToString(signature.prefixDisplayParts), suffix: ts.displayPartsToString(signature.suffixDisplayParts),

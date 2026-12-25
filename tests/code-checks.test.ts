@@ -1054,6 +1054,20 @@ for (const [extension, entry, body] of [
   ['ps1', 'Get-Total 1 ', '# Add values.\nfunction Get-Total { param([int]$first,[int]$second) $first + $second }'],
   ['sh', 'combine 1 ', '# Add values.\ncombine() { local first="$1"; local second="$2"; echo "$first $second"; }'],
 ] as const) {
+  test('function info locates project calls and declarations for .' + extension, () => {
+    const { files } = project(['main.' + extension, entry], ['lib.' + extension, body]);
+    const name = extension === 'ps1' ? 'Get-Total' : 'combine';
+    const position = entry.indexOf(name) + 2;
+    const result = callHelp({ files, mode: 'info', position });
+    assert.ok(result);
+    assert.equal(result.hint.active, -1);
+    assert.equal(result.hint.documentation, 'Add values.');
+    assert.deepEqual(result.hint.origin, { index: 1, from: body.indexOf(name) });
+    const definition = callHelp({ files: [files[1]!], mode: 'info', position: body.indexOf(name) });
+    assert.equal(definition?.hint.documentation, 'Add values.');
+    assert.equal(definition?.hint.origin?.index, 0);
+  });
+
   test('call help reads project signatures and documentation for .' + extension, () => {
     const { files } = project(['main.' + extension, entry], ['lib.' + extension, body]);
     const result = callHelp({ files, mode: 'signature', position: entry.length });
@@ -1065,6 +1079,16 @@ for (const [extension, entry, body] of [
 }
 
 for (const ext of ['js', 'jsx', 'ts', 'tsx']) {
+  test('function info retains quick info and project locations for .' + ext, () => {
+    const entry = 'import {combine} from "./lib"; combine(1,2)';
+    const lib = '/** Sum */\nexport function combine(x,y){return x+y}';
+    const { files } = project(['main.' + ext, entry], ['lib.' + ext, lib]);
+    const result = typeCheck.symbols({ files, mode: 'info', position: entry.indexOf('combine(') });
+    assert.ok(result && 'hint' in result);
+    assert.equal(result.hint.documentation, 'Sum');
+    assert.deepEqual(result.hint.origin, { index: 1, from: lib.indexOf('combine') });
+  });
+
   test('call help uses the TypeScript service in .' + ext, () => {
     const entry = '/** Add values. */\nfunction combine(first, second) {return first+second}\ncombine(1, ';
     const { files } = project(['main.' + ext, entry]);
@@ -1082,6 +1106,12 @@ test('call help lists typing overloads and keeps implementation documentation', 
     '@overload\ndef combine(first: int, second: int) -> int: ...\n' +
     '@overload\ndef combine(first: str, second: str) -> str: ...\n' +
     'def combine(first, second):\n    """Add values."""\n    return first+second']);
+  const info = pythonSymbols({ files, mode: 'info', position: entry.indexOf('combine(') });
+  assert.ok(info && 'hint' in info);
+  assert.equal(info.hint.active, -1);
+  assert.equal(info.hint.documentation, 'Add values.');
+  assert.equal(info.overloads?.length, 1);
+  assert.equal(info.overloads[0]!.origin?.from, files[1]!.source.indexOf('def combine(first: str'));
   const help = pythonSymbols({ files, mode: 'signature', position: entry.length });
   assert.ok(help && 'hint' in help);
   assert.equal(help.hint.active, 1);
@@ -1176,4 +1206,55 @@ test('YARD and LuaLS overload tags expose documented signatures for a variadic i
     assert.match(help.hint.parameters[1]!, /index/);
     assert.match(help.overloads![0]!.parameters[0]!, /name/);
   }
+});
+
+test('function info skips comments, strings and unrelated identifiers even inside another call', () => {
+  for (const [file, source, name] of [
+    ['x.java', 'f("max(1, 2)")', 'max'], ['x.java', '/** max( */', 'max'],
+    ['x.java', 'int max = 10;', 'max'], ['x.sql', '-- round(123)', 'round'],
+    ['x.sql', "SELECT 'round(123)'", 'round'], ['x.lua', 'print("-- insert(1)")', 'insert'],
+    ['x.ps1', '# Get-Content data', 'Get-Content'], ['x.sh', 'echo printf', 'printf'],
+    ['x.c', 'int printfCount = 1;', 'printf'], ['x.r', 'mean(mean)', 'mean'],
+  ] as const) {
+    const { files } = project([file, source]);
+    assert.equal(callHelp({ files, mode: 'info', position: source.lastIndexOf(name) + 1 }), undefined, source);
+  }
+});
+
+test('function info follows qualified nested calls, Unicode offsets and package versions', () => {
+  const entry = 'SELECT ROUND(SUBSTR(title, 1, 2))';
+  const sql = callHelp({ files: project(['main.sql', entry]).files, mode: 'info', position: entry.indexOf('SUBSTR') + 4 });
+  assert.equal(sql?.hint.prefix, 'SUBSTR(');
+  assert.equal(sql?.overloads?.length, 1);
+  assert.equal(sql?.hint.origin, undefined);
+  const source = '-- 😀\nprint(math.érték(1))';
+  const { files } = project(['main.lua', source], ['omi.lock.json', '{"types":{"lua":{"stats":"2.0.0"}}}'],
+    ['vendor/lua/stats/1.0.0/lib.lua', '-- Old\nfunction math.érték(a) end'],
+    ['other.lua', '-- Other\nfunction other.érték(x) end'],
+    ['vendor/lua/stats/2.0.0/lib.lua', '-- Safe <b>text</b>\nfunction math.érték(x) end']);
+  const request = { files, mode: 'info' as const, position: source.indexOf('érték') };
+  const result = callHelp(request);
+  assert.ok(result);
+  assert.equal(result.hint.origin?.index, 4);
+  assert.equal(result.hint.documentation, 'Safe <b>text</b>');
+  assert.equal(result.overloads, undefined);
+  assert.deepEqual(readSymbols(result, request), result);
+  for (const origin of [{ index: 9, from: 0 }, { index: 0, from: -1 }, { index: 0, from: source.length }, null]) {
+    const bad = { ...result.hint, origin };
+    assert.equal(readSymbols({ hint: bad }, request), undefined);
+    assert.equal(readSymbols({ hint: result.hint, overloads: [bad] }, request), undefined);
+  }
+});
+
+test('function info offers overloads from TypeScript calls and Python built-ins', () => {
+  const entry = '/** Numeric */\ndeclare function parse(value: number): number;\n' +
+    '/** Text */\ndeclare function parse(value: string): string;\nparse("sample")';
+  const ts = typeCheck.symbols({ files: project(['main.ts', entry]).files, mode: 'info', position: entry.lastIndexOf('parse') });
+  assert.ok(ts && 'hint' in ts);
+  assert.equal(ts.hint.active, -1);
+  assert.deepEqual([ts.hint.documentation, ts.overloads?.[0]?.documentation].sort(), ['Numeric', 'Text']);
+  const py = pythonSymbols({ files: project(['main.py', 'range(1,2)']).files, mode: 'info', position: 1 });
+  assert.ok(py && 'hint' in py);
+  assert.equal(py.hint.active, -1);
+  assert.equal(py.overloads?.length, 1);
 });

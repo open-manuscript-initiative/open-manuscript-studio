@@ -1688,6 +1688,7 @@ for (const [main, entry, lib, body] of [
     // The second line starts with calc.combine in both languages.
     await code.locator('.cm-line').nth(1).hover({ position: { x: 75, y: 9 } });
     await expect(dialog.locator('.code-function-help')).toContainText('Add both values.', { timeout: 15000 });
+    await expect(dialog.locator('.code-function-help small')).toHaveText(lib + ':' + (main === 'main.py' ? 1 : 2));
   });
 
   test('typing offers project completions, parameter help and docs in ' + main, async ({ page }) => {
@@ -3050,6 +3051,9 @@ test('automatic call help tracks space-separated arguments in a PowerShell comma
   await expect(help.locator('strong')).toContainText('second');
   await page.keyboard.type('20;');
   await expect(help).toHaveCount(0);
+  await code.press('Control+Home');
+  await code.press('Control+F1');
+  await expect(help.locator('small')).toHaveText('lib.ps1:2');
 });
 
 test('automatic call help follows language changes in the standalone editor', async ({ page }) => {
@@ -3068,6 +3072,62 @@ test('automatic call help follows language changes in the standalone editor', as
       await replace(source);
       await expect(dialog.locator('.code-function-help strong')).toContainText(first, { timeout: 15000 });
       await code.press('Escape');
+      await code.press('ArrowLeft');
+      await code.press('ArrowLeft');
+      await code.press('Control+F1');
+      await expect(dialog.locator('.code-function-help code')).toContainText(first, { timeout: 15000 });
+      await expect(dialog.locator('.code-function-help strong')).toHaveCount(0);
+      await code.press('Escape');
     });
   }
+});
+
+test('function info shows cross-file locations and overloads by mouse and keyboard without the bridge', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (request.url().startsWith('http://127.0.0.1:39761/')) requests.push(request.url());
+  });
+  await createProject(page, [['Main.java', 'Calc.combine(1, 2)'], ['Calc.java',
+    'class Calc {\n/** Add <b>numbers</b>. */\nstatic int combine(int first, int second) {return first+second;}\n' +
+    '/** Join strings. */\nstatic String combine(String left, String right) {return left+right;}\n}']]);
+  const { dialog, code } = controls(page);
+  await dialog.getByLabel('Automatic suggestions').uncheck();
+  await code.press('Control+Home');
+  await code.locator('.cm-line').first().hover({ position: { x: 65, y: 9 } });
+  const help = dialog.locator('.code-function-help');
+  await expect(help).toContainText('Add <b>numbers</b>.');
+  await expect(help.locator('b, strong')).toHaveCount(0);
+  await expect(help.locator('small')).toHaveText('Calc.java:3');
+  await code.press('Alt+PageDown');
+  await expect(help).toContainText('Join strings.');
+  await expect(help.locator('small')).toHaveText('Calc.java:5');
+  await code.press('Escape');
+  await expect(help).toHaveCount(0);
+  await page.mouse.move(1, 1);
+  for (let i = 0; i < 7; i++) await code.press('ArrowRight');
+  await code.press('Control+F1');
+  await expect(help.locator('small')).toHaveText('Calc.java:3');
+  await help.getByRole('button', { name: 'Next overload' }).click();
+  await expect(help).toContainText('Join strings.');
+  await expect(code).toBeFocused();
+  await page.keyboard.type('x');
+  await expect(help).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
+
+test('function info targets the nested function even with automatic hints off', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { language, dialog, replace, code } = controls(page);
+  await language.selectOption('sql');
+  await dialog.getByLabel('Automatic suggestions').uncheck();
+  await replace('SELECT ROUND(SUBSTR(title, 1, 2))');
+  await code.press('Control+Home');
+  for (let i = 0; i < 15; i++) await code.press('ArrowRight');
+  await code.press('Control+F1');
+  const help = dialog.locator('.code-function-help');
+  await expect(help).toContainText('SUBSTR(');
+  await expect(help.locator('strong')).toHaveCount(0);
+  await code.press('Control+Shift+Space');
+  await expect(help).toContainText('ROUND(');
+  await expect(help.locator('strong')).toHaveText('value');
 });
