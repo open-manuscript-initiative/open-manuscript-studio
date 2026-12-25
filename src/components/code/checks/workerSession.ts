@@ -1,6 +1,6 @@
 import { readActions, type ActionRequest } from './actionProtocol';
 import { readOutline } from '../navigation';
-import { readSymbols, type SymbolRequest } from './symbols';
+import { readWebOptions, readSymbols, type SymbolRequest } from './symbols';
 import { readRename } from '../../../model/codeRename';
 import { scripts, readProject, type ProjectFile, type ProjectInput } from './project';
 import { readReport, type CheckInput, type Report } from './protocol';
@@ -38,6 +38,10 @@ export class CheckSession {
     return this.request({ files, outline: true }, signal, data => readOutline(data, files));
   }
 
+  webCompletion(input: SymbolRequest, signal: AbortSignal) {
+    return this.request(input, signal, data => readWebOptions(data, input));
+  }
+
   symbols(input: SymbolRequest, signal: AbortSignal) {
     return this.request(input, signal, data => readSymbols(data, input));
   }
@@ -62,6 +66,8 @@ export class CheckSession {
       try {
         this.worker ??= 'outline' in input || ('action' in input && !this.types)
           ? new Worker(new URL('./outline.worker.ts', import.meta.url), { type: 'module', name: 'omi-source-outline' })
+          : 'mode' in input && ['html', 'css'].includes(input.files[0]?.language ?? '')
+          ? new Worker(new URL('./webSymbols.worker.ts', import.meta.url), { type: 'module', name: 'omi-web-symbols' })
           : 'mode' in input && input.files[0]?.language === 'python'
           ? new Worker(new URL('./python.worker.ts', import.meta.url), { type: 'module', name: 'omi-python-symbols' })
           : 'mode' in input && (input.mode === 'signature' || input.mode === 'info') && !scripts.includes(input.files[0]?.language ?? '')

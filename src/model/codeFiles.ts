@@ -110,3 +110,14 @@ export function fileIndex(files: readonly { name: string; source?: string; langu
   }
   return { lookup, script, pins, pythonPins, pythonPin, pythonPath, python };
 }
+
+// The path becomes a source literal. Accept only simple virtual paths,
+// never arbitrary shell text, URLs, generated dependencies or vendor code.
+export function localPath(from: string, name: string) {
+  if (!validProjectPath(name) || !validProjectPath(from) ||
+      !/^[\p{L}\p{N}_./-]+$/u.test(name) || /(?:^|\/)(?:vendor|node_modules)\//i.test(name)) return;
+  const dir = from.split('/').slice(0, -1), path = name.split('/');
+  while (dir.length && dir[0] === path[0]) { dir.shift(); path.shift(); }
+  const spec = '../'.repeat(dir.length) + path.join('/');
+  return relativePath(from, spec) === name ? spec : undefined;
+}

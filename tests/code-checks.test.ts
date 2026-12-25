@@ -1,7 +1,8 @@
 import { formatBlocks } from '../src/components/code/checks/formatBlocks.ts';
 import { canFormat } from '../src/components/code/checks/format.ts';
 import { canFix } from '../src/components/code/checks/editingModes.ts';
-import { readSymbols } from '../src/components/code/checks/symbols.ts';
+import { webSymbols } from '../src/components/code/checks/webSymbols.ts';
+import { readWebOptions, readSymbols } from '../src/components/code/checks/symbols.ts';
 import { callHelp } from '../src/components/code/checks/callHelp.ts';
 import { neighbourhood, projectGuide } from '../src/components/code/checks/projectGuide.ts';
 import { codeActions } from '../src/components/code/checks/codeActions.ts';
@@ -1746,4 +1747,92 @@ test('complex import groups resolve all local declarations without fetching exte
     const report = analyzeProject(project([file, code], [a, body], [b, body]))[0]!;
     assert.deepEqual(report.links, [1, 2]);
   }
+});
+
+function webQuery(first: [string, string], ...rest: [string, string][]) {
+  const parts = first[1].split('|');
+  assert.equal(parts.length, 2, 'Expected exactly one cursor marker in the active web fixture');
+  const position = parts[0].length;
+  const { files } = project([first[0], parts.join('')], ...rest);
+  const request = { files, position, mode: 'complete' } as const;
+  const result = readWebOptions(webSymbols(request), request);
+  const lookup = (mode: 'definition' | 'references') => {
+    const data = readSymbols(webSymbols({ ...request, mode }), { ...request, mode });
+    assert.ok(data && 'hits' in data);
+    return data.hits.map(({ index, from, to }) => [files[index]!.name, files[index]!.source.slice(from, to)]);
+  };
+  return { request, result, labels: result?.options.map(opt => opt.label), lookup };
+}
+
+test('web project resolves linked classes through cyclic CSS imports and replaces only the active token', () => {
+  const html = '<link href="../css/app.css?v=1" rel="alternate stylesheet">📚<p class="a cí|old címke b"></p>';
+  const linked: [string, string][] = [
+    ['css/app.css', '@import url(base.css); .címke {}'],
+    ['css/base.css', '@import "app.css"; /* .címhiba {} */ .cím-elem, .cím-elem {}'],
+    ['other.css', '.címhiba {}'], ['other.html', '<link rel=stylesheet href="css/base.css"><style>.címhiba {}</style>'],
+  ];
+  const q = webQuery(['pages/index.html', html], ...linked);
+  assert.deepEqual(q.result, { from: html.indexOf('cí|'), to: html.indexOf('cí|') + 5, options: [{ label: 'cím-elem', index: 2 }] });
+  const done = webQuery(['pages/index.html', html.replace('cí|old', 'cím-|elem')], ...linked);
+  assert.deepEqual(done.lookup('definition'), [['css/base.css', 'cím-elem'], ['css/base.css', 'cím-elem']]);
+  assert.deepEqual(webQuery(['a.html', '<style>.one {} .two {}</style><b class="one |"></b>']).labels, ['two']);
+  assert.deepEqual(webQuery(['a.html', '<style>.one {}</style><b class="o|']).labels, ['one']);
+});
+
+test('web project finds HTML classes and IDs from CSS and distinguishes color literals and comments', () => {
+  const pages: [string, string][] = [
+    ['main.html', '<link rel=stylesheet href=style.css><b class="top name" id="title"></b>'],
+    ['unlinked.html', '<p id="tip" class="tip"></p>'],
+  ];
+  const css = (text: string) => webQuery(['style.css', text], ...pages);
+  assert.deepEqual(css('.|').labels, ['top', 'name']);
+  assert.deepEqual(css('#t| {}').labels, ['title']);
+  assert.deepEqual(css('#title| {}').lookup('definition'), [['main.html', 'title']]);
+  assert.deepEqual(css('body| {}').lookup('definition'), []);
+  assert.deepEqual(css('|.top {}').lookup('references'), [['main.html', 'top']]);
+  for (const body of ['/* .| */', 'b { color: #| }', 'b { color: #fff| }', 'b { content: ".top|" }']) {
+    assert.equal(css(body).result, undefined);
+  }
+});
+
+test('web project completes custom properties across embedded declarations, style blocks and linked sheets', () => {
+  const html = '<style>@import "vars.css"; .a { --ink: blue; }</style><i style="color: var(--i|)"></i>';
+  const q = webQuery(['index.html', html], ['vars.css', ':root { --ice: #fff; }']);
+  assert.deepEqual(q.labels, ['--ink', '--ice']);
+  assert.deepEqual(analyzeProject({ files: q.request.files, typed: false, js: false })[0]!.links, [1]);
+  assert.deepEqual(webQuery(['theme.css', '@import "base.css"; a { color: var(--ink|, #aaa) }'],
+    ['base.css', ':root { --ink: blue; }']).lookup('definition'), [['base.css', '--ink']]);
+  assert.deepEqual(webQuery(['index.html', '<style>.a {color:var(--|)}</style><i style="--ink:red"></i>']).labels, ['--ink']);
+});
+
+test('web project completes local fragment, label and ARIA references without guessing from script text', () => {
+  const head = '<input id="field"><p id="first"></p><script>const text = \'<p id="fake">\'</script>';
+  for (const attr of ['<a href="#f|">', '<label for="f|">', '<div aria-controls="f|">']) {
+    assert.deepEqual(webQuery(['a.html', head + attr]).labels, ['field', 'first']);
+  }
+  assert.deepEqual(webQuery(['a.html', head + '<div aria-labelledby="first f|">']).labels, ['field']);
+  assert.equal(webQuery(['a.html', head + '<!-- <p class="a|"> -->']).result, undefined);
+  assert.deepEqual(webQuery(['a.html', head + '<style>#field {} #final {}</style><b id="fi|">']).labels, ['final']);
+});
+
+test('web project offers unambiguous relative files and preserves query strings and fragments', () => {
+  const rest: [string, string][] = [['dir/main.js', ''], ['dir/app.css', ''], ['other.html', ''],
+    ['dir/dup.css', ''], ['dir/dup.css', ''], ['vendor/test.css', '']];
+  const page = (html: string) => webQuery(['dir/main.html', html], ...rest);
+  assert.deepEqual(page('<script src="./m|?q=1"></script>').labels, ['./main.js']);
+  assert.deepEqual(page('<a href="../|#anchor">').labels, ['../other.html']);
+  assert.deepEqual(page('<link rel=stylesheet href="|">').labels, ['app.css']);
+  assert.deepEqual(page('<link rel=stylesheet href="app.css|?q=1">').lookup('definition'), [['dir/app.css', '']]);
+  assert.equal(page('<link rel=stylesheet href="https://invalid/a|">').result, undefined);
+  assert.deepEqual(webQuery(['dir/main.css', '@import "a|'], ...rest).labels, ['app.css']);
+  assert.deepEqual(webQuery(['dir/main.css', '@import url(a|);'], ...rest).labels, ['app.css']);
+});
+
+test('web project rejects out of bounds ranges, invalid suggestions and oversized active files', () => {
+  const { request, result } = webQuery(['a.html', '<style>.note {}</style><p class="n|">']);
+  assert.ok(result);
+  for (const change of [{ from: -1 }, { to: 999 }, { from: 0 }, { options: [{ label: 'a"', index: 0 }] },
+    { options: [{ label: 'note', index: 12 }] }]) assert.equal(readWebOptions({ ...result, ...change }, request), undefined);
+  assert.equal(webSymbols({ ...request, position: -1 }), undefined);
+  assert.equal(webQuery(['a.html', '<p class="n|">' + 'x'.repeat(checkLimit)]).result, undefined);
 });

@@ -29,6 +29,35 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
   const script = scripts.includes(language) || language === 'python';
   const runnable = canFix(language);
   const filesFor = (state: EditorState): ProjectFile[] => [{ language, name, source: state.doc.toString() }, ...(typeof siblings === 'function' ? siblings() : siblings)];
+  function unchanged(state: EditorState, files: ProjectFile[]) {
+    const current = filesFor(state);
+    return current.length === files.length && current.every((file, i) => file.source === files[i]?.source &&
+      file.name === files[i]?.name && file.language === files[i]?.language);
+  }
+  const web: CompletionSource = async context => {
+    if (!context.explicit && !context.matchBefore(/[\p{ID_Continue}./#-]$/u)) return null;
+    const files = filesFor(context.state);
+    if (!withinBudget(files)) return null;
+    const controller = new AbortController();
+    context.addEventListener('abort', () => controller.abort(), { onDocChange: true });
+    const session = new CheckSession(false);
+    try {
+      const result = await session.webCompletion({ files, position: context.pos, mode: 'complete' }, controller.signal);
+      if (context.aborted) return null;
+      if (!result) return base(context);
+      if (!result.options.length) return null;
+      const { from, to } = result;
+      const options: Completion[] = result.options.map(({ label, index }) => ({
+        label, detail: files[index]!.name, boost: 30, type: 'text',
+        apply(view) {
+          if (view.state.doc !== context.state.doc || !unchanged(view.state, files)) return;
+          view.dispatch({ changes: { from, to, insert: label }, selection: { anchor: from + label.length },
+            annotations: isolateHistory.of('full'), userEvent: 'input.complete' });
+        },
+      }));
+      return { from, options };
+    } finally { session.dispose(); }
+  };
   const base: CompletionSource = async context => {
     if (!context.explicit) {
       if (!automatic) return null;
@@ -81,6 +110,7 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
   };
   const suggest: CompletionSource = async context => {
     if (!automatic && !context.explicit) return null;
+    if (language === 'html' || language === 'css') return web(context);
     const runtime = runtimeCompletion(context, language, measured);
     let result = await base(context);
     if (context.aborted) return null;
@@ -106,10 +136,7 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
                 !token || token.index || token.from !== from || token.to !== context.pos ||
                 (script && result?.options.some(item => item.label === title))) continue;
             options.push({ label: title, type: 'function', detail: detail ?? header?.insert.trim(), apply(view) {
-              const current = filesFor(view.state);
-              if (view.state.doc !== context.state.doc || current.length !== files.length ||
-                  current.some((file, i) => file.source !== files[i]?.source || file.name !== files[i]?.name ||
-                    file.language !== files[i]?.language)) return;
+              if (view.state.doc !== context.state.doc || !unchanged(view.state, files)) return;
               view.dispatch({ changes: edits, selection: { anchor: from + (header?.insert.length ?? 0) + token.insert.length },
                 annotations: isolateHistory.of('full'), userEvent: 'input.complete' });
             } });
