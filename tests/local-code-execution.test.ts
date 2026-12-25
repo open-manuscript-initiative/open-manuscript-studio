@@ -610,6 +610,8 @@ test('SQLite explains only the final query against disposable project setup', as
   }
 });
 
+const toolImage = 'sha256:' + 'a'.repeat(64);
+
 test('local tools pair without source and transmit only selected buffers to loopback', async t => {
   const { connectTools, runTools, sources } = await import('../src/components/code/runtime/toolchain.ts');
   const key = 'a'.repeat(64);
@@ -623,8 +625,8 @@ test('local tools pair without source and transmit only selected buffers to loop
     const job = JSON.parse(String(init.body));
     calls.push(job);
     return Response.json(job.action === 'probe'
-      ? { version: 1, servers: ['cpp'], compilers: ['c', 'cpp', 'rust', 'julia'] }
-      : { status: 'done', output: '42', inputs: ['not-sent.cpp'] });
+      ? { version: 1, imageId: toolImage, servers: ['cpp'], compilers: ['c', 'cpp', 'rust', 'julia'] }
+      : { status: 'done', imageId: toolImage, output: '42', inputs: ['not-sent.cpp'] });
   });
   await assert.rejects(connectTools('bad', signal));
   const pairing = await connectTools(key, signal);
@@ -638,20 +640,39 @@ test('local tools pair without source and transmit only selected buffers to loop
   assert.equal(sources([{ ...main, name: '../main.cpp' }]), undefined);
   const tools = { pairing, files, lsp: false };
   assert.deepEqual(await runTools(tools, 'rust', signal), { status: 'unavailable' });
-  assert.deepEqual(await runTools(tools, 'cpp', signal), { status: 'done', output: '42', inputs: ['sum.hpp'] });
+  assert.deepEqual(await runTools(tools, 'cpp', signal), { status: 'done', imageId: toolImage, output: '42', inputs: ['sum.hpp'] });
   assert.deepEqual(calls, [{ action: 'probe' }, { action: 'run', language: 'cpp',
     files: [{ name: main.name, source: main.source }, { name: sibling.name, source: sibling.source }] }]);
+});
+
+test('pairing refuses old bridges and rejects results from another image', async t => {
+  const { connectTools, runTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const signal = new AbortController().signal;
+  const key = 'f'.repeat(64);
+  const profile = { version: 1, servers: ['c'], compilers: ['c'] };
+  let reply: object = profile;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  await assert.rejects(connectTools(key, signal), /Incompatible/);
+  reply = { ...profile, imageId: toolImage };
+  const pairing = await connectTools(key, signal);
+  const tools = { pairing, files: [{ name: 'main.c', language: 'c' as const, source: 'int main(){}' }], lsp: false };
+  for (const imageId of [undefined, 'sha256:' + 'b'.repeat(64), 'omi-code-tools:1']) {
+    reply = { status: 'done', output: '42', imageId };
+    await assert.rejects(runTools(tools, 'c', signal), /identity changed/);
+  }
+  reply = { status: 'timeout' };
+  assert.deepEqual(await runTools(tools, 'c', signal), { status: 'timeout' });
 });
 
 test('LSP navigation rejects unknown files, out-of-range positions and split surrogate pairs', async t => {
   const { inspectTools, completeTools, lspOffset } = await import('../src/components/code/runtime/toolchain.ts');
   const files = ['main.c', 'sum.h'].map(name => ({ name, source: '😀\nabc', language: 'c' as const }));
-  const tools = { files, lsp: true, pairing: { key: 'b'.repeat(64), servers: ['c'], compilers: ['c'] } };
+  const tools = { files, lsp: true, pairing: { key: 'b'.repeat(64), imageId: toolImage, servers: ['c'], compilers: ['c'] } };
   const { signal } = new AbortController();
   const position = { line: 1, character: 2 };
   assert.equal(lspOffset(files[0]!.source, { line: 0, character: 1 }), undefined);
   t.mock.method(globalThis, 'fetch', async () => Response.json({
-    status: 'done', hover: 'int sum', definitions: [{ index: 1, position }, { index: 9, position }],
+    status: 'done', imageId: toolImage, hover: 'int sum', definitions: [{ index: 1, position }, { index: 9, position }],
     diagnostics: [{ position: { line: 0, character: 3 }, message: 'invalid' }, { position, message: 'warning' }],
     items: [{ label: 'sum', detail: 'int', insert: 'sum' }, { label: 'bad', detail: '', insert: 'a\nb' }],
   }));
@@ -665,16 +686,16 @@ test('LSP navigation rejects unknown files, out-of-range positions and split sur
 test('local language choices match the guest and preserve selected inputs in the run record', async t => {
   const { guest } = await import('../scripts/code-tools/guest.mjs');
   const { compiledLanguages, runTools, connectTools } = await import('../src/components/code/runtime/toolchain.ts');
-  const { runRecord, runtimeName, validRun } = await import('../src/model/runRecord.ts');
+  const { runRecord, runtimeMatches, validRun } = await import('../src/model/runRecord.ts');
   const { signal } = new AbortController();
   const probe = await guest({ action: 'probe' });
   assert.deepEqual(new Set(compiledLanguages), new Set(probe.compilers));
   const requests: string[] = [];
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const job = JSON.parse(String(init.body));
-    if (job.action === 'probe') return Response.json(probe);
+    if (job.action === 'probe') return Response.json({ ...probe, imageId: toolImage });
     requests.push(job.language);
-    return Response.json({ status: 'done', output: '42' });
+    return Response.json({ status: 'done', imageId: toolImage, output: '42' });
   });
   const pairing = await connectTools('a'.repeat(64), signal);
   for (const name of ['Main.java', 'Main.cs', 'main.go', 'main.php', 'main.rb', 'main.sh', 'main.ps1', 'main.jsx', 'main.tsx']) {
@@ -684,9 +705,13 @@ test('local language choices match the guest and preserve selected inputs in the
     const result = await runTools({ files, pairing, lsp: false }, language, signal);
     assert.equal(result.status, 'done');
     assert.deepEqual(result.inputs, ['data.json']);
-    const record = runRecord(language, name, 'a'.repeat(64), result.inputs, files);
+    const record = runRecord(language, name, 'a'.repeat(64), result.inputs, files, 'imageId' in result ? result.imageId : undefined);
     assert.ok(validRun(record));
-    assert.equal(record.runtime, runtimeName(language));
+    assert.ok(runtimeMatches(language, record.runtime));
+    assert.ok(record.runtime.endsWith(toolImage));
+    const legacy = runRecord(language, name, 'a'.repeat(64), result.inputs, files);
+    assert.ok(validRun(legacy));
+    assert.ok(!runtimeMatches(language, legacy.runtime));
     assert.match(record.runtime, /^omi-code-tools:1/);
     assert.deepEqual(record.inputs.map(input => input.path), ['data.json']);
   }
@@ -701,7 +726,7 @@ test('all runnable modes have an LSP and a custom server can replace a bundled p
   const probe = await guest({ action: 'probe' });
   assert.deepEqual(new Set(probe.servers), new Set([...runnable, ...compiledLanguages]));
   const signal = new AbortController().signal;
-  t.mock.method(globalThis, 'fetch', async () => Response.json(probe));
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ ...probe, imageId: toolImage }));
   const pair = () => connectTools('f'.repeat(64), signal);
   assert.equal((await pair()).projectServers?.length, 10);
   assert.ok((await pair()).typeServers?.includes('r'));
@@ -746,7 +771,7 @@ test('runtime measurements require explicit support and validate the sample agai
   const { connectTools, observeTools } = await import('../src/components/code/runtime/toolchain.ts');
   const files = [{ name: 'main.lua', language: 'lua' as const, source: '-- 😀\nlocal result = read()' }];
   const position = files[0]!.source.indexOf('result');
-  const pairing = { key: 'f'.repeat(64), servers: ['lua'], compilers: [], projectServers: ['lua'], typeServers: ['lua'] };
+  const pairing = { key: 'f'.repeat(64), imageId: toolImage, servers: ['lua'], compilers: [], projectServers: ['lua'], typeServers: ['lua'] };
   const tools = { files, lsp: true, pairing };
   const signal = new AbortController().signal;
   const calls: object[] = [];
@@ -755,7 +780,7 @@ test('runtime measurements require explicit support and validate the sample agai
   let data: object = reply;
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     calls.push(JSON.parse(String(init.body)));
-    return Response.json(data);
+    return Response.json({ ...data, imageId: toolImage });
   });
   await assert.rejects(observeTools(tools, position, signal));
   assert.deepEqual(calls, []);
@@ -871,7 +896,7 @@ test('runtime completion checks whole variable names and language-specific casin
 test('local references require a new pairing and use only bounded, verified ranges and buffer previews', async t => {
   const { connectTools, referenceTools } = await import('../src/components/code/runtime/toolchain.ts');
   const files = ['main.c', 'other.c'].map(name => ({ name, source: '😀\nabc();', language: 'c' as const }));
-  const pairing = { key: 'a'.repeat(64), servers: ['c'], compilers: ['c'], references: false };
+  const pairing = { key: 'a'.repeat(64), imageId: toolImage, servers: ['c'], compilers: ['c'], references: false };
   const tools = { pairing, files, lsp: false };
   const { signal } = new AbortController();
   const hit = { index: 1, position: { line: 1, character: 0 }, end: { line: 1, character: 3 }, preview: 'spoof' };
@@ -880,7 +905,7 @@ test('local references require a new pairing and use only bounded, verified rang
     { ...hit, end: { line: 1, character: 22 } }, { ...hit, position: { line: 0, character: 1 } },
     { ...hit, position: hit.end, end: hit.position }, { ...hit, position: { line: 0, character: 0 } },
   ] };
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ...reply, imageId: toolImage }));
   assert.equal(await referenceTools(tools, 3, signal), undefined);
   assert.equal(fetch.mock.callCount(), 0);
   pairing.references = true;
@@ -900,12 +925,12 @@ test('paired rename verifies every range and remaps only selected project member
   const { connectTools, renameTools } = await import('../src/components/code/runtime/toolchain.ts');
   const project = ['main.c', 'notes.c', 'lib.h'].map(name => ({ name, source: 'int sum();', language: 'c' as const }));
   const files = [project[0]!, project[2]!];
-  const pairing = { key: 'a'.repeat(64), servers: ['c'], compilers: ['c'], renameServers: [] as string[] };
+  const pairing = { key: 'a'.repeat(64), imageId: toolImage, servers: ['c'], compilers: ['c'], renameServers: [] as string[] };
   const tools = { pairing, files, lsp: false };
   const { signal } = new AbortController();
   const hit = { index: 0, from: 4, to: 7 }, other = { ...hit, index: 1 };
   let reply: object = { status: 'done', edits: [other, { ...hit, after: 'injected' }] };
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ...reply, imageId: toolImage }));
   const preview = (next = 'amount') => renameTools(tools, project, 5, next, signal);
   assert.equal(await preview(), null);
   pairing.renameServers = ['c'];

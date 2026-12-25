@@ -2,12 +2,15 @@
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
 import { observationExamples, renameExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
-import { container } from './bridge.mjs';
+import { container, resolveImage } from './bridge.mjs';
+
+const imageId = await resolveImage(AbortSignal.timeout(5000));
 
 async function check(language, pairs, action = 'run', position = 0, next) {
   const files = pairs.map(([name, source]) => ({ name, source }));
   const job = Buffer.from(JSON.stringify({ action, language, files, position, next, completion: action === 'observe' }));
-  const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000));
+  const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000), undefined, imageId);
+  assert.equal(result.imageId, imageId);
   assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
   return result;
 }

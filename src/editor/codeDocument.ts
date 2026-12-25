@@ -1,4 +1,4 @@
-import { runtimeName, validRun } from '../model/runRecord';
+import { runtimeMatches, validRun } from '../model/runRecord';
 import type { OmiCodeRun } from '../types/omi';
 import { hitLimit, type SourceChange } from '../model/projectSearch';
 import { readRename, validRename, type RenameEdit } from '../model/codeRename';
@@ -156,7 +156,7 @@ export function compareResult(data: DataVisual, digest: string): ResultStatus {
   const saved = data.sourceCodeDigest;
   if (!saved || saved === 'linked:' + digest) return 'unverified';
   if (data.sourceCodeRun && (!validRun(data.sourceCodeRun) ||
-      runtimeName(data.sourceCodeRun.language) !== data.sourceCodeRun.runtime)) return 'outdated';
+      !runtimeMatches(data.sourceCodeRun.language, data.sourceCodeRun.runtime))) return 'outdated';
   return saved === digest ? 'current' : 'outdated';
 }
 

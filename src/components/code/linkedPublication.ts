@@ -1,5 +1,5 @@
 import { validInputs } from '../../model/codeFiles';
-import { runtimeName, validRun } from '../../model/runRecord';
+import { runtimeMatches, validRun } from '../../model/runRecord';
 import type { OmiTableBlockData, OmiChartBlockData } from '../../types/omi';
 
 export interface LinkedPublication {
@@ -22,7 +22,7 @@ export function linkedResultBinding(
   const { sourceCodeDigest: digest, sourceCodeInputs: keys, sourceCodeRun: run } = data;
   if (!manuscriptId || !sourceId || !item.id || item.id === sourceId || !item.linked ||
       item.status !== 'current' || data.sourceCodeBlockId !== sourceId ||
-      !validRun(run) || run.language !== language || run.digest !== base || runtimeName(language) !== run.runtime ||
+      !validRun(run) || run.language !== language || run.digest !== base || !runtimeMatches(language, run.runtime) ||
       !digest || !/^[a-f0-9]{64}$/.test(digest) || (keys !== undefined && !validInputs(keys)) ||
       (!keys?.length && (digest !== base || run.inputs.length || run.packages.length || run.parameters !== undefined))) return;
   const header = data.kind === 'chart' || data.headerRows === 1;

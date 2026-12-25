@@ -1,8 +1,9 @@
 // Explicitly started, loopback-only broker. No host paths, tool commands,
 // Docker options or registry references are accepted from the editor.
 import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 export const port = 39761;
@@ -17,19 +18,34 @@ function localDaemon() {
   return ['--host', socket];
 }
 
-export function dockerArgs(name) {
+const validImage = id => typeof id === 'string' && /^sha256:[a-f0-9]{64}$/.test(id);
+
+// Resolve the operator's fixed local tag without pulling. The Docker image
+// configuration ID identifies the actual immutable local image, not its tag.
+export async function resolveImage(signal) {
+  const { stdout } = await promisify(execFile)('docker', [...localDaemon(), 'image', 'inspect', '--format', '{{.Id}}', image],
+    { encoding: 'utf8', maxBuffer: 1024, timeout: 5000, signal, windowsHide: true });
+  const id = stdout.trim();
+  if (!validImage(id)) throw Error('Invalid local image identity');
+  return id;
+}
+
+export function dockerArgs(name, imageId) {
+  if (!validImage(imageId)) throw Error('An immutable local image ID is required');
   return ['run', '--rm', '--init', '--pull=never', '--name', name, '--network=none', '--read-only',
     '--log-driver=none', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=128',
     '--user=10001:10001', '--cpus=2', '--memory=1g', '--memory-swap=1g',
     '--tmpfs=/work:rw,exec,nosuid,nodev,size=128m,mode=1777',
-    '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777', '--interactive', image];
+    '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777', '--interactive', imageId];
 }
 
-export async function container(body, signal, launch = spawn) {
+export async function container(body, signal, launch = spawn, imageId) {
   const name = 'omi-job-' + randomBytes(16).toString('hex');
   const daemon = localDaemon();
   signal.throwIfAborted();
-  const child = launch('docker', [...daemon, ...dockerArgs(name)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  if (imageId === undefined) imageId = await resolveImage(signal);
+  signal.throwIfAborted();
+  const child = launch('docker', [...daemon, ...dockerArgs(name, imageId)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const result = await new Promise(resolve => {
     let size = 0;
     const chunks = [];
@@ -47,7 +63,13 @@ export async function container(body, signal, launch = spawn) {
     child.on('close', code => {
       signal.removeEventListener('abort', stop);
       if (code === 0) {
-        try { return resolve(JSON.parse(Buffer.concat(chunks).toString())); } catch { /* malformed guest */ }
+        try {
+          const reply = JSON.parse(Buffer.concat(chunks).toString());
+          if (reply && typeof reply === 'object' && !Array.isArray(reply)) {
+            // The guest cannot supply or override the host's image identity.
+            return resolve({ ...reply, imageId });
+          }
+        } catch { /* malformed guest */ }
       }
       resolve({ status: 'unavailable' });
     });
@@ -62,7 +84,21 @@ export async function container(body, signal, launch = spawn) {
   return result;
 }
 
-export function broker(origin, key, execute = container) {
+export function localRunner(resolve = resolveImage, launch = spawn) {
+  // One image per bridge session, including concurrent probes. A rebuilt tag
+  // takes effect only after restarting and pairing again. If the original
+  // image is removed Docker fails closed; no fallback to the mutable tag.
+  let pinned;
+  return async (body, signal) => {
+    pinned ??= resolve(AbortSignal.timeout(5000)).catch(error => {
+      pinned = undefined;
+      throw error;
+    });
+    return container(body, signal, launch, await pinned);
+  };
+}
+
+export function broker(origin, key, execute = localRunner()) {
   if (!/^(?:https:\/\/[\w.-]+(?::\d+)?|http:\/\/(?:localhost|127\.0\.0\.1|tauri\.localhost)(?::\d+)?|tauri:\/\/localhost)$/.test(origin)) {
     throw Error('Provide exactly one Studio origin without a trailing slash');
   }

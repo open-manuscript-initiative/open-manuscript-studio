@@ -2725,6 +2725,8 @@ test('project guide follows dependencies and documents Python declarations', asy
   await expect(docs.getByRole('button', { name: 'Save Markdown' })).toBeEnabled();
 });
 
+const localToolImage = 'sha256:' + 'a'.repeat(64);
+
 test('local C++ tools require pairing and explicit requests, then forget the key on disconnect', async ({ page }) => {
   const actions: string[] = [];
   const key = 'b'.repeat(64);
@@ -2738,13 +2740,13 @@ test('local C++ tools require pairing and explicit requests, then forget the key
     actions.push(job.action);
     if (job.action === 'probe') {
       expect(job).toEqual({ action: 'probe' });
-      return route.fulfill({ headers, json: { version: 1, servers: ['cpp'], compilers: ['c', 'cpp', 'rust', 'julia'] } });
+      return route.fulfill({ headers, json: { imageId: localToolImage, version: 1, servers: ['cpp'], compilers: ['c', 'cpp', 'rust', 'julia'] } });
     }
     expect(job.files).toHaveLength(1);
     expect(job.language).toBe('cpp');
     if (job.action === 'inspect') return route.fulfill({ headers,
-      json: { status: 'done', hover: 'int main()', definitions: [], diagnostics: [] } });
-    return route.fulfill({ headers, json: { status: 'done', output: '42' } });
+      json: { imageId: localToolImage, status: 'done', hover: 'int main()', definitions: [], diagnostics: [] } });
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done', output: '42' } });
   });
   await page.getByRole('button', { name: 'Code editor', exact: true }).click();
   const { dialog, language, replace } = controls(page);
@@ -2783,10 +2785,10 @@ test('updated local tools run each newly supported language only on request', as
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     const job = req.postDataJSON();
     if (job.action === 'probe') return route.fulfill({ headers, json: {
-      version: 1, servers: [], compilers: cases.map(([id]) => id),
+      imageId: localToolImage, version: 1, servers: [], compilers: cases.map(([id]) => id),
     } });
     jobs.push(job);
-    return route.fulfill({ headers, json: { status: 'done', output: 'result-' + job.language } });
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done', output: 'result-' + job.language } });
   });
   await page.getByRole('button', { name: 'Code editor', exact: true }).click();
   const { dialog, language, replace } = controls(page);
@@ -2817,13 +2819,13 @@ test('project LSP replaces a complete PowerShell verb prefix and navigates to a 
     const job = req.postDataJSON();
     calls.push(job.action);
     if (job.action === 'probe') return route.fulfill({ headers, json: {
-      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'], typeServers: ['powershell'], typePackages: true,
+      imageId: localToolImage, version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'], typeServers: ['powershell'], typePackages: true,
     } });
     expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'omi.lock.json',
       'vendor/powershell/Stats/1.0.0/stats.ps1', 'vendor/powershell/Stats/2.0.0/stats.ps1']);
-    if (job.action === 'complete') return route.fulfill({ headers, json: { status: 'done',
+    if (job.action === 'complete') return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done',
       items: [{ label: 'Get-Total', insert: 'Get-Total', detail: 'function Get-Total' }] } });
-    return route.fulfill({ headers, json: { status: 'done', hover: 'Stats@2.0.0 · function Get-Total',
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done', hover: 'Stats@2.0.0 · function Get-Total',
       definitions: [{ index: 3, position: { line: 0, character: 9 } }], diagnostics: [] } });
   });
   await createProject(page, [['main.ps1', 'Get-To'], ['omi.lock.json', '{"types":{"powershell":{"Stats":"2.0.0"}}}'],
@@ -2865,15 +2867,15 @@ test('runtime types feed automatic completion without another request and reset 
     const job = req.postDataJSON();
     calls.push(job.action);
     if (job.action === 'probe') return route.fulfill({ headers, json: {
-      version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'],
+      imageId: localToolImage, version: 1, servers: ['powershell'], compilers: ['powershell'], projectServers: ['powershell'],
       typeServers: ['powershell'], observationServers: ['powershell'],
     } });
     if (job.action === 'inspect') return route.fulfill({ headers, json: {
-      status: 'done', hover: '$result', definitions: [], diagnostics: [],
+      imageId: localToolImage, status: 'done', hover: '$result', definitions: [], diagnostics: [],
     } });
     expect(job.position).toBe(1);
     expect(job.completion).toBe(true);
-    return route.fulfill({ headers, json: { status: 'done', position: 0, name: '$result',
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done', position: 0, name: '$result',
       hints: { after: 18, until: 18, members: [] },
       types: [{ name: 'DateTime', count: 1 }], truncated: false } });
   });
@@ -2919,13 +2921,13 @@ test('paired F12 and Shift+F12 open selected files, highlight uses and discard s
     const job = req.postDataJSON();
     calls.push(job.action);
     if (job.action === 'probe') return route.fulfill({ headers, json: {
-      version: 1, servers: ['powershell'], compilers: ['powershell'], references: true,
+      imageId: localToolImage, version: 1, servers: ['powershell'], compilers: ['powershell'], references: true,
     } });
     expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
     expect(job.position).toBe(1);
-    if (job.action === 'references') return route.fulfill({ headers, json: { status: 'done', truncated: false,
+    if (job.action === 'references') return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done', truncated: false,
       references: [0, 1].map(line => ({ index: 0, position: { line, character: 0 }, end: { line, character: 9 } })) } });
-    return route.fulfill({ headers, json: { status: 'done', hover: 'Get-Total',
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done', hover: 'Get-Total',
       definitions: [{ index: 1, position: { line: 0, character: 9 } }],
       diagnostics: [{ position: { line: 0, character: 0 }, message: 'unrelated' }] } });
   });
@@ -2964,12 +2966,12 @@ test('paired F2 maps selected files to the project, previews changes and undoes 
     const job = req.postDataJSON();
     calls.push(job.action);
     if (job.action === 'probe') return route.fulfill({ headers, json: {
-      version: 1, servers: ['powershell'], compilers: ['powershell'], renameServers: ['powershell'],
+      imageId: localToolImage, version: 1, servers: ['powershell'], compilers: ['powershell'], renameServers: ['powershell'],
     } });
     expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
     expect(job.position).toBe(1);
     expect(job.next).toBe('Get-Amount');
-    return route.fulfill({ headers, json: { status: 'done', edits: [
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done', edits: [
       { index: 0, from: 0, to: 9 }, { index: 1, from: 9, to: 18 },
     ] } });
   });

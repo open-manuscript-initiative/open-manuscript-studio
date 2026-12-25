@@ -18,9 +18,23 @@ const engines = new Map([
   ['javascript', 'quickjs-wasi 3.10.0'], ['typescript', 'quickjs-wasi 3.10.0 + sucrase 3.35.1'],
 ]);
 export const runtimeName = (language: string) => engines.get(language);
+export const validToolImage = (id: unknown): id is string =>
+  typeof id === 'string' && /^sha256:[a-f0-9]{64}$/.test(id);
+const toolRuntimePrefix = 'omi-code-tools:1 · ';
+export function recordedRuntime(language: string, imageId?: string) {
+  return toolRuntimes.has(language) && validToolImage(imageId)
+    ? toolRuntimePrefix + imageId : runtimeName(language) ?? '';
+}
+// Historical tag-only records remain readable, but cannot demonstrate an
+// identified paired runtime. Browser engine version checks remain unchanged.
+export function runtimeMatches(language: string, runtime: string) {
+  return toolRuntimes.has(language)
+    ? runtime.startsWith(toolRuntimePrefix) && validToolImage(runtime.slice(toolRuntimePrefix.length))
+    : runtimeName(language) === runtime;
+}
 type Input = { name: string; language: CodeLanguage; source: string };
 
-export function runRecord(language: CodeLanguage, entry: string, digest: string, keys: string[] = [], files: Input[] = []): OmiCodeRun {
+export function runRecord(language: CodeLanguage, entry: string, digest: string, keys: string[] = [], files: Input[] = [], imageId?: string): OmiCodeRun {
   const index = fileIndex(files);
   const resolve = language.endsWith('script') ? index.script : language === 'python' ? index.python : index.lookup;
   const inputs = new Map<string, string>();
@@ -35,7 +49,7 @@ export function runRecord(language: CodeLanguage, entry: string, digest: string,
     if (pin) packages.add(pin.name + '@' + pin.version);
     if (file.name === 'omi.params.json' && file.language === 'json' && file.source.length <= 16384) parameters = file.source;
   }
-  return { at: new Date().toISOString(), entry, language, runtime: runtimeName(language) ?? '', digest,
+  return { at: new Date().toISOString(), entry, language, runtime: recordedRuntime(language, imageId), digest,
     inputs: [...inputs].map(([path, hash]) => ({ path, digest: hash })), packages: [...packages],
     ...(parameters !== undefined && { parameters }) };
 }

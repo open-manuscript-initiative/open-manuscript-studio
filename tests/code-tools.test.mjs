@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { broker, container } from '../scripts/code-tools/bridge.mjs';
+import { broker, container, dockerArgs, localRunner } from '../scripts/code-tools/bridge.mjs';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,10 +63,12 @@ test('local Docker job accepts source on stdin only and removes its own containe
   process.env.DOCKER_HOST = 'tcp://remote:1234';
   await assert.rejects(container(body, controller.signal, launch), /local Docker/);
   process.env.DOCKER_HOST = 'unix:///var/run/docker.sock';
-  const result = container(body, controller.signal, launch);
+  const imageId = 'sha256:' + 'a'.repeat(64);
+  const result = container(body, controller.signal, launch, imageId);
   const { program, args } = calls[0];
   assert.equal(program, 'docker');
-  assert.equal(args.at(-1), 'omi-code-tools:1');
+  assert.equal(args.at(-1), imageId);
+  assert.throws(() => dockerArgs('test', 'omi-code-tools:1'), /immutable/);
   assert.ok(!args.join(' ').includes('private'));
   assert.deepEqual(child.stdin.read(), body);
   for (const flag of ['--read-only', '--network=none', '--pull=never', '--cap-drop=ALL',
@@ -77,6 +79,43 @@ test('local Docker job accepts source on stdin only and removes its own containe
   assert.deepEqual(await result, { status: 'timeout' });
   assert.equal(stopped, 1);
   assert.deepEqual(calls[1].args.slice(-3), ['rm', '-f', args[args.indexOf('--name') + 1]]);
+});
+
+test('successful container reply carries the host image ID, never the guest claim', async () => {
+  const imageId = 'sha256:' + 'a'.repeat(64);
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stdin = new PassThrough();
+  const result = container(Buffer.from('{}'), new AbortController().signal, (_command, args) => {
+    assert.equal(args.at(-1), imageId);
+    return child;
+  }, imageId);
+  child.stdout.write(JSON.stringify({ status: 'done', output: '42', imageId: 'sha256:' + 'b'.repeat(64) }));
+  child.emit('close', 0);
+  assert.deepEqual(await result, { status: 'done', output: '42', imageId });
+});
+
+test('concurrent jobs pin one image per bridge session, even after the tag changes', async () => {
+  const first = 'sha256:' + 'a'.repeat(64), second = 'sha256:' + 'b'.repeat(64);
+  let current = first, inspections = 0;
+  const ids = [];
+  const runner = localRunner(async () => { inspections++; return current; }, (_command, args) => {
+    ids.push(args.at(-1));
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stdin = new PassThrough();
+    queueMicrotask(() => {
+      child.stdout.write('{"status":"done","output":"42"}');
+      child.emit('close', 0);
+    });
+    return child;
+  });
+  const call = () => runner(Buffer.from('{}'), new AbortController().signal);
+  assert.deepEqual((await Promise.all([call(), call()])).map(reply => reply.imageId), [first, first]);
+  current = second;
+  assert.equal((await call()).imageId, first);
+  assert.equal(inspections, 1);
+  assert.deepEqual(ids, [first, first, first]);
 });
 
 test('guest rejects invalid files before writing or running a tool', async () => {
