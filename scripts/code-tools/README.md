@@ -245,3 +245,13 @@ The bridge accepts up to two concurrent jobs. Each uses the pinned local image I
 Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. The value `"project"` selects the bundled project server for supported languages. An explicit command replaces the entire bundled analysis for that language, including any compiler or Pyright integration.
 
 Rebuild, restart and pair again. The server must support UTF-16 positions. Studio opens a fresh workspace for each request and only accepts plain completion text, hover text, selected-file locations and diagnostics. Studio ignores commands and workspace edits. Adding a server does not enable execution for that language.
+
+## LaTeX projects and linked manuscripts
+
+Rebuild the image, restart the bridge and pair again using the steps above. The smoke suite also checks TexLab navigation and multi-file PDF generation with pdfLaTeX, XeLaTeX and LuaLaTeX. The browser editor and the linked manuscript preview work without pairing.
+
+Choose the main `.tex` file and select the needed `.tex`, `.bib`, `.cls`, `.sty`, `.bst`, `.tikz`, `.csv` or `.dat` files. The project panel can attach up to 32 PNG, JPEG or PDF figures (3 MiB combined) by basename for this session. They are separate from saved project sources. Check the displayed inputs before compiling. Only compile trusted material. The tools run TeX in the same disposable offline container as other code tools with shell escape disabled. LuaLaTeX can execute Lua inside that container. There is no package installation at compile time.
+
+The guest runs two passes and a third when indicated, choosing Biber for a generated `.bcf` or BibTeX for bibliography data in the main auxiliary file. Project build scripts are ignored. The bridge allows 45 seconds for the job. The existing text limits apply (256 files, 256 KiB per file, 4 MiB total). The serialized request including base64 figures must fit in 6 MiB. PDF output is limited to 6 MiB. SyncTeX provides approximate page and source line navigation for selected inputs. Rebuild after edits to refresh the PDF.
+
+In **Workspace → LaTeX source** the editable projection covers the active manuscript editor. It has a fixed preamble and preserves unsupported nodes in the original document. Protected block placeholders are omitted from the compiled PDF. Use a LaTeX project to retain arbitrary source files and custom macros.

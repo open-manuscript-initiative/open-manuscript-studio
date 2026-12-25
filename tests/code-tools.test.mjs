@@ -284,3 +284,27 @@ test('LSP rename rejects whole workspace edits with external paths, commands or 
     { documentChanges: [{ kind: 'delete', uri }] }, { changes: { [uri]: Array(129).fill(change) } },
   ]) assert.throws(() => accept(edit));
 });
+
+test('LaTeX accepts only fixed engines and rejects build scripts and non-TeX entry points', async t => {
+  const probe = await guest({ action: 'probe' });
+  assert.deepEqual(probe.latex, ['pdflatex', 'xelatex', 'lualatex']);
+  assert.ok(probe.servers.includes('latex'));
+  const entry = { name: 'main.tex', source: 'sample' };
+  for (const [engine, files] of [['sh', [entry]], ['pdflatex -shell-escape', [entry]], ['pdflatex', [entry,
+    { name: 'latexmkrc', source: '' }]], ['pdflatex', [{ name: 'main.bib', source: '' }]]]) {
+    const dir = mkdtempSync(join(tmpdir(), 'omi-tex-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    assert.equal((await guest({ action: 'latex', engine, files }, dir)).status, 'unsupported');
+  }
+});
+
+test('LaTeX attachments cannot escape the job, impersonate the output or use a different file type', async t => {
+  const entry = { name: 'study.tex', source: 'sample' };
+  const data = Buffer.from('%PDF-1.6\n%%EOF').toString('base64');
+  for (const name of ['../asset.pdf', 'omi-output.pdf', 'fake.png', 'fake.jpeg', 'asset.tex']) {
+    const dir = mkdtempSync(join(tmpdir(), 'omi-fig-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const response = await guest({ action: 'latex', engine: 'pdflatex', files: [entry], figures: [{ name, data }] }, dir);
+    assert.equal(response.status, 'unsupported');
+  }
+});

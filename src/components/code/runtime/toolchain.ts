@@ -10,7 +10,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
+export type Pairing = { latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -26,16 +26,17 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
     referrerPolicy: 'no-referrer', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
     signal: bounded, body });
   if (!response.ok) throw Error('Toolchain unavailable');
-  const data = JSON.parse(await (await readBoundedResponseBlob(response, 512 * 1024, bounded)).text());
+  const data = JSON.parse(await (await readBoundedResponseBlob(response,
+    'action' in message && message.action === 'latex' ? 9 * 1024 * 1024 : 512 * 1024, bounded)).text());
   if (!data || typeof data !== 'object') throw Error('Invalid tool response');
   return data;
 }
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, imageId, servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
+  const { version, imageId, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
-  if (version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
+  if (!valid(latex) || version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
       !valid(renameServers) || !renameServers.every(id => servers.includes(id) && renameLanguages.includes(id)) ||
       !projectServers.every(id => servers.includes(id)) || !valid(typeServers) ||
       !typeServers.every(id => projectServers.includes(id)) || !valid(observationServers) ||
@@ -43,7 +44,7 @@ export async function connectTools(key: string, signal: AbortSignal): Promise<Pa
       !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, imageId, servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, imageId, ...(latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 // All results must belong to the image admitted by the source-free probe.
@@ -235,4 +236,46 @@ export async function observeImports(tools: Toolchain, signal: AbortSignal): Pro
   signal.throwIfAborted();
   const data = await pairedRequest(tools.pairing, { action: 'imports', language: entry.language, files, sites: plan.sites }, signal);
   return readImports(tools.files, plan, data);
+}
+
+export type LatexResult = { output: string; pdf?: Blob; locations: [number, number, number][] };
+
+export function readLatexResult(data: Reply, files: ProjectFile[]): LatexResult {
+  const { status, pdf, locations, output } = data;
+  if (typeof output !== 'string' || output.length > 8192) throw Error('Invalid compiler output');
+  if (status === 'failed') return { output, locations: [] };
+  const lines = files.map(file => file.source.split('\n').length);
+  if (status !== 'done' || typeof pdf !== 'string' || pdf.length > 8 * 1024 * 1024 ||
+    !Array.isArray(locations) || locations.length > 10000 || !locations.every(item =>
+      Array.isArray(item) && item.length === 3 && item.every(Number.isSafeInteger) &&
+      lines[item[0]] && item[1] > 0 && item[1] <= lines[item[0]] + 1 && item[2] > 0 && item[2] <= 10000)) {
+    throw Error('Invalid LaTeX result');
+  }
+  const bytes = atob(pdf);
+  if (!bytes.startsWith('%PDF-') || !bytes.slice(-1024).includes('%%EOF')) throw Error('Invalid PDF');
+  return { output, locations, pdf: new Blob([Uint8Array.from(bytes, c => c.charCodeAt(0))], { type: 'application/pdf' }) };
+}
+
+export function validFigures(figures: File[]) {
+  return figures.length <= 32 && new Set(figures.map(f => f.name.normalize())).size === figures.length &&
+    figures.every(f => f.name.length <= 200 && /^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*\.(?:png|jpe?g|pdf)$/iu.test(f.name) &&
+      f.name.toLowerCase() !== 'omi-output.pdf' && f.size > 0) &&
+    figures.reduce((total, file) => total + file.size, 0) <= 3 * 1024 * 1024;
+}
+
+export async function buildLatex(tools: Toolchain, engine: string, signal: AbortSignal, images: File[] = []) {
+  const files = sources(tools.files);
+  if (!files || !tools.pairing.latex?.includes(engine) || !['pdflatex', 'xelatex', 'lualatex'].includes(engine) ||
+      !/\.tex$/i.test(files[0]!.name)) throw Error('Unavailable LaTeX engine or source');
+  if (!validFigures(images)) throw Error('Invalid figures');
+  const figures = [];
+  for (const file of images) {
+    signal.throwIfAborted();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let data = '';
+    for (let i = 0; i < bytes.length; i += 24576) data += btoa(String.fromCharCode(...bytes.subarray(i, i + 24576)));
+    figures.push({ name: file.name, data });
+  }
+  signal.throwIfAborted();
+  return readLatexResult(await pairedRequest(tools.pairing, { action: 'latex', engine, files, figures }, signal), tools.files);
 }

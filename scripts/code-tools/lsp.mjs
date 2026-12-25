@@ -180,6 +180,9 @@ export async function inspect(command, root, { action, files, language, position
         const ext = file.name.split('.').pop().toLowerCase();
         if (project) {
           if (packages.excluded.has(file.name) || !extensions[language].includes(ext)) continue;
+        } else if (language === 'latex') {
+          if (!['tex', 'cls', 'sty', 'bib'].includes(ext)) continue;
+          if (ext === 'bib') languageId = 'bibtex';
         } else if (action !== 'references' && !renaming) continue;
         else if (command[0] === 'typescript-language-server') {
           if (!scriptIds.has(ext)) continue;

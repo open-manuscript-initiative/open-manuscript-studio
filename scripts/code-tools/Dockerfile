@@ -1,3 +1,6 @@
+FROM rust:1.94-bookworm AS texlab
+RUN cargo install --locked --git https://github.com/latex-lsp/texlab.git --rev 45c3ced6790b508a12a2aab1938e58023173017e texlab
+
 FROM rust:1.85-bookworm AS rust
 RUN rustup component add rust-src rust-analyzer && cp -a "$(rustc --print sysroot)" /opt/rust
 
@@ -29,7 +32,13 @@ ENV PATH="/opt/rust/bin:/usr/local/julia/bin:/usr/local/go/bin:/usr/share/dotnet
     NODE_PATH=/opt/omi/node_modules DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 \
     POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off \
     GOMAXPROCS=2 GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOPROXY=off GOSUMDB=off GOCACHE=/tmp/go-build
-COPY guest.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs servers.json /opt/omi/
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    texlive-latex-extra texlive-xetex texlive-luatex texlive-pictures texlive-fonts-recommended \
+    texlive-lang-european texlive-lang-german texlive-bibtex-extra biber lmodern \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=texlab /usr/local/cargo/bin/texlab /usr/local/bin/texlab
+RUN texlab --version && pdflatex --version && lualatex --version && xelatex --version
+COPY guest.mjs latex.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs servers.json /opt/omi/
 RUN node /opt/omi/project-lsp/compiler/build.mjs
 WORKDIR /work
 USER 10001:10001

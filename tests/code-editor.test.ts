@@ -1,3 +1,4 @@
+import { projectLatex, planLatex, appendLatex, latexTransaction, LatexError } from '../src/editor/latexManuscript.ts';
 import { resultKeys, sameResults, stepResult } from '../src/model/projectSearchNavigation.ts';
 import { makePreset, presetLimit, readPresets, recallPreset } from '../src/model/projectSearchPresets.ts';
 import { searchScope, type SearchScope } from '../src/model/projectSearchScope.ts';
@@ -1615,4 +1616,52 @@ test('GitHub branch distance and line history use fixed commits and reject incon
   await assert.rejects(api.lineHistory(listing, file, 2), { code: 'invalid' });
   range.startingLine = 1;
   await assert.rejects(api.lineHistory(listing, file, 3), { code: 'invalid' });
+});
+
+test('LaTeX keeps notes and block IDs through a reversible edit and rejects concurrent changes', () => {
+  const state = paragraphState();
+  const base = projectLatex(state.doc);
+  assert.deepEqual(planLatex(base, base.source).changes, []);
+  const source = base.source.replace('Body', 'Tű \\& tükör');
+  const plan = planLatex(base, source);
+  const tr = latexTransaction(state, base, plan)!;
+  const edited = state.apply(tr);
+  assert.equal(edited.doc.firstChild?.textContent, 'Tű & tükör');
+  assert.equal(edited.doc.firstChild?.attrs.omiBlockId, 'original');
+  assert.equal(edited.doc.firstChild?.lastChild, state.doc.firstChild?.lastChild);
+  assert.equal(latexTransaction(edited, base, plan), undefined);
+  assert.ok(undo(edited, change => assert.ok(edited.apply(change).doc.eq(state.doc))));
+  for (const invalid of [source.replace('OMIkeep', 'discard'), source.replace('OMI:1', 'OMI:2'),
+    source.replace('tükör', '\\custom{xyz}'), source.replace('article', 'book')]) {
+    assert.throws(() => planLatex(base, invalid), LatexError);
+  }
+});
+
+test('LaTeX appends paragraphs and equations without flattening visual blocks', () => {
+  const picture = schema.node(OMI_VISUAL_NODE, { omiBlockId: 'v', omiVisual: { kind: 'image', data: 'keep' } });
+  const doc = schema.node('doc', null, [picture]);
+  const base = projectLatex(doc);
+  assert.throws(() => appendLatex(base, 'line\n\n'.repeat(10000)), LatexError);
+  const src = appendLatex(base, '\\documentclass{article}\n\\begin{document}\nNew\n\n\\[x^2\\]\n\\end{document}');
+  const plan = planLatex(base, src);
+  assert.equal(plan.visual, true);
+  const updated = latexTransaction(EditorState.create({ doc }), base, plan)!.doc;
+  assert.equal(updated.firstChild, picture);
+  assert.equal(updated.child(1).textContent, 'New');
+  assert.equal(updated.child(2).attrs.omiVisual.source, 'x^2');
+  const next = projectLatex(updated);
+  const eq = planLatex(next, next.source.replace('x^2', 'x^3'));
+  assert.equal(eq.changes[0]!.nodes[0]!.attrs.omiBlockId, updated.child(2).attrs.omiBlockId);
+  assert.throws(() => planLatex(next, next.source.replace('x^2', '\\badcommand')), LatexError);
+  assert.throws(() => planLatex(next, next.source.replace('preserved', 'changed')), LatexError);
+});
+
+test('LaTeX projects start with an editable main.tex and a literal title', () => {
+  const draft = createBlankManuscript({ kind: 'project', title: 'A & B #1', locale: 'hu', project: { language: 'latex' } });
+  const doc = schema.nodeFromJSON(buildContinuousManuscriptDocument(draft.sections));
+  const file = doc.lastChild!;
+  assert.equal(file.attrs.omiSourceName, 'main.tex');
+  assert.equal(file.attrs.language, 'latex');
+  assert.ok(file.textContent.includes('\\title{A \\& B \\#1}'));
+  assert.ok(file.textContent.endsWith('\\end{document}'));
 });

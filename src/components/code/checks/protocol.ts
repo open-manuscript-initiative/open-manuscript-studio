@@ -2,7 +2,7 @@ import type { CodeLanguage } from '../../../model/codeFiles';
 
 export const syntaxLanguages = [
   'javascript', 'typescript', 'jsx', 'tsx', 'python', 'r', 'lua', 'sql', 'json', 'xml',
-  'html', 'css', 'php', 'yaml', 'c', 'cpp', 'rust', 'go', 'java',
+  'html', 'css', 'latex', 'php', 'yaml', 'c', 'cpp', 'rust', 'go', 'java',
 ] as const satisfies readonly CodeLanguage[];
 export type SyntaxLanguage = typeof syntaxLanguages[number];
 export function supportsSyntax(language: CodeLanguage): language is SyntaxLanguage {

@@ -267,7 +267,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   const labels = searchCopy(lang);
   const searchEnabled = !!(sourceId && project && workspace && destination);
   const codeSymbols = searchEnabled && (scripts.includes(language) || language === 'python');
-  const symbolsEnabled = codeSymbols || (searchEnabled && (language === 'html' || language === 'css'));
+  const symbolsEnabled = codeSymbols || (searchEnabled && (language === 'html' || language === 'css' || language === 'latex'));
   const navigation = useRef<LocalNavigation>(null);
   const localNavigation = !symbolsEnabled && !!external?.pairing.servers.includes(language);
   const canRename = codeSymbols || (searchEnabled && external?.pairing.renameServers?.includes(language));

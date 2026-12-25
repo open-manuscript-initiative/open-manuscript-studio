@@ -1198,3 +1198,20 @@ Egyszerre legfeljebb 20 UTF-8 forrásfájl választható, egyenként 2 MiB mére
 ### Projektadatok és helyi futtatás biztonsága
 
 A teljes `.omi` csomag feltöltése GitHubra csak privát repository és helyi, nem megosztott projekt esetén lehetséges. A kiválasztott forrásfájlok külön jóváhagyással továbbra is küldhetők nyilvános repositoryba; megosztott kéziratból külső feltöltéshez külön, szerver által igazolt jogosultság szükséges. A privát repository jogosult olvasói is hozzáférhetnek a feltöltött adatokhoz. A helyi hibakeresés és interaktív konzol öt perc szünet után, illetve legkésőbb harminc perc után megszakítja a futtatást. A projekt és a források továbbra is szerkeszthetők. A helyi futtatás kísérleti képesség, a mentett futtatási adatok nem hitelesített bizonyítékok.
+
+## LaTeX és a kézirat
+
+Kattints a szerkeszthető kéziratszövegbe, majd válaszd a **Munkaterület → LaTeX-forrás** menüpontot. A forrás az aktív szerkesztő tartalmából készül. A jobb oldali kézirat-előnézetben a blokk sorszámára kattintva a megfelelő forrássorhoz ugorhatsz.
+
+- Módosíthatod a bekezdéseket, az első öt címsorszintet (`\section` – `\subparagraph`), a `\textbf`, `\textit`, `\underline` és `\texttt` formázásokat, valamint a `\[ … \]` közé írt, különálló LaTeX-képleteket. Új blokkhoz hagyj egy üres sort.
+- A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek maradjanak változatlanul. A kézirat megőrzi az összetett elemeket, például a jegyzeteket és az ábrákat. A megjegyzéssel jelölt blokkok kimaradnak a fordított PDF-ből. A védett szövegközi elemekből csak a rendelkezésre álló szöveg kerülhet bele.
+- A **.tex törzsszöveg hozzáfűzése** UTF-8 fájlból olvas be egyszerű törzsszöveget. A külső dokumentum preambuluma és a makródefiníciói nem kerülnek át. Az előnézetben ellenőrizd az eredményt. Az **Alkalmazás a kéziratra** egyetlen, visszavonható lépésben írja át a kéziratot. Újranyitáskor a kapcsolt forrás újra a kéziratból készül.
+- Ha időközben változott a kézirat, mentsd a forrásváltozatot külön fájlba, majd olvasd újra a kéziratot. Sérült jelölő vagy ismeretlen szerkezet esetén a visszaírás leáll. A kapcsolt nézet legfeljebb 10 000 blokkot és mintegy kétmillió karaktert kezel.
+
+## Önálló LaTeX-projekt és PDF
+
+Egyedi preambulumhoz, saját makrókhoz, több fájlhoz vagy teljes LaTeX-kézirathoz hozz létre **LaTeX** nyelvű projektet. A kezdőfájl neve `main.tex`. A gépelés közbeni javaslatok és a Ctrl+Space segítenek a parancsok, környezetek, csomagok, címkék, bibliográfiai kulcsok és fájlnevek megadásában. F12-vel a definícióhoz, Shift+F12-vel az előfordulásokhoz ugorhatsz. A böngészős ellenőrzés jelzi a zárójel- és környezethibákat. A makrók kifejtése nélkül egyes találatok pontatlanok lehetnek.
+
+A [helyi eszközök](../scripts/code-tools/README.md) frissítése és párosítása után a TexLab nyelvi szerver és három PDF-fordító is használható. Nyisd meg a főfájlt, jelöld ki a szükséges szövegfájlokat, és szükség esetén csatolj PNG-, JPEG- vagy PDF-ábrákat. Az ábrák csak az adott munkamenetben érhetők el a fájlnevükön. Csak megbízható forrást fordíts.
+
+A **PDF fordítása** után az előnézet lapozható és menthető. A SyncTeX-adatok alapján a kurzorhoz közeli oldalra vagy az oldalhoz tartozó egyik forrássorra ugorhatsz. A kapcsolt nézet **PDF és helyi eszközök** paneljén külön bekapcsolhatod az újrafordítást a munkamenetre. A fordítás nem alkalmazza a változásokat a kéziratra.

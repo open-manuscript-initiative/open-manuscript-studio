@@ -3424,3 +3424,16 @@ test('web project inserts a linked CSS variable in an inline HTML style', async 
   await dialog.locator('.cm-completionLabel').filter({ hasText: /^--paper-ink$/ }).click({ timeout: 15000 });
   await expect(code.locator('.cm-line').last()).toHaveText('<p style="color: var(--paper-ink)">Title</p>');
 });
+
+test('LaTeX completes labels and opens their definition across project sources', async ({ page }) => {
+  await createProject(page, [['main.tex', '\\input{part}\n\\ref{sec:in}'], ['part.tex', '\\section{Intro}\\label{sec:intro}']]);
+  const { code, dialog } = controls(page);
+  await code.press('Control+End');
+  await code.press('ArrowLeft');
+  await code.press('Control+Space');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^sec:intro$/ }).click({ timeout: 15000 });
+  await expect(code.locator('.cm-line').last()).toHaveText('\\ref{sec:intro}');
+  await code.press('F12');
+  await dialog.getByRole('region', { name: 'Go to definition' }).getByRole('button', { name: /part.tex/ }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('part.tex');
+});

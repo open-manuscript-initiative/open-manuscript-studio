@@ -8,6 +8,7 @@ import {
   type OmiDocumentKind,
   type OmiVolumeKind,
 } from '../model/documentProfile';
+import { escapeLatexText } from '../services/latexEscaping';
 import { OMI_MANUSCRIPT_SCHEMA_URI } from '../model/omiFormatConstants';
 import { ensureManuscriptRevisionStateDigests } from '../model/revisionIntegrity';
 import { codeFileName, type CodeLanguage } from '../model/codeFiles';
@@ -77,7 +78,15 @@ export function createBlankManuscript(
     if (language) root.blocks.push({
       id: crypto.randomUUID(), type: 'paragraph',
       content: JSON.stringify({ type: 'doc', content: [{ type: 'codeBlock',
-        attrs: { language, omiSourceName: codeFileName('main', language) } }] }),
+        attrs: { language, omiSourceName: codeFileName('main', language) },
+        ...(language === 'latex' && { content: [{ type: 'text', text: [
+          '\\documentclass[11pt,a4paper]{article}', '\\usepackage{amsmath,amssymb,graphicx}',
+          '\\usepackage{iftex}', '\\ifPDFTeX\\usepackage[T1]{fontenc}\\usepackage{lmodern}\\fi',
+          '\\title{' + escapeLatexText(input.title?.trim() || 'LaTeX') + '}', '\\date{}',
+          '\\begin{document}', '\\maketitle', '', '\\section{Introduction}\\label{sec:intro}', '',
+          '\\[E = mc^2\\]', '', '\\end{document}',
+        ].join('\n') }] }),
+      }] }),
     });
   }
   let state: OmiManuscriptState = {

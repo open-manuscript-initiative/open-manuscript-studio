@@ -16,6 +16,21 @@ async function check(language, pairs, action = 'run', position = 0, next) {
   return result;
 }
 
+for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
+  const job = { action: 'latex', engine, files: [
+    { name: 'main.tex', source: '\\documentclass{article}\\begin{document}\n\\input{part}\n\\end{document}' },
+    { name: 'part.tex', source: 'OMI \\LaTeX{} test' },
+  ] };
+  const rendered = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(45000), undefined, imageId);
+  assert.equal(rendered.status, 'done', engine + ' ' + rendered.output);
+  assert.ok(Buffer.from(rendered.pdf, 'base64').subarray(0, 5).equals(Buffer.from('%PDF-')));
+  assert.ok(rendered.locations.some(([index]) => index === 1), engine);
+}
+
+const texSource = '\\documentclass{article}\n\\begin{document}\n\\section{Result}\\label{sec:answer}\n\\ref{sec:answer}\n\\end{document}';
+const texInfo = await check('latex', [['main.tex', texSource]], 'inspect', texSource.lastIndexOf('answer') + 1);
+assert.ok(texInfo.definitions.some(item => item.index === 0 && item.position.line === 2));
+
 const programs = {
   java: [['src/Main.java', 'package demo; public class Main { public static void main(String[] args) { System.out.println(Calc.value()); } }'],
     ['src/Calc.java', 'package demo; class Calc { static int value() { return 42; } }']],

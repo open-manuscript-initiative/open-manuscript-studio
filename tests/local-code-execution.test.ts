@@ -724,7 +724,7 @@ test('all runnable modes have an LSP and a custom server can replace a bundled p
   const { runnable } = await import('../src/components/code/runtime/protocol.ts');
   const { lspPrefix } = await import('../src/components/code/checks/complete.ts');
   const probe = await guest({ action: 'probe' });
-  assert.deepEqual(new Set(probe.servers), new Set([...runnable, ...compiledLanguages]));
+  assert.deepEqual(new Set(probe.servers), new Set([...runnable, ...compiledLanguages, 'latex']));
   const signal = new AbortController().signal;
   t.mock.method(globalThis, 'fetch', async () => Response.json({ ...probe, imageId: toolImage }));
   const pair = () => connectTools('f'.repeat(64), signal);
@@ -1115,5 +1115,33 @@ test('runtime import detection skips unrelated names, macros and raw Rust pointe
     ['php', '<?php // include($path)\n$s = "require $file";'],
   ] as const) {
     assert.deepEqual(runtimeSites({ name: 'main', language, source }).sites, [], source);
+  }
+});
+
+test('LaTeX jobs require the advertised engine and validate the PDF, image and SyncTeX indexes', async t => {
+  const { buildLatex, connectTools, readLatexResult } = await import('../src/components/code/runtime/toolchain.ts');
+  const files = [{ language: 'latex' as const, name: 'study.tex', source: 'one\ntwo' }];
+  const signal = new AbortController().signal;
+  const result = { status: 'done', pdf: btoa('%PDF-1.6\n%%EOF'), output: '', locations: [[0, 2, 1]] };
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const job = JSON.parse(String(init?.body));
+    if (job.action === 'probe') return Response.json({ version: 1, imageId: toolImage, servers: ['latex'],
+      compilers: [], latex: ['pdflatex'] });
+    assert.equal(job.action, 'latex');
+    assert.equal(job.engine, 'pdflatex');
+    assert.deepEqual(job.files, [{ name: 'study.tex', source: 'one\ntwo' }]);
+    requests++;
+    return Response.json({ ...result, imageId: requests === 1 ? toolImage : 'sha256:' + '4'.repeat(64) });
+  });
+  const pairing = await connectTools('b'.repeat(64), signal);
+  const tools = { pairing, files, lsp: false };
+  await assert.rejects(buildLatex(tools, 'lualatex', signal));
+  assert.equal(requests, 0);
+  assert.equal(await (await buildLatex(tools, 'pdflatex', signal)).pdf?.text(), atob(result.pdf));
+  await assert.rejects(buildLatex(tools, 'pdflatex', signal), /identity/);
+  for (const invalid of [{ pdf: btoa('invalid') }, { locations: [[2, 1, 1]] }, { locations: [[0, 42, 1]] },
+    { locations: [[0, 1, -1]] }, { output: 'x'.repeat(8193) }]) {
+    assert.throws(() => readLatexResult({ ...result, ...invalid }, files));
   }
 });

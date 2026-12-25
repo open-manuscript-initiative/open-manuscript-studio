@@ -26,11 +26,14 @@ export type WebOptions = { from: number; to: number; options: { label: string; i
 export function readWebOptions(data: unknown, { files, position }: SymbolRequest): WebOptions | undefined {
   if (!data || typeof data !== 'object' || !files[0]) return;
   const { from, to, options } = data as WebOptions;
+  const latex = files[0].language === 'latex';
+  const token = latex ? /^[\p{L}\p{M}\p{N}_:./*+@-]*$/u : /^[\p{L}\p{M}\p{N}_. /-]*$/u;
+  const label = latex ? /^[\p{L}\p{M}\p{N}_:./*+@-]{1,200}$/u : /^[\p{L}\p{M}\p{N}_./-]{1,255}$/u;
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from > position || to < position ||
-      to > files[0].source.length || to - from > 255 || !/^[\p{L}\p{M}\p{N}_. /-]*$/u.test(files[0].source.slice(from, to)) ||
+      to > files[0].source.length || to - from > 255 || !token.test(files[0].source.slice(from, to)) ||
       !Array.isArray(options) || options.length > hitLimit || !options.every(item => item &&
         Number.isInteger(item.index) && files[item.index] && typeof item.label === 'string' &&
-        /^[\p{L}\p{M}\p{N}_./-]{1,255}$/u.test(item.label))) return;
+        label.test(item.label))) return;
   return { from, to, options };
 }
 
