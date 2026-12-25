@@ -3227,3 +3227,149 @@ test('standalone C completion inserts the standard header and name together', as
   await code.press('Control+z');
   await expect(code).toHaveText('int main(){ prin');
 });
+
+for (const [main, lib, body] of [
+  ['app.py', 'calc.py', 'def increase(x): return x+1'],
+  ['main.rb', 'calc.rb', 'def increase(x)\nx+1\nend'],
+] as const) {
+  test('quick fixes let the user choose a source for an ambiguous name in ' + main, async ({ page }) => {
+    await createProject(page, [[main, '1'], ['first/' + lib, body], ['second/' + lib, body]]);
+    const { dialog, replace, code } = controls(page);
+    await replace('increase');
+    await code.press('Control+.');
+    const panel = dialog.getByRole('region', { name: 'Quick fixes and refactoring' });
+    await expect(panel).toContainText('Several sources');
+    await expect(panel.getByRole('button', { name: 'first/' + lib })).toBeVisible();
+    await expect(code).toHaveText('increase');
+    await panel.getByRole('button', { name: 'second/' + lib }).click();
+    await expect(code.locator('.cm-line').first()).toContainText('second');
+    await expect(code).not.toContainText('first');
+    await code.press('Control+z');
+    await expect(code).toHaveText('increase');
+  });
+}
+
+test('completion reuses namespaces and extends grouped imports in a single undo step', async ({ page }) => {
+  await createProject(page, [['app.ts', '1'], ['calc.ts', 'export function increase() {} export const keep = 0;']]);
+  const { dialog, replace, code } = controls(page);
+  for (const [start, expected] of [
+    ['import * as ops from "./calc";', ['import * as ops from "./calc";', 'ops.increase']],
+    ['import { keep as k } from "./calc";', ['import { increase, keep as k } from "./calc";', 'increase']],
+  ] as const) {
+    await replace(start + '\nincr');
+    await dialog.locator('.cm-completionLabel').filter({ hasText: /^increase$/ }).first().click({ timeout: 15000 });
+    await expect(code.locator('.cm-line')).toHaveText([...expected]);
+    await code.press('Control+z');
+    await expect(code.locator('.cm-line')).toHaveText([start, 'incr']);
+  }
+});
+
+for (const [main, library, body, before, expected] of [
+  ['main.rs', 'calc.rs', 'pub fn increase() {}\npub fn keep() {}', 'mod calc;\nuse calc::{keep as k};\nfn main() { ',
+    'mod calc;\nuse calc::{increase, keep as k};\nfn main() { increase'],
+  ['app.lua', 'calc.lua', 'return { increase = 1 }', 'local ops=require("calc")\nlocal x = ', 'local ops=require("calc")\nlocal x = ops.increase'],
+  ['app.php', 'calc.php', '<?php namespace Lib; function increase() {}', "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\{keep as k};\n",
+    "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\{increase, keep as k};\nincrease"],
+] as const) {
+  test('extended import block completion and undo in ' + main, async ({ page }) => {
+    await createProject(page, [[main, '1'], [library, body]]);
+    const { dialog, replace, code } = controls(page);
+    await replace(before + 'incr');
+    await dialog.locator('.cm-completionLabel').filter({ hasText: /^increase$/ }).first().click({ timeout: 15000 });
+    await expect(code.locator('.cm-line')).toHaveText(expected.split('\n'));
+    await code.press('Control+z');
+    await expect(code.locator('.cm-line')).toHaveText((before + 'incr').split('\n'));
+  });
+}
+
+test('SQL table alias fix stays inside the active query and does not add another include', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, language, code, replace } = controls(page);
+  await language.selectOption('sql');
+  const prefix = 'SELECT * FROM books AS b WHERE ';
+  await replace(prefix + 'books.id');
+  await code.press('ArrowLeft');
+  await code.press('ArrowLeft');
+  await code.press('ArrowLeft');
+  await code.press('Control+.');
+  const panel = dialog.getByRole('region', { name: 'Quick fixes and refactoring' });
+  await panel.getByRole('button', { name: 'books → b' }).click();
+  await expect(code).toHaveText(prefix + 'b.id');
+  await code.press('Control+z');
+  await expect(code).toHaveText(prefix + 'books.id');
+});
+
+test('computed project imports distinguish resolved, conditional and runtime values without running code', async ({ page }) => {
+  const sent: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('never-load.invalid') || request.url().startsWith('http://127.0.0.1:39761/')) sent.push(request.url());
+  });
+  await createProject(page, [['main.js', 'const part = "a";\nimport("./" + part);\nimport(flag ? "./a" : "./b");\nimport(getName());\nimport("https://never-load.invalid/" + "x");'],
+    ['a.js', 'export const a = 1;'], ['b.js', 'export const b = 1;']]);
+  const { dialog, panel } = controls(page);
+  const imports = panel.locator('details').filter({ hasText: 'Import analysis' });
+  await imports.locator('summary').click();
+  await expect(imports.getByRole('button', { name: /Resolved in project/ })).toHaveCount(1);
+  await expect(imports.getByRole('button', { name: /Possible targets/ })).toHaveCount(1);
+  await expect(imports.getByRole('button', { name: /No matching project file/ })).toHaveCount(1);
+  await imports.getByRole('button', { name: /Runtime value needed/ }).click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 4');
+  await expect(dialog.locator('.code-output')).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
+test('computed module completion uses the existing alias in one undo step', async ({ page }) => {
+  await createProject(page, [['main.ts', '1'], ['calc.ts', 'export function increase() {}']]);
+  const { dialog, replace, code } = controls(page);
+  const start = 'const ops = await import("./" + "calc");';
+  await replace(start + '\nincr');
+  await dialog.locator('.cm-completionLabel').filter({ hasText: /^increase$/ }).first().click({ timeout: 15000 });
+  await expect(code.locator('.cm-line')).toHaveText([start, 'ops.increase']);
+  await code.press('Control+z');
+  await expect(code.locator('.cm-line')).toHaveText([start, 'incr']);
+});
+
+test('runtime import requests use the selection only on demand and expire with edits', async ({ page }) => {
+  const calls: string[] = [];
+  const source = '$p = Get-Name\n. $p';
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      imageId: localToolImage, version: 1, servers: ['powershell'], compilers: ['powershell'], importLanguages: ['powershell'],
+    } });
+    expect(job.action).toBe('imports');
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
+    expect(job.sites).toEqual([{ from: source.lastIndexOf('$p'), to: source.length }]);
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'failed', truncated: false,
+      samples: [{ site: 0, value: './calc.ps1', count: 2 }, { site: 0, value: './missing.ps1', count: 1 }] } });
+  });
+  await createProject(page, [['main.ps1', source], ['calc.ps1', '$n=1'], ['other.ps1', '$n=2']]);
+  const { dialog, code } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('d'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const panel = dialog.locator('.code-local').filter({ hasText: 'Local tools connected' });
+  await panel.getByLabel('calc.ps1').check();
+  expect(calls).toEqual(['probe']);
+  const run = panel.getByRole('button', { name: 'Run and trace imports' });
+  await run.click();
+  const results = panel.getByRole('region', { name: 'Import requests in this run' });
+  await expect(results).toContainText('The run failed');
+  await results.getByRole('button', { name: /calc.ps1 × 2/ }).click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 2');
+  await expect(results.getByRole('button', { name: 'calc.ps1', exact: true })).toBeVisible();
+  await panel.getByLabel('calc.ps1').uncheck();
+  await expect(results).toHaveCount(0);
+  await panel.getByLabel('calc.ps1').check();
+  await run.click();
+  await expect(results).toContainText('./missing.ps1');
+  await code.press('Control+End');
+  await code.press('Enter');
+  await expect(results).toHaveCount(0);
+  expect(calls).toEqual(['probe', 'imports', 'imports']);
+});

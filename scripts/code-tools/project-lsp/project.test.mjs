@@ -683,3 +683,26 @@ test('rename separates equal SQL columns, local Ruby bindings and PHP variables'
   const php = await rename('php', [['main.php', '<?php $total=1; echo $total;']], 8, '$amount');
   assert.deepEqual(php.edits?.map(e => e.from), [6, 21]);
 });
+
+test('runtime import probes preserve parseable entry files for the nine project grammars', async () => {
+  const { createParser } = await import('./index.mjs');
+  const { observeImports } = await import('../observeImports.mjs');
+  const { exampleJob } = await import('../importExamples.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'omi-import-grammar-'));
+  const skipRun = async () => ({ status: 'done', output: '' });
+  try {
+    for (const language of Object.keys(extensions)) {
+      if (language === 'sql') continue; // exercised with the real SQLite engine
+      const { job } = exampleJob(language);
+      const entry = join(root, job.files[0].name);
+      const result = await observeImports(job, root, [entry], skipRun, skipRun);
+      assert.equal(result.status, 'done', language);
+      const staged = readFileSync(entry, 'utf8');
+      assert.notEqual(staged, job.files[0].source, language);
+      const parser = await createParser(language);
+      const tree = parser.parse(staged);
+      try { assert.equal(tree.rootNode.hasError, false, language); }
+      finally { tree.delete(); parser.delete(); }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

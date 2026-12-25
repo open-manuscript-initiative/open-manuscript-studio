@@ -12,6 +12,7 @@ import { withinBudget } from './project';
 const en = {
   title: 'Quick fixes and refactoring', quick: 'Quick fixes', variable: 'Extract variable', function: 'Extract function',
   move: 'Move function', target: 'Destination file', name: 'New name', apply: 'Apply refactoring',
+  choose: 'Several sources provide this name. Choose the import to apply.', library: 'Standard library',
   none: 'No matching fix or unique local import at this position.',
   hint: 'Select a complete assignment value or return expression. Use a new name.',
   moveHint: 'Place the cursor in a self-contained top-level function. Choose a file without imports. Review side effects before moving.',
@@ -20,6 +21,7 @@ const en = {
 const hu = {
   title: 'Gyorsjavítás és refaktorálás', quick: 'Gyorsjavítások', variable: 'Változó kiemelése', function: 'Függvény kiemelése',
   move: 'Függvény áthelyezése', target: 'Célfájl', name: 'Új név', apply: 'Refaktorálás alkalmazása',
+  choose: 'Több forrásban is szerepel ez a név. Válaszd ki a megfelelő importot.', library: 'Szabványkönyvtár',
   none: 'Itt nincs javasolt javítás vagy egyértelmű helyi import.',
   hint: 'Jelöld ki az értékadás teljes jobb oldalát vagy a visszaadott kifejezést. Adj meg új nevet.',
   moveHint: 'Állj egy önálló, modulszintű függvénybe. Válassz import nélküli célfájlt. Ellenőrizd az áthelyezés mellékhatásait.',
@@ -28,6 +30,7 @@ const hu = {
 const de = {
   title: 'Schnellkorrekturen und Refactoring', quick: 'Schnellkorrekturen', variable: 'Variable extrahieren', function: 'Funktion extrahieren',
   move: 'Funktion verschieben', target: 'Zieldatei', name: 'Neuer Name', apply: 'Refactoring anwenden',
+  choose: 'Mehrere Quellen bieten diesen Namen an. Wählen Sie den passenden Import.', library: 'Standardbibliothek',
   none: 'Keine passende Korrektur oder eindeutige lokale Quelle.',
   hint: 'Den vollständigen Wert einer Zuweisung oder einen Rückgabeausdruck auswählen. Einen neuen Namen verwenden.',
   moveHint: 'Eine unabhängige Funktion auf Modulebene und eine Datei ohne Importe wählen. Nebenwirkungen prüfen.',
@@ -50,7 +53,7 @@ export function ActionPanel({ lang, selection, files, workspace, draft, busy, cl
   const [target, move] = useState(0);
   const stale = selection.files !== files || (workspace && !workspace.current());
   const blocked = stale || !withinBudget(files) || (action === 'move' ? draft || !target : !['quick', 'imports', 'unused'].includes(action) && !name);
-  const request = useMemo(() => ({ ...selection, action, name, target }), [selection, action, name, target]);
+  const request = useMemo(() => ({ ...selection, action, name, target, includeAlternatives: action === 'quick' }), [selection, action, name, target]);
   const [response, publish] = useState<{ request: ActionRequest; plans: Plan[] }>();
   const plans = !blocked && response?.request === request ? response.plans : undefined;
   const preview = useMemo(() => {
@@ -101,8 +104,12 @@ export function ActionPanel({ lang, selection, files, workspace, draft, busy, cl
     </div>}
     <div role="status">{stale ? search.stale : !withinBudget(files) ? search.size : blocked ? null :
       !plans ? search.loading : !plans.length ? action === 'quick' ? copy.none : action === 'unused' || action === 'imports' ? dev.none : copy.failed : null}</div>
-    {action === 'quick' && plans?.map(plan => <button key={plan.title} type="button" disabled={busy}
-      onClick={() => apply(plan)}>{plan.title}</button>)}
+    {action === 'quick' && plans?.some(plan => plan.provider !== undefined) && <p>{copy.choose}</p>}
+    {action === 'quick' && plans?.map(plan => <button key={JSON.stringify([plan.provider, plan.title])} type="button" disabled={busy || stale}
+      onClick={() => apply(plan)}>
+      {plan.provider !== undefined && <><bdi>{plan.provider ? files[plan.provider]?.name : copy.library}</bdi> · </>}
+      <code>{plan.title}</code>
+    </button>)}
     {preview && <>
       {(action === 'parameters' || action === 'imports') && <p>{dev.review}</p>}
       {draft && preview.plan.edits.some(edit => edit.index !== 0) && <p>{copy.saved}</p>}

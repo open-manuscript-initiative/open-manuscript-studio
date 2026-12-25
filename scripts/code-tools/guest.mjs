@@ -7,6 +7,7 @@ import { packageLanguages } from './project-lsp/packages.mjs';
 import { analyze, combine, installed } from './project-lsp/compiler.mjs';
 import { planRename } from './rename.mjs';
 import { renameLanguages } from './project-lsp/rename.mjs';
+import { importLanguages } from './importNames.mjs';
 import { inspect } from './lsp.mjs';
 
 const servers = JSON.parse(readFileSync(new URL('servers.json', import.meta.url), 'utf8'));
@@ -52,7 +53,7 @@ export async function guest(job, root) {
   if (job.action === 'probe') return {
     version: 1, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
-    typePackages: true, references: true,
+    typePackages: true, references: true, importLanguages,
     renameServers: renameLanguages.filter(id => Object.hasOwn(servers, id) &&
       (!['java', 'csharp'].includes(id) || installed().includes(id))),
     observationServers: packageLanguages.filter(id => servers[id] === 'project'),
@@ -79,6 +80,10 @@ async function processJob(job, root) {
   }
   const entry = paths[0];
   if (language === 'go') prepareGo(root, files);
+  if (job.action === 'imports' && importLanguages.includes(language)) {
+    const { observeImports } = await import('./observeImports.mjs');
+    return observeImports(job, root, paths, command, runProgram);
+  }
   if (job.action === 'observe' && packageLanguages.includes(language) && servers[language] === 'project') {
     const { observe } = await import('./project-lsp/observe.mjs');
     return observe(job, root, entry, command);
@@ -96,6 +101,11 @@ async function processJob(job, root) {
     return combine(result, types, job);
   }
   if (job.action !== 'run' || !compilers.includes(language)) throw Error('Unsupported request');
+  return runProgram(language, root, paths, command);
+}
+
+async function runProgram(language, root, paths, command) {
+  const entry = paths[0];
   if (Object.hasOwn(runners, language)) return runners[language](root, paths, command);
   if (language === 'julia') return command('julia', ['--startup-file=no', '--history-file=no', entry], root);
   const binary = join(root, '.program');

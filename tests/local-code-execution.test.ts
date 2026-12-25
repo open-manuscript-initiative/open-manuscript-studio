@@ -947,3 +947,134 @@ test('paired rename verifies every range and remaps only selected project member
   reply = { version: 1, ...pairing, renameServers: ['rust'] };
   await assert.rejects(connectTools(pairing.key, signal));
 });
+
+test('project alias suggestions execute against the selected R, Lua and SQL dependencies', async () => {
+  const { codeActions } = await import('../src/components/code/checks/codeActions.ts');
+  const { editedSource } = await import('../src/components/code/checks/actionProtocol.ts');
+  for (const [entry, draft, library, body, replacement] of [
+    ['app.r', 'source("calc.r")\ninc <- increase\nprint(increase(41))', 'calc.r', 'increase <- function(x) x+1', 'inc(41)'],
+    ['app.lua', 'local ops=require("./calc.lua")\nprint(increase(41))', 'calc.lua', 'return { increase = function(x) return x+1 end }', 'ops.increase(41)'],
+    ['app.sql', '-- omi:include ./calc.sql\nSELECT increase.id FROM increase AS i;', 'calc.sql', 'CREATE TABLE increase(id INTEGER); INSERT INTO increase VALUES(42);', 'i.id'],
+  ] as const) {
+    const files = [{ name: entry, language: languageForFile(entry), source: draft },
+      { name: library, language: languageForFile(library), source: body }];
+    const from = draft.indexOf(entry.endsWith('sql') ? 'increase.id' : 'increase(41)');
+    const plan = codeActions({ files, action: 'quick', from, to: from }).find(p => p.title.includes('→'));
+    assert.ok(plan, entry);
+    const source = editedSource(draft, plan.edits);
+    assert.ok(source.includes(replacement), source);
+    const result = await runProject([entry, source], [library, body]);
+    assert.equal(result.status, 'done', result.output);
+    assert.match(result.output, /42/);
+    assert.deepEqual(result.inputs, [library]);
+  }
+});
+
+test('runtime import ranges, counts and selected file matches cover all 19 modes', async t => {
+  const { guest } = await import('../scripts/code-tools/guest.mjs');
+  const { importExamples, exampleJob } = await import('../scripts/code-tools/importExamples.mjs');
+  const { connectTools, observeImports, compiledLanguages } = await import('../src/components/code/runtime/toolchain.ts');
+  const { runnable } = await import('../src/components/code/runtime/protocol.ts');
+  const probe = await guest({ action: 'probe' });
+  assert.deepEqual(new Set(probe.importLanguages), new Set([...runnable, ...compiledLanguages]));
+  assert.deepEqual(new Set(probe.importLanguages), new Set(Object.keys(importExamples)));
+  const signal = new AbortController().signal;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (body.action === 'probe') return Response.json({ ...probe, imageId: toolImage });
+    const { job, expected } = exampleJob(body.language);
+    assert.deepEqual(body, job, body.language);
+    return Response.json({ status: 'done', imageId: toolImage, samples: [{ site: 0, value: expected, count: 2 }], truncated: false });
+  });
+  const pairing = await connectTools('a'.repeat(64), signal);
+  for (const language of probe.importLanguages) {
+    const { job, expected } = exampleJob(language);
+    const files = job.files.map(file => ({ ...file, language: languageForFile(file.name) }));
+    const result = await observeImports({ files, pairing, lsp: false }, signal);
+    assert.equal(result.status, 'done', language);
+    assert.deepEqual(result.rows[0].targets, files.length > 1 ? [1] : [], language);
+    assert.equal(result.rows[0].value, expected);
+    assert.equal(result.rows[0].count, 2);
+    assert.equal(result.rows[0].from, job.sites[0].from);
+  }
+});
+
+test('runtime imports skip compile-time directives, check caller identity and reject malformed samples', async t => {
+  const { connectTools, observeImports } = await import('../src/components/code/runtime/toolchain.ts');
+  const { runtimeSites, readImports } = await import('../src/components/code/runtime/importSamples.ts');
+  const files = [{ name: 'main.js', language: 'javascript' as const, source: '// 🌍\nimport(getName());\nimport("./fixed.js");' }];
+  const plan = runtimeSites(files[0]);
+  assert.deepEqual(plan.sites, [{ from: 13, to: 22 }]);
+  assert.deepEqual(runtimeSites({ name: 'a.rs', language: 'rust', source: 'include!(env!("FILE"));' }).sites, []);
+  assert.deepEqual(runtimeSites({ name: 'a.c', language: 'c', source: '#include HEADER\n' }).sites, []);
+  const row = { site: 0, value: './calc.js', count: 1 };
+  const good = { status: 'failed', truncated: false, samples: [row] };
+  assert.equal(readImports(files, plan, good).rows[0].line, 2);
+  for (const samples of [[row, row], [{ ...row, site: -1 }], [{ ...row, site: 1 }], [{ ...row, value: '/tmp/p' }],
+    [{ ...row, value: 'a\nb' }], [{ ...row, value: 'https://example.test/x' }], [{ ...row, count: 257 }], [{ ...row, count: 0 }]]) {
+    assert.throws(() => readImports(files, plan, { ...good, samples }));
+  }
+  const signal = new AbortController().signal;
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return Response.json({ ...good, imageId: 'sha256:' + '3'.repeat(64) });
+  });
+  const tools = { files, lsp: false, pairing: { key: 'a'.repeat(64), servers: [], compilers: [], imageId: toolImage } };
+  assert.equal((await observeImports(tools, signal)).status, 'unavailable');
+  assert.equal(calls, 0);
+  tools.pairing.importLanguages = ['javascript'];
+  await assert.rejects(observeImports(tools, signal));
+  await assert.rejects(connectTools(tools.pairing.key, signal));
+});
+
+test('runtime import guest records only executed branches and never returns program output', async () => {
+  const { guest } = await import('../scripts/code-tools/guest.mjs');
+  const { runtimeSites } = await import('../src/components/code/runtime/importSamples.ts');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  async function trace(source: string, invalid = false) {
+    const root = mkdtempSync(join(tmpdir(), 'omi-import-'));
+    const file = { source, name: 'main.sql', language: 'sql' as const };
+    const { sites } = runtimeSites(file);
+    try {
+      return await guest({ action: 'imports', language: file.language, files: [file],
+        sites: invalid ? [...sites, ...sites] : sites }, root);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+  const sql = "SELECT 'private'; ATTACH lower('CALC.DB') AS lib; SELECT 1;";
+  assert.deepEqual(await trace(sql), { status: 'done', samples: [{ site: 0, value: 'calc.db', count: 1 }], truncated: false });
+  assert.deepEqual(await trace(sql, true), { status: 'unsupported' });
+  assert.deepEqual(await trace("SELECT CASE WHEN 0 THEN load_extension(lower('NO')) ELSE 1 END;"),
+    { status: 'done', samples: [], truncated: false });
+  assert.deepEqual(await trace("SELECT load_extension(lower('MISSING'));"),
+    { status: 'failed', samples: [{ site: 0, value: 'missing', count: 1 }], truncated: false });
+});
+
+test('runtime import instrumentation evaluates once, counts repeated paths and bounds results', async () => {
+  const { guest } = await import('../scripts/code-tools/guest.mjs');
+  const { runtimeSites } = await import('../src/components/code/runtime/importSamples.ts');
+  const { mkdtempSync, rmSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  async function trace(source: string) {
+    const root = mkdtempSync(join(tmpdir(), 'omi-script-'));
+    const file = { source, name: 'main.ts', language: 'typescript' as const };
+    const { sites } = runtimeSites(file);
+    try {
+      const result = await guest({ action: 'imports', language: file.language, files: [file,
+        { name: 'a.ts', source: 'export const a = 1;' }, { name: 'b.ts', source: 'export const b = 2;' }], sites }, root);
+      assert.equal(readFileSync(join(root, 'a.ts'), 'utf8'), 'export const a = 1;');
+      return result;
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+  assert.deepEqual(await trace('let i = 0;\nconst paths: string[] = ["./a.ts", "./b.ts", "./a.ts"];\n' +
+    'for (let n = 0; n < 3; n++) await import(paths[i++]);\nif (i !== 3) throw Error();'), {
+    status: 'done', truncated: false, samples: [{ site: 0, value: './a.ts', count: 2 }, { site: 0, value: './b.ts', count: 1 }],
+  });
+  assert.deepEqual(await trace('const name = "./missing.ts"; await import(name);'),
+    { status: 'failed', truncated: false, samples: [{ site: 0, value: './missing.ts', count: 1 }] });
+  assert.deepEqual(await trace('const name = "./a.ts"; for(let i=0;i<257;i++) await import(name);'),
+    { status: 'done', truncated: true, samples: [{ site: 0, value: './a.ts', count: 256 }] });
+});

@@ -4,7 +4,7 @@ import { canRun } from './runtime/protocol';
 import { toolRuntimes } from '../../model/runRecord';
 import { codeTools } from '../../i18n/codeTools';
 import { codeEditorCopy } from '../../i18n/codeEditor';
-import { connectTools, inspectTools, observeTools, referenceTools, sources, type Pairing, type RuntimeHint, type Toolchain } from './runtime/toolchain';
+import { connectTools, inspectTools, observeImports, observeTools, referenceTools, sources, type Pairing, type RuntimeHint, type Toolchain } from './runtime/toolchain';
 import type { ProjectFile } from './checks/project';
 
 export type LocalNavigation = (mode: 'definition' | 'references') => void;
@@ -23,12 +23,14 @@ export function ToolchainPanel({ navigation, tools, files, selected, lang, busy,
   const active = useRef<AbortController | null>(null);
   const [last, show] = useState<{ tools?: Toolchain; pending?: boolean; failed?: boolean; unsupported?: boolean;
     references?: Awaited<ReturnType<typeof referenceTools>>;
+    imports?: Awaited<ReturnType<typeof observeImports>>;
     observation?: Awaited<ReturnType<typeof observeTools>>; result?: Awaited<ReturnType<typeof inspectTools>> }>();
   const current = last?.tools === tools ? last : undefined;
   const observation = current?.observation;
+  const imports = current?.imports;
   useLayoutEffect(() => () => { active.current?.abort(); active.current = null; }, [tools]);
   useImperativeHandle(navigation, () => mode => { if (tools) void request(mode); });
-  async function request(mode: 'inspect' | 'observe' | 'definition' | 'references' = 'inspect') {
+  async function request(mode: 'inspect' | 'imports' | 'observe' | 'definition' | 'references' = 'inspect') {
     const measure = mode === 'observe';
     if (busy || active.current) return;
     const controller = new AbortController();
@@ -36,7 +38,10 @@ export function ToolchainPanel({ navigation, tools, files, selected, lang, busy,
     active.current = controller;
     show({ tools, pending: true });
     try {
-      if (tools && measure) {
+      if (tools && mode === 'imports') {
+        const imports = await observeImports(tools, signal);
+        if (!signal.aborted) show({ tools, imports });
+      } else if (tools && measure) {
         const observation = await observeTools(tools, cursor(), signal);
         if (!signal.aborted) {
           remember(observation.status === 'done' ? observation.hint : undefined);
@@ -61,7 +66,8 @@ export function ToolchainPanel({ navigation, tools, files, selected, lang, busy,
       }
     } catch {
       if (measure && !signal.aborted) remember();
-      if (!signal.aborted) show(measure ? { tools, observation: { status: 'failed' } } : { tools, failed: true });
+      if (!signal.aborted && mode === 'imports') show({ tools, imports: { status: 'unavailable' } });
+      else if (!signal.aborted) show(measure ? { tools, observation: { status: 'failed' } } : { tools, failed: true });
     }
     finally { if (active.current === controller) active.current = null; }
   }
@@ -140,6 +146,25 @@ export function ToolchainPanel({ navigation, tools, files, selected, lang, busy,
         {tools.files[hit.index]!.name}:{hit.line}:{hit.column} · <code>{hit.preview}</code>
       </button>)}
     </>}
+    {tools && !current?.pending && (tools.pairing.importLanguages?.includes(language) ? <>
+      <p>{copy.importHelp}</p>
+      <button type="button" disabled={busy || !valid} onClick={() => void request('imports')}>{copy.importRun}</button>
+    </> : (runtime || canRun(language)) && <p>{copy.updateImports}</p>)}
+    {tools && imports && ('rows' in imports ? <section aria-label={copy.importResults}>
+      <strong>{copy.importResults}</strong>
+      {imports.status === 'failed' && <p role="alert">{copy.importFailed}</p>}
+      {!imports.rows.length && !imports.truncated && imports.status === 'done' && <p>{copy.noImports}</p>}
+      {imports.rows.map((row, i) => <div key={i}>
+        <button type="button" disabled={busy} onClick={() => go(tools.files[0]!, row.from, row.to)}>
+          {tools.files[0]!.name}:{row.line} · <code>{row.value}</code> × {row.count}
+        </button>
+        {row.targets.slice(0, 16).map(index => <button key={index} type="button" disabled={busy}
+          onClick={() => go(tools.files[index]!, 0)}>{tools.files[index]!.name}</button>)}
+        {row.targets.length > 16 && <span>+{row.targets.length - 16}</span>}
+      </div>)}
+      {imports.truncated && <p>{copy.partialImports}</p>}
+    </section> : <p role="status">{imports.status === 'unsupported' ? copy.noImportSites :
+      imports.status === 'timeout' ? copy.timeout : copy.error}</p>)}
     {tools?.pairing.projectServers?.includes(language) && packageLanguages.includes(language) && !current?.pending &&
       (tools.pairing.observationServers?.includes(language) ? <>
         <p>{copy.observeHelp}</p>

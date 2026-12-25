@@ -17,6 +17,9 @@ const en = {
   newlyOutdated: 'Would become out of date', alreadyOutdated: 'Already out of date',
   onlyChanges: 'Only status changes', noChanges: 'No result status would change.',
   impact: 'Affected files', direct: 'Direct', indirect: 'Indirect', chooseAffected: 'Choose a file',
+  discoveries: 'Import analysis', importState: {
+    resolved: 'Resolved in project', possible: 'Possible targets', runtime: 'Runtime value needed', unmatched: 'No matching project file',
+  },
   impactHint: 'Based on detected references to the open draft. Computed paths may be missing. Selecting an entry does not run code.',
   path: 'Dependency path', linkedTables: 'Linked tables', linkedCharts: 'Linked charts',
   chooseEntry: 'Set as entry file', entryChosen: 'Selected entry file',
@@ -70,6 +73,9 @@ const hu: typeof en = {
   newlyOutdated: 'Elavulttá válna', alreadyOutdated: 'Már most is elavult',
   onlyChanges: 'Csak az állapotváltozások', noChanges: 'Egyik eredmény állapota sem változna.',
   impact: 'Érintett fájlok', direct: 'Közvetlen', indirect: 'Közvetett', chooseAffected: 'Válassz fájlt',
+  discoveries: 'Importok elemzése', importState: {
+    resolved: 'A projektben feloldva', possible: 'Lehetséges célok', runtime: 'Futásidejű érték szükséges', unmatched: 'Nincs megfelelő projektfájl',
+  },
   impactHint: 'A lista a megnyitott vázlatra mutató, felismert hivatkozásokon alapul. A futás közben összeállított útvonalak kimaradhatnak. Az indítófájl kiválasztása után külön indíthatod a futtatást.',
   path: 'Függőségi útvonal', linkedTables: 'Kapcsolt táblázatok', linkedCharts: 'Kapcsolt diagramok',
   chooseEntry: 'Beállítás indítófájlként', entryChosen: 'Kiválasztott indítófájl',
@@ -123,6 +129,9 @@ const de: typeof en = {
   newlyOutdated: 'Würde veralten', alreadyOutdated: 'Bereits veraltet',
   onlyChanges: 'Nur Statusänderungen', noChanges: 'Kein Ergebnisstatus würde sich ändern.',
   impact: 'Betroffene Dateien', direct: 'Direkt', indirect: 'Indirekt', chooseAffected: 'Datei auswählen',
+  discoveries: 'Importanalyse', importState: {
+    resolved: 'Im Projekt aufgelöst', possible: 'Mögliche Ziele', runtime: 'Laufzeitwert erforderlich', unmatched: 'Keine passende Projektdatei',
+  },
   impactHint: 'Die Liste basiert auf erkannten Verweisen auf den offenen Entwurf. Dynamische Pfade können fehlen. Die Auswahl der Startdatei führt keinen Code aus.',
   path: 'Abhängigkeitspfad', linkedTables: 'Verknüpfte Tabellen', linkedCharts: 'Verknüpfte Diagramme',
   chooseEntry: 'Als Startdatei festlegen', entryChosen: 'Gewählte Startdatei',

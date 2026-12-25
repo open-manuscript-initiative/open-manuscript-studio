@@ -1,3 +1,4 @@
+import { discoveryLimit, importExpressions, importResolver } from './importDiscovery';
 import { checkPythonTypes } from './pythonSymbols';
 import { lockName } from '../../../model/projectPackages';
 import { importers } from './dependencyImpact';
@@ -15,15 +16,26 @@ function add(report: FileReport, rule: Rule, from = 0, to = from, pythonBinding?
 export function analyzeProject({ files, pythonTypes = true }: ProjectInput): FileReport[] {
   if (!withinBudget(files)) throw new RangeError();
   const index = fileIndex(files);
-  const edges = files.map(() => new Map<number, Reference>());
+  const discover = importResolver(files, index);
+  const edges = files.map(() => new Map<number, Pick<Reference, 'from' | 'to' | 'pythonBinding'> & { computed?: boolean }>());
   const reports = files.map((file, i) => {
     const report: FileReport = { issues: [], truncated: false, links: [], locations: [] };
-    const refs: Reference[] = [];
+    let refs: Reference[] = [];
     if (!fits(file.source)) report.status = 'limit';
     else {
       try {
         Object.assign(report, analyze(file, ref => refs.push(ref)));
         streamReferences(file, ref => refs.push(ref));
+        const sites = importExpressions(file, undefined, new Set(refs.map(ref => ref.from)));
+        if (sites.length > discoveryLimit) report.truncated = true;
+        for (const site of sites.slice(0, discoveryLimit)) {
+          // Explicit Rust path attributes replace the inferred sibling module.
+          if (site.module !== undefined) refs = refs.filter(ref => ref.from !== site.module);
+          if (refs.some(ref => ref.from >= site.from && ref.to <= site.to)) continue;
+          const item = discover(i, site);
+          if (!item) continue;
+          (report.discoveries ??= []).push(item);
+        }
       }
       catch { report.status = 'unavailable'; }
     }
@@ -40,6 +52,16 @@ export function analyzeProject({ files, pythonTypes = true }: ProjectInput): Fil
       else if (found.length > 1) add(report, 'ambiguous', from, to);
       else if (!edges[i]!.has(found[0]!)) edges[i]!.set(found[0]!, ref);
     }
+    for (const item of report.discoveries ?? []) {
+      if (item.state !== 'resolved') continue;
+      for (const j of item.targets) {
+        if (!edges[i]!.has(j)) edges[i]!.set(j, { from: item.from, to: item.to, computed: true });
+        if (files[j]!.name.startsWith('vendor/') && index.lookup(lockName).length === 1) {
+          const lock = index.lookup(lockName)[0]!;
+          if (!edges[i]!.has(lock)) edges[i]!.set(lock, { from: item.from, to: item.to, computed: true });
+        }
+      }
+    }
     report.links = [...edges[i]!.keys()];
     report.locations = [...edges[i]!.values()].map(({ from, to }) => ({ from, to }));
     return report;
@@ -52,7 +74,11 @@ export function analyzeProject({ files, pythonTypes = true }: ProjectInput): Fil
     const seen = new Set([i]);
     for (const node of seen) for (const parent of inbound[node]!) seen.add(parent);
     for (const [j, ref] of edges[i]!) {
-      if (seen.has(j)) add(report, 'cycle', ref.from, ref.to, ref.pythonBinding);
+      if (seen.has(j)) {
+        const count = report.issues.length;
+        add(report, 'cycle', ref.from, ref.to, ref.pythonBinding);
+        if (ref.computed && report.issues[count]) report.issues[count]!.computed = true;
+      }
     }
     report.issues.sort((a, b) => a.from - b.from || a.to - b.to);
   });

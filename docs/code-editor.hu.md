@@ -163,12 +163,37 @@ Mind a 19 módban kérhetsz importot a projekt többi forrásából. Írd be a n
 | Java, C# | Nyilvános típushoz vagy statikus metódushoz tartozó `import` vagy `using` sort. |
 | Go | A projekt alkönyvtárában lévő csomagot a `go.mod` modulnevével, ennek hiányában a Stúdió `studio` modulnevével. A függvény neve elé bekerülhet a csomagnév is, például `calc.Increase`. |
 | Rust | Azonos könyvtárban lévő modul nyilvános nevét a `use` és szükség esetén a `mod` sorral. |
-| PHP, Ruby, Julia | A névtér nélküli PHP-forráshoz `require_once`, Rubyhoz `require_relative`, Juliához `include` utasítást. |
+| PHP, Ruby, Julia | PHP-forráshoz `require_once`, Rubyhoz `require_relative`, Juliához `include` utasítást. |
 | Bash, R, PowerShell | A helyi fájl betöltését a `source` utasítással, PowerShellben ponttal és a szkript útvonalával. |
 | Lua | A modul által visszaadott tábla vagy annak egyik mezője a `require` hívással válik elérhetővé. |
 | SQL | Táblára vagy nézetre hivatkozásnál a Stúdió `-- omi:include` sorát. Ez a Stúdió futtatójának szól. |
 
-C, C++, Java, C#, Go és Rust esetén néhány gyakori szabványkönyvtári név önálló fájlban is elérhető. Például a C nyelvű `printf` mellé kérheted a `#include <stdio.h>` sort. Ha több forrás is kínálja ugyanazt a nevet, vagy az elemző nem ismeri fel a deklarációt, írd be kézzel az importot. A javaslatok keresése nem telepít csomagot és nem futtatja a forrást. Futtatás előtt ellenőrizd a kiválasztott fájlt is, mert betöltéskor a benne lévő utasítások végrehajtódhatnak.
+C, C++, Java, C#, Go és Rust esetén néhány gyakori szabványkönyvtári név önálló fájlban is elérhető. Például a C nyelvű `printf` mellé kérheted a `#include <stdio.h>` sort.
+
+**Ha több fájlban is szerepel ugyanaz a név**, gépelés közben a szerkesztő nem választ forrást. Írd be a teljes nevet, állj rá a kurzorral, majd nyomd meg a **Ctrl+.** billentyűket. A panelen a fájl útvonala mellett láthatod az importot. Ha például a `first/calc.py` és a `second/calc.py` is tartalmaz `increase` függvényt, a másodikra kattintva a `from second.calc import increase` sort kapod. Azonos elérési út vagy egymástól megkülönböztethetetlen deklarációk esetén kézzel kell pontosítanod a forrást.
+
+#### Meglévő importok és álnevek
+
+Mind a 19 módban bővíthető a fájl elején felismert importblokk. A szerkesztő a meglévő névlistába illeszti az új nevet, vagy külön sorral egészíti ki a betöltési utasításokat. Megőrzi a korábbi sorrendet. A javaslat kiválasztása előtt nézd meg a beillesztendő sort vagy a név mellett látható helyettesítést.
+
+| Nyelv | Hogyan használja a szerkesztő a meglévő neveket? |
+| --- | --- |
+| Python, JavaScript, TypeScript, JSX, TSX, Go | Megőrzi az importált modul vagy név álnevét. Pythonban az `import calc as ops` után az `increase` kiegészítése `ops.increase` lehet. Go nyelven a ponttal vagy aláhúzással importált csomagokra nem javasol új hivatkozást. |
+| C, C++ | A fejléc betöltése után felismeri az egyszerű `#define inc increase` névhelyettesítést. C++-ban a `namespace ops = calc;` alapján a `calc` névtér függvényére `ops::increase` alakban hivatkozhatsz. |
+| Java | A Java nem támogat importálnevet. Ha a `Calc` osztályt már importáltad, a szerkesztő a statikus metódushoz a `Calc.increase` alakot kínálja. |
+| C# | A névtér és az osztály `using` álnevét is felismeri. A `using Ops = Lib.Calc;` után az `Ops.Increase` alakot ajánlja. |
+| Rust | A `use calc::{keep as k};` csoportba új név kerülhet. A már meglévő `as` álnevet a hivatkozásban is felhasználhatod. |
+| PHP, Julia | A már betöltött modulhoz tartozó egyszerű `use function`, `use`, illetve `using` és `import` névlisták és álnevek használhatók. |
+| Bash, PowerShell | Bashben a `shopt -s expand_aliases` után érvényes egyszerű parancsálneveket kezeli. PowerShellben a `Set-Alias` és a `New-Alias` közvetlen névpárjait ismeri fel. |
+| Ruby, R | A betöltött függvényhez a Ruby `alias inc increase` vagy az R `inc <- increase` alakját is használhatod. Az R helyi futtatója is kezeli a projektfüggvények ilyen álneveit. |
+| Lua | A `local ops = require("calc")` után az `ops.increase` alakot vagy a már külön néven elmentett mezőt javasolja. |
+| SQL | Az új `omi:include` sor a meglévők után kerül. Egy egyszerű lekérdezésben a `FROM books AS b` mellett a `books.id` hivatkozást a **Ctrl+.** segítségével `b.id` alakra javíthatod. |
+
+Az elemzés a betöltési blokk egyszerű, statikusan azonosítható alakjait ismeri fel. Feltételes betöltés, dinamikus útvonal, összetett névtér vagy elfedett álnév esetén szükség lehet kézi szerkesztésre. SQL-ben az álnév az adott lekérdezéshez tartozik, másik utasításra nem alkalmazható.
+
+A JavaScript nyelvcsaládban az átnevezett exportok nyilvános neve és a névvel ellátott alapértelmezett függvények és osztályok is megjelenhetnek. A `vendor/` alatti JavaScript-csomagokból a szerkesztő az `omi.lock.json` fájlban rögzített verzió egyértelmű belépési pontját használja.
+
+A javaslatok keresése nem telepít csomagot és nem futtatja a forrást. Futtatás előtt ellenőrizd a kiválasztott fájlt is, mert betöltéskor a benne lévő utasítások végrehajtódhatnak.
 
 A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például hiányzó importot, Pythonban blokkot nyitó kettőspontot, Lua esetén a fájl végén egy hiányzó zárójelet is beilleszthet. Az elérhető javítások a nyelvtől és a kurzor helyétől függenek. A módosítás a piszkozatba kerül.
 
@@ -473,7 +498,63 @@ A fájlok közös névtérben vannak, a kis- és nagybetűk számítanak. A Stú
 | R | A `source("adat.R")` forrást és az `omi.data("data/adat.json")` adatfájlt követi. |
 | Julia, Ruby, LaTeX, Shell, PowerShell | Egysoros, közvetlen fájlhivatkozások, például `include("szamitas.jl")`, `require_relative`, `\input`, `\include` és a ponttal betöltött szkriptek. |
 
-A többi nyelvnél a szokásos szintaktikai vagy alapellenőrzés fut. Az ellenőrző csak a kódban közvetlenül megadott fájlneveket követi. Az együttes ellenőrzés határa 256 fájl és a fájlnevekkel együtt 4 MiB. A kihagyott vagy csak részben vizsgált forrásokról a panel tájékoztat.
+Az együttes ellenőrzés határa 256 fájl és a fájlnevekkel együtt 4 MiB. A kihagyott vagy csak részben vizsgált forrásokról a panel tájékoztat.
+
+#### Összetett és dinamikus importok
+
+Válaszd a **Projekt ellenőrzése** parancsot. A **Kódellenőrzés** panelen nyisd le az érintett fájl alatt az **Importok elemzése** részt. A kifejezésre kattintva az előforduláshoz ugorhatsz. A fájlnév a célfájlt nyitja meg.
+
+- **A projektben feloldva** – A felismerhető útvonalhoz vagy csomaghoz tartozó fájlok a függőségek és az érintett fájlok között is megjelennek.
+- **Lehetséges célok** – A kifejezésnek több ága van, vagy a fájlnévnek csak egy része ismert. A lista segít az ellenőrzésben. A szerkesztő ezek közül egyetlen fájlt sem választ ki automatikusan.
+- **Futásidejű érték szükséges** – A név például felhasználói bemenettől vagy egy ismeretlen függvény eredményétől függ. A panel a betöltés helyét mutatja.
+- **Nincs megfelelő projektfájl** – A felismert névhez nincs helyi találat. Ellenőrizd az útvonalat és a projektbe felvett fájlokat.
+
+Például ha a `main.ts` és a `calc.ts` azonos mappában van, az alábbi kódnál a szerkesztő megtalálja a `calc.ts` fájlt. Az abban exportált `increase` függvényhez az `ops.increase` hivatkozást ajánlhatja.
+
+```typescript
+const part = "calc";
+const ops = await import("./" + part);
+```
+
+| Nyelv | Példák a felismert alakokra |
+| --- | --- |
+| JavaScript, TypeScript, JSX, TSX | `import()` és `require()` szövegösszefűzéssel, egyszerű sablonváltozóval vagy feltételes kifejezéssel |
+| Python | `importlib.import_module()` és `__import__()` pontozott modulnévvel, egyszerű f-stringgel |
+| C, C++ | Makróval megadott `#include`, valamint `dlopen` és `LoadLibrary` hívás |
+| Java, C# | Csomagok, névterek, statikus importok, `Class.forName`, `Type.GetType` és `Assembly.LoadFrom` |
+| Go | Csoportos import a projekt modulútvonalával, `plugin.Open` |
+| Rust | `#[path]`, `include!`, `include_str!`, `include_bytes!` és `concat!` |
+| PHP, Ruby | `__DIR__` és összefűzött útvonal, illetve `require_relative` és `File.join` |
+| Julia, R | `include(joinpath(...))`, illetve `source(file.path(...))` és `paste0` |
+| Bash, PowerShell | Változót tartalmazó `source`, ponttal betöltött szkript, `Join-Path` és `Import-Module` |
+| Lua | Összefűzött modulnév a `require`, `dofile` és `loadfile` hívásban |
+| SQL | `ATTACH DATABASE` és `load_extension` útvonala, a meglévő `omi:include` hivatkozások mellett |
+
+Az elemzés helyben fut. Nem hajtja végre a vizsgált kódot, nem olvas környezeti változókat és nem tölt le csomagokat. A találat a forrásból levezetett kapcsolatot jelzi. A futtató továbbra is a saját szabályai szerint engedélyezi a betöltést. A Stúdió nem írja át automatikusan az összetett kifejezéseket fájlátnevezéskor.
+
+Fájlonként legfeljebb 64 betöltési helyet, kifejezésenként legfeljebb nyolc változatot vizsgál. Egyetlen ismeretlen fájlnévrészhez legfeljebb 16 helyi jelöltet mutat. Összetett hatókörök, feltételes hozzárendelések, egyedi betöltők és futás közben keletkező fájlok esetén kézi ellenőrzésre lehet szükség.
+
+#### Futás közben meghatározott importok
+
+Ha a fájlnév csak a program futása közben derül ki, a **Helyi eszközök** panelen külön mérést indíthatsz. Mind a 19 módban szükség van a friss helyi eszközökre, a böngészőben is futtatható nyelveknél is.
+
+1. A Stúdió friss forrásából építsd újra az `omi-code-tools:1` képet, indítsd újra a hidat, majd párosítsd újra a Stúdióval a [helyi eszközök útmutatója](../scripts/code-tools/README.md) szerint.
+2. Nyisd meg a belépési fájlt. Jelöld be a futáshoz szükséges többi fájlt. Csak megbízható kódot futtass.
+3. Válaszd a **Futtatás és importok követése** gombot. A friss, hálózat nélküli konténerben a program az aktív fájl ideiglenes másolatával indul. A szokásos futtatás, a gépelés és a kódellenőrzés nem indít mérést.
+4. Az **Importkérések ebben a futásban** listában a sorra kattintva kijelölheted a név előállításához használt kifejezést. A mellette megjelenő fájlnévvel megnyithatod a kijelölt források között talált lehetséges célt. A forrás vagy a fájlkijelölés módosításával az eredmények eltűnnek.
+
+Például vedd fel az `a.ts` és a `b.ts` fájlt a projektbe, majd jelöld be mindkettőt a `main.ts` mérése előtt.
+
+```typescript
+const files = ["./a.ts", "./b.ts", "./a.ts"];
+for (const name of files) await import(name);
+```
+
+A mérés a harmadik kérésnél is számol, akkor is, ha a modul már a gyorsítótárban van. Az eredmény `./a.ts × 2` és `./b.ts × 1`. Egy sikertelen futásnál a hiba előtt megfigyelt kérések is látszanak. A név azt mutatja, mit kapott a betöltő. Önmagában nem igazolja, hogy a betöltés sikerült. Az eredmény nem módosítja a statikus függőségeket és nem kerül a kéziratba.
+
+A mérés csak az aktív fájl felismert betöltési helyeit követi. A kiválasztott többi fájl elérhető a program számára. A fordítási idejű utasítások, például a C és C++ `#include` vagy a Rust `include!` továbbra is a projektellenőrzéshez tartoznak. Dinamikus könyvtárbetöltésnél a C és C++ `dlopen`, a Rust `dlopen` egyszerű `CString.as_ptr()` alakja és a Go `plugin.Open` kérése is megfigyelhető. Az SQLite-bővítmények betöltése tiltva marad.
+
+A mérés 30 másodpercig, legfeljebb 64 helyen, 256 megfigyelésig és 64 különböző hely–név párosig tart. A bonyolult betöltők, a kihagyott kódágak, a támogatott formátumon kívüli nevek és a program által átirányított hibakimenet hiányos eredményt okozhatnak. A konténer futtatókörnyezete eltérhet a böngészőétől.
 
 ## Kód a kéziratban
 

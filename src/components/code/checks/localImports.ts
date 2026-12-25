@@ -1,9 +1,12 @@
 import { validProjectPath, relativePath, type CodeLanguage } from '../../../model/codeFiles';
-import type { ActionRequest, Edit, Plan } from './actionProtocol';
+import type { ActionRequest, Plan } from './actionProtocol';
 import { ambiguousLiteral, mask } from './callContext';
 import { fileIndex, fits, type ProjectFile } from './project';
-
+import { goImports, importPlan } from './importGroups';
+import { blockPlan, importBlock, sqlAlias } from './importBlocks';
+import { loadedModules } from './importDiscovery';
 import { standardImports, type Candidate } from './standardImports';
+
 type Token = { start: number; end: number; name: string };
 
 // The path becomes a source literal. Accept only simple virtual paths,
@@ -37,15 +40,20 @@ function position(language: CodeLanguage, source: string, text: string) {
     at += pkg?.[0].length ?? 0;
   } else if (language === 'php') {
     const tag = /^<\?php(?=\s)(?:\s+declare\s*\([^)]*\)\s*;)?(?:[ \t]*\r?\n)?/.exec(rest);
-    if (!tag || /\bnamespace\b/.test(text)) return;
+    if (!tag) return;
     at += tag[0].length;
     if (/^\s*declare\b/.test(text.slice(at))) return;
+    if (/\bnamespace\b/.test(text)) {
+      const ns = /^\s*namespace\s+[\w\\]+\s*;(?:[ \t]*\r?\n)?/.exec(text.slice(at));
+      if (!ns || /\bnamespace\b/.test(text.slice(at + ns[0].length))) return;
+      at += ns[0].length;
+    }
   } else if (language === 'powershell') {
     const param = /^\s*param\s*\([^()]*\)\s*\r?\n/i.exec(rest);
     if (!param && /^\s*(?:param\b|using\b|\[)/i.test(rest)) return;
     at += param?.[0].length ?? 0;
   } else if (language === 'rust' && /^\s*#!\[/.test(rest)) return;
-  else if (language === 'csharp' && /^\s*(?:global\s+using|extern\s+alias|#)/.test(rest)) return;
+  else if (language === 'csharp' && /^\s*(?:extern\s+alias|#)/.test(rest)) return;
   else if (language === 'sql') return 0;
   if (!at || !mask(source.slice(0, at), language).unfinished) return at;
 }
@@ -60,19 +68,23 @@ function goModule(files: ProjectFile[]) {
 
 // Match only explicit declarations with a known way to bring the name
 // into scope. Comments and strings have already been masked at UTF-16 offsets.
-function exportsOf(language: CodeLanguage, unit: ProjectFile, path: string, text: string, files: ProjectFile[]) {
+function exportsOf(language: CodeLanguage, unit: ProjectFile, path: string, text: string, files: ProjectFile[], currentText: string) {
   const out: Candidate[] = [];
-  function add(name: string, statement: string, replacement?: string) {
-    if (name.length <= 128 && out.length < 512) out.push({ name, statement, replacement });
+  function add(name: string, statement: string, replacement?: string, scope?: string) {
+    if (name.length <= 128 && out.length < 512) out.push({ name, statement, replacement, scope });
   }
   const local = path.startsWith('../') ? path : './' + path;
   switch (language) {
-    case 'c': case 'cpp':
+    case 'c': case 'cpp': {
       if (!/\.(?:h|hpp)$/i.test(path)) break;
+      const ns = language === 'cpp' && /\bnamespace\s+([\w:]+)\s*\{/.exec(text);
+      if (ns && (/\bnamespace\b/.test(text.slice(ns.index + ns[0].length)) || !/}\s*$/.test(text))) break;
+      if (ns) text = text.slice(ns.index + ns[0].length);
       for (const match of text.matchAll(/^[ \t]*(?:[\w:]+[ \t*&]+)+([A-Za-z_]\w*)[ \t]*\([^;{}]*\)[ \t]*(?:;|\{)/gm)) {
-        add(match[1]!, '#include "' + path + '"');
+        add(match[1]!, '#include "' + path + '"', ns ? ns[1] + '::' + match[1] : undefined, ns ? ns[1] : undefined);
       }
       break;
+    }
     case 'java': case 'csharp': {
       const java = language === 'java';
       const ns = (java ? /\bpackage\s+([\w.]+)\s*;/ : /\bnamespace\s+([\w.]+)\s*[;{]/).exec(text)?.[1];
@@ -100,18 +112,24 @@ function exportsOf(language: CodeLanguage, unit: ProjectFile, path: string, text
     case 'rust': {
       const mod = /^([A-Za-z_]\w*)\.rs$/.exec(path)?.[1];
       if (!mod || /^(?:main|lib|mod)$/.test(mod)) break;
-      const existing = [...files[0]!.source.matchAll(/^\s*(?:pub\s+)?mod\s+(\w+)\s*;/gm)].some(m => m[1] === mod);
+      const existing = [...currentText.matchAll(/^\s*(?:pub\s+)?mod\s+(\w+)\s*;/gm)].some(m => m[1] === mod);
       for (const fn of text.matchAll(/^pub\s+(?:async\s+)?(?:fn|struct|enum|trait|type|const|static)\s+(\w+)/gm)) {
         add(fn[1]!, (existing ? '' : 'mod ' + mod + ';\n') + 'use ' + mod + '::' + fn[1] + ';');
       }
       break;
     }
-    case 'php':
-      if (!/^\s*<\?php\b/.test(text) || /\bnamespace\b/.test(text)) break;
-      for (const fn of text.matchAll(/^(?:<\?php\s+)?(?:function|class|interface|trait|enum)\s+(\w+)/gm)) {
-        add(fn[1]!, "require_once __DIR__ . '/" + path + "';");
+    case 'php': {
+      if (!/^\s*<\?php\b/.test(text)) break;
+      const ns = /^\s*<\?php\s+(?:declare\s*\([^)]*\)\s*;\s*)?namespace\s+([\w\\]+)\s*;/.exec(text);
+      if (ns) text = text.slice(ns[0].length).trimStart();
+      if (/\bnamespace\b/.test(text)) break;
+      for (const fn of text.matchAll(/^(?:<\?php\s+)?(function|class|interface|trait|enum)\s+(\w+)/gm)) {
+        const scope = ns && ns[1] + '\\';
+        add(fn[2]!, "require_once __DIR__ . '/" + path + "';", scope ? '\\' + scope + fn[2] : undefined,
+          scope ? (fn[1] === 'function' ? 'function ' : '') + scope : undefined);
       }
       break;
+    }
     case 'shell':
       for (const fn of text.matchAll(/^(?:function\s+)?([A-Za-z_]\w*)\s*\(\s*\)\s*\{|^function\s+([A-Za-z_]\w*)\s*\{/gm)) {
         add((fn[1] ?? fn[2])!, 'source "' + local + '"');
@@ -124,11 +142,15 @@ function exportsOf(language: CodeLanguage, unit: ProjectFile, path: string, text
     case 'ruby':
       for (const fn of text.matchAll(/^(?:def|module|class)\s+([A-Za-z_]\w*[?!]?)(?![\w.])/gm)) add(fn[1]!, "require_relative '" + path + "'");
       break;
-    case 'julia':
+    case 'julia': {
+      const module = /^\s*module\s+(\w+)\s*\n/.exec(text)?.[1];
+      if (module) text = text.replace(/^[ \t]+/gm, '');
       for (const fn of text.matchAll(/^(?:function\s+([\p{ID_Continue}!]+)\s*\(|([\p{ID_Continue}!]+)\s*\([^()\n]*\)\s*=(?!=))/gmu)) {
-        add((fn[1] ?? fn[2])!, 'include("' + path + '")');
+        const name = (fn[1] ?? fn[2])!;
+        add(name, 'include("' + path + '")', module && module + '.' + name, module);
       }
       break;
+    }
     case 'r':
       for (const fn of text.matchAll(/^([\p{L}.][\p{ID_Continue}.]*)[ \t]*(?:<-|=(?!=))/gmu)) add(fn[1]!, 'source("' + path + '")');
       break;
@@ -158,66 +180,115 @@ function exportsOf(language: CodeLanguage, unit: ProjectFile, path: string, text
   return out;
 }
 
-function alreadyImported(source: string, statement: string) {
-  if (source.includes(statement)) return true;
-  if (statement.startsWith('import java.util.') && /\bimport\s+java\.util\.\*\s*;/.test(source)) return true;
-  if (statement.startsWith('use std::collections::') && /\buse\s+std::collections::\*\s*;/.test(source)) return true;
-  const include = /^#include <(\w+(?:\.h)?)>$/.exec(statement)?.[1];
-  if (include) return source.includes('<' + include + '>');
-  const sql = /^-- omi:include (.+)$/.exec(statement)?.[1];
-  if (sql) return source.split('\n').some(line => line.replace(/^\s*--\s*omi:include\s+(?:\.\/)?/, '').trim() === sql.replace(/^\.\//, ''));
-  const literal = /["']([^"']+)["']/.exec(statement)?.[1];
-  if (!literal) return false;
-  const path = literal.replace(/^(?:\$PSScriptRoot\/|\.?\/)/, '');
-  const paths = new Set([literal, path, './' + path, path.replace(/\.(?:rb|lua)$/, '')]);
-  return [...paths].some(p => source.includes('"' + p + '"') || source.includes("'" + p + "'"));
-}
-
 export function localImports(request: ActionRequest, text: string, token: Token, std: boolean): Plan[] {
   const { files, action } = request;
   const { language, source, name: current } = files[0]!;
-  const at = position(language, source, text);
-  if (at === undefined || at > token.start) return [];
-  if (language === 'sql' && !/\b(?:FROM|JOIN|INTO|UPDATE)\s+$/i.test(text.slice(0, token.start))) return [];
+  if (language === 'sql' && !/\b(?:FROM|JOIN|INTO|UPDATE)\s+$/i.test(text.slice(0, token.start))) {
+    return sqlAlias(text, token, action === 'suggest');
+  }
+  const start = position(language, source, text);
+  if (start === undefined || start > token.start) return [];
+  const block = importBlock(language, source, text, start, token.start);
+  if (!block) return [];
+  const { at } = block;
   const fold = (s: string) => ['sql', 'powershell', 'php'].includes(language) ? s.toLowerCase() : s;
   const word = fold(token.name);
-  const known = new Set<string>();
-  const words = language === 'powershell' ? /[\w-]+/g : language === 'r' ? /[\p{ID_Continue}.]+/gu : /[\p{ID_Continue}]+[!?]?/gu;
-  for (const match of text.matchAll(words)) if (match.index !== token.start) known.add(fold(match[0]));
+  const known = new Set<string>(), conflicts = new Set<string>();
   const index = fileIndex(files);
-  const choices = new Map<string, Candidate | null>();
+  const loaded = loadedModules(files, index, token.start, undefined, block.at);
+  const assigned = new Set<number>();
+  for (const binding of loaded.values()) if (binding) assigned.add(binding.at);
+  const words = language === 'powershell' ? /[\w-]+/g : language === 'r' ? /[\p{ID_Continue}.]+/gu : /[\p{ID_Continue}]+[!?]?/gu;
+  for (const match of text.matchAll(words)) {
+    if (match.index < at || match.index === token.start) continue;
+    const key = fold(match[0]);
+    known.add(key);
+    // Previous uses of a receiver don't shadow its import binding.
+    const end = match.index + match[0].length;
+    if (!assigned.has(match.index) && text[end] !== '.' && !text.startsWith('::', end)) conflicts.add(key);
+  }
+  type Choice = { candidate: Candidate; provider: number };
+  const choices = new Map<string, Map<string, Choice | null>>();
+  function offer(key: string, candidate: Candidate, provider: number) {
+    const group = choices.get(key) ?? new Map<string, Choice | null>();
+    const previous = group.get(candidate.statement);
+    if (previous === undefined) group.set(candidate.statement, { candidate, provider });
+    // Several Go files can legitimately provide the same package name.
+    // An identical directive for distinct declarations cannot disambiguate them.
+    else if (previous && previous.provider !== provider && (language !== 'go' || candidate.replacement)) {
+      group.set(candidate.statement, null);
+    }
+    choices.set(key, group);
+  }
   const matches = (key: string) => !known.has(key) && (action === 'quick' ? key === word : key.startsWith(word));
   for (const candidate of standardImports[language] ?? []) {
-    if (matches(candidate.name)) choices.set(candidate.name, std ? { ...candidate, replacement: candidate.name } : candidate);
+    if (matches(candidate.name)) offer(candidate.name, std ? { ...candidate, replacement: candidate.name } : candidate, 0);
   }
-  for (const unit of std ? [] : files.slice(1)) {
+  for (let i = 1; !std && i < files.length; i++) {
+    const unit = files[i]!;
     const header = language === 'cpp' && unit.language === 'c' && unit.name.endsWith('.h');
     if ((!header && unit.language !== language) || !fits(unit.source)) continue;
     const path = localPath(current, unit.name);
     if (!path || index.lookup(unit.name).length !== 1 || ambiguousLiteral(unit.source, unit.language)) continue;
     const masked = mask(unit.source, unit.language);
     if (masked.unfinished) continue;
-    const seen = new Set<string>();
-    for (const candidate of exportsOf(language, unit, path, masked.text, files)) {
+    for (const candidate of exportsOf(language, unit, path, masked.text, files, text)) {
       const key = fold(candidate.name);
       if (!matches(key)) continue;
-      const id = key + '\n' + candidate.statement;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const old = choices.get(key);
-      if (language === 'go' && old?.statement === candidate.statement) continue;
-      choices.set(key, old === undefined ? candidate : null);
+      offer(key, candidate, i);
     }
   }
   const plans: Plan[] = [];
-  for (const candidate of choices.values()) {
-    if (!candidate || candidate.statement.length > 512 || alreadyImported(source, candidate.statement)) continue;
-    const { name, statement, replacement = name } = candidate;
-    const prefix = at && source[at - 1] !== '\n' ? '\n' : '';
-    const edits: Edit[] = [{ index: 0, from: at, to: at, insert: prefix + statement + '\n' }];
-    if (action === 'suggest' || replacement !== token.name) edits.push({ index: 0, from: token.start, to: token.end, insert: replacement });
-    plans.push({ title: action === 'quick' ? statement : name, edits });
-    if (plans.length === 100) break;
+  const go = language === 'go' && choices.size ? goImports(source) : undefined;
+  for (const group of choices.values()) {
+    const multiple = group.size > 1;
+    if (multiple && (action !== 'quick' || !request.includeAlternatives)) continue;
+    for (const choice of group.values()) {
+      if (!choice) continue;
+      const { candidate, provider } = choice;
+      const { name, statement, replacement = name } = candidate;
+      if (statement.length > 512) continue;
+      if (!go) {
+        if (provider && loaded.has(provider)) {
+          const binding = loaded.get(provider);
+          if (language === 'lua' && binding && !conflicts.has(binding.name) && statement.endsWith(').' + name)) {
+            const qualified = binding.name + '.' + name;
+            const plan = importPlan(action === 'suggest', token, name, name + ' → ' + qualified, undefined, qualified);
+            if (multiple) plan.provider = provider;
+            plans.push(plan);
+            if (plans.length === 100) return plans;
+          }
+          continue;
+        }
+        const plan = blockPlan(language, block, candidate, token, conflicts, action === 'suggest', source);
+        if (!plan) continue;
+        if (multiple) plan.provider = provider;
+        plans.push(plan);
+        if (plans.length === 100) return plans;
+        continue;
+      }
+      const literal = statement.slice('import '.length);
+      const existing = go.names.get(literal.slice(1, -1));
+      let plan: Plan;
+      if (existing !== undefined) {
+        const pkg = existing || replacement.split('.')[0]!;
+        if (!/^[A-Za-z_]\w*$/.test(pkg) || pkg === '_' || go.declared.has(pkg)) continue;
+        const qualified = replacement === name ? pkg : pkg + '.' + name;
+        if (qualified === token.name || qualified.length > 256) continue;
+        plan = importPlan(action === 'suggest', token, name, name + ' → ' + qualified, undefined, qualified);
+      } else {
+        if (source.includes(literal)) continue;
+        if (go.declared.has(replacement.split('.')[0]!)) continue;
+        const prefix = at && source[at - 1] !== '\n' ? '\n' : '';
+        const header = go.insert?.(literal) ||
+          { index: 0, from: at, to: at, insert: prefix + statement + '\n' };
+        if (header.from > token.start) continue;
+        plan = importPlan(action === 'suggest', token, name, statement, header, replacement);
+      }
+      if (multiple) plan.provider = provider;
+      plans.push(plan);
+      if (plans.length === 100) return plans;
+    }
   }
   return plans;
 }

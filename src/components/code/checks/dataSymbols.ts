@@ -57,7 +57,11 @@ export function dataSymbols({ files, position }: DataQuery): DataSymbol[] {
         signatures.delete(name);
         if (expr[0] === 'fn') signatures.set(name, expr[2] as string[]);
         if (expr[0] === 'call' && expr[1] === 'data.frame') fields.set(name, args.map(([label]) => label));
-        if (expr[0] === 'var') fields.set(name, fields.get(String(expr[1])) ?? []);
+        if (expr[0] === 'var') {
+          fields.set(name, fields.get(String(expr[1])) ?? []);
+          const signature = signatures.get(String(expr[1]));
+          if (signature) signatures.set(name, signature);
+        }
         if (expr[0] === 'call' && expr[1] === 'omi.data') {
           const data = lookup(path);
           if (data?.language === 'json') try {

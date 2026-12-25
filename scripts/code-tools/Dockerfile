@@ -10,14 +10,14 @@ RUN dotnet tool install --tool-path /opt/ps PowerShell --version 7.6.11
 FROM julia:1.10-bookworm AS julia
 FROM node:24-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ clangd \
-    openjdk-17-jdk-headless php-cli ruby bash r-base-core lua5.4 libicu72 libgssapi-krb5-2 libssl3 \
+    openjdk-17-jdk-headless php-cli ruby bash python3 r-base-core lua5.4 libicu72 libgssapi-krb5-2 libssl3 \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global typescript@5.9.3 typescript-language-server@4.3.4 bash-language-server@5.8.1 \
     && npm install --prefix /opt/omi esbuild@0.28.2 react@19.2.8 react-dom@19.2.8
 COPY project-lsp/package*.json /opt/omi/project-lsp/
 RUN npm ci --prefix /opt/omi/project-lsp --omit=dev --ignore-scripts --no-audit --no-fund
 COPY project-lsp/compiler/*.java project-lsp/compiler/*.cs project-lsp/compiler/*.mjs /opt/omi/project-lsp/compiler/
-COPY project-lsp/rename.mjs project-lsp/observe.mjs project-lsp/packages.mjs project-lsp/resolve.mjs project-lsp/type-rules.mjs project-lsp/sql.mjs project-lsp/semantic.mjs project-lsp/compiler.mjs project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
+COPY project-lsp/includeSql.mjs project-lsp/rename.mjs project-lsp/observe.mjs project-lsp/packages.mjs project-lsp/resolve.mjs project-lsp/type-rules.mjs project-lsp/sql.mjs project-lsp/semantic.mjs project-lsp/compiler.mjs project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
 COPY --from=rust /opt/rust /opt/rust
 COPY --from=julia /usr/local/julia /usr/local/julia
 COPY --from=golang /usr/local/go /usr/local/go
@@ -29,7 +29,7 @@ ENV PATH="/opt/rust/bin:/usr/local/julia/bin:/usr/local/go/bin:/usr/share/dotnet
     NODE_PATH=/opt/omi/node_modules DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 \
     POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off \
     GOMAXPROCS=2 GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOPROXY=off GOSUMDB=off GOCACHE=/tmp/go-build
-COPY guest.mjs rename.mjs runners.mjs lsp.mjs servers.json /opt/omi/
+COPY guest.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs servers.json /opt/omi/
 RUN node /opt/omi/project-lsp/compiler/build.mjs
 WORKDIR /work
 USER 10001:10001

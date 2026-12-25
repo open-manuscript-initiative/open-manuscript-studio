@@ -88,7 +88,8 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
     if (prefix && prefix.text.length >= 2 && (language === 'r' || !context.matchBefore(/\.[\p{ID_Continue}$]*$/u))) {
       const files = filesFor(context.state);
       const from = prefix.from;
-      const possible = files.length > 1 || standardImports[language]?.some(item => item.name.startsWith(prefix.text));
+      const possible = files.length > 1 || (language === 'sql' && context.state.sliceDoc(context.pos, context.pos + 1) === '.') ||
+        standardImports[language]?.some(item => item.name.startsWith(prefix.text));
       if (possible && withinBudget(files)) {
         const imports = new CheckSession(false);
         const controller = new AbortController();
@@ -97,17 +98,19 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
           const plans = await imports.actions({ files, action: 'suggest', from, to: context.pos }, controller.signal);
           if (context.aborted || controller.signal.aborted) return null;
           const options: Completion[] = [];
-          for (const { title, edits } of plans ?? []) {
-            const [header, token] = edits;
-            if (edits.length !== 2 || !header || !token || header.index || token.index ||
-                header.from !== header.to || token.from !== from || token.to !== context.pos ||
+          for (const { title, edits, detail, provider } of plans ?? []) {
+            // Reusing an existing module alias only replaces the typed word.
+            const header = edits.length === 2 ? edits[0] : undefined, token = edits.at(-1);
+            if (provider !== undefined || edits.length > 2 || (!header && !detail) ||
+                (header && (header.index || header.from !== header.to || header.to > from)) ||
+                !token || token.index || token.from !== from || token.to !== context.pos ||
                 (script && result?.options.some(item => item.label === title))) continue;
-            options.push({ label: title, type: 'function', detail: header.insert.trim(), apply(view) {
+            options.push({ label: title, type: 'function', detail: detail ?? header?.insert.trim(), apply(view) {
               const current = filesFor(view.state);
               if (view.state.doc !== context.state.doc || current.length !== files.length ||
                   current.some((file, i) => file.source !== files[i]?.source || file.name !== files[i]?.name ||
                     file.language !== files[i]?.language)) return;
-              view.dispatch({ changes: edits, selection: { anchor: from + header.insert.length + token.insert.length },
+              view.dispatch({ changes: edits, selection: { anchor: from + (header?.insert.length ?? 0) + token.insert.length },
                 annotations: isolateHistory.of('full'), userEvent: 'input.complete' });
             } });
           }

@@ -1008,6 +1008,7 @@ test('R completions use sourced signatures and table fields without evaluating t
   assert.deepEqual(suggest('df$').map(item => item.label), ['year', 'n']);
   assert.deepEqual(suggest('rows <- omi.data("input.json")\nrows$').map(item => item.label), ['city', 'size']);
   assert.equal(suggest('total(ra').find(item => item.label === 'rate')?.apply, 'rate = ');
+  assert.equal(suggest('alias <- total\nalias(ra').find(item => item.label === 'rate')?.apply, 'rate = ');
   assert.ok(!suggest('hi').some(item => item.label === 'hidden'));
 });
 
@@ -1302,6 +1303,18 @@ for (const [ext, prologue, name, path, body, statement, replacement] of [
       }
     }
   });
+  test('explicit import source selection keeps automatic completion unambiguous in .' + ext, () => {
+    const other = path.replace('lib/', 'extra/').replace('calc', 'other').replace('schema', 'other').replace('Calc.cs', 'Other.cs');
+    const second = body.replace('package lib;', 'package extra;').replace('namespace Lib;', 'namespace Extra;')
+      .replace('package calc', 'package other');
+    const libraries: [string, string][] = [[path, body], [other, second]];
+    const start = prologue + (ext === 'sql' ? 'SELECT * FROM ' : '');
+    const choices = importFix('main.' + ext, start + name, name, libraries);
+    assert.deepEqual(choices.map(c => c.provider), [1, 2]);
+    assert.notEqual(choices[0]!.title, choices[1]!.title);
+    const word = name.slice(0, 3);
+    assert.deepEqual(importFix('main.' + ext, start + word, word, libraries, true), []);
+  });
 }
 
 test('project import proposals skip ambiguous providers, comments, local bindings and unsafe paths', () => {
@@ -1387,4 +1400,350 @@ test('project imports respect prologues, alternate quoting, heredocs and module 
   assert.deepEqual(imports('c', '/* comment\n */ increase();', ['calc.h', 'void increase();']), []);
   assert.equal(imports('go', 'package main\nfunc main(){ Increase() }', ['calc/x.go', 'package calc\nfunc Increase(){}'],
     ['go.mod', 'module example.org/project\n'])[0]?.title, 'import "example.org/project/calc"');
+});
+
+function importFix(entry: string, source: string, word: string, libs: [string, string][], suggest = false) {
+  const { files } = project([entry, source], ...libs);
+  const from = source.lastIndexOf(word);
+  assert.ok(from >= 0);
+  const plans = codeActions({ files, action: suggest ? 'suggest' : 'quick', from,
+    to: suggest ? from + word.length : from, includeAlternatives: true });
+  assert.equal(readActions(plans, files), plans);
+  return plans;
+}
+
+test('ambiguous imports require an explicit choice and never enter automatic completion', () => {
+  for (const [entry, ext, body] of [
+    ['main.py', 'py', 'def increase(x): return x+1'],
+    ['main.ts', 'ts', 'export function increase(n: number) { return n+1; }'],
+    ['main.rb', 'rb', 'def increase(x)\nx+1\nend'],
+    ['main.c', 'h', 'int increase(int x);'],
+  ] as const) {
+    const libs: [string, string][] = [['first.' + ext, body], ['second.' + ext, body]];
+    const source = 'increase(1);';
+    const choices = importFix(entry, source, 'increase', libs);
+    assert.deepEqual(choices.map(c => c.provider), [1, 2], ext);
+    const second = editedSource(source, choices[1]!.edits);
+    assert.match(second, /second/);
+    assert.doesNotMatch(second, /first/);
+    assert.deepEqual(importFix(entry, 'incr', 'incr', libs, true), []);
+  }
+  const duplicate: [string, string] = ['calc.py', 'def increase(x): return x'];
+  assert.deepEqual(importFix('app.py', 'increase(1)', 'increase', [duplicate, duplicate]), []);
+  const { files } = project(['app.py', 'increase(1)']);
+  const edits = [{ index: 0, from: 0, to: 0, insert: 'X' }];
+  assert.equal(readActions([{ title: 'X', provider: 2, edits }], files), undefined);
+  assert.equal(readActions([{ title: 'X', detail: 'x'.repeat(513), edits }], files), undefined);
+});
+
+test('quick fixes and completion extend grouped imports without losing aliases or comments', () => {
+  for (const [entry, library, body, start, updated, replacement] of [
+    ['main.py', 'calc.py', 'def increase(x): return x+1\ndef keep(): pass',
+      'from calc import (\n    keep as k,  # note\n)\n', 'from calc import (\n    increase,\n    keep as k,  # note\n)\n', 'increase'],
+    ['app.ts', 'calc.ts', 'export const increase = x => x+1; export const keep = 0;',
+      "import { keep as k } from './calc.js'; // note\n", "import { increase, keep as k } from './calc.js'; // note\n", 'increase'],
+    ['app.jsx', 'calc.js', 'export function increase() {} export const keep = 0;',
+      'import {\n  keep,\n} from "./calc";\n', 'import {\n  increase,\n  keep,\n} from "./calc";\n', 'increase'],
+    ['main.go', 'calc/lib.go', 'package calc\nfunc Increase(x int) int { return x+1 }',
+      'package main\nimport (\n\t"fmt" // note\n)\nfunc main(){ ', 'package main\nimport (\n\t"studio/calc"\n\t"fmt" // note\n)\nfunc main(){ ', 'calc.Increase'],
+  ] as const) {
+    for (const suggest of [false, true]) {
+      const go = entry === 'main.go';
+      const word = (go ? 'Increase' : 'increase').slice(0, suggest ? 4 : undefined);
+      const end = suggest ? '' : go ? '(1) }' : '(1)';
+      const text = start + word + end;
+      const [plan] = importFix(entry, text, word, [[library, body]], suggest);
+      assert.ok(plan, entry);
+      assert.equal(editedSource(text, plan.edits), updated + replacement + end);
+    }
+  }
+});
+
+test('already imported names and namespaces use the active alias and reject shadowed bindings', () => {
+  for (const [entry, library, body, start, replacement] of [
+    ['app.py', 'calc.py', 'def increase(x): return x+1', 'import calc as ops\n', 'ops.increase'],
+    ['app.py', 'calc.py', 'def increase(x): return x+1', 'from calc import increase as inc\n', 'inc'],
+    ['app.tsx', 'calc.ts', 'export function increase() {}', 'import * as ops from "./calc";\n', 'ops.increase'],
+    ['app.js', 'calc.js', 'export function increase() {}', 'import { increase as inc } from "./calc";\n', 'inc'],
+    ['main.go', 'calc/lib.go', 'package calc\nfunc Increase(){}', 'package main\nimport ops "studio/calc"\nfunc main(){ ', 'ops.Increase'],
+  ] as const) {
+    const name = entry === 'main.go' ? 'Increase' : 'increase';
+    for (const suggest of [false, true]) {
+      const word = suggest ? name.slice(0, 4) : name;
+      const end = entry === 'main.go' ? '() }' : '';
+      const text = start + word + end;
+      const [plan] = importFix(entry, text, word, [[library, body]], suggest);
+      assert.ok(plan, start);
+      assert.equal(plan.edits.length, 1);
+      assert.equal(editedSource(text, plan.edits), start + replacement + end);
+    }
+  }
+  assert.deepEqual(importFix('app.py', 'import calc as ops\ndef f(ops): return increase(1)', 'increase',
+    [['calc.py', 'def increase(x): return x+1']]), []);
+  assert.deepEqual(importFix('app.ts', 'import * as ops from "./calc";\nfunction f(ops) { return increase(1); }', 'increase',
+    [['calc.ts', 'export function increase() {}']]), []);
+  for (const alias of ['ops', '_', '.']) {
+    assert.deepEqual(importFix('main.go', 'package main\nimport ' + alias + ' "studio/calc"\nfunc main(){ ops := 1; Increase() }',
+      'Increase', [['calc/lib.go', 'package calc\nfunc Increase(){}']]), []);
+  }
+});
+
+test('named default declarations and renamed runtime exports use the public name', () => {
+  for (const [body, statement] of [
+    ['export default function increase() {}', 'import increase from "./calc.js";'],
+    ['function plus(){} export {plus as increase};', 'import { increase } from "./calc.js";'],
+  ]) {
+    const [plan] = importFix('main.js', 'increase()', 'increase', [['calc.js', body!]]);
+    assert.equal(plan?.title, statement);
+  }
+  assert.deepEqual(importFix('main.ts', 'increase()', 'increase', [['calc.ts', 'export type { increase };']]), []);
+  assert.deepEqual(importFix('main.js', 'plus()', 'plus', [['calc.js', 'function plus(){} export {plus as increase};']]), []);
+});
+
+test('auto-imports use the uniquely pinned package entry point and ignore other vendor files', () => {
+  const sources: [string, string][] = [
+    ['vendor/@lib/stats/1.0.0/index.js', 'export function increase() {}'],
+    ['vendor/@lib/stats/2.0.0/index.js', 'export function increase() {}'],
+    ['vendor/@lib/stats/2.0.0/private.js', 'export function increase() {}'],
+  ];
+  assert.deepEqual(importFix('app.ts', 'increase()', 'increase', sources), []);
+  const lock: [string, string] = ['omi.lock.json', '{"packages":{"@lib/stats":"2.0.0"}}'];
+  const plans = importFix('app.ts', 'increase()', 'increase', [lock, ...sources]);
+  assert.deepEqual(plans.map(plan => plan.title), ['import { increase } from "@lib/stats";']);
+  assert.deepEqual(importFix('app.ts', 'increase()', 'increase',
+    [lock, ...sources, ['vendor/@lib/stats/2.0.0/index.ts', 'export function increase() {}']]), []);
+  const text = 'import inc from "./calc";\nincrease()';
+  const [alias] = importFix('app.js', text, 'increase', [['calc.js', 'export default function increase() {}']]);
+  assert.equal(editedSource(text, alias!.edits), 'import inc from "./calc";\ninc()');
+});
+
+for (const [ext, library, body, name, existing, directive, aliasStart, replacement] of [
+  ['c', 'calc.h', 'int increase(int x);', 'increase', '#include <stdio.h> // untouched\n', '#include "calc.h"',
+    '#include "calc.h"\n#define inc increase\n', 'inc'],
+  ['cpp', 'calc.hpp', 'namespace calc {\nint increase(int);\n}', 'increase', '#include <vector>\n', '#include "calc.hpp"',
+    '#include "calc.hpp"\nnamespace ops = calc;\n', 'ops::increase'],
+  ['java', 'lib/Calc.java', 'package lib;\npublic class Calc { public static int increase(int x){return x+1;} }', 'increase',
+    'package app;\nimport java.util.List;\n', 'import static lib.Calc.increase;', 'package app;\nimport lib.Calc;\n', 'Calc.increase'],
+  ['cs', 'Calc.cs', 'namespace Lib;\npublic static class Calc { public static int Increase(int x) => x+1; }', 'Increase',
+    'global using System;\nusing System.IO;\n', 'using static Lib.Calc;', 'using Ops = Lib.Calc;\n', 'Ops.Increase'],
+  ['rs', 'calc.rs', 'pub fn increase(x:i32) -> i32 {x+1}', 'increase', 'mod calc;\nuse std::fmt;\n', 'use calc::increase;',
+    'mod calc;\nuse calc::{keep, increase as inc};\n', 'inc'],
+  ['php', 'calc.php', '<?php\nnamespace Lib;\nfunction increase($x) {return $x+1;}', 'increase',
+    "<?php\nnamespace App;\nrequire_once __DIR__ . '/base.php';\n", "require_once __DIR__ . '/calc.php';",
+    "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\increase as inc;\n", 'inc'],
+  ['sh', 'calc.sh', 'increase() { echo "$1"; }', 'increase', '#!/usr/bin/env bash\nsource "./base.sh"\n', 'source "./calc.sh"',
+    'shopt -s expand_aliases\nsource "./calc.sh"\nalias inc=increase\n', 'inc'],
+  ['ps1', 'calc.ps1', 'function Get-Increase { 42 }', 'Get-Increase', 'param([int]$x)\n. "$PSScriptRoot/base.ps1"\n',
+    '. "$PSScriptRoot/calc.ps1"', '. "$PSScriptRoot/calc.ps1"\nSet-Alias -Name Get-Inc -Value Get-Increase\n', 'Get-Inc'],
+  ['rb', 'calc.rb', 'def increase(x)\nx+1\nend', 'increase', "# frozen_string_literal: true\nrequire_relative 'base'\n",
+    "require_relative 'calc.rb'", "require_relative 'calc'\nalias :inc :increase\n", 'inc'],
+  ['jl', 'calc.jl', 'module Calc\nincrease(x) = x+1\nend', 'increase', 'include("base.jl")\n', 'include("calc.jl")',
+    'include("calc.jl")\nimport .Calc as Ops\n', 'Ops.increase'],
+  ['r', 'calc.r', 'increase <- function(x) x+1', 'increase', 'source("base.r")\n', 'source("calc.r")',
+    'source("calc.r")\ninc <- increase\n', 'inc'],
+  ['lua', 'calc.lua', 'local M = {}\nfunction M.increase(x) return x+1 end\nreturn M', 'increase',
+    'local lib = require("./base.lua")\n', 'local increase = require("./calc.lua").increase',
+    'local ops = require("./calc.lua")\n', 'ops.increase'],
+  ['sql', 'schema.sql', 'CREATE TABLE increases(id INTEGER);', 'increases', '-- header\n-- omi:include ./base.sql\n',
+    '-- omi:include ./schema.sql', '-- omi:include ./schema.sql\nSELECT * FROM increases AS i WHERE ', 'i'],
+] as const) {
+  test('leading import blocks and alias reuse in .' + ext, () => {
+    const libs: [string, string][] = [[library, body]];
+    for (const suggest of [false, true]) {
+      const prefix = ext === 'sql' ? 'SELECT * FROM ' : '';
+      const word = suggest ? name.slice(0, 5) : name;
+      const source = existing + prefix + word;
+      const add = importFix('main.' + ext, source, word, libs, suggest).find(plan => plan.title === (suggest ? name : directive));
+      assert.ok(add, 'extend ' + ext);
+      const qualified = ext === 'cpp' ? 'calc::' : ext === 'php' ? '\\Lib\\' : ext === 'jl' ? 'Calc.' : '';
+      assert.equal(editedSource(source, add.edits), existing + directive + '\n' + prefix + qualified + name);
+      const suffix = ext === 'sql' ? '.id > 1' : '';
+      const withAlias = aliasStart + word + suffix;
+      const [reuse] = importFix('main.' + ext, withAlias, word, libs, suggest);
+      assert.ok(reuse, 'alias ' + ext);
+      assert.equal(reuse.edits.length, 1);
+      assert.equal(editedSource(withAlias, reuse.edits), aliasStart + replacement + suffix);
+    }
+  });
+}
+
+test('flat grouped imports retain their existing aliases, comments and indentation', () => {
+  for (const [ext, lib, body, before, expected] of [
+    ['rs', 'calc.rs', 'pub fn increase() {}', 'mod calc;\nuse calc::{\n    keep as k, // kept\n};\n',
+      'mod calc;\nuse calc::{\n    increase,\n    keep as k, // kept\n};\n'],
+    ['php', 'calc.php', '<?php namespace Lib; function increase() {}', "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\{keep as k};\n",
+      "<?php\nrequire_once __DIR__ . '/calc.php';\nuse function Lib\\{increase, keep as k};\n"],
+    ['jl', 'calc.jl', 'module Calc\nincrease(x) = x+1\nend', 'include("calc.jl")\nusing .Calc: keep as k\n',
+      'include("calc.jl")\nusing .Calc: increase, keep as k\n'],
+  ] as const) {
+    for (const suggest of [true, false]) {
+      const word = suggest ? 'incr' : 'increase';
+      const suffix = ext === 'php' ? '(1);' : '(1)';
+      const text = before + word + suffix;
+      const [plan] = importFix('main.' + ext, text, word, [[lib, body]], suggest);
+      assert.ok(plan, ext);
+      assert.equal(editedSource(text, plan.edits), expected + 'increase' + suffix);
+    }
+  }
+});
+
+test('alias guards ignore shadowed and competing bindings, inactive Bash aliases and other SQL scopes', () => {
+  const lua: [string, string][] = [['calc.lua', 'return { increase = 1 }']];
+  for (const header of ['local ops = require("calc")\nlocal ops = 1',
+    'local ops = require("calc")\nlocal ops = require("other")',
+    'local a = require("calc")\nlocal b = require("calc")']) {
+    assert.deepEqual(importFix('app.lua', header + '\nincrease', 'increase', lua), []);
+  }
+  assert.deepEqual(importFix('app.sh', 'source "./calc.sh"\nalias inc=increase\nincrease', 'increase',
+    [['calc.sh', 'increase(){ true; }']]), []);
+  for (const sql of ['SELECT * FROM increases AS i; SELECT increases.id FROM other',
+    'SELECT * FROM increases a JOIN increases b ON increases.id=b.id',
+    'SELECT * FROM increases AS a WHERE EXISTS (SELECT increases.id FROM other)',
+    'SELECT * FROM increases WHERE increases.id=1', "SELECT 'increases.id' FROM increases AS i"]) {
+    const from = sql.indexOf('increases.id');
+    const { files } = project(['main.sql', sql]);
+    assert.deepEqual(codeActions({ files, action: 'quick', from, to: from }), []);
+  }
+});
+
+test('direct Lua fields and Rust module aliases reuse the original binding', () => {
+  for (const [main, lib, body, start, replacement] of [
+    ['main.lua', 'calc.lua', 'return { increase = 1 }', 'local inc=require("calc").increase\n', 'inc'],
+    ['main.lua', 'calc.lua', 'return { increase = 1 }', 'local ops=require("calc")\nlocal inc=ops.increase\n', 'inc'],
+    ['main.rs', 'calc.rs', 'pub fn increase() {}', 'mod calc;\nuse calc as ops;\n', 'ops::increase'],
+  ] as const) {
+    const source = start + 'increase';
+    const [plan] = importFix(main, source, 'increase', [[lib, body]]);
+    assert.ok(plan, start);
+    assert.equal(editedSource(source, plan.edits), start + replacement);
+  }
+});
+
+for (const [main, code, target, body, runtime] of [
+  ['app.py', 'part = "calc"\nops = importlib.import_module(f"pkg.{part}")', 'pkg/calc.py', 'n = 1', '__import__(input())'],
+  ...['js', 'ts', 'jsx', 'tsx'].map(ext => ['app.' + ext, 'const part = "calc"; const ops = await import(\x60./lib/\x24{part}\x60);',
+    'lib/calc.' + ext, 'export const n = 1;', 'require(getPath());']),
+  ['app.c', '#define HEADER "calc.h"\n#include HEADER\n', 'calc.h', 'int n;', '#include RUNTIME_HEADER\n'],
+  ['app.cpp', '#define HEADER "lib/calc.hpp"\n#include HEADER\n', 'lib/calc.hpp', 'int n;', 'dlopen(path, 1);'],
+  ['Main.java', 'class Main { void f() { Class.forName("pkg." + "Calc"); } }', 'src/Calc.java', 'package pkg; public class Calc {}', 'Class.forName(args[0]);'],
+  ['Main.cs', 'const string part = "Calc";\nType.GetType("Lib." + part);', 'src/Calc.cs', 'namespace Lib; public class Calc {}', 'Assembly.Load(name);'],
+  ['main.go', 'package main\nimport (\n ops "studio/calc"\n)\nfunc main(){}', 'calc/lib.go', 'package calc\nfunc Add(){}', 'plugin.Open(os.Getenv("MOD"))'],
+  ['main.rs', 'include!(concat!("lib/", "calc.rs"));', 'lib/calc.rs', 'pub fn f() {}', 'include!(env!("FILE"));'],
+  ['main.php', '<?php\n$part = "calc";\nrequire_once __DIR__ . "/" . $part . ".php";', 'calc.php', '<?php function f() {}', '<?php require_once getenv("LIB");'],
+  ['app.rb', 'part = "calc"\nrequire_relative "lib/#{part}"', 'lib/calc.rb', 'n = 1', 'require_relative ENV["MOD"]'],
+  ['app.jl', 'part = "calc.jl"\ninclude(joinpath(@__DIR__, "lib", part))', 'lib/calc.jl', 'n = 1', 'include(readline())'],
+  ['app.sh', 'base="./lib"\nsource "$base/calc.sh"', 'lib/calc.sh', 'n=1', 'source "$RUNTIME"'],
+  ['app.ps1', '$name = "calc.ps1"\n. (Join-Path $PSScriptRoot $name)', 'calc.ps1', '$n = 1', '. $env:MODULE'],
+  ['app.lua', 'local part = "calc"\nlocal ops = require("./lib/" .. part)', 'lib/calc.lua', 'return {}', 'require(get_name())'],
+  ['app.r', 'part <- "calc"\nsource(paste0(part, ".r"))', 'calc.r', 'n <- 1', 'source(readline())'],
+  ['app.sql', "ATTACH DATABASE 'calc' || '.db' AS local;", 'calc.db', '', 'ATTACH DATABASE ? AS local;'],
+] as [string, string, string, string, string][]) {
+  test('computed project imports and runtime-only sites in ' + main, () => {
+    const input = project([main, code], [target, body]);
+    const reports = analyzeProject(input);
+    const first = reports[0]!;
+    assert.deepEqual(first.links, [1], JSON.stringify(first));
+    const site = first.discoveries?.[0];
+    assert.equal(site?.state, 'resolved', JSON.stringify(first));
+    assert.deepEqual(site?.targets, [1]);
+    assert.deepEqual(readProject(reports, input.files, false), reports);
+    assert.ok(code.slice(site!.from, site!.to).length);
+    const unknown = analyzeProject(project([main, runtime], [target, body]))[0]!;
+    assert.deepEqual(unknown.links, []);
+    assert.equal(unknown.discoveries?.[0]?.state, 'runtime', JSON.stringify(unknown));
+  });
+}
+
+test('computed alternatives stay separate from confirmed links and respect package pins', () => {
+  const input = project(['app.ts', 'const flag = env(); const m = import(flag ? "./a" : "./b");'],
+    ['a.ts', ''], ['b.ts', '']);
+  const reports = analyzeProject(input);
+  const item = reports[0]!.discoveries![0]!;
+  assert.equal(item.state, 'possible');
+  assert.deepEqual(item.targets, [1, 2]);
+  assert.deepEqual(reports[0]!.links, []);
+  assert.ok(dependencyImpact(reports).incomplete);
+  item.targets.push(5);
+  assert.equal(readProject(reports, input.files, false), undefined);
+  const pins = project(['app.js', 'const lib = "math"; require(lib);'],
+    ['omi.lock.json', '{"packages":{"math":"2.0.0"}}'], ['vendor/math/1.0.0/index.js', ''], ['vendor/math/2.0.0/index.js', '']);
+  assert.deepEqual(analyzeProject(pins)[0]!.links, [3, 1]);
+});
+
+test('computed imports ignore comments, JSX text, regex and shadowed or reassigned paths', () => {
+  const input = project(['main.tsx', 'const a = /require(foo)/; const b = <div>import(foo)</div>; // import(foo)\nconst c = "require(foo)";']);
+  assert.equal(analyzeProject(input)[0]!.discoveries, undefined);
+  for (const [file, code] of [
+    ['main.py', 'lib = "calc"\nlib = input()\n__import__(lib)'],
+    ['main.py', 'lib = "calc"\ndef f(lib): return __import__(lib)'],
+    ['main.py', 'lib = "calc"\nlib += input()\n__import__(lib)'],
+    ['main.py', 'if flag:\n    lib = "calc"\n__import__(lib)'],
+    ['main.js', 'const lib = "./calc"; function f(lib){ return import(lib); }'],
+    ['main.lua', 'local name="calc"\nname = next()\nrequire(name)'],
+  ] as const) {
+    const report = analyzeProject(project([file, code], ['calc.' + file.split('.')[1], '']))[0]!;
+    assert.deepEqual(report.links, []);
+    assert.equal(report.discoveries?.[0]?.state, 'runtime');
+  }
+  const rust = project(['lib.rs', '#[path = "real.rs"]\nmod calc;'], ['real.rs', ''], ['calc.rs', '']);
+  assert.deepEqual(analyzeProject(rust)[0]!.links, [1]);
+});
+
+test('computed imports retain their budget after literal require calls and read typed constants', () => {
+  const input = project(['app.ts', 'require("./util");\n'.repeat(70) + 'const name: string = "./calc";\nimport(name);'],
+    ['util.ts', ''], ['calc.ts', '']);
+  const report = analyzeProject(input)[0]!;
+  assert.equal(report.truncated, false);
+  assert.deepEqual(report.links, [1, 2]);
+  assert.equal(report.discoveries?.length, 1);
+});
+
+test('computed path fragments expose bounded choices without inventing a dependency', () => {
+  const input = project(['main.js', 'const m = import(\x60./plugins/\x24{lang}.js\x60);'],
+    ['plugins/en.js', ''], ['plugins/hu.js', ''], ['plugins/sub/fr.js', ''], ['other.js', '']);
+  const report = analyzeProject(input)[0]!;
+  assert.deepEqual(report.links, []);
+  assert.equal(report.discoveries![0]!.state, 'possible');
+  assert.deepEqual(report.discoveries![0]!.targets, [1, 2]);
+  const missing = project(['lib/a.lua', 'local x = require("../../" .. "secret")'], ['secret.lua', '']);
+  assert.equal(analyzeProject(missing)[0]!.discoveries![0]!.state, 'unmatched');
+  const many = analyzeProject(project(['app.js', 'import(unknown);\n'.repeat(80)]))[0]!;
+  assert.equal(many.truncated, true);
+  assert.equal(many.discoveries?.length, 64);
+});
+
+test('computed imports reuse direct module bindings, avoid duplicate loads and block unsafe renames', () => {
+  for (const [main, lib, body, start] of [
+    ['main.js', 'calc.js', 'export function increase() {}', 'const ops = await import("./" + "calc");\n'],
+    ['main.ts', 'calc.ts', 'export function increase() {}', 'const lib = "./calc";\nconst ops = require(lib);\n'],
+    ['main.py', 'calc.py', 'def increase(): pass', 'part = "calc"\nops = importlib.import_module(part)\n'],
+    ['main.lua', 'calc.lua', 'return { increase = 1 }', 'local part = "calc"\nlocal ops = require("./" .. part)\n'],
+  ] as const) {
+    for (const suggest of [false, true]) {
+      const word = suggest ? 'incr' : 'increase';
+      const source = start + word;
+      const [plan] = importFix(main, source, word, [[lib, body]], suggest);
+      assert.ok(plan, main);
+      assert.equal(editedSource(source, plan.edits), start + 'ops.increase');
+    }
+  }
+  assert.deepEqual(importFix('main.r', 'source(paste0("calc",".r"))\nincrease', 'increase',
+    [['calc.r', 'increase <- function(x) x+1']]), []);
+  const cycle = project(['app.js', 'import("./" + "calc")'], ['calc.js', 'import "./app.js"']);
+  const reports = analyzeProject(cycle);
+  assert.equal(reports[0]!.issues[0]?.rule, 'cycle');
+  assert.deepEqual(repairOptions(cycle.files, reports)(reports[0]!.issues[0]!), []);
+  assert.ok(readProject(reports, cycle.files, false));
+  assert.equal(planRename(project(['new.js', ''], ['app.js', 'import("./" + "calc")']).files, 'calc.js'), 'unsupported');
+});
+
+test('complex import groups resolve all local declarations without fetching external libraries', () => {
+  for (const [file, code, a, b, body] of [
+    ['Main.java', 'package app; import lib.*;', 'One.java', 'Two.java', 'package lib;'],
+    ['Main.cs', 'using Lib;', 'One.cs', 'Two.cs', 'namespace Lib;'],
+    ['main.go', 'package main\nimport "studio/lib"', 'lib/one.go', 'lib/two.go', 'package lib'],
+  ] as const) {
+    const report = analyzeProject(project([file, code], [a, body], [b, body]))[0]!;
+    assert.deepEqual(report.links, [1, 2]);
+  }
 });

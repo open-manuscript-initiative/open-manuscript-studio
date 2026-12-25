@@ -1,3 +1,5 @@
+import { importLanguages } from '../../../../scripts/code-tools/importNames.mjs';
+import type { ImportRun } from './importSamples';
 import { readBoundedResponseBlob } from '../../../services/boundedResponseBlob';
 import { checkedRename, renameLanguages, validRename } from '../../../../scripts/code-tools/project-lsp/rename.mjs';
 import { packageLanguages } from '../../../../scripts/code-tools/project-lsp/packages.mjs';
@@ -8,7 +10,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; observationServers?: string[] };
+export type Pairing = { key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -30,17 +32,18 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, imageId, servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, observationServers = [] } = await request(key, { action: 'probe' }, signal);
+  const { version, imageId, servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
   if (version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
       !valid(renameServers) || !renameServers.every(id => servers.includes(id) && renameLanguages.includes(id)) ||
       !projectServers.every(id => servers.includes(id)) || !valid(typeServers) ||
       !typeServers.every(id => projectServers.includes(id)) || !valid(observationServers) ||
+      !valid(imports) || !imports.every(id => importLanguages.includes(id)) ||
       !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, imageId, servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, imageId, servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 // All results must belong to the image admitted by the source-free probe.
@@ -220,4 +223,16 @@ export async function observeTools(tools: Toolchain, position: number, signal: A
     hint = { name, types: [...seen], after, until, members: [...new Set<string>(members)] };
   }
   return { status, name, ...(hint && { hint }), line: source.slice(0, start).split('\n').length, types: samples, truncated };
+}
+
+export async function observeImports(tools: Toolchain, signal: AbortSignal): Promise<ImportRun> {
+  const entry = tools.files[0];
+  const files = sources(tools.files);
+  if (!entry || !files || !tools.pairing.importLanguages?.includes(entry.language)) return { status: 'unavailable' };
+  const { runtimeSites, readImports } = await import('./importSamples');
+  const plan = runtimeSites(entry);
+  if (!plan.sites.length) return { status: 'unsupported' };
+  signal.throwIfAborted();
+  const data = await pairedRequest(tools.pairing, { action: 'imports', language: entry.language, files, sites: plan.sites }, signal);
+  return readImports(tools.files, plan, data);
 }
