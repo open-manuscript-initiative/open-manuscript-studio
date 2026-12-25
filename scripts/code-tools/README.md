@@ -12,15 +12,15 @@ node scripts/code-tools/smoke.mjs
 node scripts/code-tools/bridge.mjs https://studio.openmanuscript.org
 ```
 
-The smoke check starts real containers for 13 multi-file examples and checks all 19 runnable language modes for language server support. Every multi-file run example must print 42. A separate smoke check observes two runtime types in each of seven language modes. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
+The smoke check starts real containers for 13 multi-file examples and checks all 19 runnable language modes for language server support. Every multi-file run example must print 42. A separate smoke check observes two runtime types in each of seven language modes. A previous version of the image can still run C, C++, Rust and Julia. To enable the extra runtimes, rebuild with the same tag from the current checkout, run the smoke check, restart the bridge, disconnect in Studio and pair again. The editor checks the image’s capabilities before sending any source for execution.
 
 The bridge uses the local Docker socket on Linux and the Docker named pipe on Windows. Set `DOCKER_HOST` to the local Unix socket if it lives elsewhere, for example `unix:///run/user/1000/docker.sock` with rootless Docker. Remote TCP daemons are rejected.
 
 Use the exact origin shown in **Local tools** for your installation, for example `http://localhost:5173` for local development. Use only a trusted Studio installation. The browser or webview must permit requests to `http://127.0.0.1:39761`. A browser may ask for local network access. The bridge only listens on IPv4 loopback. Keep the terminal open.
 
-1. Open **Local tools** in the editor and paste the pairing key from this terminal. Click **Connect**. Pairing sends a capability probe without source files.
+1. Open **Local tools** in the editor and paste the pairing key from this terminal. Click **Connect**. Pairing sends a capability probe without source files. The bridge resolves the fixed local tag to an immutable Docker image ID, pins that ID for the session, and reports it with successful responses. A rebuilt tag does not change the running session; restart and pair again. Older bridges without image identification must be updated.
 2. Open the entry file and check every other source or header needed for this operation. Each new editor buffer starts with only its active file selected. Review unsaved edits as well.
-3. Choose **Run locally** or press Ctrl/⌘+Enter. **Stop** cancels the request. Successful output uses the editor's existing result controls. Selected siblings count as inputs even if the program never reads them.
+3. Choose **Run locally** or press Ctrl/⌘+Enter. **Stop** cancels the request. Successful output uses the editor's existing result controls. Selected siblings count as inputs even if the program never reads them. Linked visual results retain the image ID in the existing run record; older tag-only records remain readable but are marked outdated. The ID is local runtime provenance, not a signature, registry digest or proof of a trusted build.
 4. For a registered language, choose **Inspect at cursor** for symbol information, definitions in the selection and available diagnostics. Enable **Use LSP on Ctrl+Space** for explicit completion. Ordinary typing uses the built-in editor. Diagnostics are a snapshot of notifications received during the lookup. Some servers may still be analysing files when it finishes.
 5. **Disconnect** or close the editor to forget the key in Studio. Stop the bridge with Ctrl+C to invalidate the key. A restart prints a new one.
 
@@ -214,7 +214,7 @@ Set `OMI_NATIVE_TYPE_TESTS=1` for the additional runtime tests with the fixed fi
 
 Keep the pairing key private. Anyone with the key and local access can submit jobs while the bridge is running. Run code you trust. Containers share the Docker host's kernel and are not a guarantee against malicious programs. Use a current Docker installation, preferably rootless.
 
-The bridge accepts up to two concurrent jobs. Each uses the named local image with networking disabled, no host directory mount, a read-only root, temporary work and scratch space, a non-root user, dropped capabilities, 2 CPUs, 1 GiB memory and 128 processes. Allow 30 seconds for compilation and execution and 45 seconds for a language request. Output is capped at 64 KiB. Select up to 256 files, 256 KiB each, 4 MiB total, within the editor's path and request limits. Hidden paths and traversal are rejected. Only file names, text, language and the operation with any needed cursor position are sent to the local tools.
+The bridge accepts up to two concurrent jobs. Each uses the pinned local image ID with networking disabled, no host directory mount, a read-only root, temporary work and scratch space, a non-root user, dropped capabilities, 2 CPUs, 1 GiB memory and 128 processes. Allow 30 seconds for compilation and execution and 45 seconds for a language request. Output is capped at 64 KiB. Select up to 256 files, 256 KiB each, 4 MiB total, within the editor's path and request limits. Hidden paths and traversal are rejected. Only file names, text, language and the operation with any needed cursor position are sent to the local tools.
 
 ## Add or replace a language server
 

@@ -20,6 +20,7 @@ interface Run {
   measurements?: Result['measurements'];
   project?: Job['project'];
   inputs?: string[];
+  imageId?: string;
   doc: Text;
   language: CodeLanguage;
   status: Status;
@@ -28,7 +29,7 @@ interface Run {
 
 export function useLocalRun(
   doc: Text, draftLanguage: CodeLanguage, copy: ReturnType<typeof codeEditorCopy>,
-  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) => void,
+  locale: string, insertOutput?: (output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[], imageId?: string) => void,
   destination?: CodeTarget, rerun = false, files?: SourceUnit[],
   review?: { label: string; open: (sources: SourceUnit[], output: string, inputs: string[]) => void },
   allowPublication = true, external?: Toolchain, openTools?: () => void,
@@ -63,7 +64,7 @@ export function useLocalRun(
 
   const dev = development(locale);
   const stats = result?.measurements;
-  const publish = (status: Status, output = '', inputs?: string[], measurements?: Result['measurements']) => setLast({ tools, measurements, doc, language, status, output, project, inputs });
+  const publish = (status: Status, output = '', inputs?: string[], measurements?: Result['measurements'], imageId?: string) => setLast({ tools, measurements, doc, language, status, output, project, inputs, imageId });
   function stop() {
     active.current?.abort();
     active.current = null;
@@ -84,7 +85,7 @@ export function useLocalRun(
         : canRun(language) ? await runLocalSource(language, entry?.source ?? doc.toString(), signal, compiled, () => publish('running'), project, false, false, 0, measure)
         : { status: 'unavailable' as const };
       if (!signal.aborted) publish(result.status, 'output' in result ? result.output : '', 'inputs' in result ? result.inputs : undefined,
-        'measurements' in result ? result.measurements : undefined);
+        'measurements' in result ? result.measurements : undefined, 'imageId' in result ? result.imageId : undefined);
     } catch {
       if (!signal.aborted) publish('unavailable');
     } finally {
@@ -172,8 +173,8 @@ export function useLocalRun(
         {result.status === 'done' && result.output.trim()
           ? <OutputView output={result.output} language={language} locale={locale} copy={copy}
               runText={!preview && allowPublication ? () => JSON.stringify([language, doc.toString(),
-                project?.map(file => [file.name, file.language, file.source]), result.inputs ?? [], result.output]) : undefined}
-              insert={!preview && insertOutput ? (output, both, id, link) => insertOutput(output, both, id, link, result.inputs) : undefined}
+                project?.map(file => [file.name, file.language, file.source]), result.inputs ?? [], result.output, ...(result.imageId ? [result.imageId] : [])]) : undefined}
+              insert={!preview && insertOutput ? (output, both, id, link) => insertOutput(output, both, id, link, result.inputs, result.imageId) : undefined}
               destination={preview ? undefined : destination} />
           : result.output && <pre tabIndex={0}>{result.output}</pre>}
       </section>

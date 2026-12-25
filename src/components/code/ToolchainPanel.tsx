@@ -84,6 +84,7 @@ export function ToolchainPanel({ navigation, tools, files, selected, lang, busy,
       <strong>{copy.connected}</strong>
       <button type="button" onClick={() => pair()}>{copy.disconnect}</button>
       <p>{copy.privacy}</p>
+      <code className="code-run-inputs" title={tools.pairing.imageId}>{tools.pairing.imageId}</code>
       <code>{tools.files[0]!.name}</code>
       {rebuild ? <div role="alert"><p>{copy.rebuild}</p><pre>{build}</pre></div> : runtime && <>
         <p>{runtime}</p>

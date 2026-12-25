@@ -1,14 +1,14 @@
 import { readBoundedResponseBlob } from '../../../services/boundedResponseBlob';
 import { checkedRename, renameLanguages, validRename } from '../../../../scripts/code-tools/project-lsp/rename.mjs';
 import { packageLanguages } from '../../../../scripts/code-tools/project-lsp/packages.mjs';
-import { toolRuntimes } from '../../../model/runRecord';
+import { toolRuntimes, validToolImage } from '../../../model/runRecord';
 import { validInputs, validProjectPath, type CodeLanguage } from '../../../model/codeFiles';
 import { withinBudget, type ProjectFile } from '../checks/project';
 import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { key: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; observationServers?: string[] };
+export type Pairing = { key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -30,17 +30,26 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, observationServers = [] } = await request(key, { action: 'probe' }, signal);
+  const { version, imageId, servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
-  if (version !== 1 || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
+  if (version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
       !valid(renameServers) || !renameServers.every(id => servers.includes(id) && renameLanguages.includes(id)) ||
       !projectServers.every(id => servers.includes(id)) || !valid(typeServers) ||
       !typeServers.every(id => projectServers.includes(id)) || !valid(observationServers) ||
       !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, imageId, servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+}
+
+// All results must belong to the image admitted by the source-free probe.
+async function pairedRequest(pairing: Pairing, message: object, signal: AbortSignal): Promise<Reply> {
+  const data = await request(pairing.key, message, signal);
+  if (data.imageId === pairing.imageId && validToolImage(data.imageId)) return data;
+  // Host failures can be reported without an image, but never carry results.
+  if (data.imageId === undefined && (data.status === 'timeout' || data.status === 'unavailable')) return { status: data.status };
+  throw Error('Local tool identity changed; restart and pair again');
 }
 
 export function sources(files: ProjectFile[]) {
@@ -59,12 +68,12 @@ export async function runTools(tools: Toolchain, language: CodeLanguage, signal:
   const files = sources(tools.files);
   if (!files) return { status: 'tooLarge' };
   if (!compiledLanguages.includes(language) || !tools.pairing.compilers.includes(language) || tools.files[0]?.language !== language) return { status: 'unavailable' };
-  const response = await request(tools.pairing.key, { action: 'run', language, files }, signal);
+  const response = await pairedRequest(tools.pairing, { action: 'run', language, files }, signal);
   if (response.status === 'timeout') return { status: 'timeout' };
   const result = decodeResult(response);
   if (!result) return { status: 'unavailable' };
   // Record exactly the additional files exposed to the guest, including headers.
-  return { status: result.status, output: result.output,
+  return { status: result.status, output: result.output, imageId: tools.pairing.imageId,
     ...(result.status === 'done' && files.length > 1 && { inputs: files.slice(1).map(file => file.name) }) };
 }
 
@@ -73,7 +82,7 @@ async function lsp(tools: Toolchain, action: 'complete' | 'inspect' | 'reference
   const language = tools.files[0]?.language;
   if (!files || !language || !tools.pairing.servers.includes(language) || !Number.isSafeInteger(position) ||
       position < 0 || position > files[0]!.source.length) throw Error('Invalid request');
-  const data = await request(tools.pairing.key, { action, language, files, position }, signal);
+  const data = await pairedRequest(tools.pairing, { action, language, files, position }, signal);
   if (action === 'references' && data.status === 'unsupported') return data;
   if (data.status !== 'done') throw Error('Language server unavailable');
   return data;
@@ -161,7 +170,7 @@ export async function renameTools(tools: Toolchain, project: ProjectFile[], posi
   const indices = tools.files.map(file => project.indexOf(file));
   if (!files || indices[0] !== 0 || indices.includes(-1) || !Number.isSafeInteger(position) ||
       position < 0 || position > files[0]!.source.length) return null;
-  const data = await request(tools.pairing.key, { action: 'rename', language, files, position, next }, signal);
+  const data = await pairedRequest(tools.pairing, { action: 'rename', language, files, position, next }, signal);
   if (signal.aborted || data.status !== 'done' || data.truncated) return null;
   const edits = checkedRename(language, files, position, next, data.edits);
   if (!edits) return null;
@@ -182,7 +191,7 @@ export async function observeTools(tools: Toolchain, position: number, signal: A
       source === undefined || !Number.isSafeInteger(position) || position < 0 || position > source.length ||
       /[\uDC00-\uDFFF]/.test(source.charAt(position))) throw Error('Invalid observation');
   const { status, name, position: start, types, truncated, hints } =
-    await request(tools.pairing.key, { action: 'observe', language, files, position, completion: true }, signal);
+    await pairedRequest(tools.pairing, { action: 'observe', language, files, position, completion: true }, signal);
   if (status === 'unsupported' || status === 'timeout' || status === 'failed') return { status };
   if (status !== 'done' || typeof name !== 'string' || !/^\$?[\p{L}_][\p{L}\p{M}\p{N}_]{0,95}$/u.test(name) ||
       typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0 || !source.startsWith(name, start) ||

@@ -3,7 +3,7 @@ import { runBoundedLocalWorker, type LocalWorkerPort } from '../../../services/b
 import { prepare } from './prepare';
 import { decodeResult, maxSource, timeLimit, type Job, type Result, type Runnable } from './protocol';
 
-export type LocalOutcome = Result | { status: 'unavailable' | 'timeout' | 'tooLarge' };
+export type LocalOutcome = (Result & { imageId?: string }) | { status: 'unavailable' | 'timeout' | 'tooLarge' };
 export type ModuleCache = { current: Pick<Job, 'language' | 'module'> | null };
 
 // Reuse only compiled instructions. Every execution gets a fresh bounded worker.

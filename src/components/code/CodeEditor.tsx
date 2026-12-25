@@ -723,10 +723,10 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     finally { setBusy(false); }
   }
 
-  function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[]) {
+  function insertOutput(output: CodeOutput, includeSource: boolean, refreshId?: string, linkSource?: boolean, inputs?: string[], imageId?: string) {
     const base = digest ?? sourceDigest(language, doc.toString());
     const run = { inputs, runDigest: runDigest(base, inputs, project),
-      runRecord: typeof output === 'string' ? undefined : runRecord(language, sourceName ?? name, base, inputs, project) };
+      runRecord: typeof output === 'string' ? undefined : runRecord(language, sourceName ?? name, base, inputs, project, imageId) };
     if (!destination?.apply(includeSource
       ? { kind: 'both', ...run, output, refreshId, linkSource, sourceName, hideFromPublication, text: doc.toString(), language }
       : { kind: 'output', ...run, output, refreshId, linkSource })) {
