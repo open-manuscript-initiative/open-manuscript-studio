@@ -124,7 +124,7 @@ The analyzer tracks simple field assignments, constant keys and nested records. 
 
 ### Tracing dynamic import requests
 
-Rebuild the image, restart the bridge and pair again. Open the entry file, select its dependencies in **Local tools** and choose **Run and trace imports**. Run only trusted source. The explicit `imports` action runs a temporary copy in a fresh container with the same network, filesystem and time limits as a normal run. The ordinary Run button and language services never start this action. The smoke check includes one real import request example for each of the 19 modes.
+Rebuild the image, restart the bridge and pair again. Open the entry file, select its dependencies in **Local tools** and choose **Run and trace imports**. Run only trusted source. The explicit `imports` action runs a temporary copy in a fresh container with the same network, filesystem and time limits as a normal run. The ordinary Run button and language services never start this action. The smoke check exercises all 19 modes and eight additional import forms.
 
 The active file supplies the probe sites. Other checked files are available to the program. The guest records string arguments before the loader runs. For example, two calls with the same name at one site count twice even if a module is cached. An unvisited branch contributes nothing. A failed program can still report attempted imports. Select a row to highlight its expression or a file button to inspect a possible local match. The source and selection must still match the request. Samples are advisory and never authorize a load, change the static graph or enter published output.
 
@@ -132,13 +132,19 @@ The active file supplies the probe sites. Other checked files are available to t
 | --- | --- |
 | JavaScript, TypeScript, JSX, TSX | Dynamic `import()` and `require()` with Node.js and per-file esbuild transforms |
 | Python | `importlib.import_module`, `__import__` with CPython |
-| C, C++, Rust, Go | `dlopen` with C strings, simple Rust `CString.as_ptr()` arguments, `plugin.Open` in Go |
-| Java, C# | `Class.forName`, `loadClass`, `Type.GetType`, assembly names and paths |
-| PHP, Ruby, Bash, PowerShell | File inclusion, `require_relative`, `source`, dot sourcing, simple `Import-Module` paths |
-| Julia, R, Lua | `include`, `source`, `require`, `dofile`, `loadfile` |
+| C, C++, Rust, Go | `dlopen` with C strings, Rust `dlopen` and `dlmopen` with `CString.as_ptr()`, Go `plugin.Open` including package aliases |
+| Java, C# | `Class.forName`, `loadClass`, `Type.GetType`, string paths and `AssemblyName` objects, including named arguments |
+| PHP, Ruby, Bash, PowerShell | Parenthesized includes, Ruby `require_relative` and `Kernel.load`, `source`, dot sourcing and `Import-Module -Name` with switches |
+| Julia, R, Lua | `Base.include(module, path)`, `source(file=...)`, `sys.source`, `require`, `dofile`, `loadfile` |
 | SQL | SQLite `ATTACH` expressions and attempted `load_extension` calls. Native extensions stay disabled. |
 
 The browser's normal runners are unchanged. Compiler directives such as Rust `include!` and preprocessor includes remain static. The image does not install project packages. In particular Go plugins may fail to load in the offline toolchain. Instrumentation, shell scope, loader overrides and redirected streams can affect results. A program can imitate or suppress samples. The response carries site numbers, bounded names and counts, without a console transcript. It is limited to 64 sites, 512 UTF-16 units per expression, 255 per name, 64 site/name pairs, 256 samples and the existing 64 KiB output budget. Names can contain program data. Paths outside the project root beginning with a slash, URLs and unsupported characters are filtered.
+
+#### Running the native import tests
+
+For a developer machine with the toolchain already installed, `npm run test:native-imports` runs the 27 fixed examples directly in temporary directories. This is an explicit host test. Use a trusted checkout. It runs the editor’s argument selection, the guest and the response checks in sequence. The regular continuous suite checks argument selection without requiring all these tools.
+
+Use Linux with glibc, Node.js 24, the root npm dependencies, Python 3, GCC, G++, Rust, Go 1.24 or newer, a JDK targeting Java 17, .NET SDK 10 with `DOTNET_ROOT` set, PHP, Ruby, Bash, PowerShell, Julia, Rscript and Lua 5.4. The Docker smoke check remains separate and also exercises the container boundary. Rebuild the image, restart the bridge and pair again after updating the guest.
 
 ### Measuring a runtime type
 

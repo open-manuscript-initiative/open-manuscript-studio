@@ -67,7 +67,11 @@ function instrument(language, source, sites, fn, tag) {
     case 'java':
       return code + `\nclass ${fn}{static String path(String p,String v){if(v!=null)System.err.println(p+v);return v;}}\n`;
     case 'csharp':
-      return code + `\nstatic class ${fn}{public static string path(string p,string v){if(v!=null)global::System.Console.Error.WriteLine(p+v);return v;}}\n`;
+      return code + `\nstatic class ${fn}{public static T path<T>(string p,T v){
+  string name = v switch { string s => s, global::System.Reflection.AssemblyName a => a.Name, _ => null };
+  if(name!=null) global::System.Console.Error.WriteLine(p+name);
+  return v;
+}}\n`;
     case 'go':
       return code + `\nfunc ${fn}(p,s string) string { println(p+s); return s }\n`;
     case 'c': case 'cpp':
@@ -88,7 +92,8 @@ export async function observeImports({ language, files, sites }, root, paths, co
   function record(site, raw) {
     if (!Number.isInteger(site) || site < 0 || site >= sites.length || typeof raw !== 'string') return;
     if (++total > 256) { truncated = true; return; }
-    const value = raw.startsWith(root + sep) ? './' + relative(dir, raw) : raw;
+    const path = language === 'powershell' ? raw.replaceAll('\\', '/') : raw;
+    const value = path.startsWith(root + sep) ? './' + relative(dir, path) : path;
     if (!importName(value)) { truncated = true; return; }
     const key = site + ':' + value;
     const row = rows.get(key);

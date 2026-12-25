@@ -552,7 +552,18 @@ for (const name of files) await import(name);
 
 A mérés a harmadik kérésnél is számol, akkor is, ha a modul már a gyorsítótárban van. Az eredmény `./a.ts × 2` és `./b.ts × 1`. Egy sikertelen futásnál a hiba előtt megfigyelt kérések is látszanak. A név azt mutatja, mit kapott a betöltő. Önmagában nem igazolja, hogy a betöltés sikerült. Az eredmény nem módosítja a statikus függőségeket és nem kerül a kéziratba.
 
-A mérés csak az aktív fájl felismert betöltési helyeit követi. A kiválasztott többi fájl elérhető a program számára. A fordítási idejű utasítások, például a C és C++ `#include` vagy a Rust `include!` továbbra is a projektellenőrzéshez tartoznak. Dinamikus könyvtárbetöltésnél a C és C++ `dlopen`, a Rust `dlopen` egyszerű `CString.as_ptr()` alakja és a Go `plugin.Open` kérése is megfigyelhető. Az SQLite-bővítmények betöltése tiltva marad.
+A mérés csak az aktív fájl felismert betöltési helyeit követi. A kiválasztott többi fájl elérhető a program számára. A fordítási idejű utasítások, például a C és C++ `#include` vagy a Rust `include!` továbbra is a projektellenőrzéshez tartoznak. Az SQLite-bővítmények betöltése tiltva marad.
+
+| Nyelv | Összetettebb példa | Mi jelenik meg a listában? |
+| --- | --- | --- |
+| C# | `Assembly.Load(assemblyRef: name)` | Az `AssemblyName` objektum egyszerű neve. |
+| Rust | `dlmopen(0, lib.as_ptr(), 1)` | A `CString` neve a második argumentumból. A mérés nem olvas nyers mutatón keresztül. |
+| Go | `import plug "plugin"` után `plug.Open(name)` | A kért bővítmény neve. Az offline környezetben a tényleges betöltés meghiúsulhat. |
+| Ruby | `Kernel.load(path, true) if ready` | A `path` értéke, ha a feltétel teljesül. |
+| PHP | `include($paths[$i++])` | Az aktuális tömbelem. A mérés közben az index egyszer nő. |
+| R | `source(local=TRUE, file=paths[1])` | A `file` argumentum értéke akkor is, ha másik paraméter előzi meg. |
+| Julia | `Base.include(@__MODULE__, files[1])` | Az utolsó argumentumban megadott fájl neve. |
+| PowerShell | `Import-Module -Name $p -Force` | A `$p` értéke. A többi kapcsoló a parancs része marad. |
 
 A mérés 30 másodpercig, legfeljebb 64 helyen, 256 megfigyelésig és 64 különböző hely–név párosig tart. A bonyolult betöltők, a kihagyott kódágak, a támogatott formátumon kívüli nevek és a program által átirányított hibakimenet hiányos eredményt okozhatnak. A konténer futtatókörnyezete eltérhet a böngészőétől.
 

@@ -10,6 +10,7 @@
     "build:web": "npm run prebuild && npm run bundle:web",
     "bundle:web": "tsc -b && vite build",
     "build:publication-validator": "vite build --config vite.publication-validator.config.ts",
+    "test:native-imports": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/native-imports.test.ts",
     "test:continuous": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/continuous-manuscript-document.test.ts tests/code-editor.test.ts tests/code-authoring-profile.test.ts tests/code-checks.test.ts tests/local-code-execution.test.ts tests/code-tools.test.mjs tests/deferred-editor-selection.test.ts tests/deferred-editor-history.test.ts tests/changed-workspace-references.test.ts tests/empty-heading-deletion.test.ts tests/continuous-deletion.test.ts tests/nonprinting-mark-changes.test.ts tests/recent-local-editor-content-history.test.ts",
     "test:current-study-notes": "node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/current-study-notes.test.ts",
     "test:studio-feedback": "npm --prefix server run test:studio-feedback",
