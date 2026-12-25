@@ -1203,10 +1203,21 @@ A teljes `.omi` csomag feltöltése GitHubra csak privát repository és helyi, 
 
 Kattints a szerkeszthető kéziratszövegbe, majd válaszd a **Munkaterület → LaTeX-forrás** menüpontot. A forrás az aktív szerkesztő tartalmából készül. A jobb oldali kézirat-előnézetben a blokk sorszámára kattintva a megfelelő forrássorhoz ugorhatsz.
 
-- Módosíthatod a bekezdéseket, az első öt címsorszintet (`\section` – `\subparagraph`), a `\textbf`, `\textit`, `\underline` és `\texttt` formázásokat, valamint a `\[ … \]` közé írt, különálló LaTeX-képleteket. Új blokkhoz hagyj egy üres sort.
-- A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek maradjanak változatlanul. A kézirat megőrzi az összetett elemeket, például a jegyzeteket és az ábrákat. A megjegyzéssel jelölt blokkok kimaradnak a fordított PDF-ből. A védett szövegközi elemekből csak a rendelkezésre álló szöveg kerülhet bele.
-- A **.tex törzsszöveg hozzáfűzése** UTF-8 fájlból olvas be egyszerű törzsszöveget. A külső dokumentum preambuluma és a makródefiníciói nem kerülnek át. Az előnézetben ellenőrizd az eredményt. Az **Alkalmazás a kéziratra** egyetlen, visszavonható lépésben írja át a kéziratot. Újranyitáskor a kapcsolt forrás újra a kéziratból készül.
-- Ha időközben változott a kézirat, mentsd a forrásváltozatot külön fájlba, majd olvasd újra a kéziratot. Sérült jelölő vagy ismeretlen szerkezet esetén a visszaírás leáll. A kapcsolt nézet legfeljebb 10 000 blokkot és mintegy kétmillió karaktert kezel.
+Szerkeszthetők a bekezdések, az első öt címsorszint, a kiemelések, a felső és alsó index, a kiskapitális és az áthúzás, a különálló LaTeX-képletek, az egyszerű idézetek és listák, a látható kódblokkok és a képaláírások. A táblázatok és diagramok adatai `tabular` környezetben jelennek meg. A sorok és oszlopok száma maradjon változatlan. Az összetett vagy egyesített cellákat és a kódból számított eredményeket a saját szerkesztőjükben módosítsd.
+
+A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek védettek. A nyilvános jegyzetek szövege lábjegyzetként, a hivatkozások a feliratukkal jelenhetnek meg. A kapcsolt PDF-hez külön bekapcsolhatod a helyi PNG- és JPEG-képek csatolását a méretkorláton belül. Képfájl nélkül a helyettesítő szöveg látszik. A megjegyzéssel jelölt blokkok kimaradnak a PDF-ből. A kapcsolt nézet legfeljebb 10 000 blokkot és mintegy kétmillió karaktert kezel.
+
+### Melyik mentést válasszam?
+
+- **Fájl mentése** – a szerkeszthető `manuscript.tex` fájl tartalmazza a kapcsolt forrást és az alapváltozat ellenőrző összegét. Külső szerkesztés után a **.tex megnyitása** gombbal olvasd vissza ugyanabba a kéziratváltozatba. Ellenőrizd az előnézetet, majd válaszd az **Alkalmazás a kéziratra** gombot. A módosítás egy lépésben visszavonható.
+- **.omi.tex mentése** – előbb add meg a dokumentum címét és alkalmazd a módosításokat. Ez a fájl a kapcsolt forrás után a teljes, ellenőrzött OMI-csomagot is tartalmazza az összes tanulmánnyal, a mellékletekkel, a privát jegyzetekkel és az előzményekkel. **Csak megbízható címzettel oszd meg.** A csomag nincs titkosítva. A Stúdió szokásos dokumentummegnyitásával állíthatod vissza. A fordító a kapcsolt nézet szövegét kapja meg, a beágyazott csomagot a Stúdió kihagyja.
+- Külső szerkesztés után az archívum forrását a **LaTeX-forrás → .tex megnyitása** útvonalon ellenőrizd. Az eltérő alapváltozatot a Stúdió nem írja felül. Ilyenkor kimentheted a beágyazott `.omi` állományt, külön megnyithatod, majd ismét beolvashatod a szerkesztett fájlt. A megváltozott forrás és a sérült csomag külön ellenőrzést kap.
+
+### Külső LaTeX-dokumentum megőrzése
+
+A **.tex megnyitása** legfeljebb 2 MiB-os UTF-8 fájlt fogad. A bal oldalon az eredeti forrást, jobb oldalon a felismert blokkokat láthatod. Alkalmazáskor a Stúdió a kézirathoz fűzi ezeket és a teljes fájl egy példányát egy kiadásból kizárt kódblokkban. A preambulum, megjegyzések, makrók és ismeretlen szerkezetek megmaradnak a tárolt forrásban. Az import nem futtatja a parancsokat. Az ismeretlen szerkezetet tartalmazó bekezdés egészében is csak a forrásban maradhat. Többfájlos anyag esetén a hivatkozott fájlokat külön őrizd meg.
+
+Újranyitás után a **Tárolt .tex** az eltett kódblokkot adja vissza. A **Frissített .tex** a változatlan részeket az eredeti karakterekkel és sorvégekkel tartja meg, a módosított blokkokat újragenerálja. A kapcsolt blokkok átrendezése, szétvágása vagy a tárolt kód közvetlen módosítása esetén az automatikus visszaírás megállhat. A forrás megőrzése nem garantálja minden egyéni makró szemantikus értelmezését és az eredeti tördelés visszaadását.
 
 ## Önálló LaTeX-projekt és PDF
 

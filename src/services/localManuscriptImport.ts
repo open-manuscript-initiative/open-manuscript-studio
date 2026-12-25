@@ -1,3 +1,4 @@
+import { isLatexArchive, unpackLatex } from './latexArchive';
 import { parseOmiJson } from './omiPortableFormat';
 import { inspectOmiContainer, MAX_OMI_IMPORT_BYTES } from './omiContainerImport';
 import { putAssetPayload } from './assetRepository';
@@ -14,6 +15,11 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array, admit?: (manus
 }> {
   if (bytes.byteLength === 0) throw new Error('The selected file is empty (0 bytes). Save a new copy from the original document.');
   if (bytes.byteLength > MAX_OMI_IMPORT_BYTES) throw new Error('The selected file exceeds the OMI import size limit.');
+  if (isLatexArchive(bytes)) {
+    const archive = await unpackLatex(bytes);
+    if (archive.edited) throw Error('The LaTeX source has edits. Open the original manuscript and review the file in LaTeX source.');
+    bytes = archive.bytes;
+  }
   const isContainer = bytes.length >= 4
     && bytes[0] === 0x50 && bytes[1] === 0x4b
     && bytes[2] === 0x03 && bytes[3] === 0x04;

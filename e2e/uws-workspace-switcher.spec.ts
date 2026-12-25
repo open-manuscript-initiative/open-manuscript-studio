@@ -171,3 +171,100 @@ test('LaTeX body import previews new headings and equations before one explicit 
   await expect(editor).toContainText('New text');
   await expect(editor.locator('h1').filter({ hasText: 'Result' })).toHaveCount(1);
 });
+
+test('LaTeX archive restores externally edited source through a second explicit preview', async ({ page }) => {
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('Archive this');
+  await page.getByRole('textbox', { name: 'Document title', exact: true }).fill('Archive test');
+  await editor.click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  const button = dialog.getByRole('button', { name: 'Save .omi.tex' });
+  page.once('dialog', confirm => confirm.accept());
+  const download = page.waitForEvent('download', { timeout: 12000 });
+  await button.click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('manuscript.omi.tex');
+  const source = await (await import('node:fs/promises')).readFile(await file.path(), 'utf8');
+  expect(source).toContain('% OMI-PACKAGE');
+  const payload = source.split('% OMI-PACKAGE\n')[1]!.split('% OMI-END')[0]!.replace(/[%\n]/g, '');
+  expect(Buffer.from(payload, 'base64').toString('utf8')).toContain('Archive this');
+  expect(source).toContain('Archive this');
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'edited.omi.tex', mimeType: 'text/plain',
+    buffer: Buffer.from(source.replace('Archive this', 'Edit this')) });
+  await expect(dialog.locator('aside')).toContainText('Edit this');
+  await expect(editor).toContainText('Archive this');
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(editor).toContainText('Edit this');
+});
+
+test('LaTeX retains the exact external source and writes back only the edited manuscript block', async ({ page }) => {
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  async function open() {
+    await page.getByRole('button', { name: /^Workspace:/ }).click();
+    await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await open();
+  const source = '\uFEFF% title\r\n\\documentclass{book}\r\n\\newcommand{\\specialname}{Hi}\r\n\\begin{document}\r\n' +
+    '\\section{Heading}\r\n% leave this here\r\nText here\r\n\r\n\\specialname{}\r\n\\end{document}\r\n';
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'file.tex', mimeType: 'text/plain', buffer: Buffer.from(source) });
+  await expect(dialog.locator('aside h3')).toContainText('Heading');
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  const paragraph = editor.locator('p').filter({ hasText: 'Text here' }).first();
+  await paragraph.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('!');
+  await expect(paragraph).toContainText('Text here!');
+  await open();
+  for (const [label, expected] of [['Stored .tex', source], ['Updated .tex', source.replace('Text here', 'Text here!')]]) {
+    const download = page.waitForEvent('download', { timeout: 10000 });
+    await dialog.getByRole('button', { name: label }).click();
+    const file = await download;
+    expect(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8')).toBe(expected);
+  }
+});
+
+test('LaTeX plain linked drafts stay separate from full archives and reject stale edits', async ({ page }) => {
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  await page.keyboard.type('Old text');
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  async function open() {
+    await page.getByRole('button', { name: /^Workspace:/ }).click();
+    await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await open();
+  await dialog.getByRole('button', { name: 'Save .omi.tex' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('document title');
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Save file', exact: true }).click();
+  const file = await download;
+  const source = await (await import('node:fs/promises')).readFile(await file.path(), 'utf8');
+  expect(source).toContain('% OMI-LINK/1');
+  expect(source).not.toContain('OMI-PACKAGE');
+  const input = { name: 'edited.tex', mimeType: 'text/plain', buffer: Buffer.from(source.replace('Old text', 'New text')) };
+  await dialog.locator('input[type=file]').setInputFiles(input);
+  await expect(dialog.locator('aside')).toContainText('New text');
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(editor).toContainText('New text');
+  await open();
+  await dialog.locator('input[type=file]').setInputFiles(input);
+  await expect(dialog.getByRole('alert')).toContainText('no longer match');
+  await expect(dialog.getByRole('button', { name: 'Apply to manuscript' })).toBeDisabled();
+});

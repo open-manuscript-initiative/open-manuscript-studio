@@ -1665,3 +1665,109 @@ test('LaTeX projects start with an editable main.tex and a literal title', () =>
   assert.ok(file.textContent.includes('\\title{A \\& B \\#1}'));
   assert.ok(file.textContent.endsWith('\\end{document}'));
 });
+
+test('LaTeX source restoration survives native serialization and patches only changed ranges', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const native = new Schema({ nodes: {
+    ...schema.spec.nodes.toObject(),
+    heading: { group: 'block', content: 'inline*', attrs: { ...attrs, level: { default: 1 } } },
+    codeBlock: { ...schema.spec.nodes.get('codeBlock'), attrs: {
+      ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexMap: { default: null },
+    } },
+  }, marks: { italic: {}, omiUnderline: { attrs: { variant: { default: null } } } } });
+  const doc = native.node('doc', null, [native.node('paragraph', { omiBlockId: 'original' }, native.text('Keep me'))]);
+  const source = '\uFEFF% original\r\n\\documentclass{book}\r\n\\newcommand{\\my}[1]{#1}\r\n\\begin{document}\r\n' +
+    '\\section{Results}\r\n% comment\r\n\\emph{Hello}  \r\n\r\n\\my{Unknown}\r\n\r\n  Before  \r\n' +
+    '\r\n\\[x^2\\]\r\n\\end{document}\r\n% tail';
+  const base = projectLatex(doc);
+  const review = importSource(base, source);
+  assert.equal(review.protectedCount, 1);
+  assert.equal(review.nodes.length, 4);
+  const state = EditorState.create({ doc, plugins: [history()] });
+  const after = state.apply(latexTransaction(state, base, review.plan)!);
+  assert.ok(undo(after, tr => assert.ok(after.apply(tr).doc.eq(doc))));
+  const outline = projectContinuousManuscriptDocument(after.doc.toJSON(), []);
+  const reopened = native.nodeFromJSON(buildContinuousManuscriptDocument(outline));
+  const projection = projectLatex(reopened);
+  const i = reopened.childCount - 1;
+  assert.equal(updateSource(projection, i), source);
+  assert.ok(!projection.source.includes('\\my'));
+  const manuscript = createTestManuscript();
+  manuscript.sections = outline;
+  assert.ok(!JSON.stringify(publicPublicationManuscript(manuscript).sections).includes('Unknown'));
+  const snapshot = extractManuscriptState(manuscript);
+  const pkg = await buildOmiContainer({ ...snapshot, ...createInitialVersioningEnvelope(snapshot,
+    { summary: 'Imported source', timestamp: snapshot.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const persistent = native.nodeFromJSON(buildContinuousManuscriptDocument(parsed.manuscript!.sections));
+  assert.equal(updateSource(projectLatex(persistent), i), source);
+  const plan = planLatex(projection, projection.source.replace('Before', '\\underline{After}'));
+  const updated = latexTransaction(EditorState.create({ doc: reopened }), projection, plan)!.doc;
+  assert.equal(updateSource(projectLatex(updated), i), source.replace('Before', '\\underline{After}'));
+  const changed = EditorState.create({ doc: updated }).tr.insertText('!', updated.content.size - 1).doc;
+  assert.throws(() => updateSource(projectLatex(changed), i), LatexError);
+  const split = EditorState.create({ doc: updated }).tr.insert(updated.content.size - updated.lastChild!.nodeSize, native.node('paragraph')).doc;
+  assert.throws(() => updateSource(projectLatex(split), i + 1), LatexError);
+});
+
+test('LaTeX archive restores the entire validated native container and distinguishes source edits from damage', async () => {
+  const { unpackLatex, packLatex } = await import('../src/services/latexArchive.ts');
+  const { readLocalManuscriptBytes } = await import('../src/services/localManuscriptImport.ts');
+  const state = extractManuscriptState(createTestManuscript());
+  state.annotations.push({ id: 'hidden', type: 'comment', targetBlockId: state.sections[0]!.blocks[0]!.id,
+    renderingHint: 'hidden', body: 'Editorial note' });
+  const manuscript = { ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Full LaTeX archive', timestamp: state.updatedAt, completeness: 'complete' }) };
+  const zip = await buildOmiContainer(manuscript);
+  assert.ok(zip.validForExport);
+  const base = projectLatex(paragraphState().doc);
+  const text = await (await packLatex(base.source, zip.bytes)).text();
+  const encode = (s: string) => new TextEncoder().encode(s);
+  const restored = await unpackLatex(encode(text.replaceAll('\n', '\r\n')));
+  assert.equal(restored.edited, false);
+  assert.deepEqual(restored.bytes, zip.bytes);
+  const opened = await readLocalManuscriptBytes(encode(text));
+  assert.equal(opened.isContainer, true);
+  assert.deepEqual(opened.manuscript.annotations, manuscript.annotations);
+  assert.deepEqual(opened.manuscript.sections, manuscript.sections);
+  assert.deepEqual(opened.manuscript.revisionHistory, JSON.parse(JSON.stringify(manuscript.revisionHistory)));
+  const changed = encode(text.replace('Body', 'Changed'));
+  assert.ok((await unpackLatex(changed)).edited);
+  await assert.rejects(readLocalManuscriptBytes(changed), /has edits/);
+  await assert.rejects(unpackLatex(encode(text.slice(0, -2))));
+  await assert.rejects(unpackLatex(encode(text.replace('%UEsD', '%UEsE'))));
+});
+
+test('LaTeX edits preserve data styles, source IDs, note anchors and image payloads', () => {
+  const native = new Schema({ nodes: { ...schema.spec.nodes.toObject(),
+    bulletList: { group: 'block', content: 'listItem+' },
+    listItem: { content: 'paragraph' },
+    omiNote: { group: 'inline', inline: true, atom: true, attrs: { noteId: { default: null } } },
+  } });
+  const note = native.node('omiNote', { noteId: 'foot' });
+  const text = native.node('paragraph', { omiBlockId: 'p' }, [native.text('Body'), note]);
+  const list = native.node('bulletList', { omiBlockId: 'list' }, [native.node('listItem', null, [native.node('paragraph', null, native.text('Item'))])]);
+  const visual = (data: object) => native.node(OMI_VISUAL_NODE, { omiBlockId: 'data', omiVisual: data });
+  const image = visual({ kind: 'image', src: 'original', alt: 'Description', caption: 'Image' });
+  const table = visual({ kind: 'table', cells: [['A & B', 'Text']], columnWidths: [30, 70] });
+  const code = native.node('codeBlock', { language: 'python', omiSourceName: 'demo.py' }, native.text('a\n\nb'));
+  const doc = native.node('doc', null, [text, list, image, table, code]);
+  const base = projectLatex(doc, [{ id: 'foot', type: 'note', body: 'Source #1', renderingHint: 'footnote', targetBlockId: 'p' }]);
+  assert.match(base.source, /\\footnote\{Source \\#1\}/);
+  const source = base.source.replace('Body', 'Body!').replace('Item', 'Entry').replace('Text', 'Cell')
+    .replace('Image', 'Figure').replace('a\n\nb', 'a\n\nc');
+  const result = latexTransaction(EditorState.create({ doc }), base, planLatex(base, source))!.doc;
+  assert.equal(result.firstChild!.lastChild, note);
+  assert.equal(result.child(1).textContent, 'Entry');
+  assert.equal(result.child(2).attrs.omiVisual.src, 'original');
+  assert.equal(result.child(2).attrs.omiVisual.caption, 'Figure');
+  assert.deepEqual(result.child(3).attrs.omiVisual.cells, [['A & B', 'Cell']]);
+  assert.deepEqual(result.child(3).attrs.omiVisual.columnWidths, [30, 70]);
+  assert.equal(result.lastChild!.attrs.omiSourceName, 'demo.py');
+  assert.equal(result.lastChild!.textContent, 'a\n\nc');
+  assert.throws(() => planLatex(base, source.replace('Source', 'Tampered')), LatexError);
+  assert.throws(() => planLatex(base, source.replace('Cell', 'Cell & More')), LatexError);
+  assert.throws(() => planLatex(base, base.source.replace(base.blocks[2]!.body, '\\[x\\]')), LatexError);
+});

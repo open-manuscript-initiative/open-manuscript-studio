@@ -11,13 +11,13 @@ import type { ProjectFile } from './checks/project';
 export type LocalNavigation = (mode: 'definition' | 'references') => void;
 
 type Props = {
-  liveLatex?: boolean; navigation: Ref<LocalNavigation>;
+  latexImages?: File[]; liveLatex?: boolean; navigation: Ref<LocalNavigation>;
   tools?: Toolchain; files: (ProjectFile & { id: string })[]; selected: Set<string>; lang: string; busy: boolean;
   pair: (value?: Pairing) => void; include: (ids: Set<string>) => void; enable: (checked: boolean) => void;
   remember: (hint?: RuntimeHint) => void; cursor: () => number; go: (file: ProjectFile, offset: number, end?: number) => void;
 };
 
-export function ToolchainPanel({ liveLatex, navigation, tools, files, selected, lang, busy, pair, include, enable, remember, cursor, go }: Props) {
+export function ToolchainPanel({ latexImages, liveLatex, navigation, tools, files, selected, lang, busy, pair, include, enable, remember, cursor, go }: Props) {
   const copy = codeTools(lang);
   const code = codeEditorCopy(lang);
   const input = useRef<HTMLInputElement>(null);
@@ -129,7 +129,7 @@ export function ToolchainPanel({ liveLatex, navigation, tools, files, selected, 
         </>}
       </details>}
       {language === 'latex' && supported && <strong>TexLab</strong>}
-      {language === 'latex' && <LatexBuild key={files[0]!.id + files[0]!.name} live={liveLatex} lang={lang} tools={tools} disabled={busy || !valid} cursor={cursor} go={go} />}
+      {language === 'latex' && <LatexBuild key={files[0]!.id + files[0]!.name} attachments={latexImages} live={liveLatex} lang={lang} tools={tools} disabled={busy || !valid} cursor={cursor} go={go} />}
       {supported ? <label><input type="checkbox" checked={tools.lsp} disabled={!valid || busy}
         onChange={event => enable(event.target.checked)} />{copy.complete}</label> : language !== 'latex' && <p>{!rebuild && (runtime || canRun(language)) ? copy.updateLsp : copy.noServer}</p>}
     </>}

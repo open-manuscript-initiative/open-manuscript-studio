@@ -8,14 +8,16 @@ import type { ProjectFile } from '../checks/project';
 
 const LatexPdf = lazy(() => import('./LatexPdf'));
 
-export function LatexBuild({ lang, tools, disabled, cursor, go, live = false }: {
-  live?: boolean; lang: string; tools: Toolchain; disabled: boolean; cursor: () => number;
+export function LatexBuild({ lang, tools, disabled, cursor, go, attachments, live = false }: {
+  attachments?: File[]; live?: boolean; lang: string; tools: Toolchain; disabled: boolean; cursor: () => number;
   go: (file: ProjectFile, offset: number) => void;
 }) {
   const copy = latexCopy(lang);
   const [engine, setEngine] = useState('pdflatex');
   const [request, setRequest] = useState<{ tools: Toolchain; engine: string; result?: LatexResult; failed?: boolean }>();
-  const [images, setImages] = useState<File[]>([]);
+  const [selected, setImages] = useState<File[]>([]);
+  const [attach, attachImages] = useState(false);
+  const images = attach && attachments ? attachments : selected;
   const [automatic, setAutomatic] = useState(false);
   const [page, select] = useState(1);
   const [saveError, showError] = useState(false);
@@ -63,6 +65,10 @@ export function LatexBuild({ lang, tools, disabled, cursor, go, live = false }: 
   return <section aria-label="LaTeX PDF">
     <p>{copy.buildHint}</p>
     <pre>{files.map(file => file.name).join('\n')}</pre>
+    {!!attachments?.length && <label>
+      <input type="checkbox" checked={attach} disabled={disabled || pending} onChange={event => {
+        setRequest(undefined); attachImages(event.target.checked);
+      }} />{copy.attach} ({attachments.length})</label>}
     {!live && <label>{copy.figures}
       <input type="file" accept=".png,.jpg,.jpeg,.pdf" multiple disabled={disabled || pending} onChange={event => {
         setRequest(undefined); setImages(Array.from(event.target.files ?? []));
