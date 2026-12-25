@@ -507,6 +507,7 @@
 }
 .omi-code-editor .code-function-help strong { background: #d3edea; color: #134a49; border-radius: 3px; padding: 1px 2px; }
 .omi-code-editor .code-function-help div { margin-top: 5px; white-space: pre-wrap; color: #414855; }
+.omi-code-editor .code-function-help small:not([hidden]) { display: block; margin-top: 5px; color: #536071; }
 .omi-code-editor .code-function-help nav {
   display: flex; gap: 6px; align-items: center; margin-bottom: 4px; color: #414855;
   font-variant-numeric: tabular-nums;

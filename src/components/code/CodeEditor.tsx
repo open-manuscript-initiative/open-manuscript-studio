@@ -16,6 +16,7 @@ import { builtins, expansion, loadTemplates } from './snippets';
 import { FileHistory } from './FileHistory';
 import { RunConsole, consoleFile } from './RunConsole';
 import { toolCopy } from './localTools';
+import { canFix } from './checks/editingModes';
 import { ActionPanel, actionCopy, type Selection } from './checks/ActionPanel';
 import { editedSource, type Plan } from './checks/actionProtocol';
 import { Recovery, useRecoveryStore } from './Recovery';
@@ -236,7 +237,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     else view.current?.focus();
   }
   const toggleLabel = compact ? copy.workspace.showTools : copy.workspace.hideTools;
-  const canAct = scripts.includes(language) || language === 'python';
+  const canAct = canFix(language);
   function actions() {
     if (!canAct || busy || !view.current) return;
     const { from, to } = view.current.state.selection.main;

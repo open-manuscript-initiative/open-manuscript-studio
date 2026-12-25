@@ -99,7 +99,18 @@ A műveletek egész sorokon dolgoznak. Ha a kijelölés a következő sor legele
 
 Az **Alt+Shift+F** vagy a **Kód formázása** gomb az aktív fájlt formázza. A módosítást egyetlen **Ctrl+Z** visszavonja. A **Formázás mentéskor** alapértelmezés szerint ki van kapcsolva. Fülenként bekapcsolhatod az adott szerkesztési munkamenetre. Ez a külön fájl mentésekor és a kódblokk közvetlen alkalmazásakor is működik. Közös alkalmazáskor minden piszkozat a saját beállítását használja.
 
-A formázás a saját eszközödön, elkülönített munkaszálon fut. Pythonhoz a Ruff, JavaScript-, TypeScript-, JSX-, TSX-, JSON-, CSS-, HTML-, Markdown- és YAML-fájlokhoz a Prettier végzi a munkát. A formázó a beállított behúzást használja, a YAML behúzása mindig szóközös. A művelet nem indítja el a forráskódot és nem tölt be projektbővítményeket.
+Mind a 19 futtatható nyelvi módban formázhatsz. A formázás a saját eszközödön, elkülönített munkaszálon fut. Nem indítja el a forráskódot és nem tölt be projektbővítményeket.
+
+| Nyelv | Formázó |
+| --- | --- |
+| Python | Ruff |
+| JavaScript, TypeScript, JSX, TSX, PHP | Prettier, PHP esetén a hozzá tartozó PHP-bővítménnyel |
+| C, C++, Java, C# | clang-format |
+| Go, Bash, Lua | Nyelvenként rendre gofmt, shfmt és StyLua |
+| SQL | sql-formatter az SQLite által értelmezett szerkezet ellenőrzésével |
+| Rust, R, Ruby, Julia, PowerShell | A Stúdió saját formázója a blokkbehúzást és az egyszerű kifejezések szóközeit igazítja. Megőrzi a sortöréseket. |
+
+A beállított behúzás a Go kivételével érvényesül, a gofmt a nyelv szokásos tabulátorait használja. A Prettier a JSON-, CSS-, HTML-, Markdown- és YAML-fájlokat is kezeli. A YAML behúzása mindig szóközös. A Stúdió saját formázója egyes összetett szerkezeteknél, például többsoros szövegeknél, leállhat. A sikeres formázás önmagában nem igazolja, hogy a kód hibátlan.
 
 A formázott fájl és a bemenet legfeljebb 256 KiB lehet. Sikertelen formázáskor a piszkozat megmarad, és a csoportos mentés is megáll. A félkész forrást a mentéskori formázás kikapcsolásával mentheted el.
 
@@ -125,6 +136,10 @@ Az **Automatikus javaslatok** bekapcsolásával mind a 19 futtatható nyelvi mó
 
 Ha egy függvény többféle paraméterezéssel is hívható, a súgó tetején láthatod az aktuális változat sorszámát. A nyílgombokkal vagy az **Alt+PageUp** és **Alt+PageDown** billentyűkkel legfeljebb 12 változat között válthatsz. Gépeléskor a szerkesztő újraértékeli a hívást.
 
+Meglévő kód olvasásakor vidd az egérmutatót a hívott függvény nevére, vagy állj a névre, és nyomd meg a **Ctrl+F1** billentyűket. Ez mind a 19 futtatható módban működik, kikapcsolt automatikus javaslatok mellett is. A súgóban a paraméterlista mellett az elérhető leírás és az azonosított deklaráció helye is megjelenhet, például `calc.py:1`. A beépített függvényekhez és a nem egyértelmű találatokhoz nem mindig tartozik forráshely.
+
+A `round(sum(values), 2)` kifejezésben állj a `sum` névre. A **Ctrl+F1** a `sum` leírását kéri, a **Ctrl+Shift+Space** pedig a külső `round` hívás aktuális paraméterét mutatja. Próbáld ki R nyelvi módban.
+
 A súgó az eszközödön dolgozik, a kód futtatása és a helyi híd indítása nélkül. A JavaScript, JSX, TypeScript és TSX hívásait a TypeScript nyelvi szolgáltatása elemzi. A Python-elemző a dokumentációs szövegeket és az `@overload` deklarációkat is olvassa. A többi módban a szerkesztő a kijelölt projektforrásokban keres deklarációkat és hozzájuk tartozó megjegyzéseket. A Ruby és a Lua esetén a YARD, illetve a LuaLS `@overload` megjegyzéseit is felismeri. Néhány gyakori könyvtári függvényhez beépített leírás is van. Azonos nevű függvények, makrók és futás közben létrehozott metódusok esetén a lista hiányos lehet, vagy másik változat kerülhet előre.
 
 Próbáld ki az alábbi függvényt egy `calc.py` fájlban.
@@ -135,13 +150,27 @@ def combine(first: int, second: int = 0) -> int:
     return first + second
 ```
 
-A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép. Python, JavaScript, TypeScript, JSX és TSX esetén az egérmutatót az azonosító fölé mozgatva is kérhetsz információt.
+A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban kezdd el begépelni a `calc.com` kifejezést. Válaszd ki a `combine` nevet, nyiss zárójelet, majd írj be egy számot és egy vesszőt. A kiemelés a `second` paraméterre lép.
 
 ### Automatikus import és gyorsjavítások
 
-Python-, JavaScript-, TypeScript-, JSX- és TSX-projektforrásoknál a kiegészítő a többi fájlban elérhető, egyértelműen azonosítható neveket is felajánlja. Például írd be az `incr` betűket, majd válaszd ki az `increase` javaslatot, amely mellett megjelenik a `from calc import increase` sor. A szerkesztő együtt szúrja be az importot és a nevet. A **Ctrl+Z** mindkettőt visszavonja. Az elemző a projektben lévő forrásokból dolgozik, külső csomagot nem telepít. Ha több modul is kínálja ugyanazt a nevet, válaszd ki kézzel a megfelelő importot.
+Mind a 19 módban kérhetsz importot a projekt többi forrásából. Írd be a név legalább két karakterét, majd válaszd ki azt a javaslatot, amely mellett látod a beillesztendő sort. Kikapcsolt automatikus javaslatoknál nyomd meg a **Ctrl+Space** billentyűket. Például Pythonban az `incr` beírásakor az `increase` mellett megjelenhet a `from calc import increase` sor. A szerkesztő a nevet és az importot együtt szúrja be. Egyetlen **Ctrl+Z** mindkettőt visszavonja.
 
-A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például egy hiányzó helyi importot vagy egy Python-blokk hiányzó kettőspontját tudja beilleszteni, illetve a `true` alakot `True` értékre javíthatja. A módosítás a piszkozatba kerül.
+| Nyelv | Mit ajánl fel a szerkesztő? |
+| --- | --- |
+| Python, JavaScript, TypeScript, JSX, TSX | A helyi modulból elérhető név importját. |
+| C, C++ | A függvényt deklaráló projektfejlécet az `#include` sorral. |
+| Java, C# | Nyilvános típushoz vagy statikus metódushoz tartozó `import` vagy `using` sort. |
+| Go | A projekt alkönyvtárában lévő csomagot a `go.mod` modulnevével, ennek hiányában a Stúdió `studio` modulnevével. A függvény neve elé bekerülhet a csomagnév is, például `calc.Increase`. |
+| Rust | Azonos könyvtárban lévő modul nyilvános nevét a `use` és szükség esetén a `mod` sorral. |
+| PHP, Ruby, Julia | A névtér nélküli PHP-forráshoz `require_once`, Rubyhoz `require_relative`, Juliához `include` utasítást. |
+| Bash, R, PowerShell | A helyi fájl betöltését a `source` utasítással, PowerShellben ponttal és a szkript útvonalával. |
+| Lua | A modul által visszaadott tábla vagy annak egyik mezője a `require` hívással válik elérhetővé. |
+| SQL | Táblára vagy nézetre hivatkozásnál a Stúdió `-- omi:include` sorát. Ez a Stúdió futtatójának szól. |
+
+C, C++, Java, C#, Go és Rust esetén néhány gyakori szabványkönyvtári név önálló fájlban is elérhető. Például a C nyelvű `printf` mellé kérheted a `#include <stdio.h>` sort. Ha több forrás is kínálja ugyanazt a nevet, vagy az elemző nem ismeri fel a deklarációt, írd be kézzel az importot. A javaslatok keresése nem telepít csomagot és nem futtatja a forrást. Futtatás előtt ellenőrizd a kiválasztott fájlt is, mert betöltéskor a benne lévő utasítások végrehajtódhatnak.
+
+A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például hiányzó importot, Pythonban blokkot nyitó kettőspontot, Lua esetén a fájl végén egy hiányzó zárójelet is beilleszthet. Az elérhető javítások a nyelvtől és a kurzor helyétől függenek. A módosítás a piszkozatba kerül.
 
 ### Paraméterek átrendezése, importok és nem használt nevek
 
@@ -986,7 +1015,8 @@ A webes Stúdió szükség esetén a saját statikus fájljai közül tölti le 
 | Keresés és csere a projektben | Ctrl+Shift+F |
 | Kódkiegészítés | Ctrl+Space |
 | Gyorsjavítás és refaktorálás | Ctrl+. |
-| Paraméterek és dokumentáció | Ctrl+Shift+Space |
+| Függvény leírása a kurzornál | Ctrl+F1 |
+| Hívás paraméterei és dokumentációja | Ctrl+Shift+Space |
 | Előző vagy következő túlterhelés | Alt+PageUp vagy Alt+PageDown |
 | Definíció, hivatkozások a projektben vagy párosított nyelvi szerverrel | F12, Shift+F12 |
 | Azonosító átnevezése | F2 |

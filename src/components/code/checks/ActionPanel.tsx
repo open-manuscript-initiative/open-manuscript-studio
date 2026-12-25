@@ -5,6 +5,7 @@ import { development } from '../../../i18n/development';
 import { searchCopy } from '../../../i18n/sourceSearch';
 import type { CodeTarget } from '../useCodeEditor';
 import { editedSource, type ActionRequest, type Plan } from './actionProtocol';
+import { canRefactor } from './editingModes';
 import { CheckSession } from './workerSession';
 import { withinBudget } from './project';
 
@@ -42,6 +43,7 @@ export function ActionPanel({ lang, selection, files, workspace, draft, busy, cl
   draft: boolean; busy: boolean; close: () => void; apply: (plan: Plan) => void;
 }) {
   const dev = development(lang);
+  const refactor = canRefactor(files[0]!.language);
   const copy = actionCopy(lang), search = searchCopy(lang);
   const [action, choose] = useState<Mode>('quick');
   const [name, rename] = useState('');
@@ -76,9 +78,9 @@ export function ActionPanel({ lang, selection, files, workspace, draft, busy, cl
 
   return <section className="code-search" aria-label={copy.title}>
     <div>{(['quick', 'variable', 'function', 'move'] as const).map(key =>
-      (key !== 'move' || (workspace && files.length > 1)) && <button type="button" key={key}
+      (key === 'quick' || refactor) && (key !== 'move' || (workspace && files.length > 1)) && <button type="button" key={key}
         aria-pressed={key === action} onClick={() => choose(key)}>{copy[key]}</button>)}
-      {(['parameters', 'imports', 'unused'] as const).map(key =>
+      {refactor && (['parameters', 'imports', 'unused'] as const).map(key =>
         <button type="button" key={key} aria-pressed={key === action} onClick={() => choose(key)}>{dev[key]}</button>)}
       <button type="button" aria-label={search.close} onClick={close}><X /></button>
     </div>

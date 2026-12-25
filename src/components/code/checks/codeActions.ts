@@ -1,3 +1,5 @@
+import { projectModes } from './editingModes';
+import { localFixes } from './localFixes';
 import { literalRepair } from './literalRepair';
 import { organize, reorder, unused, type References } from './reorganize';
 import { checkPythonTypes, pythonSymbols } from './pythonSymbols';
@@ -231,6 +233,7 @@ function move(request: ActionRequest, tree: Tree): Plan | undefined {
 export function codeActions(request: ActionRequest, resolve: References = pythonSymbols): Plan[] {
   const { files, action, from, to } = request;
   if (!withinBudget(files) || from < 0 || to < from || to > files[0]!.source.length) return [];
+  if (projectModes.includes(files[0]!.language)) return localFixes(request);
   const tree = parse(files[0]!);
   if (!tree) return [];
   if (action === 'quick' || action === 'suggest') return quick(request, tree);

@@ -1,3 +1,6 @@
+import { formatBlocks } from '../src/components/code/checks/formatBlocks.ts';
+import { canFormat } from '../src/components/code/checks/format.ts';
+import { canFix } from '../src/components/code/checks/editingModes.ts';
 import { readSymbols } from '../src/components/code/checks/symbols.ts';
 import { callHelp } from '../src/components/code/checks/callHelp.ts';
 import { neighbourhood, projectGuide } from '../src/components/code/checks/projectGuide.ts';
@@ -1054,6 +1057,20 @@ for (const [extension, entry, body] of [
   ['ps1', 'Get-Total 1 ', '# Add values.\nfunction Get-Total { param([int]$first,[int]$second) $first + $second }'],
   ['sh', 'combine 1 ', '# Add values.\ncombine() { local first="$1"; local second="$2"; echo "$first $second"; }'],
 ] as const) {
+  test('function info locates project calls and declarations for .' + extension, () => {
+    const { files } = project(['main.' + extension, entry], ['lib.' + extension, body]);
+    const name = extension === 'ps1' ? 'Get-Total' : 'combine';
+    const position = entry.indexOf(name) + 2;
+    const result = callHelp({ files, mode: 'info', position });
+    assert.ok(result);
+    assert.equal(result.hint.active, -1);
+    assert.equal(result.hint.documentation, 'Add values.');
+    assert.deepEqual(result.hint.origin, { index: 1, from: body.indexOf(name) });
+    const definition = callHelp({ files: [files[1]!], mode: 'info', position: body.indexOf(name) });
+    assert.equal(definition?.hint.documentation, 'Add values.');
+    assert.equal(definition?.hint.origin?.index, 0);
+  });
+
   test('call help reads project signatures and documentation for .' + extension, () => {
     const { files } = project(['main.' + extension, entry], ['lib.' + extension, body]);
     const result = callHelp({ files, mode: 'signature', position: entry.length });
@@ -1065,6 +1082,16 @@ for (const [extension, entry, body] of [
 }
 
 for (const ext of ['js', 'jsx', 'ts', 'tsx']) {
+  test('function info retains quick info and project locations for .' + ext, () => {
+    const entry = 'import {combine} from "./lib"; combine(1,2)';
+    const lib = '/** Sum */\nexport function combine(x,y){return x+y}';
+    const { files } = project(['main.' + ext, entry], ['lib.' + ext, lib]);
+    const result = typeCheck.symbols({ files, mode: 'info', position: entry.indexOf('combine(') });
+    assert.ok(result && 'hint' in result);
+    assert.equal(result.hint.documentation, 'Sum');
+    assert.deepEqual(result.hint.origin, { index: 1, from: lib.indexOf('combine') });
+  });
+
   test('call help uses the TypeScript service in .' + ext, () => {
     const entry = '/** Add values. */\nfunction combine(first, second) {return first+second}\ncombine(1, ';
     const { files } = project(['main.' + ext, entry]);
@@ -1082,6 +1109,12 @@ test('call help lists typing overloads and keeps implementation documentation', 
     '@overload\ndef combine(first: int, second: int) -> int: ...\n' +
     '@overload\ndef combine(first: str, second: str) -> str: ...\n' +
     'def combine(first, second):\n    """Add values."""\n    return first+second']);
+  const info = pythonSymbols({ files, mode: 'info', position: entry.indexOf('combine(') });
+  assert.ok(info && 'hint' in info);
+  assert.equal(info.hint.active, -1);
+  assert.equal(info.hint.documentation, 'Add values.');
+  assert.equal(info.overloads?.length, 1);
+  assert.equal(info.overloads[0]!.origin?.from, files[1]!.source.indexOf('def combine(first: str'));
   const help = pythonSymbols({ files, mode: 'signature', position: entry.length });
   assert.ok(help && 'hint' in help);
   assert.equal(help.hint.active, 1);
@@ -1176,4 +1209,182 @@ test('YARD and LuaLS overload tags expose documented signatures for a variadic i
     assert.match(help.hint.parameters[1]!, /index/);
     assert.match(help.overloads![0]!.parameters[0]!, /name/);
   }
+});
+
+test('function info skips comments, strings and unrelated identifiers even inside another call', () => {
+  for (const [file, source, name] of [
+    ['x.java', 'f("max(1, 2)")', 'max'], ['x.java', '/** max( */', 'max'],
+    ['x.java', 'int max = 10;', 'max'], ['x.sql', '-- round(123)', 'round'],
+    ['x.sql', "SELECT 'round(123)'", 'round'], ['x.lua', 'print("-- insert(1)")', 'insert'],
+    ['x.ps1', '# Get-Content data', 'Get-Content'], ['x.sh', 'echo printf', 'printf'],
+    ['x.c', 'int printfCount = 1;', 'printf'], ['x.r', 'mean(mean)', 'mean'],
+  ] as const) {
+    const { files } = project([file, source]);
+    assert.equal(callHelp({ files, mode: 'info', position: source.lastIndexOf(name) + 1 }), undefined, source);
+  }
+});
+
+test('function info follows qualified nested calls, Unicode offsets and package versions', () => {
+  const entry = 'SELECT ROUND(SUBSTR(title, 1, 2))';
+  const sql = callHelp({ files: project(['main.sql', entry]).files, mode: 'info', position: entry.indexOf('SUBSTR') + 4 });
+  assert.equal(sql?.hint.prefix, 'SUBSTR(');
+  assert.equal(sql?.overloads?.length, 1);
+  assert.equal(sql?.hint.origin, undefined);
+  const source = '-- 😀\nprint(math.érték(1))';
+  const { files } = project(['main.lua', source], ['omi.lock.json', '{"types":{"lua":{"stats":"2.0.0"}}}'],
+    ['vendor/lua/stats/1.0.0/lib.lua', '-- Old\nfunction math.érték(a) end'],
+    ['other.lua', '-- Other\nfunction other.érték(x) end'],
+    ['vendor/lua/stats/2.0.0/lib.lua', '-- Safe <b>text</b>\nfunction math.érték(x) end']);
+  const request = { files, mode: 'info' as const, position: source.indexOf('érték') };
+  const result = callHelp(request);
+  assert.ok(result);
+  assert.equal(result.hint.origin?.index, 4);
+  assert.equal(result.hint.documentation, 'Safe <b>text</b>');
+  assert.equal(result.overloads, undefined);
+  assert.deepEqual(readSymbols(result, request), result);
+  for (const origin of [{ index: 9, from: 0 }, { index: 0, from: -1 }, { index: 0, from: source.length }, null]) {
+    const bad = { ...result.hint, origin };
+    assert.equal(readSymbols({ hint: bad }, request), undefined);
+    assert.equal(readSymbols({ hint: result.hint, overloads: [bad] }, request), undefined);
+  }
+});
+
+test('function info offers overloads from TypeScript calls and Python built-ins', () => {
+  const entry = '/** Numeric */\ndeclare function parse(value: number): number;\n' +
+    '/** Text */\ndeclare function parse(value: string): string;\nparse("sample")';
+  const ts = typeCheck.symbols({ files: project(['main.ts', entry]).files, mode: 'info', position: entry.lastIndexOf('parse') });
+  assert.ok(ts && 'hint' in ts);
+  assert.equal(ts.hint.active, -1);
+  assert.deepEqual([ts.hint.documentation, ts.overloads?.[0]?.documentation].sort(), ['Numeric', 'Text']);
+  const py = pythonSymbols({ files: project(['main.py', 'range(1,2)']).files, mode: 'info', position: 1 });
+  assert.ok(py && 'hint' in py);
+  assert.equal(py.hint.active, -1);
+  assert.equal(py.overloads?.length, 1);
+});
+
+for (const [ext, prologue, name, path, body, statement, replacement] of [
+  ['c', '', 'increase', 'calc.h', 'int increase(int x);', '#include "calc.h"'],
+  ['cpp', '', 'increase', 'lib/calc.hpp', 'inline int increase(int x) {return x+1;}', '#include "lib/calc.hpp"'],
+  ['java', 'package app;\n', 'increase', 'lib/Calc.java', 'package lib;\npublic class Calc { public static int increase(int x){return x+1;} }', 'import static lib.Calc.increase;'],
+  ['cs', '', 'Increase', 'Calc.cs', 'namespace Lib;\npublic static class Calc { public static int Increase(int x) => x+1; }', 'using static Lib.Calc;'],
+  ['go', 'package main\n', 'Increase', 'calc/add.go', 'package calc\nfunc Increase(x int) int {return x+1}', 'import "studio/calc"', 'calc.Increase'],
+  ['rs', '', 'increase', 'calc.rs', 'pub fn increase(x:i32) -> i32 {x+1}', 'mod calc;\nuse calc::increase;'],
+  ['sh', '#!/usr/bin/env bash\n', 'increase', 'calc.sh', 'increase() { echo "$1"; }', 'source "./calc.sh"'],
+  ['ps1', 'param([int]$x)\n', 'Get-Increase', 'calc.ps1', 'function Get-Increase { 42 }', '. "$PSScriptRoot/calc.ps1"'],
+  ['php', '<?php\ndeclare(strict_types=1);\n', 'increase', 'calc.php', '<?php\nfunction increase($x) {return $x+1;}', "require_once __DIR__ . '/calc.php';"],
+  ['rb', '# frozen_string_literal: true\n', 'increase', 'calc.rb', 'def increase(x)\n x+1\nend', "require_relative 'calc.rb'"],
+  ['jl', '', 'increase', 'calc.jl', 'increase(x) = x+1', 'include("calc.jl")'],
+  ['r', '', 'increase', 'calc.r', 'increase <- function(x) x+1', 'source("calc.r")'],
+  ['lua', '', 'increase', 'calc.lua', 'local M = {}\nfunction M.increase(x) return x+1 end\nreturn M', 'local increase = require("./calc.lua").increase'],
+  ['sql', '', 'increases', 'schema.sql', 'CREATE TABLE increases(id INTEGER);', '-- omi:include ./schema.sql'],
+  ['py', '', 'increase', 'calc.py', 'def increase(x): return x+1', 'from calc import increase'],
+  ...(['js', 'jsx', 'ts', 'tsx'] as const).map(ext => [ext, '', 'increase', 'calc.' + ext,
+    'export function increase(x){return x+1}', 'import { increase } from "./calc.' + ext + '";'] as const),
+] as const) {
+  test('editing modes offer matching auto-import and quick fix in .' + ext, () => {
+    const prefix = ext === 'sql' ? 'SELECT * FROM ' : '';
+    const word = name.slice(0, 3);
+    const suffix = ext === 'sh' || ext === 'ps1' ? ' 1' : ext === 'sql' ? '' : '(1)';
+    for (const action of ['quick', 'suggest'] as const) {
+      const current = prologue + prefix + (action === 'quick' ? name + suffix : word);
+      const { files } = project(['main.' + ext, current], [path, body]);
+      const from = prologue.length + prefix.length;
+      const plans = codeActions({ files, action, from, to: from + (action === 'quick' ? 0 : word.length) });
+      assert.equal(canFormat(files[0]!.language), true);
+      assert.equal(canFix(files[0]!.language), true);
+      assert.equal(readActions(plans, files), plans);
+      const plan = plans.find(p => p.title === (action === 'quick' ? statement : name));
+      assert.ok(plan, JSON.stringify({ action, plans }));
+      const updated = editedSource(current, plan.edits);
+      assert.equal(updated, prologue + statement + '\n' + prefix + (replacement ?? name) + (action === 'quick' ? suffix : ''));
+      if (action === 'quick' && ['sql', 'r', 'lua'].includes(ext)) {
+        assert.equal(planRun([{ ...files[0]!, source: updated }, files[1]!]).modules[0]?.name, path);
+      }
+    }
+  });
+}
+
+test('project import proposals skip ambiguous providers, comments, local bindings and unsafe paths', () => {
+  const definition = 'def increase(x)\n x+1\nend';
+  function imports(source: string, ...libs: [string, string][]) {
+    const { files } = project(['main.rb', source], ...libs);
+    const from = source.lastIndexOf('increase');
+    return codeActions({ action: 'quick', files, from, to: from });
+  }
+  for (const name of ["bad'file.rb", 'a$1.rb', 'vendor/test.rb', '../calc.rb', 'a\nb.rb']) {
+    assert.deepEqual(imports('increase(1)', [name, definition]), []);
+  }
+  for (const source of ['# increase(1)', '"increase"', 'x.increase(1)', 'increase = 1\nincrease(1)',
+    "require_relative 'calc.rb'\nincrease(1)"]) {
+    assert.deepEqual(imports(source, ['calc.rb', definition]), [], source);
+  }
+  assert.deepEqual(imports('increase(1)', ['a.rb', definition], ['b.rb', definition]), []);
+  assert.deepEqual(imports('increase(1)', ['a.rb', '# def increase(x)']), []);
+});
+
+test('quick fixes close only a single open delimiter across additional modes', () => {
+  for (const ext of ['c', 'cpp', 'java', 'cs', 'go', 'rs', 'php', 'lua', 'r', 'rb', 'jl', 'sql', 'ps1', 'sh']) {
+    for (const source of ['f(1', 'f(g(1', 'f(")', '"f("']) {
+      const { files } = project(['main.' + ext, source]);
+      const plans = codeActions({ files, action: 'quick', from: source.length, to: source.length });
+      assert.equal(plans.length, source === 'f(1' ? 1 : 0, ext + ' ' + source);
+      if (plans[0]) assert.equal(editedSource(source, plans[0].edits), 'f(1)');
+    }
+  }
+});
+
+test('block formatting preserves literal and comment contents and is idempotent', () => {
+  for (const [language, source, expected] of [
+    ['julia', 'function add(a,b)\nx="a,b" # y=z\nend', 'function add(a, b)\n  x = "a,b" # y=z\nend'],
+    ['ruby', 'def add(a,b)\nx=42\nend', 'def add(a, b)\n  x = 42\nend'],
+    ['powershell', 'function Test-It{\n$x=42\n}', 'function Test-It {\n  $x = 42\n}'],
+    ['r', 'x<-c(1,2)', 'x <- c(1, 2)'],
+    ['rust', 'fn main(){\nlet x=3;\n}', 'fn main() {\n  let x = 3;\n}'],
+  ] as const) {
+    assert.equal(formatBlocks(source, language, '  '), expected);
+    assert.equal(formatBlocks(expected, language, '  '), expected);
+  }
+  assert.throws(() => formatBlocks('function f()\n"""a\n b"""\nend', 'julia', '  '));
+  assert.throws(() => formatBlocks('def f()\n x=42', 'ruby', '  '));
+});
+
+test('standard library headers and imports work in a standalone file without duplicating directives', () => {
+  for (const [ext, source, name, statement] of [
+    ['c', 'printf("ok");', 'printf', '#include <stdio.h>'],
+    ['cpp', 'std::vector<int> v;', 'vector', '#include <vector>'],
+    ['java', 'package app; class Main { List items; }', 'List', 'import java.util.List;'],
+    ['cs', 'Console.WriteLine(1);', 'Console', 'using System;'],
+    ['rs', 'fn main(){let m = HashMap::new();}', 'HashMap', 'use std::collections::HashMap;'],
+    ['go', 'package main\nfunc main(){fmt.Println(1)}', 'fmt', 'import "fmt"'],
+  ] as const) {
+    function quick(text: string) {
+      const { files } = project(['main.' + ext, text]);
+      const from = text.lastIndexOf(name);
+      return codeActions({ files, action: 'quick', from, to: from });
+    }
+    const plan = quick(source).find(p => p.title === statement);
+    assert.ok(plan, ext);
+    const updated = editedSource(source, plan.edits);
+    assert.ok(updated.includes(statement + '\n'));
+    assert.equal(updated.includes('std::std::'), false);
+    assert.deepEqual(quick(updated), []);
+  }
+});
+
+test('project imports respect prologues, alternate quoting, heredocs and module names', () => {
+  function imports(ext: string, source: string, ...libs: [string, string][]) {
+    const { files } = project(['main.' + ext, source], ...libs);
+    const from = source.toLowerCase().lastIndexOf('increase');
+    return codeActions({ files, action: 'quick', from, to: from });
+  }
+  const php = '<?php increase(1);';
+  const [fix] = imports('php', php, ['lib.php', '<?php function increase($x) {return $x+1;}']);
+  assert.ok(fix);
+  assert.equal(editedSource(php, fix.edits), "<?php\nrequire_once __DIR__ . '/lib.php';\n increase(1);");
+  assert.deepEqual(imports('r', "source('calc.r')\nincrease(1)", ['calc.r', 'increase <- function(x) x+1']), []);
+  assert.deepEqual(imports('rb', 'def increase(x)\nend', ['calc.rb', 'def increase(x)\nx+1\nend']), []);
+  assert.deepEqual(imports('sh', 'cat <<EOF\nincrease\nEOF', ['calc.sh', 'increase() { true; }']), []);
+  assert.deepEqual(imports('c', '/* comment\n */ increase();', ['calc.h', 'void increase();']), []);
+  assert.equal(imports('go', 'package main\nfunc main(){ Increase() }', ['calc/x.go', 'package calc\nfunc Increase(){}'],
+    ['go.mod', 'module example.org/project\n'])[0]?.title, 'import "example.org/project/calc"');
 });

@@ -72,6 +72,8 @@ export default defineConfig({
     'opentype.js', 'paper/dist/paper-core.js', 'clipper-lib', '@babel/parser', 'luaparse', 'sqlite3-parser',
     '@bjorn3/browser_wasi_shim', 'quickjs-wasi', 'quickjs-emscripten-core', 'node-diff3',
     '@jitl/quickjs-wasmfile-release-asyncify/ffi', '@jitl/quickjs-wasmfile-release-asyncify/emscripten-module',
+    '@wasm-fmt/clang-format/web', '@wasm-fmt/gofmt/web', '@wasm-fmt/shfmt/web',
+    '@johnnymorganz/stylua/web', '@prettier/plugin-php/standalone', 'sql-formatter',
     '@astral-sh/ruff-wasm-web', 'prettier/standalone', 'prettier/plugins/postcss', 'prettier/plugins/html',
     'prettier/plugins/markdown', 'prettier/plugins/yaml', 'prettier/plugins/estree', 'prettier/plugins/typescript',
     'prettier/plugins/babel', 'sucrase', 'typescript', '@codemirror/streamparser',
