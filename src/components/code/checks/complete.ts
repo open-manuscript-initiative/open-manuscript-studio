@@ -1,5 +1,7 @@
+import { standardImports } from './standardImports';
 import { runtimeCompletion } from './runtimeCompletion';
-import { compiledLanguages, completeTools, type Toolchain } from '../runtime/toolchain';
+import { canFix } from './editingModes';
+import { completeTools, type Toolchain } from '../runtime/toolchain';
 import type { DataQuery, DataSymbol } from './dataSymbols';
 import { runBoundedLocalWorker, type LocalWorkerPort } from '../../../services/boundedLocalWorker';
 import { isolateHistory } from '@codemirror/commands';
@@ -25,6 +27,7 @@ export function lspPrefix(language: CodeLanguage) {
 export function completions(language: CodeLanguage, siblings: ProjectFile[] | (() => ProjectFile[]), name: string, automatic: boolean, local?: () => Toolchain | undefined, measured = 'Runtime', lang = 'en') {
   const data = language === 'sql' || language === 'r';
   const script = scripts.includes(language) || language === 'python';
+  const runnable = canFix(language);
   const filesFor = (state: EditorState): ProjectFile[] => [{ language, name, source: state.doc.toString() }, ...(typeof siblings === 'function' ? siblings() : siblings)];
   const base: CompletionSource = async context => {
     if (!context.explicit) {
@@ -73,31 +76,48 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
       if (!result || !('names' in result)) return null;
       const from = context.matchBefore(/[\p{ID_Continue}$]*$/u)?.from ?? context.pos;
       const options: Completion[] = result.names.map(label => ({ label, type: 'variable' }));
-      if (files.length > 1 && context.pos - from >= 2 && !context.matchBefore(/\.[\p{ID_Continue}$]*$/u)) {
-        const imports = new CheckSession(false);
-        try {
-          const plans = await imports.actions({ files, action: 'suggest', from, to: context.pos }, controller.signal);
-          for (const { title, edits } of plans ?? []) {
-            if (result.names.includes(title) || edits.length !== 2 || edits[1]!.from !== from || edits[1]!.to !== context.pos) continue;
-            options.push({ label: title, type: 'function', detail: edits[0]!.insert.trim(), apply(view) {
-              const current = filesFor(view.state);
-              if (view.state.doc !== context.state.doc || current.length !== files.length ||
-                  current.some((file, i) => file.source !== files[i]?.source || file.name !== files[i]?.name ||
-                    file.language !== files[i]?.language)) return;
-              view.dispatch({ changes: edits, selection: { anchor: from + edits[0]!.insert.length + title.length },
-                annotations: isolateHistory.of('full'), userEvent: 'input.complete' });
-            } });
-          }
-        } finally { imports.dispose(); }
-      }
       return options.length ? { from, options } : null;
     } finally { session.dispose(); }
   };
   const suggest: CompletionSource = async context => {
     if (!automatic && !context.explicit) return null;
     const runtime = runtimeCompletion(context, language, measured);
-    const result = await base(context);
+    let result = await base(context);
     if (context.aborted) return null;
+    const prefix = runnable && context.matchBefore(lspPrefix(language));
+    if (prefix && prefix.text.length >= 2 && (language === 'r' || !context.matchBefore(/\.[\p{ID_Continue}$]*$/u))) {
+      const files = filesFor(context.state);
+      const from = prefix.from;
+      const possible = files.length > 1 || standardImports[language]?.some(item => item.name.startsWith(prefix.text));
+      if (possible && withinBudget(files)) {
+        const imports = new CheckSession(false);
+        const controller = new AbortController();
+        context.addEventListener('abort', () => controller.abort(), { onDocChange: true });
+        try {
+          const plans = await imports.actions({ files, action: 'suggest', from, to: context.pos }, controller.signal);
+          if (context.aborted || controller.signal.aborted) return null;
+          const options: Completion[] = [];
+          for (const { title, edits } of plans ?? []) {
+            const [header, token] = edits;
+            if (edits.length !== 2 || !header || !token || header.index || token.index ||
+                header.from !== header.to || token.from !== from || token.to !== context.pos ||
+                (script && result?.options.some(item => item.label === title))) continue;
+            options.push({ label: title, type: 'function', detail: header.insert.trim(), apply(view) {
+              const current = filesFor(view.state);
+              if (view.state.doc !== context.state.doc || current.length !== files.length ||
+                  current.some((file, i) => file.source !== files[i]?.source || file.name !== files[i]?.name ||
+                    file.language !== files[i]?.language)) return;
+              view.dispatch({ changes: edits, selection: { anchor: from + header.insert.length + token.insert.length },
+                annotations: isolateHistory.of('full'), userEvent: 'input.complete' });
+            } });
+          }
+          if (options.length) {
+            if (result?.from === from) options.push(...result.options);
+            result = { from, options };
+          }
+        } finally { imports.dispose(); }
+      }
+    }
     if (!runtime) return result;
     if (!result || result.from !== runtime.from) return runtime;
     const labels = new Set(runtime.options.map(option => option.label));
@@ -105,5 +125,5 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
   };
   return [autocompletion({ activateOnTyping: automatic, activateOnTypingDelay: 230 }),
     EditorState.languageData.of(() => [{ autocomplete: suggest }]),
-    script || data || language === 'lua' || compiledLanguages.includes(language) ? functionHelp(filesFor, automatic, language, lang) : []];
+    runnable ? functionHelp(filesFor, automatic, language, lang) : []];
 }

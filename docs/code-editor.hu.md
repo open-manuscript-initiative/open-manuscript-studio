@@ -99,7 +99,18 @@ A műveletek egész sorokon dolgoznak. Ha a kijelölés a következő sor legele
 
 Az **Alt+Shift+F** vagy a **Kód formázása** gomb az aktív fájlt formázza. A módosítást egyetlen **Ctrl+Z** visszavonja. A **Formázás mentéskor** alapértelmezés szerint ki van kapcsolva. Fülenként bekapcsolhatod az adott szerkesztési munkamenetre. Ez a külön fájl mentésekor és a kódblokk közvetlen alkalmazásakor is működik. Közös alkalmazáskor minden piszkozat a saját beállítását használja.
 
-A formázás a saját eszközödön, elkülönített munkaszálon fut. Pythonhoz a Ruff, JavaScript-, TypeScript-, JSX-, TSX-, JSON-, CSS-, HTML-, Markdown- és YAML-fájlokhoz a Prettier végzi a munkát. A formázó a beállított behúzást használja, a YAML behúzása mindig szóközös. A művelet nem indítja el a forráskódot és nem tölt be projektbővítményeket.
+Mind a 19 futtatható nyelvi módban formázhatsz. A formázás a saját eszközödön, elkülönített munkaszálon fut. Nem indítja el a forráskódot és nem tölt be projektbővítményeket.
+
+| Nyelv | Formázó |
+| --- | --- |
+| Python | Ruff |
+| JavaScript, TypeScript, JSX, TSX, PHP | Prettier, PHP esetén a hozzá tartozó PHP-bővítménnyel |
+| C, C++, Java, C# | clang-format |
+| Go, Bash, Lua | Nyelvenként rendre gofmt, shfmt és StyLua |
+| SQL | sql-formatter az SQLite által értelmezett szerkezet ellenőrzésével |
+| Rust, R, Ruby, Julia, PowerShell | A Stúdió saját formázója a blokkbehúzást és az egyszerű kifejezések szóközeit igazítja. Megőrzi a sortöréseket. |
+
+A beállított behúzás a Go kivételével érvényesül, a gofmt a nyelv szokásos tabulátorait használja. A Prettier a JSON-, CSS-, HTML-, Markdown- és YAML-fájlokat is kezeli. A YAML behúzása mindig szóközös. A Stúdió saját formázója egyes összetett szerkezeteknél, például többsoros szövegeknél, leállhat. A sikeres formázás önmagában nem igazolja, hogy a kód hibátlan.
 
 A formázott fájl és a bemenet legfeljebb 256 KiB lehet. Sikertelen formázáskor a piszkozat megmarad, és a csoportos mentés is megáll. A félkész forrást a mentéskori formázás kikapcsolásával mentheted el.
 
@@ -143,9 +154,23 @@ A `main.py` fájlban írd be az `import calc` sort, majd a következő sorban ke
 
 ### Automatikus import és gyorsjavítások
 
-Python-, JavaScript-, TypeScript-, JSX- és TSX-projektforrásoknál a kiegészítő a többi fájlban elérhető, egyértelműen azonosítható neveket is felajánlja. Például írd be az `incr` betűket, majd válaszd ki az `increase` javaslatot, amely mellett megjelenik a `from calc import increase` sor. A szerkesztő együtt szúrja be az importot és a nevet. A **Ctrl+Z** mindkettőt visszavonja. Az elemző a projektben lévő forrásokból dolgozik, külső csomagot nem telepít. Ha több modul is kínálja ugyanazt a nevet, válaszd ki kézzel a megfelelő importot.
+Mind a 19 módban kérhetsz importot a projekt többi forrásából. Írd be a név legalább két karakterét, majd válaszd ki azt a javaslatot, amely mellett látod a beillesztendő sort. Kikapcsolt automatikus javaslatoknál nyomd meg a **Ctrl+Space** billentyűket. Például Pythonban az `incr` beírásakor az `increase` mellett megjelenhet a `from calc import increase` sor. A szerkesztő a nevet és az importot együtt szúrja be. Egyetlen **Ctrl+Z** mindkettőt visszavonja.
 
-A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például egy hiányzó helyi importot vagy egy Python-blokk hiányzó kettőspontját tudja beilleszteni, illetve a `true` alakot `True` értékre javíthatja. A módosítás a piszkozatba kerül.
+| Nyelv | Mit ajánl fel a szerkesztő? |
+| --- | --- |
+| Python, JavaScript, TypeScript, JSX, TSX | A helyi modulból elérhető név importját. |
+| C, C++ | A függvényt deklaráló projektfejlécet az `#include` sorral. |
+| Java, C# | Nyilvános típushoz vagy statikus metódushoz tartozó `import` vagy `using` sort. |
+| Go | A projekt alkönyvtárában lévő csomagot a `go.mod` modulnevével, ennek hiányában a Stúdió `studio` modulnevével. A függvény neve elé bekerülhet a csomagnév is, például `calc.Increase`. |
+| Rust | Azonos könyvtárban lévő modul nyilvános nevét a `use` és szükség esetén a `mod` sorral. |
+| PHP, Ruby, Julia | A névtér nélküli PHP-forráshoz `require_once`, Rubyhoz `require_relative`, Juliához `include` utasítást. |
+| Bash, R, PowerShell | A helyi fájl betöltését a `source` utasítással, PowerShellben ponttal és a szkript útvonalával. |
+| Lua | A modul által visszaadott tábla vagy annak egyik mezője a `require` hívással válik elérhetővé. |
+| SQL | Táblára vagy nézetre hivatkozásnál a Stúdió `-- omi:include` sorát. Ez a Stúdió futtatójának szól. |
+
+C, C++, Java, C#, Go és Rust esetén néhány gyakori szabványkönyvtári név önálló fájlban is elérhető. Például a C nyelvű `printf` mellé kérheted a `#include <stdio.h>` sort. Ha több forrás is kínálja ugyanazt a nevet, vagy az elemző nem ismeri fel a deklarációt, írd be kézzel az importot. A javaslatok keresése nem telepít csomagot és nem futtatja a forrást. Futtatás előtt ellenőrizd a kiválasztott fájlt is, mert betöltéskor a benne lévő utasítások végrehajtódhatnak.
+
+A már begépelt névre állva a **Ctrl+.** vagy a villanykörte gomb megnyitja a **Gyorsjavítás és refaktorálás** panelt. Kattints a javasolt módosításra. A szerkesztő például hiányzó importot, Pythonban blokkot nyitó kettőspontot, Lua esetén a fájl végén egy hiányzó zárójelet is beilleszthet. Az elérhető javítások a nyelvtől és a kurzor helyétől függenek. A módosítás a piszkozatba kerül.
 
 ### Paraméterek átrendezése, importok és nem használt nevek
 

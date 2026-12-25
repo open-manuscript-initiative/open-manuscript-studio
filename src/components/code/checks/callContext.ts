@@ -6,12 +6,12 @@ export type Call = {
 
 // Retain UTF-16 offsets while hiding delimiters inside strings and comments.
 // This runs in a bounded worker and also handles an unfinished final argument.
-export function mask(source: string, language: CodeLanguage) {
+export function mask(source: string, language: CodeLanguage, protect?: (from: number, to: number) => void) {
   const hash = ['php', 'r', 'ruby', 'powershell', 'shell', 'julia'].includes(language);
   const slash = ['java', 'c', 'cpp', 'csharp', 'go', 'rust', 'php'].includes(language);
   const dash = language === 'sql' || language === 'lua';
   const lines = [];
-  let previous = 0, comment = false;
+  let previous = 0, comment = false, unfinished = false;
   for (let i = 0; i < source.length;) {
     const start = i;
     const c = source[i]!;
@@ -24,7 +24,7 @@ export function mask(source: string, language: CodeLanguage) {
     if (block) {
       const end = source.indexOf(block, i + 2);
       i = end < 0 ? source.length : end + 2;
-      comment = end < 0;
+      unfinished = comment = end < 0;
     } else if (line) {
       const end = source.indexOf('\n', i + 1);
       i = end < 0 ? source.length : end;
@@ -33,17 +33,19 @@ export function mask(source: string, language: CodeLanguage) {
       if (language === 'rust' && c === "'" && source[i + 2] !== "'") { i++; continue; }
       const close = pair === '[[' ? ']]' : source.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
       i += close.length;
+      unfinished = true;
       while (i < source.length) {
-        if (source.startsWith(close, i)) { i += close.length; break; }
+        if (source.startsWith(close, i)) { i += close.length; unfinished = false; break; }
         if (source[i] === '\\' && language !== 'sql' && language !== 'powershell') i++;
         i++;
       }
       i = Math.min(i, source.length);
     } else { i++; continue; }
+    protect?.(start, i);
     lines.push(source.slice(previous, start), source.slice(start, i).replace(/[^\r\n]/g, block || line ? ' ' : '~'));
     previous = i;
   }
-  return { text: lines.join('') + source.slice(previous), comment };
+  return { text: lines.join('') + source.slice(previous), comment, unfinished };
 }
 
 function opening(c: string, text: string, i: number, generics: boolean) {
@@ -157,4 +159,19 @@ export function callContext(source: string, position: number, language: CodeLang
     return { name, owner, start: at - window.length + head.length - name.length, args, named };
   }
   if (language === 'shell' || language === 'powershell') return commandCall(text, language);
+}
+
+// These delimiters need a language-specific lexer. Decline edits rather
+// than treating the bodies as declarations or executable references.
+export function ambiguousLiteral(source: string, language: CodeLanguage) {
+  switch (language) {
+    case 'shell': return /<</.test(source);
+    case 'ruby': return /<<|^=begin|^__END__|%[qQrRwWiIxXs]\W/m.test(source);
+    case 'php': return /<<</.test(source);
+    case 'powershell': return /[\x60]|@["']/.test(source);
+    case 'lua': return /\[=+\[/.test(source);
+    case 'rust': return /r#+"|\/\*.*\/\*/.test(source);
+    case 'cpp': return /R"/.test(source);
+    default: return false;
+  }
 }

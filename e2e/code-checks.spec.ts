@@ -3131,3 +3131,97 @@ test('function info targets the nested function even with automatic hints off', 
   await expect(help).toContainText('ROUND(');
   await expect(help.locator('strong')).toHaveText('value');
 });
+
+for (const cases of [
+  [['c', 'int n=3;', 'int n = 3;'], ['cpp', 'auto n=3;', 'auto n = 3;'],
+    ['csharp', 'class Calc{int n=3;}', 'int n = 3;'], ['java', 'class Calc{int n=3;}', 'int n = 3;'],
+    ['go', 'package main\nvar n=3', 'var n = 3'], ['shell', 'if true;then echo hi;fi', 'if true; then']],
+  [['php', '<?php\n$n=3;', '$n = 3;'], ['lua', 'local n=3', 'local n = 3'],
+    ['sql', 'SELECT 1,2 FROM data;', 'SELECT 1, 2 FROM data;'],
+    ['r', 'n<-3', 'n <- 3'], ['rust', 'fn main(){let n=3;}', 'let n = 3;'],
+    ['ruby', 'n=3', 'n = 3'], ['julia', 'n=3', 'n = 3'], ['powershell', '$n=3', '$n = 3']],
+  [['javascript', 'let n=3', 'let n = 3;'], ['typescript', 'let n=3', 'let n = 3;'],
+    ['jsx', 'let n=3', 'let n = 3;'], ['tsx', 'let n=3', 'let n = 3;'], ['python', 'n=3', 'n = 3']],
+] as const) {
+  test('local formatting and single undo starting with ' + cases[0][0], async ({ page }) => {
+    test.setTimeout(90000);
+    await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+    const { language, dialog, replace, code } = controls(page);
+    for (const [mode, source, expected] of cases) {
+      await test.step(mode, async () => {
+        await language.selectOption(mode);
+        await replace(source);
+        await expect(dialog.getByLabel('Format on save')).toBeEnabled();
+        await code.press('Alt+Shift+f');
+        await expect(code).toContainText(expected, { timeout: 16000, useInnerText: true });
+        await code.press('Control+z');
+        await expect(code.locator('.cm-line')).toHaveText(source.split('\n'));
+      });
+    }
+  });
+}
+
+for (const [main, before, lib, body, name, statement, replacement] of [
+  ['main.go', 'package main\nfunc main(){ ', 'calc/add.go', 'package calc\nfunc Increase(x int) int {return x+1}', 'Increase', 'import "studio/calc"', 'calc.Increase'],
+  ['main.r', '', 'calc.r', 'increase <- function(x) x+1', 'increase', 'source("calc.r")', 'increase'],
+  ['main.sql', 'SELECT * FROM ', 'schema.sql', 'CREATE TABLE increases(id INTEGER);', 'increases', '-- omi:include ./schema.sql', 'increases'],
+  ['main.ps1', '', 'calc.ps1', 'function Get-Increase { 42 }', 'Get-Increase', '. "$PSScriptRoot/calc.ps1"', 'Get-Increase'],
+] as const) {
+  test('project import completion and quick fix in ' + main, async ({ page }) => {
+    const bridge: string[] = [];
+    page.on('request', request => {
+      if (request.url().startsWith('http://127.0.0.1:39761/')) bridge.push(request.url());
+    });
+    await createProject(page, [[main, '1'], [lib, body]]);
+    const { dialog, code, replace } = controls(page);
+    const prefix = name.slice(0, 5);
+    await replace(before + prefix);
+    const item = dialog.locator('.cm-completionLabel').filter({ hasText: name });
+    await item.first().click({ timeout: 15000 });
+    await expect(code).toContainText(statement);
+    await expect(code.locator('.cm-line').last()).toContainText(replacement);
+    await code.press('Control+z');
+    await expect(code.locator('.cm-line')).toHaveText((before + prefix).split('\n'));
+    await dialog.getByLabel('Automatic suggestions').uncheck();
+    await replace(before + name);
+    await code.press('Control+.');
+    const panel = dialog.getByRole('region', { name: 'Quick fixes and refactoring' });
+    await expect(panel.getByRole('button', { name: 'Extract function' })).toHaveCount(0);
+    await panel.getByRole('button', { name: statement }).click();
+    await expect(code).toContainText(statement);
+    await code.press('Control+z');
+    await expect(code.locator('.cm-line')).toHaveText((before + name).split('\n'));
+    expect(bridge).toEqual([]);
+  });
+}
+
+test('quick fixes repair a Lua draft and format both Lua and R on save', async ({ page }) => {
+  await createProject(page, [['main.lua', 'local n = 0'], ['calc.r', 'x <- 0']]);
+  const { dialog, replace, code } = controls(page);
+  await replace('local n=math.abs(-3');
+  await code.press('Control+.');
+  const panel = dialog.getByRole('region', { name: 'Quick fixes and refactoring' });
+  await panel.getByRole('button', { name: 'local n=math.abs(-3)' }).click();
+  await expect(code).toContainText('local n=math.abs(-3)');
+  await dialog.getByLabel('Format on save').check();
+  await dialog.getByRole('button', { name: 'Project files', exact: true }).click();
+  await dialog.getByRole('navigation').getByRole('button', { name: 'calc.r' }).click();
+  await replace('x<-c(1,2)');
+  await dialog.getByLabel('Format on save').check();
+  await dialog.getByRole('button', { name: 'Apply all drafts (2)' }).click();
+  const sources = page.locator('.omi-continuous-tiptap-editor').first().locator('pre code');
+  await expect(sources.first()).toContainText('local n = math.abs(-3)');
+  await expect(sources.nth(1)).toContainText('x <- c(1, 2)');
+});
+
+test('standalone C completion inserts the standard header and name together', async ({ page }) => {
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, replace, code, language } = controls(page);
+  await language.selectOption('c');
+  await replace('int main(){ prin');
+  await dialog.locator('.cm-tooltip-autocomplete li').filter({ hasText: '#include <stdio.h>' })
+    .filter({ hasText: 'printf' }).first().click();
+  await expect(code.locator('.cm-line')).toHaveText(['#include <stdio.h>', 'int main(){ printf']);
+  await code.press('Control+z');
+  await expect(code).toHaveText('int main(){ prin');
+});

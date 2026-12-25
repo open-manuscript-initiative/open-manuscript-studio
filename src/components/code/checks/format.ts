@@ -1,7 +1,8 @@
 import type { CodeLanguage } from '../../../model/codeFiles';
 import { fits, withinBudget } from './project';
+import { projectModes } from './editingModes';
 
-const supported: CodeLanguage[] = ['javascript', 'typescript', 'jsx', 'tsx', 'python', 'json', 'css', 'html', 'markdown', 'yaml'];
+const supported: CodeLanguage[] = [...projectModes, 'javascript', 'typescript', 'jsx', 'tsx', 'python', 'json', 'css', 'html', 'markdown', 'yaml'];
 export const canFormat = (language: CodeLanguage) => supported.includes(language);
 export type FormatJob = { language: CodeLanguage; source: string; indent: string; name: string };
 
