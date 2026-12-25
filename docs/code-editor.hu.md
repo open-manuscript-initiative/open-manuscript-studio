@@ -534,6 +534,28 @@ Az elemzés helyben fut. Nem hajtja végre a vizsgált kódot, nem olvas környe
 
 Fájlonként legfeljebb 64 betöltési helyet, kifejezésenként legfeljebb nyolc változatot vizsgál. Egyetlen ismeretlen fájlnévrészhez legfeljebb 16 helyi jelöltet mutat. Összetett hatókörök, feltételes hozzárendelések, egyedi betöltők és futás közben keletkező fájlok esetén kézi ellenőrzésre lehet szükség.
 
+#### Futás közben meghatározott importok
+
+Ha a fájlnév csak a program futása közben derül ki, a **Helyi eszközök** panelen külön mérést indíthatsz. Mind a 19 módban szükség van a friss helyi eszközökre, a böngészőben is futtatható nyelveknél is.
+
+1. A Stúdió friss forrásából építsd újra az `omi-code-tools:1` képet, indítsd újra a hidat, majd párosítsd újra a Stúdióval a [helyi eszközök útmutatója](../scripts/code-tools/README.md) szerint.
+2. Nyisd meg a belépési fájlt. Jelöld be a futáshoz szükséges többi fájlt. Csak megbízható kódot futtass.
+3. Válaszd a **Futtatás és importok követése** gombot. A friss, hálózat nélküli konténerben a program az aktív fájl ideiglenes másolatával indul. A szokásos futtatás, a gépelés és a kódellenőrzés nem indít mérést.
+4. Az **Importkérések ebben a futásban** listában a sorra kattintva kijelölheted a név előállításához használt kifejezést. A mellette megjelenő fájlnévvel megnyithatod a kijelölt források között talált lehetséges célt. A forrás vagy a fájlkijelölés módosításával az eredmények eltűnnek.
+
+Például vedd fel az `a.ts` és a `b.ts` fájlt a projektbe, majd jelöld be mindkettőt a `main.ts` mérése előtt.
+
+```typescript
+const files = ["./a.ts", "./b.ts", "./a.ts"];
+for (const name of files) await import(name);
+```
+
+A mérés a harmadik kérésnél is számol, akkor is, ha a modul már a gyorsítótárban van. Az eredmény `./a.ts × 2` és `./b.ts × 1`. Egy sikertelen futásnál a hiba előtt megfigyelt kérések is látszanak. A név azt mutatja, mit kapott a betöltő. Önmagában nem igazolja, hogy a betöltés sikerült. Az eredmény nem módosítja a statikus függőségeket és nem kerül a kéziratba.
+
+A mérés csak az aktív fájl felismert betöltési helyeit követi. A kiválasztott többi fájl elérhető a program számára. A fordítási idejű utasítások, például a C és C++ `#include` vagy a Rust `include!` továbbra is a projektellenőrzéshez tartoznak. Dinamikus könyvtárbetöltésnél a C és C++ `dlopen`, a Rust `dlopen` egyszerű `CString.as_ptr()` alakja és a Go `plugin.Open` kérése is megfigyelhető. Az SQLite-bővítmények betöltése tiltva marad.
+
+A mérés 30 másodpercig, legfeljebb 64 helyen, 256 megfigyelésig és 64 különböző hely–név párosig tart. A bonyolult betöltők, a kihagyott kódágak, a támogatott formátumon kívüli nevek és a program által átirányított hibakimenet hiányos eredményt okozhatnak. A konténer futtatókörnyezete eltérhet a böngészőétől.
+
 ## Kód a kéziratban
 
 1. Kattints a kívánt bekezdésbe, majd válaszd a **Beszúrás → Kódszerkesztő** menüpontot.

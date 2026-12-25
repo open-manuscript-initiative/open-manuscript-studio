@@ -8,7 +8,7 @@ import { fileIndex, fits, scripts, type ProjectFile } from './project';
 export type Discovery = {
   from: number; to: number; state: 'resolved' | 'possible' | 'runtime' | 'unmatched'; targets: number[];
 };
-export type Site = { from: number; to: number; values: string[]; package?: boolean; module?: number };
+export type Site = { compileTime?: boolean; from: number; to: number; values: string[]; package?: boolean; module?: number };
 export const discoveryLimit = 64;
 
 const calls: Partial<Record<CodeLanguage, RegExp>> = {
@@ -16,7 +16,7 @@ const calls: Partial<Record<CodeLanguage, RegExp>> = {
   r: /(?<![\w.])(?:source|sys\.source)\s*\(/g,
   julia: /(?<![\w.])(?:Base\.)?include\s*\(/g,
   lua: /(?<![\w.:])(?:require|dofile|loadfile)\s*\(/g,
-  rust: /\b(?:include|include_str|include_bytes)!\s*\(/g,
+  rust: /\b(?:(?:include|include_str|include_bytes)!|Library::new|dlopen)\s*\(/g,
   c: /\b(?:dlopen|LoadLibrary[AW]?)\s*\(/g,
   cpp: /\b(?:dlopen|LoadLibrary[AW]?)\s*\(/g,
   java: /\b(?:Class\.forName|loadClass)\s*\(/g,
@@ -30,7 +30,7 @@ const lines: Partial<Record<CodeLanguage, RegExp>> = {
   cpp: /^[ \t]*#[ \t]*include[ \t]+(\w+)[ \t]*\r?$/gm,
   php: /\b(?:include|require)(?:_once)?\b\s*([^;\n]+)/gi,
   shell: /(?:^|[;&|])[ \t]*(?:source|\.)[ \t]+([^;\n&|]+)/gm,
-  powershell: /(?:^|;)[ \t]*(?:\.|Import-Module)[ \t]+([^;\n]+)/gim,
+  powershell: /(?:^|;)[ \t]*(?:\.|Import-Module(?:[ \t]+-Name)?)[ \t]+([^;\n]+)/gim,
   ruby: /(?<![\w.])require_relative\b[ \t]*([^;\n]+)/g,
   sql: /\bATTACH[ \t]+(?:DATABASE[ \t]+)?(\S[^;\n]{0,511}?)[ \t]+AS\b/gi,
 };
@@ -103,13 +103,15 @@ export function importExpressions(file: ProjectFile, tree?: Tree, literals?: Set
   if (matcher) for (const match of text.matchAll(matcher)) {
     const from = match.index + match[0].length;
     const to = argument(text, from);
-    if (to !== undefined) add(from, to);
+    if (to !== undefined && !(language === 'rust' && /\bfn\s+$/.test(text.slice(Math.max(0, match.index - 16), match.index)))) {
+      add(from, to, undefined, language === 'rust' && match[0].includes('!') ? { compileTime: true } : undefined);
+    }
     if (sites.length > discoveryLimit) break;
   }
   const pattern = lines[language];
   if (pattern) for (const m of text.matchAll(pattern)) {
     const from = m.index + m[0].lastIndexOf(m[1]!);
-    add(from, from + m[1]!.length);
+    add(from, from + m[1]!.length, undefined, language === 'c' || language === 'cpp' ? { compileTime: true } : undefined);
     if (sites.length > discoveryLimit) break;
   }
   if (language === 'rust') {

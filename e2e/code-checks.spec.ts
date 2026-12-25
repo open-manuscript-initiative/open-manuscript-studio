@@ -3328,3 +3328,48 @@ test('computed module completion uses the existing alias in one undo step', asyn
   await code.press('Control+z');
   await expect(code.locator('.cm-line')).toHaveText([start, 'incr']);
 });
+
+test('runtime import requests use the selection only on demand and expire with edits', async ({ page }) => {
+  const calls: string[] = [];
+  const source = '$p = Get-Name\n. $p';
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      imageId: localToolImage, version: 1, servers: ['powershell'], compilers: ['powershell'], importLanguages: ['powershell'],
+    } });
+    expect(job.action).toBe('imports');
+    expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.ps1', 'calc.ps1']);
+    expect(job.sites).toEqual([{ from: source.lastIndexOf('$p'), to: source.length }]);
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'failed', truncated: false,
+      samples: [{ site: 0, value: './calc.ps1', count: 2 }, { site: 0, value: './missing.ps1', count: 1 }] } });
+  });
+  await createProject(page, [['main.ps1', source], ['calc.ps1', '$n=1'], ['other.ps1', '$n=2']]);
+  const { dialog, code } = controls(page);
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('d'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const panel = dialog.locator('.code-local').filter({ hasText: 'Local tools connected' });
+  await panel.getByLabel('calc.ps1').check();
+  expect(calls).toEqual(['probe']);
+  const run = panel.getByRole('button', { name: 'Run and trace imports' });
+  await run.click();
+  const results = panel.getByRole('region', { name: 'Import requests in this run' });
+  await expect(results).toContainText('The run failed');
+  await results.getByRole('button', { name: /calc.ps1 × 2/ }).click();
+  await expect(dialog.locator('.code-status')).toContainText('Line 2');
+  await expect(results.getByRole('button', { name: 'calc.ps1', exact: true })).toBeVisible();
+  await panel.getByLabel('calc.ps1').uncheck();
+  await expect(results).toHaveCount(0);
+  await panel.getByLabel('calc.ps1').check();
+  await run.click();
+  await expect(results).toContainText('./missing.ps1');
+  await code.press('Control+End');
+  await code.press('Enter');
+  await expect(results).toHaveCount(0);
+  expect(calls).toEqual(['probe', 'imports', 'imports']);
+});

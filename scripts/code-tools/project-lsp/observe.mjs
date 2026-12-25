@@ -2,7 +2,8 @@
 // Locate a standalone statement, never evaluate a cursor expression twice.
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { dirname, posix } from 'node:path';
+import { includeSql } from './includeSql.mjs';
+import { dirname } from 'node:path';
 import { runners } from '../runners.mjs';
 import { createParser } from './index.mjs';
 
@@ -150,26 +151,6 @@ function probe(language, name, mark, completion) {
     }
     default: throw Error('Unsupported runtime');
   }
-}
-
-function includeSql(db, files) {
-  const selected = new Map(files.map(file => [file.name, file.source]));
-  const visiting = new Set(), done = new Set();
-  function visit(path) {
-    if (done.has(path)) return;
-    if (visiting.has(path) || !selected.has(path)) throw Error('Invalid include');
-    visiting.add(path);
-    const sql = selected.get(path);
-    for (const line of sql.split('\n')) {
-      if (line.trim() && !line.trimStart().startsWith('--')) break;
-      const include = /^\s*--\s*omi:include\s+(.+?)\s*$/i.exec(line);
-      if (include) visit(posix.join(posix.dirname(path), include[1]));
-    }
-    visiting.delete(path);
-    done.add(path);
-    if (path !== files[0].name) db.exec(sql);
-  }
-  visit(files[0].name);
 }
 
 async function sqlRows(files, target, record) {
