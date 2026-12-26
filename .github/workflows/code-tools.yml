@@ -102,3 +102,10 @@ jobs:
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         timeout-minutes: 30
         run: node scripts/code-tools/smoke.mjs
+
+      - name: Report Docker memory kills on this runner
+        if: ${{ failure() && steps.image.outcome == 'success' }}
+        timeout-minutes: 1
+        run: |
+          docker events --since 2h --until "$(date +%s)" --filter type=container --filter event=oom \
+            --format '{{.Time}} {{.Actor.Attributes.name}} {{.Action}}'
