@@ -9,7 +9,8 @@ import type { Node } from '@tiptap/pm/model';
 import { useStudioStore } from '../../../app/useStudioStore';
 import { useFormattingStore } from '../../../editor/useFormattingEditor';
 import { isExplicitAcceptanceMutationBlocked } from '../../../editor/publicationEditorActivity';
-import { importSource, updateSource } from '../../../editor/latexSource';
+import { latexZip, readLatexFiles } from '../../../editor/latexFiles';
+import { exportLatexProject, importLatexProject, importSource, projectMain, updateSource } from '../../../editor/latexSource';
 import { isLatexArchive, packLatex, unpackLatex } from '../../../services/latexArchive';
 import { MAX_OMI_IMPORT_BYTES } from '../../../model/omiContainerLimits';
 import { decodeDataUrl, sha256Hex } from '../../../model/assets';
@@ -118,6 +119,21 @@ function Block({ node }: { node: Node }) {
   return node.type.name === 'heading' ? <h3>{items}</h3> : <p>{items}</p>;
 }
 
+type Selection = Awaited<ReturnType<typeof readLatexFiles>>;
+type Incoming = { value: string; data: ReturnType<typeof importSource>;
+  project?: Selection & Pick<ReturnType<typeof importLatexProject>, 'used' | 'dependencies'>; selected?: string; line?: number };
+function FilePreview({ value, line }: Pick<Incoming, 'value' | 'line'>) {
+  const marker = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    marker.current?.scrollIntoView({ block: 'center' });
+  }, [value, line]);
+  if (!line) return <pre className="tex-code">{value}</pre>;
+  const lines = value.split(/\r\n?|\n/);
+  const start = lines.slice(0, line - 1).join('\n');
+  return <pre className="tex-code">{start}{line > 1 && '\n'}<mark ref={marker}>{lines[line - 1] || ' '}</mark>
+    {line < lines.length && '\n' + lines.slice(line).join('\n')}</pre>;
+}
+
 type Props = { id: string; lang: string; close: () => void };
 type Session = NonNullable<ReturnType<typeof capture>>;
 function Source({ session, id: editorId, lang, close, reload }: Props & { session: Session; reload: () => void }) {
@@ -126,10 +142,10 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   const code = codeEditorCopy(lang);
   const current = useSyncExternalStore(session.subscribe, session.current);
   const [source, update] = useState(base.source);
-  const [incoming, review] = useState<{ value: string; data: ReturnType<typeof importSource> }>();
+  const [incoming, review] = useState<Incoming>();
   const [busy, setBusy] = useState(false);
   const archives = useMemo(() => base.blocks.flatMap(({ node }, i) =>
-    node.type.name === 'codeBlock' && node.attrs.omiLatexMap ? [i] : []), [base]);
+    node.type.name === 'codeBlock' && node.attrs.omiLatexMap ? [{ i, main: projectMain(base, i) }] : []), [base]);
   const [error, showError] = useState('');
   const [pairing, pair] = useState<Pairing>();
   const [lsp, enableLsp] = useState(false);
@@ -231,16 +247,43 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   }
   async function saveLinked(index: number, original: boolean) {
     try {
+      if (projectMain(base, index)) {
+        const output = exportLatexProject(base, index, original);
+        await saveExportBlob(latexZip(output), original ? 'original.zip' : 'updated.zip');
+        return;
+      }
       const value = original ? base.blocks[index]!.node.textContent : updateSource(base, index);
       await saveExportText(value, original ? 'original.tex' : 'updated.tex', 'text/x-tex');
     } catch { showError(copy.conflict); }
   }
-  async function append(file: File) {
+  function inspect(selection: Selection, main: string) {
+    showError('');
+    try {
+      const data = importLatexProject(base, selection.files, main);
+      const project = { ...selection, main, used: data.used, dependencies: data.dependencies };
+      review({ value: selection.files.find(f => f.name === main)!.source, data, project, selected: main });
+    } catch { showError(copy.projectError); }
+  }
+  function displayFile(name: string, line?: number) {
+    const file = incoming?.project?.files.find(f => f.name === name);
+    if (file && incoming) review({ ...incoming, selected: name, value: file.source, line });
+  }
+  async function append(selection: File[]) {
     const cm = view.current;
     if (!cm || !discard()) return;
     const doc = cm.state.doc;
     showError(''); setBusy(true);
+    const file = selection[0]!;
+    const multi = selection.length > 1 || /\.zip$/i.test(file.name);
     try {
+      if (multi) {
+        const input = await readLatexFiles(selection);
+        if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);
+        showPdf(false);
+        inspect(input, input.main);
+        return;
+      }
+      if (!/\.tex$/i.test(file.name)) throw Error();
       if (file.size > MAX_OMI_IMPORT_BYTES) throw Error();
       const portable = isLatexArchive(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
       if (!portable && file.size > 2 * 1024 * 1024 + 128) throw Error();
@@ -271,16 +314,17 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
           cm.dispatch({ changes: { from: 0, to: doc.length, insert } });
         } else review({ value, data: importSource(base, value) });
       }
-    } catch (e) { showError(e instanceof LatexError ? copy.invalid : copy.error); }
+    } catch (e) { showError(multi ? copy.projectError : e instanceof LatexError ? copy.invalid : copy.error); }
     finally { setBusy(false); }
   }
+  const project = incoming?.project;
   return <dialog ref={modal} className="omi-tex" aria-label={copy.title} onCancel={e => { e.preventDefault(); exit(); }}>
     <header>
       <strong>{copy.title}</strong>
-      <input hidden ref={input} type="file" accept=".tex" onChange={e => {
-        const file = e.target.files?.[0]; e.target.value = ''; if (file) void append(file);
+      <input hidden ref={input} type="file" multiple accept=".tex,.sty,.cls,.ltx,.def,.bib,.zip" onChange={e => {
+        const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) void append(files);
       }} />
-      <button type="button" disabled={!current || busy} onClick={() => incoming ? review(undefined) : input.current?.click()}>{incoming ? copy.cancel : copy.import}</button>
+      <button type="button" disabled={!current || busy} onClick={() => { showError(''); if (incoming) review(undefined); else input.current?.click(); }}>{incoming ? copy.cancel : copy.import}</button>
       {!incoming && <><button type="button" disabled={busy || !current || base.source !== source}
         title={copy.warning} onClick={() => void backup()}>{copy.backup}</button>
       <button type="button" onClick={() => void saveDraft()}>{code.save}</button>
@@ -288,26 +332,41 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       <button type="button" className="apply" disabled={!current || busy || (!incoming && (!changed.size || !!preview.error))} onClick={apply}>{copy.apply}</button>
       <button type="button" onClick={exit}>{code.close}</button>
     </header>
-    <div className="tex-help">{incoming ? copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>
-    {!incoming && archives.length > 0 && <div className="tex-help tex-files">{archives.map((i, j) => <span key={i}>
-      {j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{copy.original}</button>
-      <button type="button" disabled={!current || base.source !== source} onClick={() => void saveLinked(i, false)}>{copy.updated}</button>
+    <div className="tex-help">{incoming ? project ? copy.projectHint : copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>
+    {project && <div className="tex-files tex-project">
+      <label>{copy.mainFile} <select value={project.main} onChange={e => inspect(project, e.target.value)}>
+        {project.files.filter(f => /\.tex$/i.test(f.name)).map(f => <option key={f.name}>{f.name}</option>)}
+      </select></label>
+      <label>{copy.source} <select value={incoming?.selected} onChange={e => displayFile(e.target.value)}>
+        {project.files.map(f => <option value={f.name} key={f.name}>{f.name}{!project.used.includes(f.name) && ' · ' + copy.unused}</option>)}
+      </select></label>
+      <span>{copy.used} · {project.used.length}/{project.files.length}</span>
+      {!!project.omitted && <strong>{copy.omitted} · {project.omitted}</strong>}
+    </div>}
+    {!incoming && archives.length > 0 && <div className="tex-help tex-files">{archives.map(({ i, main }, j) => <span key={i}>
+      {main ?? j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{main ? copy.originalZip : copy.original}</button>
+      <button type="button" disabled={!current || base.source !== source} onClick={() => void saveLinked(i, false)}>{main ? copy.updatedZip : copy.updated}</button>
     </span>)}</div>}
     {!current && <div role="alert">{copy.stale} <button type="button" onClick={() => { if (discard()) reload(); }}>{copy.reload}</button></div>}
     {(error || (!incoming && preview.error)) && <div role="alert">{error || preview.error}</div>}
     <div className="tex-panes">
       <div ref={parent} hidden={!!incoming} className="tex-code" />
-      {incoming && <pre className="tex-code">{incoming.value}</pre>}
+      {incoming && <FilePreview key={incoming.selected} value={incoming.value} line={incoming.line} />}
       <aside>
         {incoming ? <><strong>{copy.preview}</strong><p role="status">{copy.protected} · {incoming.data.protectedCount}</p>
           {!!incoming.data.stats.definitions && <details>
             <summary>{copy.definitions} · {incoming.data.stats.definitions} · {copy.expansions} · {incoming.data.stats.calls}</summary>
             <code>{incoming.data.stats.names.join(', ')}</code>
           </details>}
+          {!!project?.dependencies.length && <details open={project.dependencies.some(d => d.reason !== 'external' && d.reason !== 'excluded')}>
+            <summary>{copy.dependencies} · {project.dependencies.length}</summary>
+            <ul>{project.dependencies.slice(0, 100).map(({ name, line, reason, target }, i) =>
+              <li key={i}><button type="button" onClick={() => displayFile(name, line)}>{name} · {copy.line} {line}</button> {copy[reason]} {target}</li>)}</ul>
+          </details>}
           {!!incoming.data.issues.length && <details>
             <summary>{copy.unresolved}</summary>
-            <ul>{incoming.data.issues.slice(0, 100).map(({ line, reason }, i) =>
-              <li key={i}>{copy.line} {line} · {reason === 'limit' ? copy.limit : copy.unknown}</li>)}</ul>
+            <ul>{incoming.data.issues.slice(0, 100).map(({ name, line, reason }, i) =>
+              <li key={i}>{name && <button type="button" onClick={() => displayFile(name, line)}>{name}</button>} {copy.line} {line} · {reason === 'limit' ? copy.limit : copy.unknown}</li>)}</ul>
           </details>}
           {incoming.data.nodes.map((node, i) => <Block key={i} node={node} />)}</> :
           pdf ? <ToolchainPanel latexImages={latexImages} liveLatex tools={tools} navigation={null} lang={lang} files={files} pair={value => { pair(value); enableLsp(false); }} selected={new Set()}

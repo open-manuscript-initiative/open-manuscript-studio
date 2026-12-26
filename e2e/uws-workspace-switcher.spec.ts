@@ -325,3 +325,66 @@ By \writer{Anna}. Result $\square{x}$.
   const file = await download;
   expect(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8')).toBe(source.replace('Anna', 'Judit'));
 });
+
+test('LaTeX project imports local macros, switches roots and exports only the edited chapter in a full source ZIP', async ({ page }) => {
+  const { createStoreZip, textZipEntry } = await import('../src/services/simpleZip');
+  const { OdtZip } = await import('../src/services/odtZip');
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  async function open() {
+    await page.getByRole('button', { name: /^Workspace:/ }).click();
+    await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await open();
+  const input = dialog.locator('input[type=file]');
+  const main = '\\documentclass{article}\n\\usepackage{authors}\n\\begin{document}\n\\input{parts/one}\n\\end{document}';
+  const macros = '\\newcommand{\\writer}[1]{\\textbf{#1}}';
+  const chapter = '% keep\r\nBy \\writer{Anna}.\r\n\\input{absent}\r\n';
+  const files = [textZipEntry('main.tex', main), textZipEntry('authors.sty', macros), textZipEntry('parts/one.tex', chapter),
+    textZipEntry('other.tex', 'Other manuscript'), textZipEntry('image.png', 'omitted')];
+  await input.setInputFiles({ name: 'example.zip', mimeType: 'application/zip', buffer: Buffer.from(createStoreZip(files)) });
+  const preview = dialog.locator('aside');
+  await expect(preview.locator('p strong, p span').filter({ hasText: 'Anna' })).toHaveText('Anna');
+  await expect(dialog).toContainText('Other files omitted from import and ZIP export · 1');
+  await preview.getByRole('button', { name: 'parts/one.tex · Line 3' }).click();
+  await expect(dialog.locator('pre.tex-code')).toContainText('\\writer{Anna}');
+  await expect(dialog.locator('pre.tex-code mark')).toHaveText('\\input{absent}');
+  await dialog.getByLabel('Main file').selectOption('other.tex');
+  await expect(preview).toContainText('Other manuscript');
+  await dialog.getByLabel('Main file').selectOption('main.tex');
+  await expect(preview).toContainText('By Anna.');
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(editor.locator('strong')).toHaveText('Anna');
+  await editor.locator('strong').evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.keyboard.insertText('Judit');
+  await expect(editor.locator('strong')).toHaveText('Judit');
+  await open();
+  for (const original of [true, false]) {
+    const pending = page.waitForEvent('download', { timeout: 10000 });
+    await dialog.getByRole('button', { name: original ? 'Stored .zip' : 'Updated .zip' }).click();
+    const download = await pending;
+    const bytes = await (await import('node:fs/promises')).readFile(await download.path());
+    const zip = new OdtZip(Uint8Array.from(bytes).buffer);
+    expect(zip.names()).toEqual(['main.tex', 'authors.sty', 'parts/one.tex', 'other.tex']);
+    expect(await zip.text('main.tex')).toBe(main);
+    expect(await zip.text('authors.sty')).toBe(macros);
+    expect(await zip.text('parts/one.tex')).toBe(original ? chapter : chapter.replace('Anna', 'Judit'));
+  }
+  await input.setInputFiles([{ name: 'article.tex', mimeType: 'text/plain', buffer: Buffer.from(main.replace('parts/one', 'one')) },
+    { name: 'one.tex', mimeType: 'text/plain', buffer: Buffer.from(chapter) },
+    { name: 'authors.sty', mimeType: 'text/plain', buffer: Buffer.from(macros) }]);
+  await expect(preview).toContainText('By Anna.');
+  await dialog.getByRole('button', { name: 'Cancel import' }).click();
+  await expect(editor.locator('strong')).toHaveText('Judit');
+});
