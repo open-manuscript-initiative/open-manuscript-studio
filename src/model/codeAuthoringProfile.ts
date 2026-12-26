@@ -6,6 +6,7 @@ import { validInputs } from './codeFiles';
 import { validPlotCells } from './functionPlot';
 import { readResultHistory } from './resultHistory';
 import { validRun } from './runRecord';
+import { invalidLatexNodeFields } from './latexAuthoringProfile';
 
 const hash = (value: unknown) => typeof value === 'string' && /^(linked:)?[a-f0-9]{64}$/.test(value);
 const boundedName = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 512 && !value.includes('\0');
@@ -33,13 +34,14 @@ export function invalidCodeAuthoringFields(state: Pick<OmiManuscriptState, 'sect
       if (data.kind === 'chart' && data.functionPlot !== undefined && !validPlotCells(data.functionPlot, data.cells)) issues.push('functionPlot');
     }
     // Existing serialized Tiptap JSON is an interim adapter, not an AST.
-    if (typeof block.content !== 'string' || !/omiSourceName|omiHideFromPublication/.test(block.content)) continue;
+    if (typeof block.content !== 'string' || !/omiSourceName|omiHideFromPublication|omiLatexMap|omiLatexAssets|omiInlineMath/.test(block.content)) continue;
     let root: unknown;
     try { root = JSON.parse(block.content); } catch { continue; } // legacy plain text
     const queue = [root];
     while (queue.length) {
       const node = queue.pop();
       if (!record(node)) continue;
+      issues.push(...invalidLatexNodeFields(node));
       if (node.type === 'codeBlock' && record(node.attrs)) {
         if (!validateCodeAuthoring({ kind: 'source', value: node.attrs })) issues.push('sourceAttributes');
         const { omiSourceName, omiHideFromPublication } = node.attrs;

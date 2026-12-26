@@ -1,6 +1,6 @@
 {
   "repository": "open-manuscript-initiative/omi",
-  "revision": "6755afe3e3d05e7460464925f5f95f7222405a6c",
+  "revision": "1546671809e5e6fd76dc4380c465046ba5180101",
   "schemas": [
     {
       "path": "src/schemas/omi-manuscript-0.3.schema.json",
@@ -76,6 +76,16 @@
       "path": "src/schemas/graph-review-checkpoint-0.1.schema.json",
       "sourcePath": "static/schemas/graph-review-checkpoint-0.1.schema.json",
       "sha256": "386f95f948e9dc7dc90b874b0dbf6eb42105ba7687db9d1c2fcc46fc7d18f0b8"
+    },
+    {
+      "path": "src/schemas/studio-latex-authoring-1.schema.json",
+      "sourcePath": "static/schemas/studio-latex-authoring-1.schema.json",
+      "sha256": "c1838ad49101681d92c8f47100ad2967ebb8d505fe54b69f5f63266b1097da80"
+    },
+    {
+      "path": "src/schemas/fixtures/studio-latex-authoring-1.json",
+      "sourcePath": "static/examples/studio-latex-authoring/1.json",
+      "sha256": "d8aeabe8a8e0acefb1c7f5a98d044b0d7f9628dcb95db20673fda49babe5133e"
     }
   ]
 }

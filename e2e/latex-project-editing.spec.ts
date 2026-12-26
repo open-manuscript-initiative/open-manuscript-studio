@@ -141,6 +141,7 @@ test('LaTeX footnotes survive undo, redo, rich editing and updated source downlo
   await expect(dialog.locator('.tex-notes')).toContainText('New & First book.');
   for (const [command, expected] of [['Updated .tex', original.replace('First', 'New \\& First')], ['Stored .tex', original]] as const) {
     const download = page.waitForEvent('download');
+    page.once('dialog', confirm => confirm.accept());
     await button(command).click();
     expect(await readFile(await (await download).path(), 'utf8')).toBe(expected);
   }

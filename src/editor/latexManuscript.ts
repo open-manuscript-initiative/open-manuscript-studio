@@ -1,3 +1,4 @@
+import { privateLatexSource } from '../../scripts/code-tools/privateArchive.mjs';
 import { Fragment, type Mark, type Node, type Schema } from '@tiptap/pm/model';
 import { closeHistory } from '@tiptap/pm/history';
 import type { EditorState } from '@tiptap/pm/state';
@@ -119,7 +120,7 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     } else if (node.type.name === 'heading' && level) body = '\\' + level + '{' + inline(node, kept, notes) + '}';
     else if (node.type.name === 'omiVisualBlock' && visual?.kind === 'equation' && visual.notation === 'latex' &&
         !/^\s*% OMI:|\\end\{document\}/m.test(visual.source)) body = '\\[\n' + visual.source + '\n\\]';
-    else if (node.type.name === 'codeBlock' && !node.attrs.omiHideFromPublication &&
+    else if (node.type.name === 'codeBlock' && !node.attrs.omiHideFromPublication && !privateLatexSource('', node.textContent) &&
         !/\\end\{verbatim\}|^% OMI(?::|-PACKAGE)/m.test(node.textContent)) {
       body = '\\begin{verbatim}\n' + node.textContent + '\n\\end{verbatim}';
     } else if (environments.has(node.type.name)) {

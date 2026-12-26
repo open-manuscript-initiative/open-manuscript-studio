@@ -1,3 +1,4 @@
+import { privateLatexSource } from '../../scripts/code-tools/privateArchive.mjs';
 import { runtimeMatches, validRun } from '../model/runRecord';
 import type { OmiCodeRun } from '../types/omi';
 import { hitLimit, type SourceChange } from '../model/projectSearch';
@@ -16,7 +17,7 @@ export { codeLimit, codeLanguages, codeFileName, projectFileName, languages, lan
 export function readCodeFile(bytes: ArrayBuffer) {
   if (bytes.byteLength > codeLimit) throw new Error('size');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  if (text.includes('\0')) throw new Error('binary');
+  if (text.includes('\0') || privateLatexSource('', text)) throw new Error('binary');
   return {
     text: text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'),
     bom: text.startsWith('\uFEFF'),

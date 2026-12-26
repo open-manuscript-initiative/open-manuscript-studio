@@ -1,0 +1,16 @@
+{
+  "kind": "map",
+  "value": {
+    "version": 2,
+    "main": "main.tex",
+    "files": [
+      {
+        "name": "main.tex",
+        "id": "source-1",
+        "digest": "e99748c03e2eadee6b345f45ef4e30d15607b14a7e28298e840ccb02680a7d00"
+      }
+    ],
+    "digest": "e99748c03e2eadee6b345f45ef4e30d15607b14a7e28298e840ccb02680a7d00",
+    "links": []
+  }
+}

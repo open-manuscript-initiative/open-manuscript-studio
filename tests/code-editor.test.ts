@@ -2602,3 +2602,16 @@ test('LaTeX PDF pages, artwork edits and replacements round-trip independently w
     assert.throws(() => changePdfReference('\\includegraphics[page=' + value + ']{plot}', 2));
   }
 });
+
+test('LaTeX publication strips private metadata even if source visibility is explicitly enabled', async () => {
+  const { publicPublicationManuscript } = await import('../src/model/publicationAnnotations.ts');
+  const manuscript = createTestManuscript();
+  const content = JSON.stringify({type:'doc',content:[{type:'codeBlock',attrs:{language:'latex',omiHideFromPublication:false,omiLatexMap:'PRIVATE-MAP',omiLatexAssets:'PRIVATE-ASSET'},content:[{type:'text',text:'Visible code'}]}]});
+  manuscript.sections[0]!.blocks[0]!.content = content;
+  for (const preserveHiddenText of [false,true]) {
+    const result = JSON.stringify(publicPublicationManuscript(manuscript,{preserveHiddenText}).sections);
+    assert.match(result,/Visible code/);
+    assert.doesNotMatch(result,/PRIVATE-MAP|PRIVATE-ASSET|omiLatexMap|omiLatexAssets/);
+  }
+  assert.equal(manuscript.sections[0]!.blocks[0]!.content,content);
+});
