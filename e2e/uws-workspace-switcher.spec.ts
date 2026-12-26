@@ -103,6 +103,41 @@ test('LaTeX manuscript edits preserve the document and support undo, reopen and 
   await expect(apply).toBeDisabled();
 });
 
+test('LaTeX resizes from a full-window split view to a single pane without losing source edits', async ({ page }) => {
+  await installMockStudioApi(page, { workflowRole: 'researcher', authenticated: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.locator('.omi-continuous-tiptap-editor').first().click();
+  await page.keyboard.insertText('Original');
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  const source = dialog.locator('.cm-content');
+  const pane = dialog.locator('.cm-scroller');
+  const preview = dialog.locator('aside');
+  await expect(source).toBeVisible();
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await expect.poll(() => dialog.boundingBox()).toEqual({ x: 0, y: 0, width: 1920, height: 900 });
+  await expect(preview).toBeVisible();
+  await dialog.getByRole('button', { name: 'Source only' }).click();
+  await expect(preview).toBeHidden();
+  await expect.poll(() => pane.evaluate(el => el.clientWidth)).toBe(1920);
+  const doc = await source.innerText();
+  await source.press('Control+a');
+  await page.keyboard.insertText(doc.replace('Original', 'New draft'));
+  await page.setViewportSize({ width: 375, height: 610 });
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(preview).toContainText('New draft');
+  await expect(source).toBeHidden();
+  await dialog.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(source).toBeFocused();
+  await page.setViewportSize({ width: 980, height: 1660 });
+  await expect(preview).toBeVisible();
+  await expect(source).toContainText('New draft');
+  await source.press('Control+z');
+  await expect(preview).toContainText('Original');
+});
+
 test('LaTeX preview uses a paired processor only on request and clears an obsolete PDF', async ({ page }) => {
   await installMockStudioApi(page, { workflowRole: 'researcher' });
   await signInToStudio(page);

@@ -1,38 +1,59 @@
-.omi-tex {
-  box-sizing: border-box; width: min(96vw, 1550px); height: 92dvh; max-height: 96dvh;
-  background: #f7f6f3; color: #2e3135; border: 1px solid #d5cdca; border-radius: 12px;
-  padding: 0; font: 14px/1.5 system-ui, sans-serif;
+.omi-tex { box-sizing: border-box; background: #f7f6f3; color: #2e3135; font: 14px/1.5 system-ui, sans-serif; }
+.omi-tex:not(.unavailable) {
+  position: fixed; inset: 0; margin: 0; border: 0; border-radius: 0;
+  width: 100%; height: 100dvh; max-width: none; max-height: none; overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 .omi-tex[open] { display: flex; flex-direction: column; }
 .omi-tex::backdrop { background: #18162088; }
-.omi-tex.unavailable { width: min(440px, 94vw); height: auto; padding: 1.4rem; }
-.omi-tex header { display: flex; gap: .55rem; padding: .8rem 1rem; align-items: center; flex-wrap: wrap; background: white; }
+.omi-tex.unavailable { width: min(440px, 94vw); padding: 1.4rem; border: 1px solid #d5cdca; border-radius: 12px; }
+.omi-tex .tex-controls { flex: none; max-height: 48%; overflow: auto; overflow-wrap: anywhere; }
+.omi-tex header, .omi-tex .tex-actions, .omi-tex .tex-views {
+  display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; background: white;
+}
+.omi-tex header { padding: .6rem 1rem; }
 .omi-tex header strong { color: #782436; font: bold 1.3rem Georgia, serif; margin-right: auto; }
-.omi-tex :is(button,input,select) { border: 1px solid #cfccca; border-radius: 6px; padding: .45rem .7rem; font-size: .85rem; max-width: 100%; }
+.omi-tex :is(button,input,select) { box-sizing: border-box; border: 1px solid #cfccca; border-radius: 6px; padding: .45rem .7rem; font-size: .85rem; max-width: 100%; }
 .omi-tex button { color: inherit; background: white; cursor: pointer; }
+.omi-tex :is(header,.tex-views) button { display: inline-flex; gap: .35rem; align-items: center; justify-content: center; min-height: 2.4rem; }
+.omi-tex :is(header,.tex-views) svg { width: 1.1rem; height: 1.1rem; }
+.omi-tex button:is([aria-expanded=true],[aria-pressed=true]) { color: #76253a; border-color: #9c6574; background: #f8eef0; }
 .omi-tex button.apply { color: white; background: #76253a; border-color: #76253a; }
 .omi-tex button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px #772338; }
 .omi-tex button:disabled { opacity: .48; cursor: default; }
 .omi-tex .tex-help, .omi-tex [role=alert] { padding: .55rem 1rem; font-size: .82rem; }
 .omi-tex [role=alert] { color: #93262e; background: #fff0ef; }
-.omi-tex .tex-panes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); min-height: 0; flex: 1; border-top: 1px solid #ddd6cf; }
-.omi-tex .tex-code { min-height: 0; overflow: hidden; background: white; }
+.omi-tex > [role=alert] { flex: none; max-height: 16%; box-sizing: border-box; overflow: auto; overflow-wrap: anywhere; }
+.omi-tex .tex-panes { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; flex: 1; border-top: 1px solid #ddd6cf; }
+.omi-tex .tex-panes[data-split=true] { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.omi-tex .tex-code { min-height: 0; min-width: 0; overflow: hidden; background: white; }
 .omi-tex .cm-editor { height: 100%; font-size: .91rem; }
 .omi-tex .cm-scroller { overflow: auto; }
 .omi-tex .cm-content { padding: .75rem; }
-.omi-tex aside { overflow: auto; padding: 1rem; overflow-wrap: anywhere; border-left: 1px solid #ddd6cf; }
+.omi-tex aside { min-width: 0; min-height: 0; overflow: auto; padding: 1rem; overflow-wrap: anywhere; border-left: 1px solid #ddd6cf; }
+.omi-tex aside pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .omi-tex .tex-block { display: grid; grid-template-columns: 2rem minmax(0,1fr); gap: .8rem; align-items: start; padding: .7rem; background: white; font: 1.04rem/1.6 Georgia, serif; }
 .omi-tex .tex-block[data-change=true] { background: #e2f5ee; box-shadow: inset 3px 0 #28785b; }
 .omi-tex .tex-block button { padding: .2rem; color: #782436; }
 .omi-tex .tex-block :is(h3,p) { margin: 0 0 .45rem; }
 .omi-tex .code-local pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: .7rem; background: white; }
 .omi-tex .code-local :is(button,select,input) { margin: .25rem; }
-@media (max-width: 750px) {
-  .omi-tex .tex-panes { grid-template-columns: 100%; grid-template-rows: 1fr 1fr; min-height: 32rem; }
-  .omi-tex header { gap: .25rem; padding: .4rem; }
-  .omi-tex .tex-help { max-height: 4rem; overflow: auto; }
+.omi-tex[data-compact=true] header { gap: .25rem; padding: .35rem .5rem; }
+.omi-tex[data-compact=true] header strong { font-size: 1.05rem; }
+.omi-tex[data-compact=true] :is(header,.tex-views) button { padding: .4rem .55rem; min-width: 2.5rem; min-height: 2.5rem; }
+.omi-tex[data-compact=true] .tex-actions { padding: .5rem; border-top: 1px solid #ddd6cf; }
+.omi-tex[data-compact=true] .tex-actions button { min-height: 2.5rem; flex: 1 auto; }
+.omi-tex .tex-views { padding: 0 .5rem .4rem; gap: .25rem; }
+.omi-tex .tex-views button[aria-pressed] { flex: 1 1 auto; }
+.omi-tex[data-compact=true] .tex-help { padding: .5rem .75rem; }
+.omi-tex[data-compact=true] .cm-editor { font-size: max(1rem, 16px); }
+.omi-tex[data-compact=true] .cm-content { padding: .5rem; }
+@media (min-width: 670px) {
+  .omi-tex[data-compact=true] .tex-toolbar { display: flex; flex-wrap: wrap; }
+  .omi-tex[data-compact=true] header { flex: 1 1 auto; }
+  .omi-tex[data-compact=true] .tex-views { flex: 1 1 auto; padding: .35rem .5rem; }
 }
-.omi-tex .tex-files { display: flex; flex-wrap: wrap; gap: .5rem; overflow: auto; max-height: 7rem; }
+.omi-tex .tex-files { display: flex; flex-wrap: wrap; gap: .5rem; }
 .omi-tex pre.tex-code { overflow: auto; margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .omi-tex aside table { border-collapse: collapse; }
 .omi-tex aside :is(td, th) { border: 1px solid #ccc; padding: .25rem .4rem; }

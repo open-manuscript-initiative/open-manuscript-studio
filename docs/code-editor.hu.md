@@ -1201,7 +1201,9 @@ A teljes `.omi` csomag feltöltése GitHubra csak privát repository és helyi, 
 
 ## LaTeX és a kézirat
 
-Kattints a szerkeszthető kéziratszövegbe, majd válaszd a **Munkaterület → LaTeX-forrás** menüpontot. A forrás az aktív szerkesztő tartalmából készül. A jobb oldali kézirat-előnézetben a blokk sorszámára kattintva a megfelelő forrássorhoz ugorhatsz.
+Kattints a szerkeszthető kéziratszövegbe, majd válaszd a **Munkaterület → LaTeX-forrás** menüpontot. A szerkesztő a teljes ablakot kitölti. A forrás az aktív kéziratból készül. Széles ablakban a forrás és az előnézet egymás mellett látható. A **Csak a forrás** gombbal elrejtheted és visszahozhatod az előnézetet.
+
+Telefonon a **Forrás**, az **Előnézet** és a **PDF** gombbal válthatsz nézetet. A megnyitási és mentési lehetőségeket a **Fájlok** alatt találod. Az információgombbal elrejtheted és újra megjelenítheted az útmutatót. Kevés hely esetén az útmutató összecsukva indul. A kézirat előnézetében a blokk sorszámára koppintva a megfelelő forrássorhoz ugorhatsz.
 
 Szerkeszthetők a bekezdések, az első öt címsorszint, a kiemelések, a felső és alsó index, a kiskapitális és az áthúzás, a különálló LaTeX-képletek, az egyszerű idézetek és listák, a látható kódblokkok és a képaláírások. A táblázatok és diagramok adatai `tabular` környezetben jelennek meg. A sorok és oszlopok száma maradjon változatlan. Az összetett vagy egyesített cellákat és a kódból számított eredményeket a saját szerkesztőjükben módosítsd.
 

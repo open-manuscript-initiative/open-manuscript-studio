@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { Info, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import { EditorView, keymap, lineNumbers, highlightActiveLine } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap } from '@codemirror/search';
@@ -141,6 +142,19 @@ function FilePreview({ value, line }: Pick<Incoming, 'value' | 'line'>) {
 
 type Props = { id: string; lang: string; close: () => void };
 type Session = NonNullable<ReturnType<typeof capture>>;
+
+// A phone keyboard can shrink and pan the visual viewport without resizing
+// the layout viewport. Leave pinch zoom and horizontal panning to the browser.
+function sourceViewport() {
+  const viewport = window.visualViewport;
+  const fit = viewport && viewport.width >= document.documentElement.clientWidth - 1;
+  const height = fit ? Math.round(viewport.height) : window.innerHeight;
+  return {
+    height, top: fit ? Math.round(viewport.offsetTop) : 0,
+    compact: window.innerWidth <= 750 || (window.innerWidth <= 1000 && height <= 480),
+  };
+}
+
 function Source({ session, id: editorId, lang, close, reload }: Props & { session: Session; reload: () => void }) {
   const { base, editor } = session;
   const copy = latexCopy(lang);
@@ -157,6 +171,14 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   const [pairing, pair] = useState<Pairing>();
   const [lsp, enableLsp] = useState(false);
   const [pdf, showPdf] = useState(false);
+  const [{ compact, height, top }, resize] = useState(sourceViewport);
+  const [fileMenu, showFiles] = useState(false);
+  const [help, showHelp] = useState<boolean>();
+  const [side, showSide] = useState(false);
+  const [sourceOnly, expandSource] = useState(false);
+  const showSource = !compact || !side;
+  const showPreview = compact ? side : !sourceOnly;
+  const showHint = !!incoming || (help ?? (height >= 540 && !(compact && fileMenu)));
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -215,12 +237,47 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     cm.focus();
     return () => { rendering.current?.abort(); view.current = null; cm.destroy(); dialog.close(); };
   }, [base, copy]);
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    function measure() {
+      const next = sourceViewport();
+      resize(prev => prev.height === next.height && prev.top === next.top && prev.compact === next.compact ? prev : next);
+    }
+    measure();
+    window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', measure);
+    viewport?.addEventListener('scroll', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', measure);
+      viewport?.removeEventListener('scroll', measure);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const cm = view.current;
+    if (!showSource || incoming || !cm) return;
+    cm.requestMeasure();
+    if (cm.hasFocus) cm.dispatch({ scrollIntoView: true });
+  }, [showSource, incoming, height, showHint, showPreview]);
+  function showEditor() {
+    showSide(false);
+    showFiles(false);
+    if (incoming) return;
+    if (showSource) view.current?.focus();
+    else requestAnimationFrame(() => view.current?.focus());
+  }
+  function openSide(tools: boolean) {
+    expandSource(false);
+    showSide(true);
+    showFiles(false);
+    showPdf(tools);
+  }
   function discard() { return base.source === view.current?.state.doc.toString() || window.confirm(copy.discard); }
   function exit() { if (discard()) close(); }
   function go(offset: number) {
     const cm = view.current;
+    showEditor();
     cm?.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: 'center' }) });
-    cm?.focus();
   }
   function apply() {
     const plan = incoming?.data.plan ?? preview.plan;
@@ -332,26 +389,29 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       if (pdfPages.length !== data.pdfRequests.length) showError(copy.pdfError);
       if (pdfPages.length) data = importLatexProject(base, selection.files, main, { assets: selection.assets, pdfPages });
       const project = { ...selection, main, used: data.used, dependencies: data.dependencies };
+      openSide(false);
       review({ value: selection.files.find(f => f.name === main)!.source, data, pdfPages, project, selected: main });
     } catch { showError(copy.projectError); }
     finally { setBusy(false); }
   }
   function displayFile(name: string, line?: number) {
     const file = incoming?.project?.files.find(f => f.name === name);
-    if (file && incoming) review({ ...incoming, selected: name, value: file.source, line });
+    if (file && incoming) {
+      showEditor();
+      review({ ...incoming, selected: name, value: file.source, line });
+    }
   }
   async function append(selection: File[]) {
     const cm = view.current;
     if (!cm || !discard()) return;
     const doc = cm.state.doc;
-    showError(''); setBusy(true);
+    showError(''); setBusy(true); showFiles(false);
     const file = selection[0]!;
     const multi = selection.length > 1 || /\.zip$/i.test(file.name);
     try {
       if (multi) {
         const input = await readLatexFiles(selection);
         if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);
-        showPdf(false);
         await inspect(input, input.main);
         return;
       }
@@ -371,6 +431,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       }
       if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);
       showPdf(false);
+      showSide(false);
       if (archive) {
         planLatex(base, archive.source);
         cm.dispatch({ changes: { from: 0, to: doc.length, insert: archive.source } });
@@ -384,8 +445,11 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
           const insert = linked.slice(header.length);
           planLatex(base, insert);
           cm.dispatch({ changes: { from: 0, to: doc.length, insert } });
-        } else review({ value, data: importSource(base, value), single: { main: file.name,
-          files: [{ name: file.name, source: value }], assets: [], used: [file.name] } });
+        } else {
+          review({ value, data: importSource(base, value), single: { main: file.name,
+            files: [{ name: file.name, source: value }], assets: [], used: [file.name] } });
+          openSide(false);
+        }
       }
     } catch (e) { showError(multi ? copy.projectError : e instanceof LatexError ? copy.invalid : copy.error); }
     finally { setBusy(false); }
@@ -401,49 +465,80 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       showError('');
     } catch { showError(copy.projectError); }
   }
-  return <dialog ref={modal} className="omi-tex" aria-label={copy.title} onCancel={e => { e.preventDefault(); exit(); }}>
-    <header>
-      <strong>{copy.title}</strong>
-      <input hidden ref={input} type="file" multiple onChange={e => {
-        const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) void append(files);
-      }} />
-      <button type="button" disabled={!current || busy} onClick={() => { showError(''); if (incoming) review(undefined); else input.current?.click(); }}>{incoming ? copy.cancel : copy.import}</button>
-      {!incoming && <><button type="button" disabled={busy || !current || base.source !== source}
-        title={copy.warning} onClick={() => void backup()}>{copy.backup}</button>
-      {base.blocks.some(b => b.node.attrs.omiVisual?.kind === 'image') && <button type="button"
-        disabled={busy || !current || base.source !== source} onClick={() => void saveFigures()}>{copy.figuresZip}</button>}
-      <button type="button" onClick={() => void saveDraft()}>{code.save}</button>
-      <button type="button" aria-pressed={pdf} onClick={() => showPdf(!pdf)}>{pdf ? copy.preview : copy.tools}</button></>}
-      <button type="button" className="apply" disabled={!current || busy || (!incoming && (!changed.size || !!preview.error))} onClick={apply}>{copy.apply}</button>
-      <button type="button" onClick={exit}>{code.close}</button>
-    </header>
-    <div className="tex-help">{incoming ? project ? copy.projectHint : copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>
-    {project && <div className="tex-files tex-project">
-      <label>{copy.mainFile} <select disabled={busy} value={project.main} onChange={e => void inspect(project, e.target.value)}>
-        {project.files.filter(f => /\.tex$/i.test(f.name)).map(f => <option key={f.name}>{f.name}</option>)}
-      </select></label>
-      <label>{copy.source} <select value={incoming?.selected} onChange={e => displayFile(e.target.value)}>
-        {project.files.map(f => <option value={f.name} key={f.name}>{f.name}{!project.used.includes(f.name) && ' · ' + copy.unused}</option>)}
-      </select></label>
-      <span>{copy.used} · {project.used.length}/{project.files.length}</span>
-      <span>{copy.assets} · {project.assets.length}</span>
-    </div>}
-    {!incoming && archives.length > 0 && <div className="tex-help tex-files">{archives.map(({ i, main }, j) => <span key={i}>
-      {main ?? j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{main ? copy.originalZip : copy.original}</button>
-      {main && <button type="button" disabled={!current || base.source !== source} onClick={() => {
-        try { manage(manager?.index === i ? undefined : { index: i, assets: projectAttachments(base, i), links: linkedPdfFigures(base, i) }); }
-        catch { showError(copy.conflict); }
-      }}>{copy.assets}</button>}
-      <button type="button" disabled={!current || base.source !== source} onClick={() => void saveLinked(i, false)}>{main ? copy.updatedZip : copy.updated}</button>
-    </span>)}</div>}
-    {!incoming && manager && <AttachmentEditor key={manager.index} assets={manager.assets} lang={lang}
-      replace={editAttachment} links={manager.links} disabled={busy || !current || base.source !== source} />}
+  const fileActions = !incoming && <div className="tex-actions">
+    <button type="button" disabled={!current || busy} onClick={() => { showError(''); input.current?.click(); }}>{copy.import}</button>
+    <button type="button" disabled={busy || !current || base.source !== source}
+      title={copy.warning} onClick={() => void backup()}>{copy.backup}</button>
+    {base.blocks.some(b => b.node.attrs.omiVisual?.kind === 'image') && <button type="button"
+      disabled={busy || !current || base.source !== source} onClick={() => void saveFigures()}>{copy.figuresZip}</button>}
+    <button type="button" onClick={() => void saveDraft()}>{code.save}</button>
+  </div>;
+  const helpButton = !incoming && <button type="button" aria-label={copy.help} title={copy.help} aria-expanded={showHint}
+    onClick={() => showHelp(!showHint)}><Info /></button>;
+  return <dialog ref={modal} className="omi-tex" aria-label={copy.title} data-compact={compact}
+    style={{ height, top }} onCancel={e => { e.preventDefault(); exit(); }}>
+    <div className="tex-controls">
+      <div className="tex-toolbar">
+        <header>
+          <strong>{copy.title}</strong>
+          <input hidden ref={input} type="file" multiple onChange={e => {
+            const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) void append(files);
+          }} />
+          {incoming ? <button type="button" disabled={!current || busy} aria-label={copy.cancel} onClick={() => {
+            showError(''); review(undefined); showSide(false);
+          }}>{compact ? copy.cancelShort : copy.cancel}</button> : compact ?
+            <button type="button" aria-expanded={fileMenu} onClick={() => showFiles(!fileMenu)}>{copy.files}</button> :
+            <>{fileActions}
+              <button type="button" aria-pressed={pdf && showPreview}
+                onClick={() => openSide(!pdf || !showPreview)}>{pdf && showPreview ? copy.preview : copy.tools}</button>
+            </>}
+          {!compact && <>
+            <button type="button" aria-label={copy.sourceOnly} aria-pressed={sourceOnly} title={copy.sourceOnly}
+              onClick={() => expandSource(!sourceOnly)}>{sourceOnly ? <PanelRightOpen /> : <PanelRightClose />}</button>
+            {helpButton}
+          </>}
+          <button type="button" className="apply" aria-label={copy.apply} disabled={!current || busy || (!incoming && (!changed.size || !!preview.error))}
+            onClick={apply}>{compact ? copy.applyShort : copy.apply}</button>
+          <button type="button" aria-label={code.close} onClick={exit}>{compact ? <X /> : code.close}</button>
+        </header>
+        {compact && <div className="tex-views">
+          <button type="button" aria-pressed={showSource} onClick={showEditor}>{copy.source}</button>
+          <button type="button" aria-pressed={side && !pdf} onClick={() => openSide(false)}>{copy.previewShort}</button>
+          {!incoming && <button type="button" aria-label={copy.tools} aria-pressed={side && pdf} onClick={() => openSide(true)}>PDF</button>}
+          {helpButton}
+        </div>}
+      </div>
+      {compact && fileMenu && fileActions}
+      {showHint && <div className="tex-help">{incoming ? project ? copy.projectHint : copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>}
+      {project && <div className="tex-files tex-project">
+        <label>{copy.mainFile} <select disabled={busy} value={project.main} onChange={e => void inspect(project, e.target.value)}>
+          {project.files.filter(f => /\.tex$/i.test(f.name)).map(f => <option key={f.name}>{f.name}</option>)}
+        </select></label>
+        <label>{copy.source} <select value={incoming?.selected} onChange={e => displayFile(e.target.value)}>
+          {project.files.map(f => <option value={f.name} key={f.name}>{f.name}{!project.used.includes(f.name) && ' · ' + copy.unused}</option>)}
+        </select></label>
+        <span>{copy.used} · {project.used.length}/{project.files.length}</span>
+        <span>{copy.assets} · {project.assets.length}</span>
+      </div>}
+      <div hidden={!!incoming || (compact && !fileMenu)}>
+        {archives.length > 0 && <div className="tex-help tex-files">{archives.map(({ i, main }, j) => <span key={i}>
+          {main ?? j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{main ? copy.originalZip : copy.original}</button>
+          {main && <button type="button" disabled={!current || base.source !== source} onClick={() => {
+            try { manage(manager?.index === i ? undefined : { index: i, assets: projectAttachments(base, i), links: linkedPdfFigures(base, i) }); }
+            catch { showError(copy.conflict); }
+          }}>{copy.assets}</button>}
+          <button type="button" disabled={!current || base.source !== source} onClick={() => void saveLinked(i, false)}>{main ? copy.updatedZip : copy.updated}</button>
+        </span>)}</div>}
+        {!incoming && manager && <AttachmentEditor key={manager.index} assets={manager.assets} lang={lang}
+          replace={editAttachment} links={manager.links} disabled={busy || !current || base.source !== source} />}
+      </div>
+    </div>
     {!current && <div role="alert">{copy.stale} <button type="button" onClick={() => { if (discard()) reload(); }}>{copy.reload}</button></div>}
     {(error || (!incoming && preview.error)) && <div role="alert">{error || preview.error}</div>}
-    <div className="tex-panes">
-      <div ref={parent} hidden={!!incoming} className="tex-code" />
-      {incoming && <FilePreview key={incoming.selected} value={incoming.value} line={incoming.line} />}
-      <aside>
+    <div className="tex-panes" data-split={showSource && showPreview}>
+      <div ref={parent} hidden={!!incoming || !showSource} className="tex-code" />
+      {incoming && showSource && <FilePreview key={incoming.selected} value={incoming.value} line={incoming.line} />}
+      <aside hidden={!showPreview}>
         {incoming ? <><strong>{copy.preview}</strong><p role="status">{copy.protected} · {incoming.data.protectedCount}</p>
           {!!incoming.data.stats.definitions && <details>
             <summary>{copy.definitions} · {incoming.data.stats.definitions} · {copy.expansions} · {incoming.data.stats.calls}</summary>

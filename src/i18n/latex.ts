@@ -1,4 +1,5 @@
 const en = {
+  files: 'Files', cancelShort: 'Cancel', help: 'Editing guide', applyShort: 'Apply', previewShort: 'Preview', sourceOnly: 'Source only',
   pdfPage: 'PDF page', usePage: 'Use page', pageWarning: 'Replace this drawing with the selected PDF page? This discards edits to this drawing.',
   pdfError: 'The requested PDF page could not be opened. Check the file, permissions and page number.',
   bitmap: 'Some edited drawings require a bitmap in the new PDF. Continue with up to 300 dpi? The original PDFs are kept.',
@@ -25,7 +26,7 @@ const en = {
   original: 'Stored .tex', updated: 'Updated .tex', cancel: 'Cancel import',
   conflict: 'The source and manuscript no longer match. Save both versions and compare them before continuing.',
   restore: 'This source belongs to a different snapshot. Extract the embedded .omi for separate opening?',
-  importHint: 'Review the complete source on the left. Applying adds editable blocks and a copy of the source excluded from publication. Custom commands and comments stay in that copy.',
+  importHint: 'Review the complete source. Applying adds editable blocks and a copy of the source excluded from publication. Custom commands and comments stay in that copy.',
   protected: 'Body segments retained only in the source',
   title: 'LaTeX source', apply: 'Apply to manuscript', preview: 'Manuscript preview', import: 'Open .tex or ZIP',
   hint: 'Edit paragraphs, headings and display equations. Separate new blocks with a blank line. Keep the preamble, OMI markers and protected content unchanged. Apply changes before saving a full archive.',
@@ -39,6 +40,7 @@ const en = {
   error: 'Could not load or save this file.', reload: 'Read manuscript again', source: 'Source', tools: 'PDF and local tools',
 };
 const hu: typeof en = {
+  files: 'Fájlok', cancelShort: 'Mégse', help: 'Szerkesztési útmutató', applyShort: 'Alkalmaz', previewShort: 'Előnézet', sourceOnly: 'Csak a forrás',
   pdfPage: 'PDF-oldal', usePage: 'Oldal használata', pageWarning: 'Lecseréled az ábrát a választott PDF-oldalra? Az ábra eddigi szerkesztései elvesznek.',
   pdfError: 'A kért PDF-oldal nem nyitható meg. Ellenőrizd a fájlt, a jogosultságokat és az oldalszámot.',
   bitmap: 'Egyes szerkesztett ábrákat csak képpontokból álló képként lehet az új PDF-be menteni. Folytatod legfeljebb 300 dpi felbontással? Az eredeti PDF-ek megmaradnak.',
@@ -65,7 +67,7 @@ const hu: typeof en = {
   original: 'Tárolt .tex', updated: 'Frissített .tex', cancel: 'Beolvasás megszakítása',
   conflict: 'A forrás és a kézirat eltér. Mentsd el és hasonlítsd össze mindkét változatot.',
   restore: 'A forrás másik kéziratváltozathoz tartozik. Kimented a beágyazott .omi fájlt külön megnyitáshoz?',
-  importHint: 'Balra a teljes forrást láthatod. Alkalmazáskor a szerkeszthető blokkok mellett a forrás másolata is bekerül a kéziratba, a kiadványból kizárva. A saját parancsok és megjegyzések ebben a másolatban maradnak meg.',
+  importHint: 'Ellenőrizd a teljes forrást. Alkalmazáskor a szerkeszthető blokkok mellett a forrás másolata is bekerül a kéziratba, a kiadványból kizárva. A saját parancsok és megjegyzések ebben a másolatban maradnak meg.',
   protected: 'Csak a forrásban megőrzött törzsszövegrészek',
   title: 'LaTeX-forrás', apply: 'Alkalmazás a kéziratra', preview: 'Kézirat előnézete', import: '.tex vagy ZIP megnyitása',
   hint: 'A bekezdések, címsorok és különálló képletek szerkeszthetők. Az új blokkokat üres sorral válaszd el. Hagyd érintetlenül a bevezető részt, az OMI-jelölőket és a védett tartalmat. A teljes mentés előtt alkalmazd a módosításokat.',
@@ -79,6 +81,7 @@ const hu: typeof en = {
   error: 'A fájl megnyitása vagy mentése sikertelen.', reload: 'Kézirat újraolvasása', source: 'Forrás', tools: 'PDF és helyi eszközök',
 };
 const de: typeof en = {
+  files: 'Dateien', cancelShort: 'Abbrechen', help: 'Bearbeitungshinweise', applyShort: 'Übernehmen', previewShort: 'Vorschau', sourceOnly: 'Nur Quelltext',
   pdfPage: 'PDF-Seite', usePage: 'Seite verwenden', pageWarning: 'Diese Zeichnung durch die gewählte PDF-Seite ersetzen? Die bisherigen Bearbeitungen der Zeichnung gehen verloren.',
   pdfError: 'Die PDF-Seite konnte nicht geöffnet werden. Datei, Berechtigungen und Seitenzahl prüfen.',
   bitmap: 'Einige bearbeitete Zeichnungen erfordern ein Rasterbild im neuen PDF. Mit bis zu 300 dpi fortfahren? Die Original-PDFs bleiben erhalten.',
@@ -105,7 +108,7 @@ const de: typeof en = {
   original: 'Gespeicherte .tex', updated: 'Aktualisierte .tex', cancel: 'Import abbrechen',
   conflict: 'Quelltext und Manuskript stimmen nicht mehr überein. Beide Versionen speichern und vergleichen.',
   restore: 'Dieser Quelltext gehört zu einer anderen Version. Eingebettete .omi zum separaten Öffnen speichern?',
-  importHint: 'Links steht die vollständige Quelle. Die Übernahme fügt bearbeitbare Blöcke und eine von der Veröffentlichung ausgeschlossene Kopie mit eigenen Befehlen und Kommentaren hinzu.',
+  importHint: 'Den vollständigen Quelltext prüfen. Die Übernahme fügt bearbeitbare Blöcke und eine von der Veröffentlichung ausgeschlossene Kopie mit eigenen Befehlen und Kommentaren hinzu.',
   protected: 'Nur im Quelltext erhaltene Abschnitte',
   title: 'LaTeX-Quelltext', apply: 'Ins Manuskript übernehmen', preview: 'Manuskriptvorschau', import: '.tex oder ZIP öffnen',
   hint: 'Absätze, Überschriften und abgesetzte Formeln bearbeiten. Neue Blöcke mit einer Leerzeile trennen. Präambel, OMI-Marken und geschützte Inhalte beibehalten. Änderungen vor der Archivierung übernehmen.',
