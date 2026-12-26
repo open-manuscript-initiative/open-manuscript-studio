@@ -22,6 +22,14 @@ export function documentLinks(doc: Node, data: CrossData) {
   return crossIndex(data, targets);
 }
 
+// A star makes a float span columns but suppresses an equation number.
+// Use the same exact environment names for discovery and writeback.
+function numberedEnvironment(text: string): 'equation' | 'figure' | 'table' | undefined {
+  if (text.startsWith('\\begin{equation}')) return 'equation';
+  if (/^\\begin\{figure\*?\}/.test(text)) return 'figure';
+  if (/^\\begin\{table\*?\}/.test(text)) return 'table';
+}
+
 // Only a numbered heading, an equation or a caption can own a label.
 // Positions act as temporary IDs until all forward targets have been decoded.
 export function scanLabels(ctx: ReturnType<typeof latexContext>, ranges: ReturnType<typeof regions>, exclude = new Set<number>()) {
@@ -34,9 +42,8 @@ export function scanLabels(ctx: ReturnType<typeof latexContext>, ranges: ReturnT
   for (const { from, to } of ranges) {
     const text = ctx.visible.slice(from, to);
     const heading = /^\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)(?=\s*[{[])/.test(text);
-    const env = /^\\begin\{(equation|figure\*?|table\*?)\}/.exec(text)?.[1];
-    const kind = heading ? 'section' : env?.replace('*', '');
-    let target: LatexDestination | undefined = kind ? { id: String(from), kind: kind as LatexDestination['kind'] } : undefined;
+    const kind = heading ? 'section' : numberedEnvironment(text);
+    let target: LatexDestination | undefined = kind ? { id: String(from), kind } : undefined;
     if (/^\\label\s*\{[^{}\n]+\}$/.test(text) && previous?.kind === 'section' && !ctx.visible.slice(previousEnd, from).trim()) {
       separate.add(from);
       target = previous;
@@ -130,8 +137,7 @@ export function insertTargetLabel(raw: string, kind: string, key: string) {
   if (!labelKey.test(key) || raw.includes('\\label') || raw.includes('%')) return;
   const label = '\\label{' + key + '}';
   if (kind === 'section' && /^\\(?:part|chapter|section|subsection|subsubsection)\s*[{[]/.test(raw)) return raw + label;
-  const env = /^\\begin\{(equation|table\*?|figure\*?)\}/.exec(raw)?.[1];
-  if (!env || env.replace('*', '') !== kind) return;
+  if (numberedEnvironment(raw) !== kind) return;
   if (kind === 'equation') {
     const end = '\\end{equation}';
     if (raw.endsWith(end)) return raw.slice(0, -end.length) + label + end;

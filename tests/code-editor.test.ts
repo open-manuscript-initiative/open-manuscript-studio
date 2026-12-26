@@ -2335,6 +2335,27 @@ test('LaTeX cross-references keep a numbered figure and its label in a portable 
   assert.equal(portable.assets.length, 1);
 });
 
+test('LaTeX cross-references accept two-column floats but never label unnumbered equations or malformed stars', async () => {
+  const { scanLabels, insertTargetLabel } = await import('../src/editor/latexLabels.ts');
+  const { latexContext } = await import('../src/editor/latexMacros.ts');
+  const { regions } = await import('../src/editor/latexStructures.ts');
+  for (const kind of ['figure', 'table', 'equation']) {
+    for (const suffix of ['', '*', '**']) {
+      const env = kind + suffix;
+      const body = kind === 'equation' ? 'x=1' : '\\caption{Example}';
+      const start = '\\begin{' + env + '}' + body;
+      const end = '\\end{' + env + '}';
+      const labelled = start + '\\label{item}' + end;
+      const ctx = latexContext(labelled);
+      const labels = scanLabels(ctx, regions(ctx));
+      const numbered = !suffix || (suffix === '*' && kind !== 'equation');
+      assert.equal(labels.index.targets.get('item')?.kind, numbered ? kind : undefined, env);
+      assert.equal(labels.skipped.has('item'), !numbered, env);
+      assert.equal(insertTargetLabel(start + end, kind, 'item'), numbered ? labelled : undefined, env);
+    }
+  }
+});
+
 test('LaTeX cross-references add missing labels only at safe native targets and preserve other projects with identical keys', async () => {
   const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
   const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
