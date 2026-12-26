@@ -1672,7 +1672,7 @@ test('LaTeX source restoration survives native serialization and patches only ch
     ...schema.spec.nodes.toObject(),
     heading: { group: 'block', content: 'inline*', attrs: { ...attrs, level: { default: 1 } } },
     codeBlock: { ...schema.spec.nodes.get('codeBlock'), attrs: {
-      ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexMap: { default: null },
+      ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexAssets: { default: null }, omiLatexMap: { default: null },
     } },
   }, marks: { italic: {}, omiUnderline: { attrs: { variant: { default: null } } } } });
   const doc = native.node('doc', null, [native.node('paragraph', { omiBlockId: 'original' }, native.text('Keep me'))]);
@@ -1781,7 +1781,7 @@ const texSchema = new Schema({ nodes: {
   blockquote: { group: 'block', content: 'block+', attrs },
   listItem: { content: 'paragraph block*' },
   codeBlock: { ...schema.spec.nodes.get('codeBlock'), attrs: {
-    ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexMap: { default: null },
+    ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexAssets: { default: null }, omiLatexMap: { default: null },
   } },
 }, marks: { italic: {}, bold: {}, omiSmallCaps: {}, omiInlineMath: { attrs: { index: { default: 0 } } } } });
 
@@ -2087,8 +2087,8 @@ test('LaTeX project ZIP validates paths, CRC, source size, encoding and preserve
   const zip = (...names: string[]) => new File([Uint8Array.from(createStoreZip(names.map(name => textZipEntry(name, 'Data'))))], 'x.zip');
   const files = [{ name: 'parts/á.tex', source: '\uFEFFÁrvíz\r\n' }, { name: 'main.tex', source: '\\input{parts/á}' },
     { name: 'cites.bib', source: '' }];
-  assert.deepEqual(await readLatexFiles([new File([latexZip(files)], 'study.zip')]), { files, main: 'main.tex', omitted: 0 });
-  assert.equal((await readLatexFiles([zip('main.tex', 'img.png')])).omitted, 1);
+  assert.deepEqual(await readLatexFiles([new File([latexZip(files)], 'study.zip')]), { files, main: 'main.tex', assets: [] });
+  assert.equal((await readLatexFiles([zip('main.tex', 'img.png')])).assets.length, 1);
   for (const bad of [zip('main.tex', '../a.tex'), zip('main.tex', 'MAIN.tex'), zip('main.tex', '/root.tex'),
     zip('main.tex', 'nul.sty'), zip('main.tex', 'a.tex', 'a.tex'), zip('main.sty'), new File([new Uint8Array([0xff])], 'main.tex'),
     new File(['x'.repeat(2 * 1024 * 1024 + 1)], 'main.tex'), new File(['% OMI-ARCHIVE/1 dangerous'], 'main.tex')]) {
@@ -2117,4 +2117,155 @@ test('LaTeX project resolves macro paths in declaration order, with recursion an
   assert.deepEqual(dependencies.map(x => x.reason), ['limit', 'computed']);
   assert.ok(stats.names.includes('chapterfile'));
   assert.deepEqual(rewrite(linked.replace('Part two', 'Final')), [...files.slice(0, 3), { name: 'second/last.tex', source: 'Final' }]);
+});
+
+test('LaTeX runtime measurements are bounded, site-specific and preserve raw calls on writeback', async () => {
+  const { importLatexProject, exportLatexPackage } = await import('../src/editor/latexSource.ts');
+  const { suggestedMacros, latexSites, instrumentLatex, readMeasurements } = await import('../src/editor/latexObservation.ts');
+  const source = String.raw`\documentclass{article}
+\newcommand{\result}{\ifnum\value{score}>5 Passed\else Pending\fi}
+\edef\initial{\arabic{score}}
+\begin{document}
+Start
+
+\result. \initial. Current \arabic{score}.
+
+% \result
+\begin{verbatim}
+\result
+\end{verbatim}
+\iftrue
+\result
+\fi
+
+Current \arabic{score}.
+\end{document}`;
+  const files = [{ name: 'main.tex', source }];
+  const sites = latexSites(files, suggestedMacros(files));
+  assert.deepEqual(sites.map(s => s.call), ['\\result', '\\initial', '\\arabic{score}', '\\arabic{score}']);
+  const compiled = instrumentLatex(files, sites, 'a'.repeat(32));
+  assert.equal(compiled[0]!.source.split('\\typeout').length, 5);
+  assert.equal(files[0]!.source, source);
+  assert.throws(() => latexSites(files, ['directlua']));
+  assert.throws(() => instrumentLatex(files, sites, 'bad'));
+  assert.throws(() => readMeasurements(sites, [[8, 'wrong']]));
+  assert.throws(() => readMeasurements(sites, [[0, '\\input{other}']]));
+  assert.deepEqual(readMeasurements(sites, [[0, 'One'], [0, 'Two']]), []);
+  const observations = readMeasurements(sites, [[0, 'Passed'], [1, '8'], [2, '9'], [2, '9'], [3, '10']]);
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]);
+  const base = projectLatex(doc);
+  const review = importLatexProject(base, files, 'main.tex', { observations });
+  assert.deepEqual(review.nodes.map(n => n.textContent), ['Start', 'Passed. 8. Current 9.', '\\result', 'Current 10.']);
+  const state = EditorState.create({ doc });
+  const result = state.apply(latexTransaction(state, base, review.plan)!);
+  const linked = projectLatex(result.doc);
+  const apply = (value: string) => {
+    const changed = latexTransaction(result, linked, planLatex(linked, value))!.doc;
+    return exportLatexPackage(projectLatex(changed), changed.childCount - 1, false);
+  };
+  assert.deepEqual(apply(linked.source.replace('Start', 'Introduction')).files[0]!.source, source.replace('Start', 'Introduction'));
+  assert.throws(() => apply(linked.source.replace('Passed', 'Edited')), LatexError);
+});
+
+test('LaTeX artwork, fonts and other payloads survive native save, replacement, undo and ZIP export', async () => {
+  const { importLatexProject, exportLatexPackage, replaceLatexAsset, manuscriptFiles, resolveLatexImages } = await import('../src/editor/latexSource.ts');
+  const { readLatexFiles, latexZip } = await import('../src/editor/latexFiles.ts');
+  const { latexAsset, assetBytes } = await import('../src/editor/latexAssets.ts');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const source = String.raw`\documentclass{article}
+\graphicspath{{art/}}
+\begin{document}
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.4\linewidth]{star}
+\caption{Diagram}\label{fig:sample}
+\end{figure}
+\end{document}`.replaceAll('\n', '\r\n');
+  const files = [{ name: 'main.tex', source }];
+  const assets = [latexAsset('art/star.png', png), latexAsset('fonts/Study.ttf', Uint8Array.of(0, 1, 0, 0, 7)),
+    latexAsset('a/table.csv', Uint8Array.of(0, 13, 10, 255)), latexAsset('b/table.csv', Uint8Array.of(8)),
+    latexAsset('art/vector.svg', new TextEncoder().encode('<svg/>')), latexAsset('extra.bin', new Uint8Array())];
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' }, texSchema.text('Article'))]);
+  const base = projectLatex(doc);
+  const review = importLatexProject(base, files, 'main.tex', { assets });
+  assert.deepEqual(review.issues, []);
+  assert.equal(review.nodes[0]!.attrs.omiVisual.caption, 'Diagram');
+  assert.equal(review.nodes[0]!.attrs.omiVisual.fileName, 'star.png');
+  const after = latexTransaction(EditorState.create({ doc }), base, review.plan)!.doc;
+  const manuscript = createTestManuscript();
+  manuscript.sections = projectContinuousManuscriptDocument(after.toJSON(), []);
+  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(manuscript).sections), /Study\.ttf|omiLatexAssets|table\.csv/);
+  const snapshot = extractManuscriptState(manuscript);
+  const archive = await buildOmiContainer({ ...snapshot, ...createInitialVersioningEnvelope(snapshot,
+    { summary: 'Attachments', timestamp: snapshot.updatedAt, completeness: 'complete' }) });
+  assert.ok(archive.validForExport, JSON.stringify(archive.diagnostics));
+  const parsed = await inspectOmiContainer(archive.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const restored = texSchema.nodeFromJSON(buildContinuousManuscriptDocument(parsed.manuscript!.sections));
+  const index = restored.childCount - 1;
+  let state = EditorState.create({ doc: restored, plugins: [history()] });
+  const original = projectLatex(restored);
+  const external = restored.child(1);
+  const tr = state.tr.setNodeMarkup(original.blocks[1]!.pos, undefined, { ...external.attrs,
+    omiVisual: { ...external.attrs.omiVisual, assetId: 'local', src: '' } });
+  const hydrated = await resolveLatexImages(projectLatex(tr.doc), async id => id === 'local' ? png : undefined);
+  const portable = manuscriptFiles(hydrated);
+  assert.deepEqual(portable.assets.map(a => a.name), ['figures/omi-2.png']);
+  assert.doesNotMatch(portable.files[0]!.source, /Study\.ttf|omiLatexAssets|table\.csv/);
+  const imported = importLatexProject(base, portable.files, 'main.tex', { assets: portable.assets });
+  assert.equal(imported.nodes.find(n => n.attrs.omiVisual)?.attrs.omiVisual.caption, 'Diagram');
+  assert.deepEqual(exportLatexPackage(original, index, false), { files, assets });
+  const font = latexAsset('fonts/Study.ttf', Uint8Array.of(0, 1, 0, 0, 10));
+  const replacement = replaceLatexAsset(state, original, index, font);
+  state = state.apply(replacement);
+  assert.ok(undo(state, tr => assert.ok(state.apply(tr).doc.eq(restored))));
+  const changedPng = latexAsset('art/star.png', Uint8Array.from([...png, 0]));
+  state = state.apply(replaceLatexAsset(state, projectLatex(state.doc), index, changedPng));
+  const linked = projectLatex(state.doc);
+  const plan = planLatex(linked, linked.source.replace('Diagram', 'Archive'));
+  const edited = projectLatex(latexTransaction(state, linked, plan)!.doc);
+  assert.deepEqual(exportLatexPackage(edited, index, true), { files, assets });
+  const output = exportLatexPackage(edited, index, false);
+  assert.equal(output.files[0]!.source, source.replace('Diagram', 'Archive'));
+  assert.deepEqual(output.assets, [changedPng, font, ...assets.slice(2)]);
+  const reloaded = await readLatexFiles([new File([latexZip(output.files, output.assets)], 'result.zip')]);
+  assert.deepEqual(reloaded.assets, output.assets);
+  assert.throws(() => assetBytes({ ...font, data: 'AAAA' }));
+  assert.throws(() => latexAsset('../x.dat', png));
+  assert.throws(() => latexZip(files, [font, font]));
+  assert.throws(() => replaceLatexAsset(state, linked, index, latexAsset('art/star.png', Uint8Array.of(1))));
+});
+
+test('LaTeX projects admit checked SVG artwork, preserve opaque files and reject conflicting uses of a shared picture', async () => {
+  const { importLatexProject, exportLatexPackage } = await import('../src/editor/latexSource.ts');
+  const { latexAsset } = await import('../src/editor/latexAssets.ts');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="4" fill="red"/></svg>';
+  const bytes = (s: string) => new TextEncoder().encode(s);
+  const assets = [latexAsset('art/vector.svg', bytes(svg)),
+    latexAsset('bad.svg', bytes(svg.replace('<circle', '<script>alert(0)</script><circle'))),
+    latexAsset('appendix.pdf', bytes('%PDF-1.6\n%%EOF'))];
+  const files = [{ name: 'main.tex', source: String.raw`\newcommand{\logo}{\includesvg{art/vector}}
+\begin{document}
+\logo
+
+\includegraphics{art/vector.svg}
+
+\includesvg{bad}
+
+\includegraphics{appendix.pdf}
+\end{document}` }];
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]);
+  const base = projectLatex(doc);
+  const review = importLatexProject(base, files, 'main.tex', { assets });
+  assert.equal(review.nodes.length, 2);
+  assert.equal(review.issues.length, 2);
+  assert.equal(review.nodes[0]!.attrs.omiVisual.mediaType, 'image/svg+xml');
+  const imported = latexTransaction(EditorState.create({ doc }), base, review.plan)!.doc;
+  const linked = projectLatex(imported);
+  const index = imported.childCount - 1;
+  assert.deepEqual(exportLatexPackage(linked, index, false), { files, assets });
+  const image = linked.blocks[1]!;
+  const changed = EditorState.create({ doc: imported }).tr.setNodeMarkup(image.pos, undefined,
+    { ...image.node.attrs, omiVisual: { ...image.node.attrs.omiVisual, src: 'data:image/svg+xml;base64,' + btoa(svg.replace('red', 'blue')) } });
+  assert.throws(() => exportLatexPackage(projectLatex(changed.doc), index, false), LatexError);
 });

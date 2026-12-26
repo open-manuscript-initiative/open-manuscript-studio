@@ -81,7 +81,7 @@ export function regions(ctx: Context) {
       first = pos; startLine = line;
       const head = visible.slice(pos, pos + 144);
       const name = /^\\([\p{L}@]+)/u.exec(head)?.[1];
-      standalone = heading.test(head) || head.startsWith('\\[') ||
+      standalone = heading.test(head) || /^\\(?:[ex]def|stepcounter|refstepcounter|newcounter|setcounter|addtocounter)\b/.test(head) || head.startsWith('\\[') ||
         (!!name && ctx.isBlock(name));
     }
     if (pos === first && visible.startsWith('$$', pos)) {

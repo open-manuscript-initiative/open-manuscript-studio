@@ -17,13 +17,15 @@ async function check(language, pairs, action = 'run', position = 0, next) {
 }
 
 for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
-  const job = { action: 'latex', engine, files: [
+  const measure = 'abc12345'.repeat(4);
+  const job = { action: 'latex', engine, measure, files: [
     { name: 'main.tex', source: '\\documentclass{article}\\begin{document}\n\\input{part}\n\\end{document}' },
-    { name: 'part.tex', source: 'OMI \\LaTeX{} test' },
+    { name: 'part.tex', source: 'OMI \\LaTeX{} test\\typeout{OMI' + measure + '-0[\\arabic{page}]OMI}' },
   ] };
   const rendered = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(45000), undefined, imageId);
   assert.equal(rendered.status, 'done', engine + ' ' + rendered.output);
   assert.ok(Buffer.from(rendered.pdf, 'base64').subarray(0, 5).equals(Buffer.from('%PDF-')));
+  assert.deepEqual(rendered.samples, [[0, '1']]);
   assert.ok(rendered.locations.some(([index]) => index === 1), engine);
 }
 

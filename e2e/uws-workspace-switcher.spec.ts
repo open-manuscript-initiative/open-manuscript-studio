@@ -350,7 +350,7 @@ test('LaTeX project imports local macros, switches roots and exports only the ed
   await input.setInputFiles({ name: 'example.zip', mimeType: 'application/zip', buffer: Buffer.from(createStoreZip(files)) });
   const preview = dialog.locator('aside');
   await expect(preview.locator('p strong, p span').filter({ hasText: 'Anna' })).toHaveText('Anna');
-  await expect(dialog).toContainText('Other files omitted from import and ZIP export · 1');
+  await expect(dialog).toContainText('Attachments · 1');
   await preview.getByRole('button', { name: 'parts/one.tex · Line 3' }).click();
   await expect(dialog.locator('pre.tex-code')).toContainText('\\writer{Anna}');
   await expect(dialog.locator('pre.tex-code mark')).toHaveText('\\input{absent}');
@@ -376,7 +376,8 @@ test('LaTeX project imports local macros, switches roots and exports only the ed
     const download = await pending;
     const bytes = await (await import('node:fs/promises')).readFile(await download.path());
     const zip = new OdtZip(Uint8Array.from(bytes).buffer);
-    expect(zip.names()).toEqual(['main.tex', 'authors.sty', 'parts/one.tex', 'other.tex']);
+    expect(zip.names()).toEqual(['main.tex', 'authors.sty', 'parts/one.tex', 'other.tex', 'image.png']);
+    expect(await zip.text('image.png')).toBe('omitted');
     expect(await zip.text('main.tex')).toBe(main);
     expect(await zip.text('authors.sty')).toBe(macros);
     expect(await zip.text('parts/one.tex')).toBe(original ? chapter : chapter.replace('Anna', 'Judit'));
@@ -387,4 +388,91 @@ test('LaTeX project imports local macros, switches roots and exports only the ed
   await expect(preview).toContainText('By Anna.');
   await dialog.getByRole('button', { name: 'Cancel import' }).click();
   await expect(editor.locator('strong')).toHaveText('Judit');
+});
+
+test('LaTeX runtime import waits for consent, lists observations and round-trips the original pictures, fonts and data', async ({ page }) => {
+  const { createStoreZip, textZipEntry } = await import('../src/services/simpleZip');
+  const { OdtZip } = await import('../src/services/odtZip');
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  const calls: string[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    calls.push(job.action);
+    const imageId = 'sha256:' + 'b'.repeat(64);
+    if (job.action === 'probe') {
+      expect(job).toEqual({ action: 'probe' });
+      return route.fulfill({ headers, json: { version: 1, imageId, servers: [], compilers: [], latex: ['xelatex', 'pdflatex'], latexMeasurements: true } });
+    }
+    expect(job.measure).toMatch(/^[a-f0-9]{32}$/);
+    expect(job.files).toHaveLength(1);
+    expect(job.files[0].source).toContain('\\typeout{OMI' + job.measure + '-0[\\result]OMI}');
+    expect(job.figures.map((f: { name: string }) => f.name)).toEqual(['figs/star.png', 'font.ttf']);
+    return route.fulfill({ headers, json: { imageId, status: 'done', output: '', pdf: btoa('%PDF-1.4\n%%EOF'), locations: [], samples: [[0, 'Passed']] } });
+  });
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  async function open() {
+    await page.getByRole('button', { name: /^Workspace:/ }).click();
+    await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await open();
+  const source = String.raw`\documentclass{article}
+\usepackage{graphicx}
+\edef\result{Passed}
+\begin{document}
+Status \result.
+
+\begin{figure}
+\includegraphics{figs/star.png}
+\caption{History}
+\end{figure}
+\end{document}`;
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const files = [textZipEntry('main.tex', source), { name: 'figs/star.png', bytes }, { name: 'font.ttf', bytes: Uint8Array.of(0, 1, 0, 0, 1) },
+    textZipEntry('other.dat', 'Private'), textZipEntry('other.tex', 'Unused')];
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'package.zip', mimeType: 'application/zip',
+    buffer: Buffer.from(createStoreZip(files)) });
+  await expect(dialog.locator('figure img')).toHaveAttribute('alt', 'star.png');
+  await dialog.getByText('Runtime macros', { exact: true }).click();
+  await expect(dialog.getByLabel('Macro names')).toHaveValue('result');
+  await dialog.getByLabel('Pairing key').fill('b'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Engine' }).selectOption('xelatex');
+  await dialog.getByLabel('figs/star.png').check();
+  await dialog.getByLabel('font.ttf').check();
+  const measure = dialog.getByRole('button', { name: 'Compile and measure' });
+  page.once('dialog', d => d.dismiss());
+  await measure.click();
+  expect(calls).toEqual(['probe']);
+  page.once('dialog', d => d.accept());
+  await measure.click();
+  await expect(dialog.locator('aside')).toContainText('Status Passed.');
+  expect(calls).toEqual(['probe', 'latex']);
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(editor).toContainText('Status Passed.');
+  await open();
+  await dialog.getByRole('button', { name: 'Attachments', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Attachments' }).selectOption('font.ttf');
+  page.once('dialog', d => d.accept());
+  await dialog.getByLabel('Replace file').setInputFiles({ name: 'new.ttf', mimeType: 'font/ttf', buffer: Buffer.from([0, 1, 0, 0, 7]) });
+  await expect(dialog.getByLabel('Replace file')).toHaveCount(0);
+  for (const original of [true, false]) {
+    const pending = page.waitForEvent('download', { timeout: 10000 });
+    await dialog.getByRole('button', { name: original ? 'Stored .zip' : 'Updated .zip' }).click();
+    const download = await pending;
+    const saved = await (await import('node:fs/promises')).readFile(await download.path());
+    const zip = new OdtZip(Uint8Array.from(saved).buffer);
+    expect(await zip.text('main.tex')).toBe(source);
+    expect(await zip.text('other.dat')).toBe('Private');
+    expect(Buffer.from(await zip.data('figs/star.png')).equals(bytes)).toBe(true);
+    expect([...await zip.data('font.ttf')]).toEqual([0, 1, 0, 0, original ? 1 : 7]);
+  }
 });

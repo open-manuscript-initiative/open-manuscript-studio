@@ -1145,3 +1145,30 @@ test('LaTeX jobs require the advertised engine and validate the PDF, image and S
     assert.throws(() => readLatexResult({ ...result, ...invalid }, files));
   }
 });
+
+test('LaTeX measurements require a current guest capability and only accept site-bound text', async t => {
+  const { connectTools, measureLatex } = await import('../src/components/code/runtime/toolchain.ts');
+  const signal = new AbortController().signal;
+  const files = [{ name: 'x.tex', source: 'Value \\result' }];
+  const sites = [{ name: 'x.tex', from: 6, call: '\\result' }];
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const job = JSON.parse(String(init?.body));
+    if (job.action === 'probe') return Response.json({ version: 1, imageId: toolImage, servers: [], compilers: [],
+      latexMeasurements: true, latex: ['pdflatex'] });
+    requests++;
+    assert.equal(job.action, 'latex');
+    assert.match(job.measure, /^[a-f0-9]{32}$/);
+    assert.deepEqual(job.figures, [{ name: 'dir/notes.txt', data: 'QQ==' }]);
+    assert.ok(job.files[0].source.includes('\\typeout{OMI' + job.measure));
+    return Response.json({ imageId: toolImage, status: 'done', pdf: btoa('%PDF-1.6\n%%EOF'), output: '', locations: [],
+      samples: [[requests - 1, 'OK']] });
+  });
+  const pairing = await connectTools('a'.repeat(64), signal);
+  const assets = [{ name: 'dir/notes.txt', data: 'QQ==' }];
+  await assert.rejects(() => measureLatex({ ...pairing, latexMeasurements: false }, 'pdflatex', files, assets, sites, signal));
+  assert.equal(requests, 0);
+  assert.deepEqual((await measureLatex(pairing, 'pdflatex', files, assets, sites, signal)).observations,
+    [{ name: 'x.tex', from: 6, call: '\\result', value: 'OK' }]);
+  await assert.rejects(() => measureLatex(pairing, 'pdflatex', files, assets, sites, signal));
+});

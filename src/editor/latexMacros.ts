@@ -204,7 +204,7 @@ export function scanLatex(source: string, directives?: SourceDirective[]) {
     }
   }
   if (conditional) opaque.set(branch, to);
-  return { visible, definitions, from, to, opaque };
+  return { visible, masked: view, definitions, from, to, opaque };
 }
 
 export function latexContext(source: string) {

@@ -398,6 +398,7 @@ const OmiCodePublication = Extension.create({
     return [{
       types: ['codeBlock'],
       attributes: {
+        omiLatexAssets: { default: null, rendered: false, parseHTML: () => null },
         omiLatexMap: { default: null, rendered: false, parseHTML: () => null },
         omiSourceName: { default: null, rendered: false, parseHTML: () => null },
         omiHideFromPublication: {

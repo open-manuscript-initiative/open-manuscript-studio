@@ -1257,9 +1257,31 @@ Ha például a `main.tex` a `\usepackage{authors}` és a `\input{chapters/first}
 
 Szerkesztés után nyisd meg újra a **LaTeX-forrás** nézetet. A **Tárolt .zip** az eltett forrásokat tartalmazza az eredeti elérési útjukkal, a **Frissített .zip** pedig az ellenőrzött módosításokat is. Ha egy fájlt többször illesztettél be, ugyanazt a szövegrészt minden előfordulásnál azonosan javítsd. Az eltérő javítás, a tárolt források átírása vagy a kapcsolt blokkok átrendezése megakadályozhatja a visszaírást.
 
-A beolvasás legfeljebb 128 UTF-8 forrásfájlt fogad, összesen 2 MiB méretig. A támogatott kiterjesztések a `.tex`, `.sty`, `.cls`, `.ltx`, `.def` és `.bib`. A bibliográfiai fájlokat a Stúdió megőrzi. **A képeket, betűkészleteket és más mellékleteket külön őrizd meg.** A ZIP-mentés új forráscsomagot készít, az egyéb állományok kimaradnak. Az előnézet jelzi a kimaradó fájlok számát.
+A beolvasás legfeljebb 128 UTF-8 forrásfájlt fogad, összesen 2 MiB méretig. A támogatott kiterjesztések a `.tex`, `.sty`, `.cls`, `.ltx`, `.def` és `.bib`. A bibliográfiai fájlokat a Stúdió megőrzi. A többi fájl mellékletként kerül a kéziratba. Legfeljebb 128 mellékletet választhatsz, összesen 12 MiB méretig. A ZIP mérethatára 16 MiB. A Stúdió nem ment részleges csomagot, ha valamelyik határt túlléped.
 
 A beolvasó a főfájl mappájához viszonyítja az útvonalakat. Követi a felső szintű `\input`, `\include`, `\includeonly`, `\usepackage`, `\RequirePackage`, `\documentclass` és `\LoadClass` parancsokat, valamint a korábbi makrókból biztonságosan feloldható fájlneveket. A fejezeteket önálló blokkokként olvassa be. Egy mondat vagy környezet több fájl közé osztása, a csomagopciók hatása és a futás közbeni elágazások feldolgozása korlátozott.
+
+### Futás közbeni makróértékek
+
+Ha egy név, felirat vagy szám csak a fordításkor számítható ki, beolvasáskor nyisd le a **Futás közbeni makróértékek** részt. A fájl megnyitása önmagában nem futtatja a forrást.
+
+1. Frissítsd a [helyi eszközök](../scripts/code-tools/README.md) Docker-képét, indítsd újra a helyi kapcsolatot, és add meg a párosítási kulcsot. A kapcsolódás csak az elérhető funkciókat ellenőrzi.
+2. Ellenőrizd a javasolt makróneveket. További neveket vesszővel elválasztva is megadhatsz. A Stúdió az egyszerű, felső szintű hívásokat keresi, például `\eredmeny` vagy `\arabic{oldal}`.
+3. Ellenőrizd a felsorolt forrásokat. A további fájlok közül jelöld be a fordításhoz szükséges ábrákat, fontokat, adatfájlokat és bibliográfiákat. Válassz fordítót. A saját TrueType vagy OpenType betűkészlethez rendszerint XeLaTeX vagy LuaLaTeX szükséges.
+4. A **PDF fordítása** az eredeti forrást fordítja. A **Fordítás és mérés** egy ideiglenes másolatban minden kiválasztott hívást még egyszer kifejt. Csak megbízható kódot indíts el. A LuaLaTeX Lua-programot is futtathat, a mellékhatással járó makrók pedig a mérés miatt más eredményt adhatnak.
+5. Ellenőrizd a **Mért értékek** listáját és a kézirat előnézetét. A **Mérés elvetése** visszaállítja a statikus nézetet. Alkalmazás után az érintett blokkok a méréskori eredményt mutatják. A ZIP-ben megmaradnak a makróhívások. A mért szövegeket tartalmazó blokkok automatikus átírását a Stúdió letiltja. Ha az érték függősége megváltozik, nyisd meg a módosított forráscsomagot és mérj újra.
+
+A mérés legfeljebb 32 nevet és 64 hívási helyet vizsgál. Egy érték legfeljebb 512 karakter lehet. Ha ugyanazon a helyen egy futás során több különböző érték keletkezik, a Stúdió nem választ közülük. A további TeX-parancsokat tartalmazó eredmények, a csoportok belsejében és feltételes ágakban szereplő hívások nem mindig mérhetők. A mért eredmények a kézirat szövegének részévé válhatnak, ezért kiadás előtt ellenőrizd őket.
+
+### Mellékletek és ábrák
+
+A **Mellékletek** listán ellenőrizheted a fájlokat, hozzáadhatsz újat, vagy választhatsz azonos kiterjesztésű cserét. A **Betűminta** helyben mutatja meg a böngésző által támogatott betűkészletet. Nem telepíti a gépre. Ellenőrizd a fontok terjesztési feltételeit és a csomag teljes tartalmát, mielőtt másnak elküldöd. A nem használt mellékleteket is tartalmazza a mentés.
+
+A Stúdió az egyszerű `\includegraphics` és `\includesvg` hivatkozásokat követi, a preambulumban megadott `\graphicspath` útvonalakat is figyelembe veszi. PNG-, JPEG-, GIF-, WebP- és a Stúdió ellenőrzésén átment SVG-ábrákból szerkeszthető kéziratblokkot készíthet. A képaláírás átírása az eredeti `\caption` tartalmát változtatja meg. A képfájl cseréje az összes hozzá tartozó ábrára vonatkozik. Ha egyetlen fájlra mutató képek eltérő tartalmat kapnak, a visszaírás ütközést jelez. A PDF-ábrák, összetett ábracsoportok és más mellékletek a csomagban eredeti formátumban maradnak.
+
+Alkalmazás után a **Mellékletek** gombbal végzett csere visszavonható. A **Tárolt .zip** az alkalmazáskori csomag fájljait őrzi. A **Frissített .zip** a módosításokat és cseréket tartalmazza. A fájlok útvonala és változatlan tartalma megmarad, a ZIP tömörítése és időbélyege változhat.
+
+Ha már van egy szemantikus kéziratod, a **Kézirat képekkel** paranccsal önálló `main.tex` fájlt és a látható PNG- és JPEG-ábrákat mentheted ZIP-be. A védett blokkok és a többi melléklet ehhez a külön mentéshez nem tartoznak hozzá. Teljes kéziratmentéshez továbbra is az OMI-formátumot használd.
 
 ## Önálló LaTeX-projekt és PDF
 

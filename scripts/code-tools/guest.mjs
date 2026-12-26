@@ -52,7 +52,7 @@ function command(program, args, cwd, stderrOnly = false) {
 
 export async function guest(job, root) {
   if (job.action === 'probe') return {
-    version: 1, latex: engines, servers: Object.keys(servers), compilers,
+    version: 1, latex: engines, latexMeasurements: true, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
     typePackages: true, references: true, importLanguages,
     renameServers: renameLanguages.filter(id => Object.hasOwn(servers, id) &&

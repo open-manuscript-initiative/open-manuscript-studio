@@ -1,4 +1,5 @@
-import { relativePath, validProjectPath } from '../model/codeFiles';
+import { assetBudget, checkAssets, latexAsset, latexText, maxAssets, safeName, type LatexAsset } from './latexAssets';
+import { relativePath } from '../model/codeFiles';
 import { OdtZip } from '../services/odtZip';
 import { createStoreZip, textZipEntry } from '../services/simpleZip';
 import { latexContext, MacroLimit, scanLatex, type SourceDirective } from './latexMacros';
@@ -8,7 +9,7 @@ export type FileIssue = { name: string; line: number; target: string;
   reason: 'missing' | 'external' | 'cycle' | 'computed' | 'limit' | 'excluded' };
 const maxFiles = 128;
 const maxBytes = 2 * 1024 * 1024;
-const textFile = /\.(?:tex|sty|cls|bib|def|ltx)$/i;
+const textFile = latexText;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 export function validateLatexFiles(files: LatexFile[]) {
@@ -17,8 +18,7 @@ export function validateLatexFiles(files: LatexFile[]) {
   const seen = new Set<string>();
   for (const { name, source } of files) {
     const key = name.normalize().toLowerCase();
-    if (!textFile.test(name) || !validProjectPath(name) || seen.has(key) ||
-        name.split('/').some(s => /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(s)) ||
+    if (!textFile.test(name) || !safeName(name) || seen.has(key) ||
         typeof source !== 'string' || source.includes('\0') || /^(?:\uFEFF)?% OMI(?:-ARCHIVE|-LINK|:|-(?:PACKAGE|END))/m.test(source)) throw Error('source');
     remaining -= new TextEncoder().encode(source).length;
     if (remaining < 0) throw Error('size');
@@ -27,38 +27,45 @@ export function validateLatexFiles(files: LatexFile[]) {
 }
 
 // Reuse the bounded ZIP reader. Check CRCs and the actual inflated byte
-// count. Do not retain unrelated assets, build output or executable files.
+// count. Non-source payloads are opaque and never run during import.
 export async function readLatexFiles(selection: File[]) {
   const files: LatexFile[] = [];
-  let omitted = 0;
+  const assets: LatexAsset[] = [];
+  let left = maxBytes, binary = assetBudget;
+  function add(name: string, bytes: Uint8Array) {
+    if (textFile.test(name)) {
+      left -= bytes.length;
+      if (files.length >= maxFiles || left < 0) throw Error('sources');
+      files.push({ name, source: decoder.decode(bytes) });
+    } else {
+      binary -= bytes.length;
+      if (assets.length >= maxAssets || binary < 0) throw Error('assets');
+      assets.push(latexAsset(name, bytes));
+    }
+  }
   if (selection.length === 1 && /\.zip$/i.test(selection[0]!.name)) {
     const file = selection[0]!;
     if (file.size > 16 * 1024 * 1024) throw Error('archive');
     const zip = new OdtZip(await file.arrayBuffer(), { entries: 512, totalBytes: 32 * 1024 * 1024 });
-    let left = maxBytes;
     for (const name of zip.names()) {
       if (name.endsWith('/')) continue;
-      if (!textFile.test(name)) { omitted++; continue; }
-      if (files.length >= maxFiles) throw Error('count');
-      const bytes = await zip.data(name);
-      left -= bytes.length;
-      if (left < 0) throw Error('size');
-      files.push({ name, source: decoder.decode(bytes) });
+      add(name, await zip.data(name));
     }
   } else {
-    if (selection.length > maxFiles || selection.reduce((sum, f) => sum + f.size, 0) > maxBytes) throw Error('size');
-    for (const file of selection) files.push({ name: file.name, source: decoder.decode(await file.arrayBuffer()) });
+    if (selection.length > maxFiles + maxAssets || selection.reduce((sum, f) => sum + f.size, 0) > maxBytes + assetBudget) throw Error('size');
+    for (const file of selection) add(file.name, new Uint8Array(await file.arrayBuffer()));
   }
   validateLatexFiles(files);
   const candidates = files.filter(f => /\.tex$/i.test(f.name));
   const main = candidates.find(f => /(?:^|\/)main\.tex$/i.test(f.name)) ??
     candidates.find(f => /\\begin\{document\}/.test(f.source)) ?? candidates[0]!;
-  return { files, main: main.name, omitted };
+  checkAssets(files, assets);
+  return { files, main: main.name, assets };
 }
 
-export function latexZip(files: LatexFile[]) {
+export function latexZip(files: LatexFile[], assets: LatexAsset[] = []) {
   validateLatexFiles(files);
-  const bytes = createStoreZip(files.map(f => textZipEntry(f.name, f.source)));
+  const bytes = createStoreZip([...files.map(f => textZipEntry(f.name, f.source)), ...checkAssets(files, assets)]);
   return new Blob([Uint8Array.from(bytes)], { type: 'application/zip' });
 }
 
