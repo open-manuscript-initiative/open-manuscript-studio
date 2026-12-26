@@ -114,7 +114,10 @@ if (import.meta.main) {
 
 async function locateTarget(language, source, position) {
   if (language !== 'powershell' && language !== 'julia') return locate(language, source, position);
-  const output = execFileSync(process.execPath, [import.meta.filename], {
+  // Use V8's baseline Wasm compiler only for this short-lived parser.
+  // Optimizing large Tree-sitter tables can exhaust the 1 GiB job budget
+  // even after parsing has finished (nodejs/node#63421).
+  const output = execFileSync(process.execPath, ['--liftoff-only', import.meta.filename], {
     input: JSON.stringify({ language, source, position }), encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'ignore'], timeout: 10000, killSignal: 'SIGKILL', maxBuffer: 4096,
   });
