@@ -1,4 +1,5 @@
 const en = {
+  convert: 'Applying converts the selected project files into editable manuscript content and linked originals. Use Undo to restore the code blocks.',
   linksPanel: 'Links and bibliography', label: 'LaTeX label', key: 'New key', rename: 'Rename',
   database: 'Bibliography file', record: 'Record', newRecord: 'New record', create: 'Create record',
   recordTitle: 'Record title', remove: 'Delete record', confirmRemove: 'Delete this unused record from the manuscript and updated ZIP?',
@@ -57,6 +58,7 @@ const en = {
   error: 'Could not load or save this file.', reload: 'Read manuscript again', source: 'Source', tools: 'PDF and local tools',
 };
 const hu: typeof en = {
+  convert: 'Alkalmazáskor a kijelölt projektfájlokból szerkeszthető kézirat és kapcsolt forrásmásolat készül. A Visszavonás visszaállítja a kódblokkokat.',
   linksPanel: 'Hivatkozások és bibliográfia', label: 'LaTeX-címke', key: 'Új kulcs', rename: 'Átnevezés',
   database: 'Bibliográfiai fájl', record: 'Rekord', newRecord: 'Új rekord', create: 'Rekord létrehozása',
   recordTitle: 'A mű címe', remove: 'Rekord törlése', confirmRemove: 'Törlöd ezt a nem használt rekordot a kéziratból és a frissített ZIP-ből?',
@@ -115,6 +117,7 @@ const hu: typeof en = {
   error: 'A fájl megnyitása vagy mentése sikertelen.', reload: 'Kézirat újraolvasása', source: 'Forrás', tools: 'PDF és helyi eszközök',
 };
 const de: typeof en = {
+  convert: 'Beim Übernehmen werden die ausgewählten Projektdateien in bearbeitbaren Manuskripttext und verknüpfte Originale umgewandelt. Rückgängig stellt die Codeblöcke wieder her.',
   linksPanel: 'Verweise und Literatur', label: 'LaTeX-Marke', key: 'Neuer Schlüssel', rename: 'Umbenennen',
   database: 'Literaturdatei', record: 'Eintrag', newRecord: 'Neuer Eintrag', create: 'Eintrag erstellen',
   recordTitle: 'Titel des Werkes', remove: 'Eintrag löschen', confirmRemove: 'Diesen ungenutzten Eintrag aus Manuskript und aktualisierter ZIP-Datei löschen?',

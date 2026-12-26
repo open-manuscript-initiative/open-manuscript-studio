@@ -90,3 +90,28 @@
 }
 .omi-tex .tex-link-tools label { display: grid; gap: .2rem; min-width: 0; flex: 1 1 10rem; font-size: .82rem; }
 .omi-tex .tex-link-tools :is(input,select) { min-width: 0; width: 100%; }
+
+/* The compact layout keeps the active CodeMirror surface mounted. */
+.omi-tex .omi-code-editor {
+  display: flex; flex-direction: column; position: relative; margin: 0;
+  width: 100%; height: 100%; min-width: 0; min-height: 0;
+  border: none; border-radius: 0; box-shadow: none;
+}
+.omi-tex :is(.tex-code,.tex-draft)[data-expanded=false] .omi-code-editor > :not(.code-workspace),
+.omi-tex :is(.tex-code,.tex-draft)[data-expanded=false] .code-workspace > :not(.code-center),
+.omi-tex :is(.tex-code,.tex-draft)[data-expanded=false] .code-center > :not(.code-panes),
+.omi-tex :is(.tex-code,.tex-draft)[data-expanded=false] :is(.code-pane-title,.code-pane + .code-pane),
+.omi-tex .omi-code-editor .code-file-actions:empty,
+.omi-tex[data-compact=true] .tex-tool-toggle span { display: none; }
+.omi-tex .omi-code-editor .code-center .code-panes { min-height: 0; }
+.omi-tex .omi-code-editor .code-center { overflow: auto; }
+.omi-tex .tex-tool-toggle { flex-shrink: 0; }
+.omi-tex .tex-tool-toggle svg { flex: none; }
+.omi-tex [data-expanded=true] > .omi-code-editor .code-tools:empty { display: none; }
+.omi-tex .omi-code-editor .code-workspace { overflow: auto; }
+.omi-tex .omi-code-editor .code-center .cm-editor { font-size: var(--code-size); }
+.omi-tex[data-compact=true] .omi-code-editor .code-center .cm-editor { font-size: max(16px, var(--code-size)); }
+.omi-tex :is(.tex-code,.tex-draft)[data-expanded=false] .code-workspace { flex: 1 1 0; }
+.omi-tex :is(.tex-code,.tex-draft)[data-expanded=true] .omi-code-editor { overflow: auto; }
+.omi-tex .omi-code-editor .code-title { overflow-x: auto; flex-shrink: 0; }
+.omi-tex .omi-code-editor .code-context { display: none; }

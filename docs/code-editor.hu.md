@@ -1201,6 +1201,16 @@ A teljes `.omi` csomag feltöltése GitHubra csak privát repository és helyi, 
 
 ## LaTeX és a kézirat
 
+### Egy munkatér, két belépési pont
+
+A **Munkaterület → LaTeX-forrás** az aktív kéziratot nyitja meg. A fejléc **Kódszerkesztő** gombjával ugyanahhoz a szöveghez kapcsolhatod be a fájlfüleket, a keresést, az ellenőrzést, a könyvjelzőket és a helyi eszközöket. Telefonon a `</>` ikont keresd. A gomb újbóli megnyomásával visszatérhetsz az egyszerű nézethez. A kijelölés, a még nem mentett szöveg és a visszavonási előzmények megmaradnak. Több fájlnál az osztott nézetben a második fájlt is szerkesztheted.
+
+A **Munkaterület → Kódszerkesztő** felől a **LaTeX-forrás** gombbal éred el a kéziratot. Ha már szerkesztesz egy LaTeX-fájlt, a gomb az aktuális piszkozat előnézetét nyitja meg. A fájlok módosításai automatikusan visszakerülnek a nyitott kódszerkesztő megfelelő lapjaira. Az előnézet bezárása után folytathatod a szerkesztést. A kéziratot az **Alkalmazás a kéziratra** gombbal frissíted. A lemezre mentés és a helyi fordítás külön művelet marad.
+
+Projektben válaszd ki a főfájlt vagy az egyik kapcsolt fejezetet. A Stúdió követi a felismert helyi hivatkozásokat, a bibliográfiai fájlokat is beleértve. Alkalmazás előtt ellenőrizd a fájlok listáját. A kijelölt projektfájlokból szerkeszthető kézirat és kapcsolt forrásmásolat készül. A többi fájl változatlan marad. A kéziratban egyetlen visszavonással visszaállíthatod a korábbi kódblokkokat. A kapcsolt másolatot a projektben megnyitva ugyanahhoz a kézirathoz térsz vissza. A **Frissített .zip** tartalmazza a kézirat módosításait, a **Tárolt .zip** a kapcsoláskor megőrzött fájlokat.
+
+Ha a forrás vagy a kézirat időközben máshol megváltozik, a Stúdió blokkolja az ütköző alkalmazást. Mentsd a piszkozatot, mielőtt újraolvasod a kéziratot.
+
 Kattints a szerkeszthető kéziratszövegbe, majd válaszd a **Munkaterület → LaTeX-forrás** menüpontot. A szerkesztő a teljes ablakot kitölti. A forrás az aktív kéziratból készül. Széles ablakban a forrás és az előnézet egymás mellett látható. A **Csak a forrás** gombbal elrejtheted és visszahozhatod az előnézetet.
 
 Telefonon a **Forrás**, az **Előnézet** és a **PDF** gombbal válthatsz nézetet. A megnyitási és mentési lehetőségeket a **Fájlok** alatt találod. Az információgombbal elrejtheted és újra megjelenítheted az útmutatót. Kevés hely esetén az útmutató összecsukva indul. A kézirat előnézetében a blokk sorszámára koppintva a megfelelő forrássorhoz ugorhatsz.

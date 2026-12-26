@@ -7,7 +7,7 @@ import { localPath, relativePath } from '../../../model/codeFiles';
 
 const commands = `documentclass usepackage RequirePackage input include includeonly begin end title author date maketitle
 tableofcontents part chapter section subsection subsubsection paragraph subparagraph appendix item emph textbf textit
-texttt textsc underline footnote url href label ref eqref pageref autoref nameref cref Cref cite citep citet parencite textcite
+texttt textsc underline footnote footnotemark footnotetext url href label ref eqref pageref autoref nameref cref Cref cite citep citet parencite textcite autocite nocite
 bibliography bibliographystyle addbibresource printbibliography bibitem includegraphics caption centering hline multicolumn
 newcommand renewcommand providecommand newenvironment renewenvironment def gdef DeclareMathOperator newtheorem
 DeclareRobustCommand NewDocumentCommand RenewDocumentCommand ProvideDocumentCommand DeclareDocumentCommand
@@ -21,7 +21,7 @@ matrix pmatrix bmatrix array theorem proof tikzpicture axis thebibliography`.spl
 const packages = 'amsmath amssymb amsthm mathtools babel fontenc inputenc fontspec graphicx geometry hyperref xcolor microtype booktabs longtable tabularx cleveref biblatex natbib tikz pgfplots listings fancyhdr enumitem'.split(' ');
 const groups: Record<string, string> = {
   ref: 'ref', eqref: 'ref', pageref: 'ref', cref: 'ref', Cref: 'ref', nameref: 'ref', autoref: 'ref',
-  cite: 'cite', citep: 'cite', citet: 'cite', parencite: 'cite', textcite: 'cite',
+  cite: 'cite', citep: 'cite', citet: 'cite', parencite: 'cite', textcite: 'cite', autocite: 'cite', nocite: 'cite',
   begin: 'env', end: 'env', input: 'tex', include: 'tex', usepackage: 'sty',
   documentclass: 'cls', bibliography: 'bib', addbibresource: 'bib',
 };
