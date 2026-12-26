@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Editor } from '@tiptap/core';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installMockStudioApi } from './support/mockStudioApi';
 import { createStoreZip, textZipEntry } from '../src/services/simpleZip';
 import { OdtZip } from '../src/services/odtZip';
@@ -18,6 +18,21 @@ async function open(page: Page) {
   const button = (name: string) => dialog.getByRole('button', { name, exact: true });
   return { manuscript, dialog, button, input: dialog.locator('input[type=file]').first(),
     cm: dialog.locator('.tex-draft .cm-content'), preview: dialog.locator('aside'), apply: button('Apply to manuscript') };
+}
+
+// Chromium can move the DOM caret before ProseMirror updates its selection.
+// Both must reach the end before a keyboard or toolbar command uses it.
+async function moveToNoteEnd(editor: Locator) {
+  await editor.press('Control+End');
+  await expect.poll(() => editor.evaluate(element => {
+    const selection = document.getSelection();
+    if (!selection?.anchorNode || !element.contains(selection.anchorNode)) return null;
+    const tail = document.createRange();
+    tail.selectNodeContents(element);
+    tail.setStart(selection.anchorNode, selection.anchorOffset);
+    const { doc, selection: caret } = (element as HTMLElement & { editor: Editor }).editor.state;
+    return tail.toString() === '' && caret.empty && caret.from === doc.content.size - 1;
+  })).toBe(true);
 }
 
 test('LaTeX drafts reject stale or invalid previews and keep the last local edits until confirmed', async ({ page }) => {
@@ -266,16 +281,7 @@ test('LaTeX split notes retain two paragraphs, editable citation keys and insert
   await expect(key).toHaveText('\\cite[42]{work_b}');
   // Check that Chromium has actually moved the caret out of the
   // citation before starting a new paragraph.
-  await editor.press('Control+End');
-  await expect.poll(() => editor.evaluate(element => {
-    const selection = document.getSelection();
-    if (!selection?.anchorNode || !element.contains(selection.anchorNode)) return null;
-    const tail = document.createRange();
-    tail.selectNodeContents(element);
-    tail.setStart(selection.anchorNode, selection.anchorOffset);
-    const { doc, selection: caret } = (element as HTMLElement & { editor: Editor }).editor.state;
-    return tail.toString() === '' && caret.empty && caret.from === doc.content.size - 1;
-  })).toBe(true);
+  await moveToNoteEnd(editor);
   await page.keyboard.press('Enter');
   await expect(editor.locator('p')).toHaveText(['Intro x^2.', 'See \\cite[42]{work_b}.', '']);
   await page.keyboard.insertText('Sum ');
@@ -348,7 +354,8 @@ test('A manuscript note can gain a nested numbered footnote from the header', as
   await apply.click();
   await manuscript.locator('[data-omi-note]').click();
   const body = page.locator('.omi-note-rich-editor:visible').first();
-  await body.press('Control+End');
+  await body.getByText('Outer', { exact: true }).click();
+  await moveToNoteEnd(body);
   await page.locator('.focus-insert-note-button:visible').first().click();
   await page.keyboard.insertText('New child');
   await expect(body.locator('[data-omi-nested-footnote]')).toHaveText('New child');
