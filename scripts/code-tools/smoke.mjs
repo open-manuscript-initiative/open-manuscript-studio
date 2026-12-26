@@ -1,6 +1,8 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { importExamples, extendedImports, exampleJob } from './importExamples.mjs';
 import { observationExamples, renameExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
@@ -17,12 +19,29 @@ assert.equal(probe.latexMeasurements, true);
 assert.deepEqual(new Set(probe.servers), new Set(Object.keys(servers)));
 const lookedUp = new Set();
 
+// Capture bounded diagnostics only for these fixed smoke fixtures. The editor
+// bridge keeps ignoring Docker stderr and rejects malformed replies as before.
+async function runFixture(job) {
+  let exit, stdout = '', stderr = '';
+  function launch(program, args, options) {
+    if (!args.includes('run')) return spawn(program, args, options);
+    const child = spawn(program, args, { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
+    child.stdout.on('data', chunk => { if (stdout.length < 512) stdout += chunk.toString('utf8', 0, 512 - stdout.length); });
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-1024); });
+    child.on('close', (code, signal) => { exit = signal ?? code; });
+    return child;
+  }
+  const ms = ['run', 'observe', 'imports'].includes(job.action) ? 30000 : 45000;
+  const result = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(ms), launch, imageId);
+  const label = job.language + ' ' + job.action;
+  assert.equal(result.status, 'done', label + ' ' + JSON.stringify({ status: result.status, exit, stdout, stderr }));
+  assert.equal(result.imageId, imageId, label);
+  return result;
+}
+
 async function check(language, pairs, action = 'run', position = 0, next) {
   const files = pairs.map(([name, source]) => ({ name, source }));
-  const job = Buffer.from(JSON.stringify({ action, language, files, position, next, completion: action === 'observe' }));
-  const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000), undefined, imageId);
-  assert.equal(result.imageId, imageId);
-  assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
+  const result = await runFixture({ action, language, files, position, next, completion: action === 'observe' });
   if (action === 'inspect' || action === 'complete') lookedUp.add(language);
   return result;
 }
@@ -142,24 +161,25 @@ for (const [language, ext, pkg, main, src, symbol, type] of packageExamples) {
 }
 
 for (const [language, ext, source, first, second] of observationExamples) {
-  const result = await check(language, [['main.' + ext, source]], 'observe', source.indexOf('result') + 2);
-  assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
-  assert.ok(result.hints?.after > result.position && result.hints.until <= source.length, language);
-  console.log(language, 'runtime types and completion scope OK');
+  test(language + ' runtime types and completion scope', async () => {
+    const result = await check(language, [['main.' + ext, source]], 'observe', source.indexOf('result') + 2);
+    assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
+    assert.ok(result.hints?.after > result.position && result.hints.until <= source.length, language);
+  });
 }
 
 for (const [language, files] of renameExamples) {
-  const plan = await check(language, files, 'rename', files[0][1].indexOf('total') + 1, 'amount');
-  assert.deepEqual(plan.edits.map(edit => edit.index), files.map((_, i) => i), language);
-  console.log(language, 'cross-file rename OK');
+  test(language + ' cross-file rename', async () => {
+    const plan = await check(language, files, 'rename', files[0][1].indexOf('total') + 1, 'amount');
+    assert.deepEqual(plan.edits.map(edit => edit.index), files.map((_, i) => i), language);
+  });
 }
 
 for (const examples of [importExamples, extendedImports]) for (const language of Object.keys(examples)) {
-  const { job, expected, count } = exampleJob(language, examples);
-  const result = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(30000), undefined, imageId);
-  assert.equal(result.imageId, imageId);
-  assert.equal(result.status, 'done', language + ' import probe ' + JSON.stringify(result));
-  assert.equal(result.truncated, false);
-  assert.deepEqual(result.samples, [{ site: 0, value: expected, count }], language);
-  console.log(language, 'runtime import request OK');
+  test(language + (examples === extendedImports ? ' extended' : '') + ' runtime import request', async () => {
+    const { job, expected, count } = exampleJob(language, examples);
+    const result = await runFixture(job);
+    assert.equal(result.truncated, false);
+    assert.deepEqual(result.samples, [{ site: 0, value: expected, count }], language);
+  });
 }
