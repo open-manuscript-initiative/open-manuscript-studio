@@ -1774,6 +1774,10 @@ test('LaTeX edits preserve data styles, source IDs, note anchors and image paylo
 });
 
 const texSchema = new Schema({ nodes: {
+  omiCrossReference: { group: 'inline', inline: true, atom: true, attrs: {
+    crossReferenceId: { default: null }, anchorId: { default: null }, label: { default: '[reference]' },
+    unresolved: { default: false }, omiLatexCommand: { default: null },
+  } },
   omiCitation: { group: 'inline', inline: true, atom: true, attrs: {
     citationId: { default: null }, citationIds: { default: null }, clusterId: { default: null }, anchorId: { default: null },
     label: { default: '[citation]' }, omiLatexCommand: { default: null },
@@ -2193,6 +2197,145 @@ test('LaTeX project keys stay scoped to the declared databases when the manuscri
   assert.deepEqual(exportLatexProject(linked(), index, true), files);
   records[0]!.issued = '2021';
   assert.deepEqual(importLatexProject(start(), files, 'paper.tex').references?.blocked.sort(), ['bad', 'ok']);
+});
+
+test('LaTeX cross-references resolve across files, retain command variants and follow native targets after OMI recovery', async () => {
+  const { importLatexProject, exportLatexProject, manuscriptFiles } = await import('../src/editor/latexSource.ts');
+  const { synchronizeCrossReferenceLabels, validateCrossReferences } = await import('../src/model/crossReferences.ts');
+  const { buildLatexExport } = await import('../src/services/exportLatex.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]));
+  const files = [
+    { name: 'main.tex', source: '\\documentclass{article}\n\\usepackage{amsmath,hyperref}\n\\begin{document}\n' +
+      '\\input{first}\n\\input{other}\n\\end{document}\n' },
+    { name: 'first.tex', source: '\\section{One}\\label{sec:one}\r\nSee \\ref{sec:two}, \\eqref{eq:sum}, \\ref{eq:sum} and \\autoref{tab:data}.\r\n' },
+    { name: 'other.tex', source: '\\section{Two}\n\\label{sec:two}\n% \\label{sec:two}\n\\begin{equation}\nx+y=3\\label{eq:sum}\n\\end{equation}\n' +
+      '\\begin{table}\n\\begin{tabular}{lr}\nA & 2 \\\\\n\\end{tabular}\n\\caption{Values}\\label{tab:data}\n\\end{table}\nBack \\autoref{sec:one}.' },
+    { name: 'unused.tex', source: '\\section{Never}\\label{sec:one}' },
+  ];
+  const result = importLatexProject(base, files, 'main.tex');
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.labelsReview.linked, 5);
+  assert.deepEqual(result.labelsReview.targets, ['sec:one', 'sec:two', 'eq:sum', 'tab:data']);
+  const tr = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!;
+  assert.equal(tr.getMeta('omiInsertedCrossReferences'), result.plan.links);
+  const { crossReferences, namedAnchors } = result.plan.links!;
+  assert.deepEqual(crossReferences.map(r => [r.targetKind, r.displayStyle]), [
+    ['section', 'number'], ['equation', 'number'], ['equation', 'number'], ['table', 'label-number'], ['section', 'label-number']]);
+  assert.equal(crossReferences[0]!.targetId, result.nodes[2]!.attrs.omiSectionId);
+  const state = extractManuscriptState(createTestManuscript());
+  state.namedAnchors = namedAnchors;
+  state.crossReferences = crossReferences;
+  state.sections = synchronizeCrossReferenceLabels(projectContinuousManuscriptDocument(tr.doc.toJSON(), []), crossReferences);
+  assert.deepEqual(validateCrossReferences(state), []);
+  const pkg = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Cross-references', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const m = parsed.manuscript!;
+  const doc = texSchema.nodeFromJSON(buildContinuousManuscriptDocument(m.sections));
+  const linked = () => projectLatex(doc, [], undefined, m);
+  const index = doc.childCount - 1;
+  assert.deepEqual(exportLatexProject(linked(), index, false), files);
+  for (const text of [linked().source, buildLatexExport(m).text, manuscriptFiles(linked()).files[0]!.source]) {
+    for (const token of ['\\label{sec:two}', '\\ref{sec:two}', '\\eqref{eq:sum}', '\\ref{eq:sum}', '\\autoref{tab:data}', '\\label{tab:data}']) {
+      assert.ok(text.includes(token), token + ' in ' + text);
+    }
+    assert.doesNotMatch(text, /Never|unused\.tex/);
+  }
+  const changedSlot = planLatex(linked(), linked().source.replace('\\ref{sec:two}', '\\autoref{sec:one}'));
+  const replacement = changedSlot.links!.crossReferences[0]!;
+  assert.equal(replacement.id, crossReferences[0]!.id);
+  assert.equal(replacement.anchorId, crossReferences[0]!.anchorId);
+  assert.equal(replacement.displayStyle, 'label-number');
+  assert.equal(replacement.targetId, namedAnchors[0]!.targetId);
+  assert.throws(() => planLatex(linked(), linked().source.replace('\\ref{sec:two}', '\\ref{sec:one}\\input{x}')), LatexError);
+  assert.doesNotMatch(buildLatexExport(m).text, /\\section\{\}|\{sec:one\}\nOne\n/);
+  const first = m.crossReferences!.find(r => r.id === crossReferences[0]!.id)!;
+  first.targetId = namedAnchors[0]!.targetId;
+  first.displayStyle = 'label-number';
+  const updated = exportLatexProject(linked(), index, false);
+  assert.equal(updated[1]!.source, files[1]!.source.replace('\\ref{sec:two}', '\\autoref{sec:one}'));
+  assert.deepEqual(updated.slice(2), files.slice(2));
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+  const view = linked();
+  const edited = planLatex(view, view.source.replace('One}', 'New}').replace('x+y=3', 'x+y=4').replace('Values}', 'Edited}'));
+  const changed = latexTransaction(EditorState.create({ doc }), view, edited)!.doc;
+  const output = exportLatexProject(projectLatex(changed, [], undefined, m), index, false);
+  assert.equal(output[1]!.source, updated[1]!.source.replace('One}', 'New}'));
+  assert.equal(output[2]!.source, files[2]!.source.replace('x+y=3', 'x+y=4').replace('Values}', 'Edited}'));
+  const more = planLatex(view, view.source.replace('See ', 'See \\ref{sec:two} and '));
+  assert.equal(more.links?.crossReferences[0]?.targetId, namedAnchors[1]!.targetId);
+  assert.throws(() => planLatex(view, view.source.replace('See ', 'See \\ref{missing} ')), LatexError);
+  first.targetId = 'now-missing';
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+});
+
+test('LaTeX cross-references protect ambiguous, mismatched and unavailable targets without creating orphan references', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = '\\section{Intro}\\label{intro}\n\\section{Second}\\label{dup}\n\\section{Third}\\label{dup}\n' +
+    'See \\ref{intro}.\n\n\\eqref{intro}\n\n\\ref{dup}\n\n\\ref{missing}\n\n\\ref{bad}\n\n' +
+    '\\begin{equation}\\badmacro{test}\\label{bad}\\end{equation}\n' +
+    '\\begin{verbatim}\n\\label{intro}\n\\end{verbatim}\n';
+  const result = importSource(base, source);
+  assert.equal(result.plan.links!.crossReferences.length, 1);
+  assert.deepEqual(result.labelsReview.targets, ['intro']);
+  assert.deepEqual(result.labelsReview.skipped.sort(), ['bad', 'dup', 'intro', 'missing']);
+  assert.equal(result.protectedCount, 5);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!.doc;
+  const linked = projectLatex(doc, [], undefined, result.plan.links);
+  assert.equal(updateSource(linked, doc.childCount - 1), source);
+  assert.throws(() => planLatex(linked, linked.source.replace('\\label{intro}', '\\label{new}')), LatexError);
+});
+
+test('LaTeX cross-references keep a numbered figure and its label in a portable project', async () => {
+  const { importLatexProject, exportLatexProject, manuscriptFiles } = await import('../src/editor/latexSource.ts');
+  const { latexAsset } = await import('../src/editor/latexAssets.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const source = 'See \\autoref{fig:x}.\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{Diagram}\\label{fig:x}\n\\end{figure}\n';
+  const files = [{ name: 'main.tex', source }];
+  const review = importLatexProject(base, files, 'main.tex', { assets: [latexAsset('x.png', png)] });
+  assert.equal(review.plan.links?.crossReferences[0]?.targetKind, 'figure');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const linked = projectLatex(doc, [], undefined, review.plan.links);
+  assert.deepEqual(exportLatexProject(linked, doc.childCount - 1, false), files);
+  const portable = manuscriptFiles(linked);
+  assert.match(portable.files[0]!.source, /\\caption\{Diagram\}\\label\{fig:x\}/);
+  assert.equal(portable.assets.length, 1);
+});
+
+test('LaTeX cross-references add missing labels only at safe native targets and preserve other projects with identical keys', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = '\\section{Origins}\\label{one}\nSee \\ref{one}.\n\\section{Details}\n\\begin{equation}x=2\\end{equation}\n';
+  const review = importSource(base, source);
+  const links = review.plan.links!;
+  const ref = links.crossReferences[0]!;
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const linked = () => projectLatex(doc, [], undefined, links);
+  const original = ref.targetId;
+  ref.targetId = review.nodes[2]!.attrs.omiSectionId;
+  const changed = updateSource(linked(), doc.childCount - 1);
+  assert.match(changed, /\\ref\{omi-section-1\}/);
+  assert.match(changed, /\\section\{Details\}\\label\{omi-section-1\}/);
+  ref.targetKind = 'equation';
+  ref.targetId = review.nodes[3]!.attrs.omiBlockId;
+  assert.match(updateSource(linked(), doc.childCount - 1), /x=2\\label\{omi-equation-1\}\\end/);
+  ref.targetKind = 'section';
+  ref.targetId = original;
+  const other = importSource(linked(), source);
+  const combined = latexTransaction(EditorState.create({ doc }), linked(), other.plan)!.doc;
+  const both = () => projectLatex(combined, [], undefined, {
+    namedAnchors: [...links.namedAnchors, ...other.plan.links!.namedAnchors],
+    crossReferences: [...links.crossReferences, ...other.plan.links!.crossReferences],
+  });
+  assert.equal(updateSource(both(), combined.childCount - 1), source);
+  assert.equal(both().source.match(/\\label\{one\}/g)?.length, 1);
+  other.plan.links!.crossReferences[0]!.targetId = original;
+  assert.throws(() => updateSource(both(), combined.childCount - 1), LatexError);
 });
 
 test('LaTeX bounds all descendants, rolls back counters and rejects nonliteral marks', async () => {

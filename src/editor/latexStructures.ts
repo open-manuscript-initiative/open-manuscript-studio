@@ -54,6 +54,15 @@ export function regions(ctx: Context) {
       pos = after; line++; continue;
     }
     if (first < 0 && /\s/.test(ch)) { pos++; continue; }
+    if (first < 0 && visible.startsWith('\\label', pos)) {
+      const match = /^\\label[ \t]*\{[^{}\r\n]{1,256}\}/.exec(visible.slice(pos, pos + 280));
+      if (match) {
+        first = pos; startLine = line;
+        pos += match[0].length;
+        flush(pos);
+        continue;
+      }
+    }
     if (ch === '\\' && !depth) {
       environment.lastIndex = pos;
       const match = environment.exec(visible);

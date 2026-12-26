@@ -146,6 +146,42 @@ test('LaTeX project bibliography and native citation edits return to separate ZI
   }
 });
 
+test('LaTeX cross-references can be retargeted in the manuscript after undo and redo', async ({ page }) => {
+  const { button, input, preview, apply, manuscript } = await open(page);
+  const original = '\\section{Origins}\\label{sec:one}\nSee \\ref{sec:two} and \\eqref{eq:sum}.\n' +
+    '\\section{Findings}\n\\label{sec:two}\n\\begin{equation}\nx+y=3\\label{eq:sum}\n\\end{equation}\n';
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(preview.locator('.tex-cross-references summary')).toContainText('2 / 3');
+  await apply.click();
+  const links = manuscript.locator('[data-omi-cross-reference]');
+  await expect(links).toHaveCount(2);
+  await expect(links.last()).toHaveText('(1)');
+  await manuscript.press('Control+z');
+  await expect(links).toHaveCount(0);
+  await manuscript.press('Control+Shift+z');
+  await expect(links).toHaveCount(2);
+  await expect(links.last()).toHaveText('(1)');
+  await links.first().click();
+  const card = page.locator('.omi-xref-editor-card:visible').first();
+  const target = card.locator('select').first();
+  await expect(target.locator('option:checked')).toContainText('Findings');
+  const next = target.locator('option').filter({ hasText: 'Origins' }).first();
+  await target.selectOption(await next.getAttribute('value') as string);
+  await expect(target.locator('option:checked')).toContainText('Origins');
+  await card.locator('select').last().selectOption('label-number');
+  await expect(links.first()).toContainText('Section');
+  await card.locator('header button').click();
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  for (const [command, expected] of [['Updated .tex', original.replace('\\ref{sec:two}', '\\autoref{sec:one}')], ['Stored .tex', original]] as const) {
+    const download = page.waitForEvent('download');
+    page.once('dialog', confirm => confirm.accept());
+    await button(command).click();
+    expect(await readFile(await (await download).path(), 'utf8')).toBe(expected);
+  }
+});
+
 test('LaTeX completion uses the edited bibliography in another draft file', async ({ page }) => {
   const { button, input, dialog, cm } = await open(page);
   await input.setInputFiles([
@@ -289,6 +325,10 @@ test('LaTeX fixed and nested footnotes can be renumbered and edited after undo a
   await field.fill('');
   await expect(anchors).toHaveText(['12', '2']);
   await nested.locator('em').dblclick();
+  await expect.poll(() => body.evaluate(element => {
+    const { doc, selection } = (element as HTMLElement & { editor: Editor }).editor.state;
+    return [document.getSelection()?.toString(), doc.textBetween(selection.from, selection.to)];
+  })).toEqual(['Inner', 'Inner']);
   await page.keyboard.insertText('New & revised');
   await expect(nested.locator('em')).toHaveText('New & revised');
   await manuscript.getByText('Original', { exact: true }).first().click();

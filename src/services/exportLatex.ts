@@ -1,3 +1,5 @@
+import { crossIndex, crossReferenceSource, type CrossIndex, type LatexDestination } from '../model/latexCrossReferences';
+import { noteMath } from '../model/latexNoteContent';
 import { bodyCitationSource } from '../model/latexCitations';
 import { noteBibliography } from '../model/latexNoteBibliography';
 import { publicationSemanticLossDiagnostics, semanticLossWarnings, type PublicationSemanticLoss } from '../model/publicationSemanticLoss';
@@ -31,6 +33,23 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
     .filter(loss => loss.code !== 'note-role-projected-as-text' || !footnotes.has(loss.targetId));
   const bibliography = noteBibliography(manuscript.bibliographicRecords, manuscript.citationStyle, manuscript.locale, manuscript.citations);
   const body: string[] = [];
+  const destinations: LatexDestination[] = [];
+  function scan(sections: OmiRenderedSection[]) {
+    for (const section of sections) {
+      destinations.push({ id: section.id, kind: 'section' });
+      for (const { id, visual } of section.blocks) {
+        if (visual?.kind === 'image') destinations.push({ id, kind: 'figure' });
+        if (visual?.kind === 'table' && visual.cells.length && visual.cells[0]?.length &&
+            visual.cells.every(row => row.length === visual.cells[0]!.length)) destinations.push({ id, kind: 'table' });
+        if (visual?.kind === 'equation' && visual.notation === 'latex' && visual.source.length <= 16384 &&
+            noteMath(visual.source, true)) destinations.push({ id, kind: 'equation' });
+      }
+      scan(section.children);
+    }
+  }
+  if (manuscript.crossReferences?.length || manuscript.namedAnchors?.length) scan(context.sections);
+  const links = crossIndex(manuscript, destinations);
+  const label = (id: string) => links.keys.has(id) ? '\\label{' + links.keys.get(id) + '}' : '';
 
   if (context.abstract) {
     body.push('\\begin{abstract}', escapeLatexText(context.abstract), '\\end{abstract}', '');
@@ -42,10 +61,32 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
   const renderSections = (sections: typeof context.sections) => {
     for (const section of sections) {
       const command = sectionCommand(section.depth);
-      body.push(`\\${command}{${escapeLatexText(section.title)}}`);
+      if (section.title.trim() || label(section.id)) body.push(`\\${command}{${escapeLatexText(section.title)}}` + label(section.id));
       for (const block of section.blocks) {
+        // A continuous manuscript stores its title as the first heading
+        // block too. Do not typeset that same heading a second time.
+        if (block === section.blocks[0] && block.type === 'heading' && blockPlainText(block) === section.title.trim()) continue;
+        const tag = label(block.id);
+        const visual = block.visual;
+        if (tag && visual?.kind === 'equation') {
+          body.push('\\begin{equation}', visual.source, tag, '\\end{equation}', '');
+          continue;
+        }
+        if (tag && visual?.kind === 'table') {
+          body.push('\\begin{table}[htbp]', '\\begin{tabular}{' + 'l'.repeat(visual.cells[0]!.length) + '}',
+            ...visual.cells.map(row => row.map(escapeLatexText).join(' & ') + ' \\\\'),
+            '\\end{tabular}', '\\caption{' + escapeLatexText(visual.caption ?? '') + '}' + tag, '\\end{table}', '');
+          continue;
+        }
+        if (tag && visual?.kind === 'image') {
+          // A single .tex download has no binary attachments. The project
+          // ZIP exporter supplies the real file at this same destination.
+          body.push('\\begin{figure}[htbp]', '\\centering\\fbox{' + escapeLatexText(visual.alt) + '}',
+            '\\caption{' + escapeLatexText(visual.caption ?? '') + '}' + tag, '\\end{figure}', '');
+          continue;
+        }
         const runs = block.visual ? [] : extractOmiInlineRuns(block.content, true);
-        if (runs.length) body.push(renderLatexRuns(runs, footnotes, block.id, bibliography), '');
+        if (runs.length) body.push(renderLatexRuns(runs, footnotes, block.id, bibliography, links), '');
         else {
           const text = blockPlainText(block);
           if (text) body.push(escapeLatexText(text), '');
@@ -140,8 +181,12 @@ function publicationFootnotes(manuscript: OmiManuscript, sections: OmiRenderedSe
 }
 
 function renderLatexRuns(runs: readonly OmiInlineRun[], footnotes: ReadonlyMap<string, string>, block: string,
-  bibliography: ReturnType<typeof noteBibliography>): string {
+  bibliography: ReturnType<typeof noteBibliography>, links: CrossIndex): string {
   return runs.map((run, i) => {
+    if (run.crossReference) {
+      const source = crossReferenceSource(run.crossReference, block, links);
+      if (source) return source;
+    }
     if (run.citation) {
       const citation = bodyCitationSource(run.citation, block, bibliography);
       if (citation) return citation;

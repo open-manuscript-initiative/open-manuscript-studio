@@ -1207,7 +1207,7 @@ Telefonon a **Forrás**, az **Előnézet** és a **PDF** gombbal válthatsz néz
 
 Szerkeszthetők a bekezdések, az első öt címsorszint, a kiemelések, a felső és alsó index, a kiskapitális és az áthúzás, a különálló LaTeX-képletek, az egyszerű idézetek és listák, a látható kódblokkok és a képaláírások. A táblázatok és diagramok adatai `tabular` környezetben jelennek meg. A sorok és oszlopok száma maradjon változatlan. Az összetett vagy egyesített cellákat és a kódból számított eredményeket a saját szerkesztőjükben módosítsd.
 
-A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek védettek. A nyilvános jegyzetek szövege lábjegyzetként, a hivatkozások a feliratukkal jelenhetnek meg. A kapcsolt PDF-hez külön bekapcsolhatod a helyi PNG- és JPEG-képek, valamint az SVG-rajzokból készített egyoldalas PDF-ek csatolását a méretkorláton belül. Képfájl nélkül a helyettesítő szöveg látszik. A megjegyzéssel jelölt blokkok kimaradnak a PDF-ből. A kapcsolt nézet legfeljebb 10 000 blokkot és mintegy kétmillió karaktert kezel.
+A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` jelölők helye és azonosítója védett. Kereszthivatkozásnál a jelölőben lévő parancsot és a célpontot átírhatod. A nyilvános jegyzetek szövege lábjegyzetként, a hivatkozások a feliratukkal jelenhetnek meg. A kapcsolt PDF-hez külön bekapcsolhatod a helyi PNG- és JPEG-képek, valamint az SVG-rajzokból készített egyoldalas PDF-ek csatolását a méretkorláton belül. Képfájl nélkül a helyettesítő szöveg látszik. A megjegyzéssel jelölt blokkok kimaradnak a PDF-ből. A kapcsolt nézet legfeljebb 10 000 blokkot és mintegy kétmillió karaktert kezel.
 
 ### Melyik mentést válasszam?
 
@@ -1321,6 +1321,33 @@ Szerkesztés után nyisd meg újra a **LaTeX-forrás** nézetet. A **Tárolt .zi
 A beolvasás legfeljebb 128 UTF-8 forrásfájlt fogad, összesen 2 MiB méretig. A támogatott kiterjesztések a `.tex`, `.sty`, `.cls`, `.ltx`, `.def` és `.bib`. A bibliográfiai fájlokat a Stúdió megőrzi. A többi fájl mellékletként kerül a kéziratba. Legfeljebb 128 mellékletet választhatsz, összesen 12 MiB méretig. A ZIP mérethatára 16 MiB. A Stúdió nem ment részleges csomagot, ha valamelyik határt túlléped.
 
 A beolvasó a főfájl mappájához viszonyítja az útvonalakat. Követi a felső szintű `\input`, `\include`, `\includeonly`, `\usepackage`, `\RequirePackage`, `\documentclass` és `\LoadClass` parancsokat, valamint a korábbi makrókból biztonságosan feloldható fájlneveket. A fejezeteket önálló blokkokként olvassa be. Egy mondat vagy környezet több fájl közé osztása, a csomagopciók hatása és a futás közbeni elágazások feldolgozása korlátozott.
+
+#### Szemantikus kereszthivatkozások
+
+Az alábbi példában az egyenletre már a bevezetésben hivatkozhatsz. A Stúdió a főfájlból elérhető fejezetekben is megkeresi a címkéket.
+
+```latex
+\documentclass{article}
+\usepackage{amsmath,hyperref}
+\begin{document}
+\section{Bevezetés}\label{sec:bevezetes}
+A megoldást a \ref{sec:eredmeny}. szakasz és az \eqref{eq:osszeg} egyenlet adja meg.
+
+\section{Eredmény}
+\label{sec:eredmeny}
+\begin{equation}
+  x+y=3\label{eq:osszeg}
+\end{equation}
+Vö. \autoref{sec:bevezetes}.
+\end{document}
+```
+
+1. Helyezd a `\label{…}` parancsot a számozott szakaszcím után, az `equation` környezet belsejébe, vagy egy `figure` vagy `table` környezetben a `\caption{…}` után. A szakaszcímhez tartozó címke külön sorba is kerülhet. A címke betűvel vagy számjeggyel kezdődjön. A latin ábécé ékezet nélküli betűit, számjegyeket és a `:`, `.`, `_`, `/`, `-` jeleket használhatod.
+2. A **Kereszthivatkozások / címkék** előnézetben nézd meg a kapcsolatok és a célpontok számát, valamint a kihagyott neveket. Alkalmazás után a címkéből könyvjelző lesz. A főszövegbeli hivatkozás a célpont állandó azonosítóját követi. A `\ref` a számot, az `\eqref` a zárójelezett egyenletszámot, az `\autoref` a típust és a számot jeleníti meg.
+3. A célpont vagy a megjelenítés módosításához kattints a hivatkozásra. A kapcsolt LaTeX-nézetben is módosíthatod a parancsot. A `\OMIkeep{0}{\ref{sec:eredmeny}}` például átírható `\OMIkeep{0}{\autoref{sec:bevezetes}}` alakra. A sorszámot és a külső jelölőt hagyd meg. Új hivatkozáshoz elég a bekezdésbe beírni a parancsot egy létező címkével.
+4. A **Frissített .tex** és a **Frissített .zip** az eredeti helyen módosítja a hivatkozást. Ha címke nélküli, számozott célpontot választottál, a Stúdió egyértelmű helyen új címkét is beilleszt. Az exportot visszaolvasással ellenőrzi. Az eredeti fájlok a tárolt változatban megmaradnak.
+
+A számozást a kéziratban a Stúdió, a fordított dokumentumban a használt LaTeX-osztály és a csomagok szabályozzák. A kereszthivatkozások beolvasása egyszerű főszövegbeli bekezdésekre terjed ki. A hiányzó, ismétlődő vagy számított címkéket a Stúdió nem rendeli találomra célponthoz. A nem értelmezhető bekezdések az eredeti forrásban maradnak. Másik projektbe mutató kapcsolat, nem támogatott megjelenítés vagy elveszett célpont esetén a frissített fájl mentése leállhat. A címkék átnevezését az eredeti forrás szerkesztőjében végezd el, még az alkalmazás előtt.
 
 #### BibTeX- és BibLaTeX-hivatkozások szerkesztése
 

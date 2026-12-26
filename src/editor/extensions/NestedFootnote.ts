@@ -1,5 +1,5 @@
 import { Node } from '@tiptap/core';
-import { Plugin } from '@tiptap/pm/state';
+import { Plugin, TextSelection } from '@tiptap/pm/state';
 import { isFootnoteNumber, nestedFootnote } from '../../model/footnoteNumbering';
 
 // Only registered in the rich note editor. It cannot create an orphan
@@ -14,6 +14,16 @@ export const NestedFootnote = Node.create({
   addProseMirrorPlugins() {
     return [new Plugin({
       props: {
+        handleDoubleClickOn(view, _pos, node, nodePos, event) {
+          // A CSS counter is not a word boundary. Chromium can include
+          // adjacent parent text when the entire child is a single word.
+          if (node.type.name !== nestedFootnote || node.childCount !== 1 || !node.firstChild?.isText ||
+              !/^[\p{L}\p{M}\p{N}_]+$/u.test(node.textContent) || event.button || event.shiftKey ||
+              event.ctrlKey || event.metaKey || event.altKey) return false;
+          const start = nodePos + 1;
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start, start + node.content.size)));
+          return true;
+        },
         handleDOMEvents: {
           beforeinput(view, event) {
             // Chromium can discard the entire inline wrapper when replacing

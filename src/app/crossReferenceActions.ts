@@ -1,3 +1,4 @@
+import type { LinkChanges } from '../editor/insertedCrossReferences';
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import {
@@ -318,13 +319,27 @@ export function stageSetCrossReferenceNumbering(
  * Reconciles semantic xref objects after a normal Tiptap edit. Deleting the
  * inline atom deletes only the reference occurrence, never its target object.
  */
-export function reconcileCrossReferencesAfterBlockEdit(): void {
+export function reconcileCrossReferencesAfterBlockEdit(inserted?: LinkChanges): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
     if (isExplicitAcceptanceMutationBlocked(state.manuscript.id)) return state;
     const references = state.manuscript.crossReferences ?? [];
-    if (references.length === 0) return state;
+    if (!references.length && !inserted) return state;
+    const previousLabels = state.manuscript.namedAnchors ?? [];
+    const removedLabels = new Set(inserted?.removed);
+    const labels = previousLabels.filter(a => a.source?.format !== 'latex' || !removedLabels.has(a.id));
+    const targets = new Map(inserted ? collectCrossReferenceTargets({
+      sections: state.manuscript.sections,
+    }).map(t => [t.id, t.kind]) : []);
+    const labelIds = new Set(labels.map(a => a.id));
+    for (const label of inserted?.namedAnchors ?? []) {
+      const kind = targets.get(label.targetId);
+      if (labelIds.has(label.id) || !kind || (kind === 'section') !== (label.targetKind === 'section')) continue;
+      labels.push(label);
+      labelIds.add(label.id);
+    }
+    const labelsChanged = removedLabels.size > 0 || labels.length !== previousLabels.length;
 
     const timestamp = new Date().toISOString();
     const anchors = collectCrossReferenceAnchors(
@@ -340,10 +355,18 @@ export function reconcileCrossReferencesAfterBlockEdit(): void {
       previous: OmiCrossReference;
       next: OmiCrossReference;
     }> = [];
+    const requested = new Map(inserted?.crossReferences.map(r => [r.id, r]));
     const nextReferences = references.flatMap((reference) => {
       const anchor = anchorMap.get(reference.id);
       if (!anchor) return [];
 
+      const retarget = requested.get(reference.id);
+      if (retarget && retarget.anchorId === reference.anchorId && retarget.anchorId === anchor.anchorId &&
+          retarget.sourceBlockId === anchor.sourceBlockId && targets.get(retarget.targetId) === retarget.targetKind) {
+        const next = { ...retarget, createdAt: reference.createdAt, modifiedAt: timestamp };
+        updated.push({ previous: reference, next });
+        return [next];
+      }
       if (
         reference.anchorId === anchor.anchorId &&
         reference.sourceBlockId === anchor.sourceBlockId
@@ -360,18 +383,31 @@ export function reconcileCrossReferencesAfterBlockEdit(): void {
       updated.push({ previous: reference, next });
       return [next];
     });
+    const ids = new Set(references.map(r => r.id));
+    const added = (inserted?.crossReferences ?? []).filter(r => {
+      const anchor = anchorMap.get(r.id);
+      if (ids.has(r.id) || !anchor || r.anchorId !== anchor.anchorId || r.sourceBlockId !== anchor.sourceBlockId ||
+          targets.get(r.targetId) !== r.targetKind) return false;
+      ids.add(r.id);
+      return true;
+    });
+    nextReferences.push(...added);
     const nextSections = synchronizeCrossReferenceLabels(
       state.manuscript.sections,
       nextReferences,
       state.manuscript.crossReferenceNumbering,
       state.manuscript.locale,
-      state.manuscript.namedAnchors ?? [],
+      labels,
     );
     const blockEvents = collectBlockContentChanges(
       state.manuscript.sections,
       nextSections,
     );
     const semanticEvents = [
+      ...(labelsChanged ? [{ operation: 'manuscript.structure.set' as const, targetId: state.manuscript.id,
+        path: '/namedAnchors', previousValue: previousLabels, nextValue: labels }] : []),
+      ...added.map(reference => ({ operation: 'cross-reference.create' as never, targetId: reference.id,
+        path: '/crossReferences/-', nextValue: reference })),
       ...removed.map((reference) => ({
         operation: 'cross-reference.remove' as never,
         targetId: reference.id,
@@ -408,6 +444,7 @@ export function reconcileCrossReferencesAfterBlockEdit(): void {
     return {
       manuscript: {
         ...state.manuscript,
+        ...(labelsChanged && { namedAnchors: labels }),
         crossReferences: nextReferences,
         sections: nextSections,
         updatedAt: timestamp,

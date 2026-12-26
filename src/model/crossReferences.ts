@@ -8,7 +8,7 @@ import type {
   OmiSection,
 } from '../types/omi.ts';
 import {
-  resolveNamedAnchorTarget,
+  collectNamedAnchorTargets,
   type OmiNamedAnchor,
 } from './namedAnchors.ts';
 import { getSectionNumberToken } from './sectionNumbering.ts';
@@ -128,8 +128,12 @@ export function collectCrossReferenceTargets(
     });
   }
 
+  // A LaTeX import can add a label to every numbered object. Build
+  // the bookmark lookup once instead of traversing the study per label.
+  const destinations = new Map(manuscript.namedAnchors?.length
+    ? collectNamedAnchorTargets(manuscript.sections).map(target => [target.kind + ':' + target.id, target]) : []);
   for (const anchor of manuscript.namedAnchors ?? []) {
-    const destination = resolveNamedAnchorTarget(manuscript, anchor);
+    const destination = destinations.get(anchor.targetKind + ':' + anchor.targetId);
     if (!destination) continue;
 
     targets.push({
@@ -295,11 +299,8 @@ export function synchronizeCrossReferenceLabels(
             ...node.attrs,
             crossReferenceId: reference.id,
             anchorId: reference.anchorId,
-            label: formatCrossReferenceLabel(
-              reference,
-              target,
-              locale,
-            ),
+            label: node.attrs.omiLatexCommand === 'ref' && target?.kind === 'equation' && reference.displayStyle === 'number'
+              ? target.number : formatCrossReferenceLabel(reference, target, locale),
             unresolved: !target,
           },
         };

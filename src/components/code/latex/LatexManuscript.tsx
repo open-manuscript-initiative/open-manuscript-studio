@@ -46,7 +46,7 @@ function capture(id: string) {
   const shared = activeSharedResults(id);
   const doc = editor.state.doc;
   const manuscript = useStudioStore.getState().manuscript;
-  const { annotations, bibliographicRecords, citations } = manuscript;
+  const { annotations, bibliographicRecords, citations, crossReferences, namedAnchors } = manuscript;
   // A checkpoint can clone annotation records without editing their text.
   // Compare the projected content and visibility when references change.
   function sameNotes(next: typeof annotations) {
@@ -64,6 +64,8 @@ function capture(id: string) {
     const state = useStudioStore.getState();
     return !!editor && !editor.isDestroyed && editor.isEditable && editor.view.dom.isConnected &&
       !editor.view.dom.closest('[hidden], [inert]') && editor.state.doc === doc && state.hasOpenDocument &&
+      (state.manuscript.crossReferences === crossReferences || JSON.stringify(state.manuscript.crossReferences) === JSON.stringify(crossReferences)) &&
+      (state.manuscript.namedAnchors === namedAnchors || JSON.stringify(state.manuscript.namedAnchors) === JSON.stringify(namedAnchors)) &&
       (state.manuscript.citations === citations || JSON.stringify(state.manuscript.citations) === JSON.stringify(citations)) &&
       (state.manuscript.bibliographicRecords === bibliographicRecords ||
         JSON.stringify(state.manuscript.bibliographicRecords) === JSON.stringify(bibliographicRecords)) &&
@@ -74,7 +76,7 @@ function capture(id: string) {
   if (!current()) return;
   try {
     const base = projectLatex(doc, annotations, noteBibliography(bibliographicRecords,
-      manuscript.embeddedPublicationProfile?.rules.citations?.noteFirstStyle ?? manuscript.citationStyle, manuscript.locale, citations, manuscript.citationStyle));
+      manuscript.embeddedPublicationProfile?.rules.citations?.noteFirstStyle ?? manuscript.citationStyle, manuscript.locale, citations, manuscript.citationStyle), { crossReferences, namedAnchors });
     return { base, editor, current, subscribe(notify: () => void) {
       editor.on('transaction', notify);
       editor.on('destroy', notify);
@@ -388,6 +390,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   function apply() {
     const plan = incoming ? checked?.data.plan : preview.plan;
     if (!session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
+    if (plan.links && !useFormattingStore.getState().target?.canImportCrossReferences?.()) return showError(copy.linksUnavailable);
     if (plan.references && !useFormattingStore.getState().target?.canImportReferences?.()) return showError(copy.referencesUnavailable);
     if (plan.notes?.length && !useFormattingStore.getState().target?.canImportNotes?.()) return showError(copy.notesUnavailable);
     if (plan.visual && !useFormattingStore.getState().target?.canEditVisualBlocks?.()) return showError(copy.unavailable);
@@ -668,6 +671,11 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       <aside hidden={!showPreview}>
         {incoming && !checked ? <p role="status">{failed === draft ? copy.previewError : copy.checking}</p> :
           checked ? <><strong>{copy.preview}</strong><p role="status">{copy.protected} · {checked.data.protectedCount}</p>
+          {!!(checked.data.labelsReview.targets.length || checked.data.labelsReview.skipped.length) && <details className="tex-cross-references">
+            <summary>{copy.crossReferences} · {checked.data.labelsReview.linked} / {checked.data.labelsReview.targets.length}</summary>
+            <p>{checked.data.labelsReview.targets.slice(0, 100).join(', ')}</p>
+            {!!checked.data.labelsReview.skipped.length && <p>{copy.skippedLabels} · {checked.data.labelsReview.skipped.slice(0, 100).join(', ')}</p>}
+          </details>}
           {checked.data.references && <details className="tex-bibliography">
             <summary>{copy.bibliography} · {checked.data.references.added} / {checked.data.references.total}</summary>
             <p>{copy.libraryHint}</p>

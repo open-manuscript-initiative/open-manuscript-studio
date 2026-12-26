@@ -1,3 +1,5 @@
+import { crossReferenceSource, readCrossReference, type CrossData, type CrossIndex, type ImportedLinks } from '../model/latexCrossReferences';
+import { destination, documentLinks, labelledBody, editableBody } from './latexLabels';
 import { bodyCitationSource, readBodyCitation } from '../model/latexCitations';
 import type { ImportedReferences } from './insertedReferences';
 import { linkNoteCitations, type NoteBibliography } from '../model/latexNoteBibliography';
@@ -29,10 +31,10 @@ const footer = '\n\\end{document}';
 const levels = ['section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph'];
 const escapes = new Map([...'\\#$%&_{}~^'].map(c => [escapeLatexText(c), c]));
 const limit = 2 * 1024 * 1024;
-type Block = { node: Node; pos: number; body: string; external?: string; compiled?: string; locked: boolean; kept: Map<string, Node> };
-export type Projection = { doc: Node; source: string; blocks: Block[]; bibliography?: NoteBibliography; notes: Map<string, OmiAnnotation> };
+type Block = { label?: { key: string; kind: string }; node: Node; pos: number; body: string; external?: string; compiled?: string; locked: boolean; kept: Map<string, Node> };
+export type Projection = { links: CrossIndex; crossData: CrossData; doc: Node; source: string; blocks: Block[]; bibliography?: NoteBibliography; notes: Map<string, OmiAnnotation> };
 export type Change = { pos: number; original?: Node; nodes: Node[] };
-export type Plan = { changes: Change[]; visual: boolean; notes?: OmiAnnotation[]; references?: ImportedReferences };
+export type Plan = { links?: ImportedLinks; changes: Change[]; visual: boolean; notes?: OmiAnnotation[]; references?: ImportedReferences };
 export class LatexError extends Error {
   block: number;
   constructor(block: number) { super('Unsupported or protected LaTeX'); this.block = block; }
@@ -52,7 +54,7 @@ function markedText(child: Node) {
   return value;
 }
 
-function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnotation>, external?: { original: string; linked: string }[], bibliography?: NoteBibliography) {
+function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnotation>, external?: { original: string; linked: string }[], bibliography?: NoteBibliography, links?: CrossIndex) {
   let text = '';
   node.forEach(child => {
     const start = text.length;
@@ -76,6 +78,10 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnot
         const source = bodyCitationSource(child.attrs, node.attrs.omiBlockId, bibliography);
         visible = source ?? escapeLatexText(String(child.attrs.label ?? ''));
         if (source) external?.push({ original: source, linked: source });
+      } else if (child.type.name === 'omiCrossReference' && !child.marks.length && links) {
+        const source = crossReferenceSource(child.attrs, node.attrs.omiBlockId, links);
+        visible = source ?? escapeLatexText(String(child.attrs.label ?? ''));
+        if (source) external?.push({ original: crossReferenceSource(child.attrs, node.attrs.omiBlockId, links, true)!, linked: source });
       } else if (['omiCitation', 'omiCrossReference'].includes(child.type.name)) visible = escapeLatexText(String(child.attrs.label ?? ''));
       else if (child.type.name === 'hardBreak') visible = child.attrs.omiBreakType === 'page' ? '\\newpage{}' : '\\newline{}';
       else if (link && /^https?:\/\/[^\s{}\\%#]+$/i.test(link.attrs.href)) {
@@ -91,7 +97,9 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnot
   return text;
 }
 
-export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = [], bibliography?: NoteBibliography): Projection {
+export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = [], bibliography?: NoteBibliography,
+  crossData: CrossData = {}, parsing?: CrossIndex): Projection {
+  const links = parsing ?? documentLinks(doc, crossData);
   const notes = new Map(annotations.filter(isPublicPublicationNote).map(note => [note.id, note]));
   const blocks: Block[] = [];
   let source = header;
@@ -103,7 +111,7 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     let external: string | undefined, compiled: string | undefined;
     if (node.type.name === 'paragraph') {
       const parts: { original: string; linked: string }[] = [];
-      body = inline(node, kept, notes, parts, bibliography);
+      body = inline(node, kept, notes, parts, bibliography, links);
       // A single unsupported or private anchor blocks external writeback.
       if (kept.size && parts.length === node.childCount) {
         external = parts.map(part => part.original).join('');
@@ -135,11 +143,15 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
       locked = true;
       body = '% OMI ' + node.type.name + ' ' + (visual?.kind ?? '') + ' [preserved]';
     }
-    blocks.push({ node, pos, body, external, compiled, locked, kept });
+    const target = !locked && !parsing && destination(node);
+    const key = target && links.keys.get(target.id);
+    const label = key && target ? { key, kind: target.kind } : undefined;
+    blocks.push({ node, pos, body, external, compiled, locked, kept, label });
+    if (label) body = labelledBody(body, label.kind, label.key);
     source += '% OMI:' + blocks.length + '\n' + body + '\n\n';
     if (source.length > limit || blocks.length > 10000) throw new LatexError(blocks.length);
   });
-  return { doc, source: source + footer, blocks, notes, bibliography };
+  return { doc, source: source + footer, blocks, notes, bibliography, links, crossData };
 }
 
 // Parse a small reversible grammar. Never interpret TeX as HTML or run
@@ -181,6 +193,34 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
         const token = tokens[used];
         if (token && !marks.length && text.startsWith(token[0], offset)) {
           result.push(token[1]); used++; offset += token[0].length; continue;
+        }
+        if (pending && !marks.length && schema.nodes.omiCrossReference) {
+          const { batch, blockId } = pending;
+          try {
+            // Keep the protected slot and its identity in the linked
+            // source, but allow a replacement command and destination.
+            const wrapper = '\\OMIkeep{' + used + '}{';
+            const replacing = token?.[1].type.name === 'omiCrossReference' && text.startsWith(wrapper, offset);
+            const found = readCrossReference(text, offset + (replacing ? wrapper.length : 0), blockId, batch.links);
+            if (found) {
+              if (batch.crossReferences.length >= 2000) throw Error('reference limit');
+              if (replacing) {
+                const prior = token[1].attrs;
+                if (!prior.crossReferenceId || !prior.anchorId || text[found.to] !== '}') throw Error('reference slot');
+                found.attrs.crossReferenceId = found.item.id = prior.crossReferenceId;
+                found.attrs.anchorId = found.item.anchorId = prior.anchorId;
+                found.to++;
+                used++;
+              }
+              const anchor = schema.nodes.omiCrossReference.createChecked(found.attrs);
+              if (anchor.attrs.crossReferenceId !== found.item.id || anchor.attrs.anchorId !== found.item.anchorId) throw Error('anchor');
+              batch.crossReferences.push(found.item);
+              batch.links.occurrences.set(found.item.id, found.item);
+              result.push(anchor);
+              offset = found.to;
+              continue;
+            }
+          } catch { throw new LatexError(block); }
         }
         if (pending?.batch.bibliography && !marks.length && schema.nodes.omiCitation) {
           const { batch, blockId } = pending;
@@ -443,13 +483,17 @@ export function planLatex(base: Projection, source: string): Plan {
   });
   const paired = notePairs(body, regions);
   const changes: Change[] = [];
-  const batch = newNoteBatch(base.bibliography);
+  const batch = newNoteBatch(base.bibliography, base.links);
   let count = base.blocks.length;
   for (const [i, block] of base.blocks.entries()) {
     const marker = markers[i]!;
     if (marker[1] !== String(i + 1)) throw new LatexError(i + 1);
     const { from, to } = regions[i]!;
-    const raw = paired.get(from)?.raw.trim() ?? body.slice(from, to);
+    let raw = paired.get(from)?.raw.trim() ?? body.slice(from, to);
+    if (block.label) {
+      try { raw = editableBody(raw, block.label.kind, block.label.key, !!block.node.attrs.omiVisual?.caption); }
+      catch { throw new LatexError(i + 1); }
+    }
     if (raw === block.body) continue;
     if (raw.startsWith(block.body + '\n\n') && block.body.startsWith('\\begin{')) {
       const parts = splitBody(raw.slice(block.body.length));
@@ -473,7 +517,9 @@ export function planLatex(base: Projection, source: string): Plan {
     if (nodes.length > 1 || !nodes[0]!.eq(block.node)) changes.push({ pos: block.pos, original: block.node, nodes });
   }
   linkNoteCitations(batch.notes, base.bibliography);
-  return { changes, notes: batch.notes, ...(batch.groups.length && { references: { groups: batch.groups, records: [] } }), visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
+  return { changes, notes: batch.notes,
+    ...(batch.crossReferences.length && { links: { crossReferences: batch.crossReferences, namedAnchors: [] } }),
+    ...(batch.groups.length && { references: { groups: batch.groups, records: [] } }), visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
 }
 
 // External documents append to the current editor. Never replace the active
@@ -500,6 +546,7 @@ export function latexTransaction(state: EditorState, base: Projection, plan: Pla
     else tr.insert(change.pos, change.nodes);
   }
   tr.doc.check();
+  if (plan.links) tr.setMeta('omiInsertedCrossReferences', plan.links);
   if (plan.references) tr.setMeta('omiInsertedReferences', plan.references);
   if (plan.notes?.length) tr.setMeta('omiInsertedNotes', plan.notes);
   return tr;
