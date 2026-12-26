@@ -9,14 +9,14 @@ import { androidReleasePlan } from '../scripts/android-release-plan.mjs';
 
 const repository = 'synthetic/studio';
 const sha = 'a'.repeat(40);
-function playPlan(run = {}, current = { version: '1.0.0-rc.14', code: 6500 }, overrides = {}) {
+function playPlan(run = {}, current = { version: '1.0.0-rc.15', code: 7000 }, overrides = {}) {
   return androidReleasePlan({
     eventName: 'workflow_run', repository, sha,
     event: { workflow_run: {
       id: 32, event: 'push', head_repository: { full_name: repository }, path: '.github/workflows/ci.yml',
       head_branch: 'main', head_sha: sha, conclusion: 'success', run_attempt: 1, ...run,
     } },
-    readVersion: ref => ref === 'HEAD^1' ? { version: '1.0.0-rc.13', code: 6000 } : current,
+    readVersion: ref => ref === 'HEAD^1' ? { version: '1.0.0-rc.14', code: 6500 } : current,
     ...overrides,
   });
 }
@@ -29,10 +29,10 @@ test('only a new, CI-tested Android version goes to internal Play testing', () =
     { head_repository: { full_name: 'fork/studio' } }, { head_sha: 'b'.repeat(40) },
     { path: '.github/workflows/other.yml' }, { conclusion: 'failure' }, { conclusion: 'cancelled' },
   ]) assert.deepEqual(playPlan(change), skipped);
-  for (const version of ['1.0.0-rc.13', '1.0.0-rc.13+metadata', '1.0.0-rc.12', '1.0.0-rc.9']) {
-    assert.deepEqual(playPlan({}, { version, code: 6500 }), skipped);
+  for (const version of ['1.0.0-rc.14', '1.0.0-rc.14+metadata', '1.0.0-rc.13', '1.0.0-rc.12', '1.0.0-rc.9']) {
+    assert.deepEqual(playPlan({}, { version, code: 7000 }), skipped);
   }
-  assert.throws(() => playPlan({}, { version: '1.0.0-rc.14', code: 6000 }), /versionCode/);
+  assert.throws(() => playPlan({}, { version: '1.0.0-rc.15', code: 6500 }), /versionCode/);
 });
 
 test('CI recovery releases once and later successful CI replays do not publish again', () => {
@@ -118,7 +118,7 @@ test('Android Play summary distinguishes a pending review from a failed commit',
 });
 
 test('RC and 1.0 main/tag builds remain evidence-only until explicit main dispatch', () => {
-  for (const version of ['1.0.0-rc.1', '1.0.0-rc.12', '1.0.0-rc.14', '1.0.0']) {
+  for (const version of ['1.0.0-rc.1', '1.0.0-rc.12', '1.0.0-rc.14', '1.0.0-rc.15', '1.0.0']) {
     const context = { version, eventName: 'push', ref: 'refs/heads/main' };
     assert.equal(shouldAttemptPublication(context), false);
     assert.equal(shouldAttemptPublication({ ...context, ref: `refs/tags/v${version}` }), false);
@@ -192,7 +192,7 @@ test('actual promotion shell preserves RC prerelease while beta and stable remai
     // Exercise the committed shell with a local GitHub stub, no credentials
     // or requests. Dispatch mode covers the manual promotion entry point too.
     writeFileSync(join(directory, 'gh'), '#!/bin/sh\ncase "$*" in\n  *".object.sha"*) printf "%s\\n" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;\n  *".object.type"*) printf "%s\\n" commit ;;\n  *"releases/tags/"*) exit 0 ;;\n  *) exit 90 ;;\nesac\n', { mode: 0o755 });
-    for (const [tag, expected] of [['v1.0.0-rc.1', false], ['v1.0.0-rc.12', false], ['v0.3.0-beta.13', true], ['v1.0.0', true]]) {
+    for (const [tag, expected] of [['v1.0.0-rc.1', false], ['v1.0.0-rc.12', false], ['v1.0.0-rc.15', false], ['v0.3.0-beta.13', true], ['v1.0.0', true]]) {
       const output = join(directory, 'output');
       writeFileSync(output, '');
       execFileSync('bash', ['-c', script], { env: { ...process.env,
