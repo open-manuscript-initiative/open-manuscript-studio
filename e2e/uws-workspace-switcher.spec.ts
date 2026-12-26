@@ -220,12 +220,12 @@ test('LaTeX archive restores externally edited source through a second explicit 
   await page.getByRole('button', { name: /^Workspace:/ }).click();
   await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
   const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
-  const button = dialog.getByRole('button', { name: 'Save .omi.tex' });
+  const button = dialog.getByRole('button', { name: 'Save private .omi.tex' });
   page.once('dialog', confirm => confirm.accept());
   const download = page.waitForEvent('download', { timeout: 12000 });
   await button.click();
   const file = await download;
-  expect(file.suggestedFilename()).toBe('manuscript.omi.tex');
+  expect(file.suggestedFilename()).toBe('PRIVATE-manuscript.omi.tex');
   const source = await (await import('node:fs/promises')).readFile(await file.path(), 'utf8');
   expect(source).toContain('% OMI-PACKAGE');
   const payload = source.split('% OMI-PACKAGE\n')[1]!.split('% OMI-END')[0]!.replace(/[%\n]/g, '');
@@ -265,6 +265,7 @@ test('LaTeX retains the exact external source and writes back only the edited ma
   await open();
   for (const [label, expected] of [['Stored .tex', source], ['Updated .tex', source.replace('Text here', 'Text here!')]]) {
     const download = page.waitForEvent('download', { timeout: 10000 });
+    page.once('dialog', confirm => confirm.accept());
     await dialog.getByRole('button', { name: label }).click();
     const file = await download;
     expect(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8')).toBe(expected);
@@ -285,7 +286,7 @@ test('LaTeX plain linked drafts stay separate from full archives and reject stal
     await expect(dialog).toBeVisible();
   }
   await open();
-  await dialog.getByRole('button', { name: 'Save .omi.tex' }).click();
+  await dialog.getByRole('button', { name: 'Save private .omi.tex' }).click();
   await expect(dialog.getByRole('alert')).toContainText('document title');
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Save file', exact: true }).click();
@@ -356,6 +357,7 @@ By \writer{Anna}. Result $\square{x}$.
   await expect(editor.locator('strong')).toHaveText('Judit');
   await open();
   const download = page.waitForEvent('download', { timeout: 10000 });
+  page.once('dialog', confirm => confirm.accept());
   await dialog.getByRole('button', { name: 'Updated .tex' }).click();
   const file = await download;
   expect(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8')).toBe(source.replace('Anna', 'Judit'));
@@ -407,6 +409,7 @@ test('LaTeX project imports local macros, switches roots and exports only the ed
   await open();
   for (const original of [true, false]) {
     const pending = page.waitForEvent('download', { timeout: 10000 });
+    page.once('dialog', confirm => confirm.accept());
     await dialog.getByRole('button', { name: original ? 'Stored .zip' : 'Updated .zip' }).click();
     const download = await pending;
     const bytes = await (await import('node:fs/promises')).readFile(await download.path());
@@ -524,6 +527,7 @@ Status \textbf{\result}.
   await expect(dialog.getByLabel('Replace file')).toHaveCount(0);
   for (const original of [true, false]) {
     const pending = page.waitForEvent('download', { timeout: 10000 });
+    page.once('dialog', confirm => confirm.accept());
     await dialog.getByRole('button', { name: original ? 'Stored .zip' : 'Updated .zip' }).click();
     const download = await pending;
     const saved = await (await import('node:fs/promises')).readFile(await download.path());
@@ -595,6 +599,7 @@ test('LaTeX imports PDF pages as native pictures, switches a single reference an
   }
   for (const original of [false, true]) {
     const pending = page.waitForEvent('download', { timeout: 10000 });
+    page.once('dialog', confirm => confirm.accept());
     await dialog.getByRole('button', { name: original ? 'Stored .zip' : 'Updated .zip' }).click();
     const saved = await (await import('node:fs/promises')).readFile(await (await pending).path());
     const zip = new OdtZip(Uint8Array.from(saved).buffer);

@@ -20,6 +20,8 @@ const requiredSources = new Map([
   ['server/src/contracts/omi-svg-static-v1.json', 'static/profiles/omi-svg-static-v1.json'],
   ['tests/fixtures/omi-svg-static-v1.json', 'static/examples/omi-svg-static-v1.json'],
   ['tests/fixtures/omi-jats-images-1.json', 'static/examples/omi-jats-images-1.json'],
+  ['src/schemas/studio-latex-authoring-1.schema.json', 'static/schemas/studio-latex-authoring-1.schema.json'],
+  ['src/schemas/fixtures/studio-latex-authoring-1.json', 'static/examples/studio-latex-authoring/1.json'],
   ['src/schemas/studio-code-authoring-1.schema.json', 'static/schemas/studio-code-authoring-1.schema.json'],
   ['src/schemas/fixtures/studio-code-authoring-1.json', 'static/examples/studio-code-authoring/1.json'],
 ]);

@@ -1,3 +1,4 @@
+import { readLatexMap, readLatexAttachments } from '../model/latexAuthoringProfile';
 import type { OmiAnnotation } from '../types/omi';
 import { decodeDataUrl } from '../model/assets';
 import { escapeLatexText } from '../services/latexEscaping';
@@ -252,9 +253,9 @@ function sourceMap(base: Projection, index: number): SourceMap | ProjectMap {
   if (!archive || archive.type.name !== 'codeBlock' || archive.attrs.language !== 'latex' ||
     typeof archive.attrs.omiLatexMap !== 'string' || archive.attrs.omiLatexMap.length > limit ||
     archive.textContent.length > limit) throw new LatexError(0);
-  const map = JSON.parse(archive.attrs.omiLatexMap);
-  if (![1, 2].includes(map?.version) || !Array.isArray(map.links) || map.links.length > 10000) throw new LatexError(0);
-  return map;
+  const map = readLatexMap(archive.attrs.omiLatexMap);
+  if (!map || (map.version !== 1 && map.version !== 2)) throw new LatexError(0);
+  return map as SourceMap | ProjectMap;
 }
 
 export function projectMain(base: Projection, index: number) {
@@ -415,7 +416,9 @@ function storedAssets(base: Projection, index: number, map: ProjectMap) {
   const data = base.blocks[index]!.node.attrs.omiLatexAssets;
   if (!map.assets && !data) return { original: [] as LatexAsset[], replacements: [] as LatexAsset[] };
   if (typeof data !== 'string' || data.length > 34 * 1024 * 1024) throw new LatexError(0);
-  const { original, replacements = [] }: { original: LatexAsset[]; replacements?: LatexAsset[] } = JSON.parse(data);
+  const decoded = readLatexAttachments(data);
+  if (!decoded) throw new LatexError(0);
+  const { original, replacements = [] } = decoded as { original: LatexAsset[]; replacements?: LatexAsset[] };
   if (!Array.isArray(original) || !Array.isArray(replacements) ||
       (map.assets ? digest(JSON.stringify(original)) !== map.assets : original.length !== 0)) throw new LatexError(0);
   checkAssets(map.files, original);

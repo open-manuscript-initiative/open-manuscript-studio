@@ -1,3 +1,4 @@
+import { privateLatexSource } from '../../../scripts/code-tools/privateArchive.mjs';
 import { assembled, reconcile, type Answers, type MergeFile } from './threeWay';
 import { readBoundedResponseBlob } from '../../services/boundedResponseBlob';
 import { codeLimit, languages } from '../../model/codeFiles';
@@ -20,7 +21,7 @@ export function safePart(name: string) {
     !/[\\/:*?"<>|\p{Cc}\p{Cf}]/u.test(name) && name.normalize('NFC') === name && new TextEncoder().encode(name).length <= 255;
 }
 export function sourceFile(name: string) {
-  return safePart(name) && name.includes('.') && extensions.has(name.split('.').pop()!.toLowerCase());
+  return safePart(name) && !privateLatexSource(name, '') && name.includes('.') && extensions.has(name.split('.').pop()!.toLowerCase());
 }
 export function parseRepo(input: string) {
   const trimmed = input.trim().replace(/\/$/, '');
@@ -258,6 +259,9 @@ export function github(token: string, signal: AbortSignal) {
     // Full packages contain private source, metadata, assets and retained revisions.
     // A public remote must never receive them, even if a caller bypasses the dialog.
     requireValue(listing.repo.private || files.every(file => !/\.omi$/i.test(file.name)), 'denied');
+    // A native recovery wrapper is never an ordinary source file, even if renamed.
+    requireValue(files.every(({ name, bytes }) => /\.omi$/i.test(name) ||
+      !privateLatexSource(name, new TextDecoder().decode(bytes))), 'denied');
     const used = new Set<string>();
     const additions = files.map(({ name, bytes }) => {
       const key = name.toLowerCase();
@@ -406,6 +410,7 @@ export function github(token: string, signal: AbortSignal) {
     for (const file of plan.files) {
       const text = assembled(file, answers);
       requireValue(text !== undefined, 'merge');
+      requireValue(text === null || !privateLatexSource(file.path, text), 'denied');
       if (text === file.ours) continue;
       const entry = { path: file.path, mode: '100644', type: 'blob' };
       if (text === file.theirs) tree.push({ ...entry, sha: file.theirsSha ?? null });

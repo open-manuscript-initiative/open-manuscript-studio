@@ -38,3 +38,41 @@ test('GitHub transport denies a complete OMI upload to a public repository befor
     assert.equal(requests, 0);
   } finally { globalThis.fetch = old; }
 });
+
+test('LaTeX known metadata is portable and stale or future maps remain repairable', async () => {
+  const { readLatexMap } = await import('../src/model/latexAuthoringProfile.ts');
+  const fixture = JSON.parse(readFileSync(new URL('../src/schemas/fixtures/studio-latex-authoring-1.json', import.meta.url), 'utf8'));
+  const attrs = { language: 'latex', omiHideFromPublication: true, omiLatexMap: JSON.stringify(fixture.value) };
+  const state = (fields: object) => ({ sections: [{ id: 'study', blocks: [{
+    id: 'code', type: 'paragraph', content: JSON.stringify({ type: 'doc', content: [{ type: 'codeBlock', attrs: fields }] }),
+  }] }] }) as unknown as OmiManuscriptState;
+  assert.deepEqual(invalidCodeAuthoringFields(state(attrs)), []); // deliberately missing source ID
+  assert.deepEqual(invalidCodeAuthoringFields(state({...attrs, omiLatexMap: '{broken'})), ['omiLatexMap']);
+  assert.deepEqual(invalidCodeAuthoringFields(state({...attrs, omiLatexAssets: JSON.stringify({original:[{name:'bad',data:42,digest:'x'}]})})), ['omiLatexAssets']);
+  const future = JSON.stringify({version:3, extension:{opaque:true}});
+  assert.deepEqual(invalidCodeAuthoringFields(state({...attrs, omiLatexMap:future})), []);
+  assert.deepEqual(readLatexMap(future), JSON.parse(future));
+});
+
+test('private LaTeX recovery wrappers cannot enter generic GitHub source transfer, even under a different name', async () => {
+  const { sourceFile } = await import('../src/integrations/github/client.ts');
+  assert.equal(sourceFile('backup.OMI.TEX'), false);
+  assert.equal(sourceFile('paper.tex'), true);
+  const listing: Listing = { repo: { id: 8, name: 'team/project', branch: 'main', branches: ['main'], private: false },
+    branch: 'main', folder: '', head: 'a'.repeat(40), refId: 'ref', files: [], folders: [], blocked: [], newFolder: false };
+  const old = globalThis.fetch;
+  let requests = 0;
+  try {
+    globalThis.fetch = async () => { requests++; throw Error('unexpected network'); };
+    for (const privateRepo of [false, true]) {
+      const target = {...listing,repo:{...listing.repo,private:privateRepo}};
+      for (const [name,text] of [['renamed.tex','% OMI-ARCHIVE/1 fake'],['manual.txt','text\n% OMI-PACKAGE\n%AAA'],['backup.omi.tex','damaged']]) {
+        await assert.rejects(github('example_access_token',new AbortController().signal).commit(target,[{name,bytes:new TextEncoder().encode(text)}],'Backup',()=>{}),{code:'denied'});
+      }
+    }
+    const api = github('example_access_token',new AbortController().signal);
+    const archive = '% OMI-ARCHIVE/1 fake';
+    await assert.rejects(api.mergeBranches({listing:{...listing,branch:'draft'},incoming:'review',head:'b'.repeat(40),refId:'incoming',ancestor:'c'.repeat(40),tree:'d'.repeat(40),files:[{path:'renamed.tex',ours:'ordinary source',ancestor:'ordinary source',theirs:archive,parts:[archive],theirsSha:'e'.repeat(40)}]},new Map(),'Merge',()=>{}),{code:'denied'});
+    assert.equal(requests,0);
+  } finally { globalThis.fetch = old; }
+});

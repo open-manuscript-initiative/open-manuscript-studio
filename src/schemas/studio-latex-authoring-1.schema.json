@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmanuscript.org/schemas/studio-latex-authoring-1.schema.json",
+  "title": "Experimental Studio LaTeX authoring compatibility profile 1",
+  "description": "Decoded legacy editor metadata only, not a normative manuscript AST or a grant of publication or execution authority. Apply shape and bounds to known maps, attachment envelopes and inline math; verify paths, digests and current bindings separately before use.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "map"
+        },
+        "value": {
+          "$ref": "#/$defs/map"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "attachments"
+        },
+        "value": {
+          "$ref": "#/$defs/attachments"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "inlineMath"
+        },
+        "value": {
+          "$ref": "#/$defs/inlineMath"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 255,
+      "minLength": 1
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194306
+        },
+        "to": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194306
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        },
+        "rendered": {
+          "$ref": "#/$defs/digest"
+        },
+        "derived": {
+          "type": "boolean"
+        },
+        "measured": {
+          "type": "boolean"
+        },
+        "image": {
+          "$ref": "#/$defs/name"
+        },
+        "pdf": {
+          "$ref": "#/$defs/pdf"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "id",
+        "rendered"
+      ],
+      "additionalProperties": true
+    },
+    "pdf": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "initial": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 14400
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 14400
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "required": [
+        "page",
+        "initial",
+        "count",
+        "width",
+        "height",
+        "digest"
+      ],
+      "additionalProperties": true
+    },
+    "map": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "links": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "maxItems": 10000
+            }
+          },
+          "required": [
+            "version",
+            "digest",
+            "links"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "const": 2
+            },
+            "digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "links": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "maxItems": 10000
+            },
+            "main": {
+              "$ref": "#/$defs/name"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "id": {
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
+                  },
+                  "digest": {
+                    "$ref": "#/$defs/digest"
+                  }
+                },
+                "required": [
+                  "name",
+                  "id",
+                  "digest"
+                ],
+                "additionalProperties": true
+              },
+              "maxItems": 128,
+              "minItems": 1
+            },
+            "assets": {
+              "$ref": "#/$defs/digest"
+            },
+            "observations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "from": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2097152
+                  },
+                  "call": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "minLength": 1
+                  },
+                  "value": {
+                    "type": "string",
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "name",
+                  "from",
+                  "call",
+                  "value"
+                ],
+                "additionalProperties": true
+              },
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "version",
+            "main",
+            "files",
+            "digest",
+            "links"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "asset": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 16777216
+        }
+      },
+      "required": [
+        "name",
+        "digest",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "attachments": {
+      "type": "object",
+      "properties": {
+        "original": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/asset"
+          },
+          "maxItems": 128
+        },
+        "replacements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/asset"
+          },
+          "maxItems": 128
+        }
+      },
+      "required": [
+        "original"
+      ],
+      "additionalProperties": true
+    },
+    "inlineMath": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "index"
+      ],
+      "additionalProperties": true
+    }
+  }
+}

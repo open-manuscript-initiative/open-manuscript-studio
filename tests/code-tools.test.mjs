@@ -308,3 +308,29 @@ test('LaTeX attachments cannot escape the job, impersonate the output or use a d
     assert.equal(response.status, 'unsupported');
   }
 });
+
+test('LaTeX recovery wrappers cannot reach the local guest or broker as source', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'omi-private-tex-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const files = [{name:'renamed.tex',source:'% OMI-ARCHIVE/1 private'}];
+  await assert.rejects(guest({action:'latex',engine:'pdflatex',files},dir),/Invalid source/);
+  const origin='https://studio.example',key='f'.repeat(64);
+  let calls=0;
+  const server=broker(origin,key,async()=>{calls++;return {status:'done'};});
+  server.listen(0,'127.0.0.1'); t.after(()=>server.close()); await once(server,'listening');
+  const reply=await fetch('http://127.0.0.1:'+server.address().port+'/v1',{method:'POST',headers:{origin,authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify({action:'inspect',language:'latex',files})});
+  assert.equal(reply.status,400); assert.equal(calls,0);
+});
+
+test('only the LaTeX action has the expanded response budget', async () => {
+  async function job(action, size) {
+    const child=new EventEmitter();child.stdout=new PassThrough();child.stdin=new PassThrough();child.kill=()=>{};
+    const launch=(_cmd,args)=>args[0]==='--host' && args[2]==='rm' ? new EventEmitter() : child;
+    const result=container(Buffer.from(JSON.stringify({action})),new AbortController().signal,launch,'sha256:'+'a'.repeat(64));
+    child.stdout.write(JSON.stringify({status:'done',output:'x'.repeat(size)}));child.emit('close',0);
+    return result;
+  }
+  assert.equal((await job('run',512*1024)).status,'overflow');
+  assert.equal((await job('latex',512*1024)).status,'done');
+  assert.equal((await job('latex',9*1024*1024)).status,'overflow');
+});

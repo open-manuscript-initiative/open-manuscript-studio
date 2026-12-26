@@ -1212,7 +1212,7 @@ A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek védettek. A ny
 ### Melyik mentést válasszam?
 
 - **Fájl mentése** – a szerkeszthető `manuscript.tex` fájl tartalmazza a kapcsolt forrást és az alapváltozat ellenőrző összegét. Külső szerkesztés után a **.tex vagy ZIP megnyitása** gombbal olvasd vissza ugyanabba a kéziratváltozatba. Ellenőrizd az előnézetet, majd válaszd az **Alkalmazás a kéziratra** gombot. A módosítás egy lépésben visszavonható.
-- **.omi.tex mentése** – előbb add meg a dokumentum címét és alkalmazd a módosításokat. Ez a fájl a kapcsolt forrás után a teljes, ellenőrzött OMI-csomagot is tartalmazza az összes tanulmánnyal, a mellékletekkel, a privát jegyzetekkel és az előzményekkel. **Csak megbízható címzettel oszd meg.** A csomag nincs titkosítva. A Stúdió szokásos dokumentummegnyitásával állíthatod vissza. A fordító a kapcsolt nézet szövegét kapja meg, a beágyazott csomagot a Stúdió kihagyja.
+- **Privát .omi.tex mentése** – előbb add meg a dokumentum címét és alkalmazd a módosításokat. Ez a fájl a kapcsolt forrás után a teljes, ellenőrzött OMI-csomagot is tartalmazza az összes tanulmánnyal, a mellékletekkel, a privát jegyzetekkel és az előzményekkel. **Csak megbízható címzettel oszd meg.** A csomag nincs titkosítva. A `PRIVATE-manuscript.omi.tex` fájlt az általános kódszerkesztő, a GitHub-forráscsere és a helyi fordító nem fogadja teljes OMI-archívumként, átnevezés esetén sem. A Stúdió szokásos dokumentummegnyitásával állíthatod vissza. A fordító a kapcsolt nézet szövegét kapja meg, a beágyazott csomagot a Stúdió kihagyja.
 - Külső szerkesztés után az archívum forrását a **LaTeX-forrás → .tex vagy ZIP megnyitása** útvonalon ellenőrizd. Az eltérő alapváltozatot a Stúdió nem írja felül. Ilyenkor kimentheted a beágyazott `.omi` állományt, külön megnyithatod, majd ismét beolvashatod a szerkesztett fájlt. A megváltozott forrás és a sérült csomag külön ellenőrzést kap.
 
 ### Külső LaTeX-dokumentum megőrzése
@@ -1220,6 +1220,8 @@ A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek védettek. A ny
 A **.tex vagy ZIP megnyitása** legfeljebb 2 MiB-os UTF-8 fájlt fogad. A forrásnézetben a fájl tartalmát, az előnézetben a felismert blokkokat láthatod. Alkalmazáskor a Stúdió a kézirathoz fűzi ezeket és a teljes fájl egy példányát egy kiadásból kizárt kódblokkban. A preambulum, megjegyzések, makrók és ismeretlen szerkezetek megmaradnak a tárolt forrásban. Az import nem futtatja a parancsokat. Az ismeretlen szerkezetet tartalmazó bekezdés egészében is csak a forrásban maradhat. Többfájlos anyag esetén a főfájllal együtt válaszd ki a kapcsolódó forrásokat is.
 
 Újranyitás után a **Tárolt .tex** az eltett kódblokkot adja vissza. A **Frissített .tex** a változatlan részeket az eredeti karakterekkel és sorvégekkel tartja meg, a módosított blokkokat újragenerálja. A kapcsolt blokkok átrendezése, szétvágása vagy a tárolt kód közvetlen módosítása esetén az automatikus visszaírás megállhat. A forrás megőrzése nem garantálja minden egyéni makró szemantikus értelmezését és az eredeti tördelés visszaadását.
+
+Az eredeti és a frissített kapcsolt forrás mentése külön megerősítést kér, és `PRIVATE-original` vagy `PRIVATE-updated` nevű `.tex` vagy `.zip` fájlt készít. A privát anyagok a kapcsolt forrásban is megmaradhatnak.
 
 ### Külső forrás szerkesztése beolvasás előtt
 

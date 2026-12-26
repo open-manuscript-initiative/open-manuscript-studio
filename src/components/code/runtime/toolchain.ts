@@ -1,3 +1,4 @@
+import { privateLatexSource } from '../../../../scripts/code-tools/privateArchive.mjs';
 import { importLanguages } from '../../../../scripts/code-tools/importNames.mjs';
 import type { ImportRun } from './importSamples';
 import { readBoundedResponseBlob } from '../../../services/boundedResponseBlob';
@@ -61,7 +62,7 @@ export function sources(files: ProjectFile[]) {
   if (!withinBudget(files) || !validInputs(files.map(file => file.name))) return;
   for (const { name, source } of files) {
     const path = name.normalize();
-    if (!validProjectPath(name) || seen.has(path) || source.includes('\0') ||
+    if (!validProjectPath(name) || seen.has(path) || source.includes('\0') || privateLatexSource(name, source) ||
         source.length > maxSource || new TextEncoder().encode(source).length > maxSource) return;
     seen.add(path);
   }

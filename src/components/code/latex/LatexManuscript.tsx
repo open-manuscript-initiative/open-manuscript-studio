@@ -363,7 +363,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       const blob = await packLatex(base.source, result.bytes);
       if (!session.current() || useStudioStore.getState().manuscript !== snapshot ||
           view.current?.state.doc.toString() !== base.source) return showError(copy.stale);
-      await saveExportBlob(blob, 'manuscript.omi.tex');
+      await saveExportBlob(blob, 'PRIVATE-manuscript.omi.tex');
     } catch (e) { showError(copy.error + (e instanceof Error ? ' ' + e.message.slice(0, 512) : '')); }
     finally { setBusy(false); }
   }
@@ -380,7 +380,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     finally { setBusy(false); }
   }
   async function saveLinked(index: number, original: boolean) {
-    if (busy) return;
+    if (busy || !window.confirm(copy.linkedWarning)) return;
     setBusy(true);
     showError('');
     try {
@@ -391,11 +391,11 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
           ? await (await import('../../../services/latexPdfFigures')).pdfEdits(project, index, () => window.confirm(copy.bitmap)) : undefined;
         if (!view.current || (!original && (!session.current() || view.current.state.doc.toString() !== base.source))) return showError(copy.stale);
         const output = exportLatexPackage(project, index, original, edits);
-        await saveExportBlob(latexZip(output.files, output.assets), original ? 'original.zip' : 'updated.zip');
+        await saveExportBlob(latexZip(output.files, output.assets), original ? 'PRIVATE-original.zip' : 'PRIVATE-updated.zip');
         return;
       }
       const value = original ? base.blocks[index]!.node.textContent : updateSource(base, index);
-      await saveExportText(value, original ? 'original.tex' : 'updated.tex', 'text/x-tex');
+      await saveExportText(value, original ? 'PRIVATE-original.tex' : 'PRIVATE-updated.tex', 'text/x-tex');
     } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) showError(copy.conflict); }
     finally { setBusy(false); }
   }
@@ -476,7 +476,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       if (archive && (saved?.manuscript?.id !== editorId ||
           archive.originalDigest !== await sha256Hex(new TextEncoder().encode(base.source)))) {
         if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);
-        if (window.confirm(copy.restore)) await saveExportBlob(new Blob([archive.bytes]), 'restored.omi');
+        if (window.confirm(copy.restore)) await saveExportBlob(new Blob([archive.bytes]), 'PRIVATE-restored.omi');
         return showError(copy.conflict);
       }
       if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);

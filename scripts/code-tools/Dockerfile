@@ -38,7 +38,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/*
 COPY --from=texlab /usr/local/cargo/bin/texlab /usr/local/bin/texlab
 RUN texlab --version && pdflatex --version && lualatex --version && xelatex --version
-COPY guest.mjs latex.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs servers.json /opt/omi/
+COPY guest.mjs latex.mjs privateArchive.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs servers.json /opt/omi/
 RUN node /opt/omi/project-lsp/compiler/build.mjs
 WORKDIR /work
 USER 10001:10001
