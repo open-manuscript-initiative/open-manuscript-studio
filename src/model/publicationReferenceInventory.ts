@@ -5,7 +5,7 @@ import { walkManuscriptStructure } from './manuscriptTreeTraversal';
 export function publicationReferenceInventory(manuscript: OmiManuscriptState, locale = manuscript.locale) {
   const targets = new Map(collectCrossReferenceTargets(manuscript).map(target => [target.id, target]));
   const anchors = new Map<string, ReturnType<typeof collectCrossReferenceAnchors>>();
-  for (const anchor of collectCrossReferenceAnchors(manuscript.sections)) {
+  for (const anchor of collectCrossReferenceAnchors(manuscript.sections, manuscript.annotations)) {
     const list = anchors.get(anchor.crossReferenceId) ?? [];
     list.push(anchor);
     anchors.set(anchor.crossReferenceId, list);

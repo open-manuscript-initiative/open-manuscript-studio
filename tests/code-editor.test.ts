@@ -1672,7 +1672,7 @@ test('LaTeX source restoration survives native serialization and patches only ch
     ...schema.spec.nodes.toObject(),
     heading: { group: 'block', content: 'inline*', attrs: { ...attrs, level: { default: 1 } } },
     codeBlock: { ...schema.spec.nodes.get('codeBlock'), attrs: {
-      ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexAssets: { default: null }, omiLatexMap: { default: null },
+      ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexAssets: { default: null }, omiLatexRecords: { default: null }, omiLatexMap: { default: null },
     } },
   }, marks: { italic: {}, omiUnderline: { attrs: { variant: { default: null } } } } });
   const doc = native.node('doc', null, [native.node('paragraph', { omiBlockId: 'original' }, native.text('Keep me'))]);
@@ -1776,7 +1776,7 @@ test('LaTeX edits preserve data styles, source IDs, note anchors and image paylo
 const texSchema = new Schema({ nodes: {
   omiCrossReference: { group: 'inline', inline: true, atom: true, attrs: {
     crossReferenceId: { default: null }, anchorId: { default: null }, label: { default: '[reference]' },
-    unresolved: { default: false }, omiLatexCommand: { default: null },
+    unresolved: { default: false }, omiLatexMembers: { default: null }, omiLatexCommand: { default: null },
   } },
   omiCitation: { group: 'inline', inline: true, atom: true, attrs: {
     citationId: { default: null }, citationIds: { default: null }, clusterId: { default: null }, anchorId: { default: null },
@@ -1792,7 +1792,7 @@ const texSchema = new Schema({ nodes: {
   blockquote: { group: 'block', content: 'block+', attrs },
   listItem: { content: 'paragraph block*' },
   codeBlock: { ...schema.spec.nodes.get('codeBlock'), attrs: {
-    ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexAssets: { default: null }, omiLatexMap: { default: null },
+    ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexAssets: { default: null }, omiLatexRecords: { default: null }, omiLatexMap: { default: null },
   } },
 }, marks: { italic: {}, bold: {}, omiSmallCaps: {}, omiInlineMath: { attrs: { index: { default: 0 } } } } });
 
@@ -2225,6 +2225,203 @@ test('LaTeX project keys stay scoped to the declared databases when the manuscri
   assert.deepEqual(exportLatexProject(linked(), index, true), files);
   records[0]!.issued = '2021';
   assert.deepEqual(importLatexProject(start(), files, 'paper.tex').references?.blocked.sort(), ['bad', 'ok']);
+});
+
+test('LaTeX nested references and cleveref groups retain targets through OMI save, relabelling and publication', async () => {
+  const { importLatexProject, exportLatexProject, manuscriptFiles } = await import('../src/editor/latexSource.ts');
+  const { latexAsset } = await import('../src/editor/latexAssets.ts');
+  const { renameNamedAnchor } = await import('../src/model/namedAnchors.ts');
+  const { synchronizeCrossReferenceLabels, validateCrossReferences } = await import('../src/model/crossReferences.ts');
+  const { buildLatexExport } = await import('../src/services/exportLatex.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]));
+  const files = [
+    { name: 'main.tex', source: '\\documentclass{article}\n\\usepackage{amsmath,graphicx,hyperref,cleveref}\n\\begin{document}\n' +
+      '\\input{first}\n\\input{other}\n\\end{document}\n' },
+    { name: 'first.tex', source: '\\section{Main}\\label{main}\r\nSee \\Cref{sec:a, tab:t}.\\footnote{See \\nameref{sec:a}.\\footnote[7]{Also \\ref{sec:a}.}}\r\n' +
+      '\r\n% \\label{sec:a}\r\n\\begin{verbatim}\r\n\\ref{sec:a}\r\n\\end{verbatim}\r\n' },
+    { name: 'other.tex', source: '\\section{Results}\n\\label{sec:a}\n\\begin{table}\n\\begin{tabular}{lr}\nA & \\cref{main,sec:a} \\\\\n\\end{tabular}\n' +
+      '\\caption{From \\nameref{sec:a}}\\label{tab:t}\n\\end{table}\n' +
+      '\\begin{figure}\n\\includegraphics{x.png}\n\\caption{Diagram \\ref{sec:a}}\\label{fig:x}\n\\end{figure}\n' },
+    { name: 'unused.tex', source: '\\label{sec:a}\\ref{sec:a}' },
+  ];
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const assets = [latexAsset('x.png', png)];
+  const review = importLatexProject(base, files, 'main.tex', { assets });
+  assert.deepEqual(review.issues, []);
+  assert.equal(review.labelsReview.linked, 8);
+  const { namedAnchors, crossReferences } = review.plan.links!;
+  assert.equal(crossReferences[2]!.displayStyle, 'title');
+  const tr = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!;
+  const state = extractManuscriptState(createTestManuscript());
+  state.namedAnchors = namedAnchors;
+  state.crossReferences = crossReferences;
+  state.annotations = review.plan.notes!;
+  state.sections = synchronizeCrossReferenceLabels(projectContinuousManuscriptDocument(tr.doc.toJSON(), []), crossReferences);
+  assert.deepEqual(validateCrossReferences(state), []);
+  const pkg = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Nested references', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const m = parsed.manuscript!;
+  const doc = texSchema.nodeFromJSON(buildContinuousManuscriptDocument(m.sections));
+  const linked = () => projectLatex(doc, m.annotations, undefined, m);
+  const index = doc.childCount - 1;
+  assert.deepEqual(exportLatexProject(linked(), index, false), files);
+  m.namedAnchors![1] = renameNamedAnchor(m.namedAnchors![1]!, 'sec:new');
+  const revised = exportLatexProject(linked(), index, false);
+  assert.equal(revised[1]!.source, files[1]!.source.replace('sec:a, ', 'sec:new,').replace('nameref{sec:a}', 'nameref{sec:new}').replace('Also \\ref{sec:a}', 'Also \\ref{sec:new}'));
+  assert.equal(revised[2]!.source, files[2]!.source.replaceAll('sec:a', 'sec:new'));
+  assert.deepEqual(revised[3], files[3]);
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+  for (const text of [linked().source, manuscriptFiles(linked()).files[0]!.source, buildLatexExport(m).text]) {
+    for (const token of ['\\Cref{sec:new,tab:t}', '\\nameref{sec:new}', '\\cref{main,sec:new}', '\\label{sec:new}', 'Diagram \\ref{sec:new}']) {
+      assert.ok(text.includes(token), token + ' in ' + text);
+    }
+  }
+  const plan = planLatex(linked(), linked().source.replace('\\Cref{sec:new,tab:t}', '\\cref{main,fig:x}'));
+  assert.deepEqual(plan.links!.crossReferences.map(r => r.targetId), [m.namedAnchors![0]!.targetId, m.namedAnchors![3]!.targetId]);
+  assert.deepEqual(plan.links!.crossReferences.map(r => r.id), crossReferences.slice(0, 2).map(r => r.id));
+  const edited = structuredClone(m);
+  const links = edited.crossReferences!;
+  for (const i of [1, 2, 5, 6, 7]) {
+    links[i]!.targetId = namedAnchors[0]!.targetId;
+    links[i]!.targetKind = 'section';
+  }
+  const changed = exportLatexProject(projectLatex(doc, edited.annotations, undefined, edited), index, false);
+  assert.match(changed[1]!.source, /\\Cref\{sec:new,main\}/);
+  assert.match(changed[1]!.source, /\\nameref\{main\}/);
+  assert.match(changed[2]!.source, /\\cref\{main,main\}/);
+  assert.match(changed[2]!.source, /\\caption\{From \\nameref\{main\}\}/);
+  assert.match(changed[2]!.source, /Diagram \\ref\{main\}/);
+  const again = importLatexProject(base, revised, 'main.tex', { assets });
+  assert.deepEqual(again.issues, []);
+  assert.equal(again.labelsReview.linked, 8);
+  m.namedAnchors![1] = renameNamedAnchor(m.namedAnchors![1]!, 'main');
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+});
+
+test('LaTeX project record lifecycle writes only owned entries and updates grouped, note and hidden citations', async () => {
+  const { importLatexProject, exportLatexProject, linkedDatabases } = await import('../src/editor/latexSource.ts');
+  const { newProjectRecord } = await import('../src/editor/latexBibliography.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'start' })]));
+  const files = [
+    { name: 'main.tex', source: '\\begin{document}\nSee \\cite{aa, bb}.\\footnote{\\cite[3]{aa}.\\footnote{\\parencite[See][4]{aa, bb}.}}\n\\input{more}\n\\bibliography{a,b}\n\\end{document}\n' },
+    { name: 'more.tex', source: '\\nocite{aa}\n% \\cite{aa}\n\\verb|\\cite{aa}|\n' },
+    { name: 'a.bib', source: '% Keep\r\n@book{ aa ,title={AA},year=1997}\r\n@book{old,title={Remove}}\r\n' },
+    { name: 'b.bib', source: '@article{bb, title="BB"}\n' },
+    { name: 'other.bib', source: '@book{aa,title={Private}}' },
+  ];
+  const { plan } = importLatexProject(base, files, 'main.tex');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, plan)!.doc;
+  const { records, groups } = plan.references!;
+  const index = doc.childCount - 1;
+  const linked = () => projectLatex(doc, plan.notes, noteBibliography(records, 'apa-7', 'en', groups.flatMap(g => g.citations)));
+  const db = linkedDatabases(linked(), index);
+  assert.deepEqual(db.map(d => d.records.length), [2, 1]);
+  records[0]!.identifiers[0]!.value = 'renamed';
+  records.splice(1, 1);
+  records.push(newProjectRecord(db[1]!.ref, 'new_1', 'A & B'));
+  const output = exportLatexProject(linked(), index, false);
+  assert.equal(output[0]!.source, files[0]!.source.replaceAll('aa', 'renamed'));
+  assert.equal(output[1]!.source, files[1]!.source.replace('nocite{aa}', 'nocite{renamed}'));
+  assert.equal(output[2]!.source, '% Keep\r\n@book{ renamed ,title={AA},year=1997}\r\n\r\n');
+  assert.equal(output[3]!.source, files[3]!.source + '@book{new_1,\n  title = {A \\& B}\n}\n');
+  assert.deepEqual(output[4], files[4]);
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+  assert.deepEqual(importLatexProject(base, output, 'main.tex').plan.references!.records.map(r => r.title), ['AA', 'BB', 'A & B']);
+  records[0]!.identifiers[0]!.value = 'bb';
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+  records.shift();
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+});
+
+test('LaTeX rename covers split note references, keeps example text and rejects partial edits', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const { renameNamedAnchor } = await import('../src/model/namedAnchors.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = '\\section{Origins}\\label{one}\nA\\footnotemark[5] \\ref{one}.\n\n' +
+    '\\footnotetext[5]{See \\Cref{one,two}.}\n\\section{Result}\\label{two}\n% \\ref{one}\n' +
+    '\\verb|\\ref{one}|\\pageref{one}\\hyperref[one]{one}\n';
+  const review = importSource(base, source);
+  assert.equal(review.labelsReview.linked, 3);
+  const links = review.plan.links!;
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const save = () => updateSource(projectLatex(doc, review.plan.notes, undefined, links), doc.childCount - 1);
+  links.namedAnchors[0] = renameNamedAnchor(links.namedAnchors[0]!, 'intro');
+  assert.equal(save(), source.replace('label{one}', 'label{intro}').replace(' \\ref{one}.', ' \\ref{intro}.')
+    .replace('Cref{one,two}', 'Cref{intro,two}').replace('pageref{one}', 'pageref{intro}').replace('hyperref[one]', 'hyperref[intro]'));
+  links.namedAnchors[0] = renameNamedAnchor(links.namedAnchors[0]!, 'bad}input');
+  assert.throws(save, LatexError);
+  const broken = importSource(base, '\\section{A}\\label{a}\nA\\footnote{\\cref{a,unknown}}\n\n\\Cref{a,}\n\n\\ref{a,a}\n\n' +
+    '\\cref{' + Array(65).fill('a').join(',') + '}\n\n\\ref{a}');
+  assert.equal(broken.plan.notes?.length, 0);
+  assert.equal(broken.labelsReview.linked, 1);
+  assert.equal(broken.protectedCount, 4);
+});
+
+test('LaTeX bibliography key changes follow literal parents after macros and block computed dependencies', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  for (const relation of ['{p}', 'parentKey', '"p" # suffix']) {
+    const source = '@book{p,title={Parent}}\n@incollection{child,title={A},month=jan,note=prefix # {, vol. 2},crossref=' + relation + '}';
+    const files = [{ name: 'main.tex', source: 'Study.\n\\bibliography{a}\n' }, { name: 'a.bib', source }];
+    const { plan } = importLatexProject(base, files, 'main.tex');
+    const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, plan)!.doc;
+    const records = plan.references!.records;
+    assert.equal(records.length, 1);
+    const update = () => exportLatexProject(projectLatex(doc, [], noteBibliography(records)), doc.childCount - 1, false);
+    assert.deepEqual(update(), files);
+    records[0]!.identifiers[0]!.value = 'parent';
+    if (relation === '{p}') assert.equal(update()[1]!.source, source.replace('{p,', '{parent,').replace('{p}', '{parent}'));
+    else assert.throws(update, LatexError);
+    records.pop();
+    assert.throws(update, LatexError);
+  }
+});
+
+test('LaTeX project record dependencies and OMI recovery protect uncited parents and other libraries', async () => {
+  const { importLatexProject, exportLatexProject, linkedDatabases } = await import('../src/editor/latexSource.ts');
+  const { newProjectRecord } = await import('../src/editor/latexBibliography.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]));
+  const files = [
+    { name: 'main.tex', source: '\\addbibresource{a.bib}\n\\addbibresource{b.bib}\n\\begin{document}\nText.\n\\end{document}' },
+    { name: 'a.bib', source: '@book{p,title={Parent}}\n@book{unused,title={Discard}}\n' },
+    { name: 'b.bib', source: '@incollection{child,title={Chapter},crossref="p",note={p}}' },
+  ];
+  const { plan } = importLatexProject(base, files, 'main.tex');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, plan)!.doc;
+  const index = doc.childCount - 1;
+  const records = plan.references!.records;
+  const linked = () => projectLatex(doc, [], noteBibliography(records));
+  const parent = records.shift()!;
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+  records.shift();
+  parent.identifiers[0]!.value = 'parent';
+  records.unshift(parent);
+  const db = linkedDatabases(linked(), index)[1]!;
+  const added = newProjectRecord(db.ref, 'book', 'Fresh', 'book-chapter');
+  records.push(added);
+  const state = extractManuscriptState(createTestManuscript());
+  state.bibliographicRecords = records;
+  state.sections = projectContinuousManuscriptDocument(doc.toJSON(), []);
+  const pkg = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Bibliography changes', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const m = parsed.manuscript!;
+  const restored = projectLatex(texSchema.nodeFromJSON(buildContinuousManuscriptDocument(m.sections)), [], noteBibliography(m.bibliographicRecords));
+  const updated = exportLatexProject(restored, restored.doc.childCount - 1, false);
+  assert.equal(updated[1]!.source, '@book{parent,title={Parent}}\n\n');
+  assert.equal(updated[2]!.source, files[2]!.source.replace('crossref="p"', 'crossref="parent"') + '\n@incollection{book,\n  title = {Fresh}\n}\n');
+  assert.deepEqual(exportLatexProject(restored, restored.doc.childCount - 1, true), files);
+  assert.throws(() => newProjectRecord(db.ref, 'a,b', 'Invalid'));
+  added.title = 'Unsafe \\command';
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
 });
 
 test('LaTeX cross-references resolve across files, retain command variants and follow native targets after OMI recovery', async () => {

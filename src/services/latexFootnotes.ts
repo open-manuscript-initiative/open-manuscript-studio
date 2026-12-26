@@ -1,5 +1,6 @@
-import { nativeCitationSource, type NoteBibliography } from '../model/latexNoteBibliography';
-import { citationLabel, latexCitation, inlineMath, displayMath, noteMath } from '../model/latexNoteContent';
+import { crossReferenceSource, type CrossIndex } from '../model/latexCrossReferences';
+import { markedCitationSource, nativeCitationSource, type NoteBibliography } from '../model/latexNoteBibliography';
+import { latexCitation, inlineMath, displayMath, noteMath } from '../model/latexNoteContent';
 import { isFootnoteNumber, nestedFootnote, maxFootnoteLevels } from '../model/footnoteNumbering';
 import { noteBodyPlainText, parseNoteBodyContent, type NoteJsonNode } from '../model/noteRichText';
 import { getNoteCustomMark, getNoteKind } from '../model/notes';
@@ -18,7 +19,7 @@ function command(number: number | undefined, text: string) {
 // Keep the original nested syntax for source replay. In the linked article
 // TeX drops inserts inside an insert. Emit the marks in place and defer all
 // their texts until the outer footnote closes, in depth-first source order.
-export function writeFootnote(note: OmiAnnotation, bibliography?: NoteBibliography) {
+export function writeFootnote(note: OmiAnnotation, bibliography?: NoteBibliography, links?: CrossIndex) {
   const number = note.noteExplicitNumber;
   if (getNoteCustomMark(note) || getNoteKind(note) !== 'footnote' ||
       (number !== undefined && !isFootnoteNumber(number)) || /[\r\0]/.test(note.body) || !note.body.trim()) return;
@@ -36,8 +37,9 @@ export function writeFootnote(note: OmiAnnotation, bibliography?: NoteBibliograp
         if (kind === inlineMath || kind === displayMath || kind === latexCitation) {
           if (child.marks?.length !== 1 || ++expressions > 256) throw Error('mark');
           if (kind === latexCitation) {
-            if (!citationLabel(child.text)) throw Error('citation');
-            run = child.text;
+            const source = markedCitationSource(child, bibliography);
+            if (!source) throw Error('citation');
+            run = source;
           } else {
             if (!noteMath(child.text, kind === displayMath)) throw Error('math');
             run = kind === displayMath ? '\\[' + child.text + '\\]' : '\\(' + child.text + '\\)';
@@ -52,6 +54,12 @@ export function writeFootnote(note: OmiAnnotation, bibliography?: NoteBibliograp
           }
         }
         original += run;
+        linked += run;
+      } else if (child.type === 'omiCrossReference' && child.attrs && !child.content && !child.text && !child.marks?.length) {
+        if (!links || !note.targetBlockId || ++expressions > 256) throw Error('reference');
+        const run = crossReferenceSource(child.attrs, note.targetBlockId, links);
+        if (!run) throw Error('reference');
+        original += crossReferenceSource(child.attrs, note.targetBlockId, links, true);
         linked += run;
       } else if (child.type === 'omiCitation' && !child.content && !child.text && !child.marks?.length) {
         const id = child.attrs?.citationId;

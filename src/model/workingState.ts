@@ -130,6 +130,12 @@ function coalesceEvents(
   const result = existing.map((event) => cloneEvent(event, cloneEventValues));
 
   for (const event of incoming) {
+    // Undo and redo can alternate before a single idle checkpoint. Their
+    // order determines whether the identifier is live or reserved.
+    if (/^(annotation|citation)\.(remove|restore)$/.test(event.operation)) {
+      result.push(cloneEvent(event, cloneEventValues));
+      continue;
+    }
     const key = eventKey(event);
     const index = result.findIndex(
       (candidate) => eventKey(candidate) === key,

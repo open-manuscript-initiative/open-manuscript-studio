@@ -138,7 +138,7 @@ function textFromNode(node: NoteJsonNode): string {
     if (node.marks?.[0]?.type === latexCitation) return citationLabel(node.text) ?? node.text;
     return node.text;
   }
-  if (node.type === 'omiCitation') {
+  if (node.type === 'omiCitation' || node.type === 'omiCrossReference') {
     const label = node.attrs?.label;
     return typeof label === 'string' ? label : '';
   }

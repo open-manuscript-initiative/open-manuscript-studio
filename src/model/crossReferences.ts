@@ -1,5 +1,7 @@
+import { noteBodyPlainText, parseNoteBodyContent } from './noteRichText';
 import { normalizeWordCrossReferenceField } from './wordCrossReference';
 import type {
+  OmiAnnotation,
   OmiCrossReference,
   OmiCrossReferenceDisplayStyle,
   OmiCrossReferenceNumbering,
@@ -254,6 +256,40 @@ export function formatCrossReferenceTargetOption(
   return target.title ? `${base} — ${target.title}` : base;
 }
 
+export type VisualLink = { field: string; from: number; text: string; attrs: Record<string, unknown> };
+
+declare module '../types/omi' {
+  interface OmiImageBlockData { latexLinks?: VisualLink[] }
+  interface OmiTableBlockData { latexLinks?: VisualLink[] }
+}
+
+export function crossMembers(attrs: Record<string, unknown>) {
+  const others = attrs.omiLatexMembers ?? [];
+  if (!Array.isArray(others) || others.length >= 64) return [];
+  const result: Pick<OmiCrossReferenceAnchor, 'crossReferenceId' | 'anchorId'>[] = [];
+  const seen = new Set<string>();
+  for (const member of [attrs, ...others]) {
+    if (!isRecord(member)) return [];
+    const crossReferenceId = stringValue(member.crossReferenceId), anchorId = stringValue(member.anchorId);
+    if (!crossReferenceId || !anchorId || seen.has(crossReferenceId)) return [];
+    seen.add(crossReferenceId);
+    result.push({ crossReferenceId, anchorId });
+  }
+  return result;
+}
+
+export function noteCrossAnchors(note: OmiAnnotation) {
+  const result: OmiCrossReferenceAnchor[] = [];
+  if (note.bodyContent?.includes('omiCrossReference') && note.targetBlockId) {
+    const sourceBlockId = note.targetBlockId;
+    walkStructuredContent(note.bodyContent, node => {
+      if (node.type !== 'omiCrossReference' || !isRecord(node.attrs)) return;
+      for (const item of crossMembers(node.attrs)) result.push({ ...item, sourceBlockId });
+    });
+  }
+  return result;
+}
+
 export function synchronizeCrossReferenceLabels(
   sections: readonly OmiSection[],
   crossReferences: readonly OmiCrossReference[],
@@ -268,49 +304,92 @@ export function synchronizeCrossReferenceLabels(
     crossReferenceNumbering: numbering,
     namedAnchors: namedAnchors as OmiNamedAnchor[],
   };
-  const targets = collectCrossReferenceTargets(manuscript);
-  const targetMap = new Map(targets.map((target) => [target.id, target]));
-  const referenceMap = new Map(
-    crossReferences.map((reference) => [reference.id, reference]),
-  );
-
-  return mapManuscriptBlocks(sections, (block) => {
-    const content = transformStructuredContent(block.content, (node) => {
-        if (
-          node.type !== 'omiCrossReference' ||
-          !isRecord(node.attrs)
-        ) {
-          return node;
+  const update = referenceLabels(manuscript, crossReferences, locale);
+  return mapManuscriptBlocks(sections, block => {
+    const content = transformStructuredContent(block.content, update);
+    const visual = block.visual;
+    if ((visual?.kind === 'table' || visual?.kind === 'image') && Array.isArray(visual.latexLinks) && visual.latexLinks.length) {
+      // Only replace a known display span. Never search for an arbitrary
+      // number in a caption or overwrite a user's intervening cell edit.
+      const fields = new Map<string, { value: string; cursor: number; out: string }>();
+      const slots: VisualLink[] = [];
+      for (const slot of visual.latexLinks) {
+        if (!slot?.attrs || typeof slot.field !== 'string' || typeof slot.text !== 'string' || !slot.text) return block;
+        const { field, from, text } = slot;
+        const [i, j] = field.split(':').map(Number);
+        const value = field === 'caption' ? visual.caption : visual.kind === 'table' && /^\d+:\d+$/.test(field)
+          ? visual.cells[i!]?.[j!] : undefined;
+        if (typeof value !== 'string' || !Number.isInteger(from) || from < 0 || !value.startsWith(text, from)) return block;
+        const part = fields.get(field) ?? { value, cursor: 0, out: '' };
+        if (part.cursor > from) return block;
+        part.out += value.slice(part.cursor, from);
+        const attrs = update({ type: 'omiCrossReference', attrs: slot.attrs }).attrs;
+        if (!isRecord(attrs)) return block;
+        const label = String(attrs.label ?? text);
+        if (!label || label.length > 2048) return block;
+        slots.push({ field, from: part.out.length, text: label, attrs });
+        part.out += label;
+        part.cursor = from + text.length;
+        fields.set(field, part);
+      }
+      if (slots.some((slot, i) => slot.text !== visual.latexLinks![i]!.text)) {
+        const next = visual.kind === 'table' ? { ...visual, cells: visual.cells.map(row => [...row]), latexLinks: slots }
+          : { ...visual, latexLinks: slots };
+        for (const [field, part] of fields) {
+          const value = part.out + part.value.slice(part.cursor);
+          if (field === 'caption') next.caption = value;
+          else if (next.kind === 'table') {
+            const [i, j] = field.split(':').map(Number);
+            next.cells[i!]![j!] = value;
+          }
         }
-
-        const crossReferenceId = stringValue(
-          node.attrs.crossReferenceId,
-        );
-        if (!crossReferenceId) return node;
-
-        const reference = referenceMap.get(crossReferenceId);
-        if (!reference) return node;
-
-        const target = targetMap.get(reference.targetId);
-
-        return {
-          ...node,
-          attrs: {
-            ...node.attrs,
-            crossReferenceId: reference.id,
-            anchorId: reference.anchorId,
-            label: node.attrs.omiLatexCommand === 'ref' && target?.kind === 'equation' && reference.displayStyle === 'number'
-              ? target.number : formatCrossReferenceLabel(reference, target, locale),
-            unresolved: !target,
-          },
-        };
-      });
+        return { ...block, content, visual: next };
+      }
+    }
     return content === block.content ? block : { ...block, content };
+  });
+}
+
+function referenceLabels(manuscript: Parameters<typeof collectCrossReferenceTargets>[0],
+  references: readonly OmiCrossReference[], locale: string) {
+  const targets = new Map(collectCrossReferenceTargets(manuscript).map(target => [target.id, target]));
+  const items = new Map(references.map(reference => [reference.id, reference]));
+  return (node: JsonNode): JsonNode => {
+    if (node.type !== 'omiCrossReference' || !isRecord(node.attrs)) return node;
+    const members = crossMembers(node.attrs);
+    const first = members[0] && items.get(members[0].crossReferenceId);
+    if (!first) return node;
+    let unresolved = false;
+    const command = node.attrs.omiLatexCommand;
+    const labels = members.map(({ crossReferenceId }) => {
+      const ref = items.get(crossReferenceId);
+      const target = ref && targets.get(ref.targetId);
+      if (!target) unresolved = true;
+      if (!ref) return unresolvedLabel(locale);
+      return command === 'ref' && target?.kind === 'equation' && ref.displayStyle === 'number'
+        ? target.number : formatCrossReferenceLabel(ref, target, locale);
+    });
+    return { ...node, attrs: { ...node.attrs, anchorId: first.anchorId, label: labels.join(', '), unresolved } };
+  };
+}
+
+export function synchronizeNoteReferences(manuscript: Pick<OmiManuscriptState, 'annotations' | 'locale' | 'crossReferenceNumbering'>,
+  sections: OmiSection[], references: readonly OmiCrossReference[]) {
+  const notes = manuscript.annotations;
+  if (!references.length || !notes.some(n => n.bodyContent?.includes('omiCrossReference'))) return notes;
+  const update = referenceLabels({ sections, crossReferenceNumbering: manuscript.crossReferenceNumbering }, references, manuscript.locale);
+  return notes.map(note => {
+    if (!note.bodyContent?.includes('omiCrossReference')) return note;
+    const bodyContent = transformStructuredContent(note.bodyContent, update);
+    if (bodyContent === note.bodyContent) return note;
+    const rich = parseNoteBodyContent(bodyContent);
+    return rich ? { ...note, bodyContent, body: noteBodyPlainText(rich) } : note;
   });
 }
 
 export function collectCrossReferenceAnchors(
   sections: readonly OmiSection[],
+  annotations: readonly OmiAnnotation[] = [],
 ): OmiCrossReferenceAnchor[] {
   const anchors: OmiCrossReferenceAnchor[] = [];
 
@@ -319,13 +398,17 @@ export function collectCrossReferenceAnchors(
     const { block } = occurrence;
     walkStructuredContent(block.content, (node) => {
       if (node.type !== 'omiCrossReference' || !isRecord(node.attrs)) return;
-      const crossReferenceId = stringValue(node.attrs.crossReferenceId);
-      const anchorId = stringValue(node.attrs.anchorId);
-      if (!crossReferenceId || !anchorId) return;
-      anchors.push({ crossReferenceId, anchorId, sourceBlockId: block.id });
+      for (const item of crossMembers(node.attrs)) anchors.push({ ...item, sourceBlockId: block.id });
     });
+    const visual = block.visual;
+    if ((visual?.kind === 'image' || visual?.kind === 'table') && Array.isArray(visual.latexLinks)) {
+      for (const entry of visual.latexLinks) {
+        if (!isRecord(entry?.attrs)) continue;
+        for (const item of crossMembers(entry.attrs)) anchors.push({ ...item, sourceBlockId: block.id });
+      }
+    }
   }
-
+  for (const note of annotations) anchors.push(...noteCrossAnchors(note));
   return anchors;
 }
 
@@ -336,8 +419,11 @@ export function removeCrossReferenceAnchorFromSections(
 ): OmiSection[] {
   return mapManuscriptBlocks(sections, (block) => {
     const content = transformStructuredContent(block.content, (node) => {
-      if (node.type === 'omiCrossReference' && isRecord(node.attrs) &&
-          stringValue(node.attrs.crossReferenceId) === crossReferenceId) {
+      if (node.type === 'omiCrossReference' && isRecord(node.attrs)) {
+        const members = crossMembers(node.attrs);
+        const keep = members.filter(item => item.crossReferenceId !== crossReferenceId);
+        if (keep.length === members.length) return node;
+        if (keep.length) return { ...node, attrs: { ...node.attrs, ...keep[0], omiLatexMembers: keep.slice(1) } };
         return replacementText === undefined ? null : { type: 'text', text: replacementText };
       }
       return node;
@@ -352,14 +438,14 @@ export function validateCrossReferences(
     | 'sections'
     | 'crossReferences'
     | 'crossReferenceNumbering'
-  > & { namedAnchors?: OmiNamedAnchor[] },
+  > & { namedAnchors?: OmiNamedAnchor[]; annotations?: OmiAnnotation[] },
 ): OmiCrossReferenceValidationIssue[] {
   const references = manuscript.crossReferences ?? [];
   const targetIds = new Set(
     collectCrossReferenceTargets(manuscript).map((target) => target.id),
   );
   const anchors = new Map(
-    collectCrossReferenceAnchors(manuscript.sections).map((anchor) => [
+    collectCrossReferenceAnchors(manuscript.sections, manuscript.annotations).map((anchor) => [
       anchor.crossReferenceId,
       anchor,
     ]),

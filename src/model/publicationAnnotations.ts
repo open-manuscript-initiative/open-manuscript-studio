@@ -25,7 +25,7 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
   function contentView(content: string, wholeBlock = false): string {
     if (!content) return content;
     if (privateLatexSource('', content)) return wholeBlock ? '' : '{"type":"doc","content":[]}';
-    type Node = { type?: string; attrs?: { noteId?: unknown; table?: unknown; omiSourceName?: unknown; omiHideFromPublication?: unknown; omiLatexMap?: unknown; omiLatexAssets?: unknown }; text?: string; marks?: {type?:string;attrs?:Record<string,unknown>}[]; content?: Node[] };
+    type Node = { type?: string; attrs?: { noteId?: unknown; table?: unknown; omiSourceName?: unknown; omiHideFromPublication?: unknown; omiLatexRecords?: unknown; omiLatexMap?: unknown; omiLatexAssets?: unknown }; text?: string; marks?: {type?:string;attrs?:Record<string,unknown>}[]; content?: Node[] };
     let changed = false;
     let removedSource = false;
     function visit(node: Node): Node | undefined {
@@ -40,14 +40,14 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
       if (node.attrs) {
         // Metadata and original/replacement binary payloads are private even
         // if the author intentionally makes the plain source text visible.
-        for (const key of ['omiLatexMap', 'omiLatexAssets', 'omiSourceName'] as const) {
+        for (const key of ['omiLatexMap', 'omiLatexRecords', 'omiLatexAssets', 'omiSourceName'] as const) {
           if (node.attrs[key] !== undefined) { changed = true; delete node.attrs[key]; }
         }
       }
       if (!options.preserveHiddenText && node.marks?.some(mark=>mark.type==='omiHiddenText' && normalizeDirectValue('omiHiddenText',mark.attrs?.value)===true)) { changed=true; return undefined; }
       if (node.type === 'omiNote' && typeof node.attrs?.noteId === 'string'
         && privateIds.has(node.attrs.noteId)) { changed=true; return undefined; }
-      if (node.type === 'omiCellTable' && (!options.preserveHiddenText || privateIds.size || /omiLatexMap|omiLatexAssets|OMI-ARCHIVE|OMI-PACKAGE/.test(content))) {
+      if (node.type === 'omiCellTable' && (!options.preserveHiddenText || privateIds.size || /omiLatexMap|omiLatexRecords|omiLatexAssets|OMI-ARCHIVE|OMI-PACKAGE/.test(content))) {
         const table=cellNestedTable(node);
         if(table){changed=true;return {...node,attrs:{table:projectTable(table)}};}
       }
@@ -99,7 +99,7 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
       delete table.sourceCodeRun;
       delete table.resultHistory;
     }
-    if(table?.kind==='table'&&table.cellContent&&(!options.preserveHiddenText||privateIds.size||Object.values(table.cellContent).some(value => /omiLatexMap|omiLatexAssets|OMI-ARCHIVE|OMI-PACKAGE/.test(value)))) return {...block,content,visual:projectTable(table)};
+    if(table?.kind==='table'&&table.cellContent&&(!options.preserveHiddenText||privateIds.size||Object.values(table.cellContent).some(value => /omiLatexMap|omiLatexRecords|omiLatexAssets|OMI-ARCHIVE|OMI-PACKAGE/.test(value)))) return {...block,content,visual:projectTable(table)};
     if(table?.kind==='image'&&table.imageEditing) {
       const visual={...table};
       // Editing provenance and the uncropped original belong to the authoring

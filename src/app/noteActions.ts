@@ -264,7 +264,7 @@ export function stageRemoveNote(noteId: string): boolean {
  * was deleted, retargets surviving notes to their current block, and keeps
  * visible note numbers in document order.
  */
-export function reconcileNotesAfterBlockEdit(inserted: readonly OmiAnnotation[] = []): void {
+export function reconcileNotesAfterBlockEdit(inserted: readonly OmiAnnotation[] = [], restoring = false): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
@@ -291,8 +291,10 @@ export function reconcileNotesAfterBlockEdit(inserted: readonly OmiAnnotation[] 
       removeOrphanAnnotations: true,
     });
     const semanticEvents = [
+      // A history atom can only recover the same note through InsertedNotes.
+      // Keep restoration explicit even if the removal is still pending.
       ...additions.map(annotation => ({
-        operation: 'annotation.create' as const,
+        operation: restoring ? 'annotation.restore' as const : 'annotation.create' as const,
         targetId: annotation.id,
         path: '/annotations/-',
         nextValue: annotation,

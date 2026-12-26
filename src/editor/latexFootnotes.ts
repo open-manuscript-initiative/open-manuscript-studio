@@ -1,4 +1,5 @@
-import { crossIndex, type CrossIndex } from '../model/latexCrossReferences';
+import { crossMembers } from '../model/crossReferences';
+import { crossIndex, readCrossReference, referencePattern, type CrossIndex } from '../model/latexCrossReferences';
 import type { CitationClusterCreation } from '../model/citationClusters';
 import type { NoteBibliography } from '../model/latexNoteBibliography';
 import { displayMath, inlineMath, latexCitation, noteMath, readLatexCitation } from '../model/latexNoteContent';
@@ -16,7 +17,26 @@ export type NoteBatch = ReturnType<typeof newNoteBatch>;
 
 // Reuse the manuscript's inline parser for text between children. A command
 // inside a mark or a malformed child rejects the whole paragraph.
-export function readFootnote(source: string, from: number, batch: NoteBatch, runs: (value: string) => NoteJsonNode[]) {
+export function readLink(text: string, from: number, block: string, batch: NoteBatch, prior?: Record<string, unknown>) {
+  const found = readCrossReference(text, from, block, batch.links);
+  if (!found) return;
+  if (batch.crossReferences.length + found.items.length > 2000) throw Error('reference limit');
+  if (prior) {
+    const members = crossMembers(prior);
+    if (!members.length) throw Error('missing reference');
+    for (const [i, item] of found.items.entries()) {
+      if (!members[i]) continue;
+      const attrs = i ? found.attrs.omiLatexMembers![i - 1]! : found.attrs;
+      attrs.anchorId = item.anchorId = members[i]!.anchorId;
+      attrs.crossReferenceId = item.id = members[i]!.crossReferenceId;
+    }
+  }
+  batch.crossReferences.push(...found.items);
+  for (const item of found.items) batch.links.occurrences.set(item.id, item);
+  return found;
+}
+
+export function readFootnote(source: string, from: number, batch: NoteBatch, block: string, runs: (value: string) => NoteJsonNode[]) {
   let index = 0;
   function read(text: string, offset: number, level: number) {
     if (level > maxFootnoteLevels || ++batch.count > maxNotes) throw Error('note limit');
@@ -45,7 +65,7 @@ export function readFootnote(source: string, from: number, batch: NoteBatch, run
         content = [];
       }
     }
-    const token = /\\(?:footnote|par|citep?|citet|textcite|parencite|autocite)(?![\p{L}@])|\\[([]|\${1,2}|\n[ \t]*\n+|\\./gu;
+    const token = /\\(?:footnote|par|ref|eqref|autoref|nameref|[cC]ref|citep?|citet|textcite|parencite|autocite)(?![\p{L}@])|\\[([]|\${1,2}|\n[ \t]*\n+|\\./gu;
     let next;
     while ((next = token.exec(value))) {
       const command = next[0];
@@ -69,6 +89,12 @@ export function readFootnote(source: string, from: number, batch: NoteBatch, run
           if (!noteMath(math, display)) throw Error('math');
           content.push({ type: 'text', text: math, marks: [{ type: display ? displayMath : inlineMath, attrs: { index: index++ } }] });
           token.lastIndex = stop + end.length;
+        } else if (referencePattern.test(command)) {
+          const found = readLink(value, next.index, block, batch);
+          if (!found) throw Error('reference');
+          index++;
+          content.push({ type: 'omiCrossReference', attrs: found.attrs });
+          token.lastIndex = found.to;
         } else {
           const citation = readLatexCitation(value, next.index);
           if (!citation) throw Error('citation');

@@ -112,6 +112,8 @@ test('LaTeX ZIP changes resolve across files, keep separate undo and preserve at
 });
 
 test('LaTeX project bibliography and native citation edits return to separate ZIP files after undo and redo', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
   const { dialog, button, input, preview, apply, manuscript } = await open(page);
   const main = '\\begin{document}\nSee \\cite[42]{work}.\\footnote{Also \\cite{work}.}\n\\bibliography{refs}\n\\end{document}';
   const bib = '% Preserve\r\n@book{work, author={Kiss, Anna}, title={Old title}, year=2009}\r\n';
@@ -159,6 +161,7 @@ test('LaTeX project bibliography and native citation edits return to separate ZI
     expect(await saved.text('refs.bib')).toBe(original ? bib : bib.replace('Old title', 'Revised title'));
     expect(await saved.text('other.bib')).toBe(extra);
   }
+  expect(errors).toEqual([]);
 });
 
 test('LaTeX cross-references can be retargeted in the manuscript after undo and redo', async ({ page }) => {
@@ -368,4 +371,65 @@ test('A manuscript note can gain a nested numbered footnote from the header', as
   page.once('dialog', confirm => confirm.accept());
   await button('Updated .tex').click();
   expect(await readFile(await (await downloaded).path(), 'utf8')).toBe('A\\footnote{Outer\\footnote[37]{New child}}.');
+});
+
+test('Linked LaTeX keys update note and table targets and only the selected bibliography', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const { dialog, button, input, preview, apply, manuscript } = await open(page);
+  const main = '\\section{Origins}\\label{one}\n\\Cref{one,two}.\\footnote{See \\nameref{two} and \\cite{used}.}\n' +
+    '\\section{Findings}\\label{two}\n\\begin{table}\n\\begin{tabular}{lr}\nA & \\ref{two} \\\\\n\\end{tabular}\n' +
+    '\\caption{From \\cref{one,two}}\\label{tab}\n\\end{table}\n\\bibliography{a,b}\n';
+  const bib = '@book{used,title={Source}}\n@book{unused,title={Remove}}\n';
+  const zip = createStoreZip([textZipEntry('main.tex', main), textZipEntry('a.bib', bib), textZipEntry('b.bib', '% More\n')]);
+  await input.setInputFiles({ name: 'study.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+  await expect(preview.locator('.tex-cross-references summary')).toContainText('6 / 3');
+  await apply.click();
+  const group = manuscript.locator('[data-omi-cross-reference]');
+  await expect(group).toHaveCount(1);
+  await manuscript.press('Control+z');
+  await expect(group).toHaveCount(0);
+  await manuscript.press('Control+Shift+z');
+  await expect(group).toHaveCount(1);
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await button('Links and bibliography').click();
+  const panel = dialog.locator('.tex-link-tools');
+  const label = panel.getByLabel('LaTeX label');
+  await label.selectOption({ label: 'two' });
+  await panel.getByLabel('New key').first().fill('sec:findings');
+  await panel.getByRole('button', { name: 'Rename' }).first().click();
+  await expect(label).toContainText('sec:findings');
+  await panel.getByRole('combobox', { name: 'Reference', exact: true }).selectOption({ label: '3 · sec:findings' });
+  await panel.getByLabel('Destination').selectOption({ label: 'one' });
+  await button('Change destination').click();
+  await expect(panel.getByRole('combobox', { name: 'Reference', exact: true })).toContainText('3 · one');
+  const entries = panel.getByRole('combobox', { name: 'Record', exact: true });
+  await entries.selectOption({ label: 'used · Source' });
+  await expect(button('Delete record')).toBeDisabled();
+  await panel.getByLabel('New key').last().fill('book:source');
+  await panel.getByRole('button', { name: 'Rename' }).last().click();
+  await expect(entries).toContainText('book:source');
+  await entries.selectOption({ label: 'unused · Remove' });
+  page.once('dialog', confirm => confirm.accept());
+  await button('Delete record').click();
+  await expect(entries).not.toContainText('unused');
+  await panel.getByLabel('Bibliography file').selectOption({ label: 'b.bib' });
+  await panel.getByLabel('New key').last().fill('created');
+  await panel.getByLabel('Record title').fill('New & revised');
+  await button('Create record').click();
+  await expect(panel.getByLabel('Bibliography file')).toHaveValue(/.+/);
+  await panel.getByLabel('Bibliography file').selectOption({ label: 'b.bib' });
+  await expect(entries).toContainText('created');
+  for (const original of [false, true]) {
+    const download = page.waitForEvent('download');
+    page.once('dialog', confirm => confirm.accept());
+    await button(original ? 'Stored .zip' : 'Updated .zip').click();
+    const saved = new OdtZip(Uint8Array.from(await readFile(await (await download).path())).buffer);
+    expect(await saved.text('main.tex')).toBe(original ? main : main.replaceAll('two', 'sec:findings').replace('nameref{sec:findings}', 'nameref{one}').replace('{used}', '{book:source}'));
+    expect(await saved.text('a.bib')).toBe(original ? bib : '@book{book:source,title={Source}}\n\n');
+    expect(await saved.text('b.bib')).toBe(original ? '% More\n' : '% More\n@book{created,\n  title = {New \\& revised}\n}\n');
+  }
+  expect(errors).toEqual([]);
 });
