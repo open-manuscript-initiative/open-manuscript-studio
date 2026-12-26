@@ -142,3 +142,79 @@ test('a single grayscale opacity tile remains a vector gradient, repeated or col
     assert.deepEqual([result.svg, result.warnings], ['', ['effects']]);
   }
 });
+
+test('LaTeX vector round trips preserve clipped paths, rotation, glyph outlines, ink and gradients in rendered pages', async () => {
+  const { vectorSheet } = await import('../src/services/latexPdfFigures.ts');
+  const settings = { disableWorkerRendering: true, useWorkerFetch: false, useWasm: false, stopAtErrors: true,
+    disableFontFace: true, useSystemFonts: false };
+  const task = getDocument({ data: Uint8Array.from(pdfArtwork()), ...settings });
+  const doc = await task.promise;
+  async function pixels(page: PDFPageProxy) {
+    const viewport = page.getViewport({ scale: 2 });
+    const target = doc.canvasFactory.create(Math.round(viewport.width), Math.round(viewport.height));
+    try {
+      await page.render({ canvas: target.canvas, viewport, annotationMode: 0 }).promise;
+      return target.context.getImageData(0, 0, target.canvas.width, target.canvas.height).data;
+    } finally { doc.canvasFactory.destroy(target); }
+  }
+  try {
+    for (const number of [1, 4, 5]) {
+      const original = await doc.getPage(number);
+      const { svg, width, height, paths, glyphs } = await extractPdfVectors(original);
+      const bytes = vectorSheet(new TextEncoder().encode(svg), { width: width * .75, height: height * .75, page: 1, count: 1 });
+      assert.doesNotMatch(new TextDecoder().decode(bytes), /\/Subtype \/Image|example\.invalid|secret/);
+      const output = getDocument({ data: bytes, ...settings });
+      try {
+        const page = await (await output.promise).getPage(1);
+        const roundTrip = await extractPdfVectors(page);
+        assert.deepEqual(roundTrip.warnings, []);
+        assert.equal(roundTrip.paths, paths + glyphs);
+        if (number === 1) {
+          assert.match(roundTrip.svg, /clip-rule="evenodd"/);
+          assert.match(roundTrip.svg, /stroke-dasharray="6 2" stroke-dashoffset="1"/);
+          assert.match(roundTrip.svg, /fill-opacity="0.6".*stroke-opacity="0.8"/);
+        }
+        if (number === 5) assert.match(roundTrip.svg, /linearGradient/);
+        const a = await pixels(original), b = await pixels(page);
+        assert.equal(a.length, b.length);
+        const different = a.reduce((n, v, i) => n + Number(Math.abs(v - b[i]!) > 8), 0);
+        assert.ok(different < a.length * 0.0005, 'unexpected rendered differences on page ' + number + ': ' + different);
+      } finally { await output.destroy(); }
+    }
+  } finally { await task.destroy(); }
+});
+
+test('LaTeX converts geometric shapes, quadratic curves and multistop radial gradients and rejects unsupported compositing', async () => {
+  const { vectorSheet } = await import('../src/services/latexPdfFigures.ts');
+  const make = (markup: string) => vectorSheet(new TextEncoder().encode(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120">' + markup + '</svg>'),
+  { width: 120, height: 90, page: 1, count: 1 });
+  const bytes = make(`<defs><radialGradient id="r" gradientUnits="userSpaceOnUse" fx="40" fy="40" cx="40" cy="40" r="30">
+    <stop offset="0" stop-color="#f00"/><stop offset="0.4" stop-color="#0f0"/><stop offset="1" stop-color="#00f"/>
+    </radialGradient></defs>
+    <g transform="translate(5 6)" fill="#abc" stroke="#010203">
+      <circle cx="40" cy="40" r="30" fill="url(#r)"/>
+      <rect x="80" y="12" width="30" height="24" rx="3"/>
+      <ellipse cx="92" cy="72" rx="9" ry="15"/>
+      <polygon points="4,95 10,85 16,95"/>
+      <path d="M2 3 Q5 9 10 3" fill="none" stroke-dasharray="2,1" stroke-dashoffset="-1"/>
+    </g>`);
+  const text = new TextDecoder().decode(bytes);
+  assert.match(text, /\/FunctionType 3/);
+  assert.match(text, /4 7 6\.66666667 7 10 3 c/);
+  const task = getDocument({ data: bytes });
+  try {
+    const drawing = await extractPdfVectors(await (await task.promise).getPage(1));
+    assert.deepEqual(drawing.warnings, []);
+    assert.equal(drawing.paths, 5);
+    assert.match(drawing.svg, /radialGradient/);
+    assert.match(drawing.svg, /stroke-dasharray="2 1" stroke-dashoffset="2"/);
+  } finally { await task.destroy(); }
+  for (const unsupported of [
+    '<g opacity=".6"><circle cx="4" cy="4" r="3"/></g>',
+    '<path d="M1 1L4 5Z" fill="#aaa" stroke="red" opacity=".5"/>',
+    '<defs><clipPath id="c" clipPathUnits="objectBoundingBox"><rect width="1" height="1"/></clipPath></defs><path clip-path="url(#c)" d="M1 1L4 5Z"/>',
+    '<defs><style>path { fill: red }</style></defs><path d="M1 1L4 5Z"/>',
+    '<path d="M0 0L1 1" stroke="red" stroke-dasharray="1 2] 0 d"/>',
+  ]) assert.throws(() => make(unsupported));
+});

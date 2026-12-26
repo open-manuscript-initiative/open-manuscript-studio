@@ -257,13 +257,70 @@ export function projectMain(base: Projection, index: number) {
   } catch { /* The stored single-source text can still be recovered. */ }
 }
 
+type ObservationShift = Map<number, number>;
+type Origin = NonNullable<ReturnType<ReturnType<typeof assembleLatex>['origin']>>;
+
+// Treat each measured result as an immutable token while matching edits to
+// literal source spans. A repeated value or a changed number is ambiguous.
+function rewriteMeasured(ctx: ReturnType<typeof latexContext>, raw: string, origin: Origin, samples: Measured[],
+  expected: string, body: string, schema: Schema) {
+  const local = samples.filter(s => s.name === origin.name && s.from >= origin.from && s.from < origin.to);
+  if (!local.length || local.length > 64 || raw.length > 65536 || body.length > 65536) throw new LatexError(0);
+  const once = (text: string, token: string) => {
+    const at = text.indexOf(token);
+    if (!token || at < 0 || text.indexOf(token, at + 1) !== -1) throw new LatexError(0);
+    return at;
+  };
+  const rendered = measuredText(ctx.maskComments(raw), origin, local)!;
+  const before = projectPart(ctx, rendered, schema).body;
+  if (digest(before) !== expected) throw new LatexError(0);
+  const prefix = 'OMI' + crypto.randomUUID().replaceAll('-', '');
+  const placeholders = local.map((s, i) => ({ ...s, value: prefix + i + 'X' }));
+  const protect = (text: string) => {
+    let pos = 0, marked = '';
+    for (const [i, sample] of local.entries()) {
+      const token = escapeLatexText(sample.value);
+      const at = once(text, token);
+      const end = at + token.length;
+      if ((/\d$/.test(token) && /^[.,]\d/.test(text.slice(end, end + 2))) ||
+          (/^\d/.test(token) && /(?:\d[.,]|[+−-])$/.test(text.slice(Math.max(0, at - 2), at)))) throw new LatexError(0);
+      const word = /[\p{L}\p{N}\p{M}]/u;
+      if (at < pos || (word.test(token[0]!) && word.test(text[at - 1] ?? '')) ||
+          (word.test(token.at(-1)!) && word.test(text[end] ?? ''))) throw new LatexError(0);
+      marked += text.slice(pos, at) + placeholders[i]!.value;
+      pos = end;
+    }
+    return marked + text.slice(pos);
+  };
+  const marked = measuredText(raw, origin, placeholders)!;
+  const candidate = rewriteDerived(ctx, marked, digest(protect(before)), protect(body), schema);
+  // Preserve every command, comment, group boundary and token position
+  // relative to the surrounding syntax, including the formatting of a call.
+  const structure = (text: string) => text.match(/\\(?:[\p{L}@]+\*?|.)|%[^\r\n]*|[{}[\]&#$^~_]|OMI[a-f0-9]{32}\d+X/gu) ?? [];
+  if (JSON.stringify(structure(marked)) !== JSON.stringify(structure(candidate))) throw new LatexError(0);
+  let pos = 0, updated = '';
+  const shifts: ObservationShift = new Map();
+  for (const [i, placeholder] of placeholders.entries()) {
+    const sample = local[i]!;
+    const at = once(candidate, placeholder.value);
+    const end = at + placeholder.value.length;
+    if (at < pos || (/^\\[\p{L}@]+$/u.test(sample.call) && /[\p{L}@]/u.test(candidate[end] ?? ''))) throw new LatexError(0);
+    updated += candidate.slice(pos, at);
+    shifts.set(sample.from, origin.from + updated.length - sample.from);
+    updated += sample.call;
+    pos = end;
+  }
+  return { updated: updated + candidate.slice(pos), shifts };
+}
+
 // Detect deleted, reordered, split or newly inserted nodes and edits to the
 // original source independently. Never guess which ranges an edit belongs to.
-function sourceChanges(base: Projection, index: number, map: SourceMap | ProjectMap, source: string, pdfNames = new Map<string, string>()) {
+function sourceChanges(base: Projection, index: number, map: SourceMap | ProjectMap, source: string,
+  pdfNames = new Map<string, string>(), locate?: ReturnType<typeof assembleLatex>['origin']) {
   if (map.links.length > index || map.digest !== digest(source)) throw new LatexError(0);
-  const ctx = map.links.some(link => link?.derived) ? latexContext(source) : undefined;
+  const ctx = map.links.some(link => link?.derived || link?.measured) ? latexContext(source) : undefined;
   const defaultBreak = source.match(/\r\n?|\n/)?.[0] ?? '\n';
-  const result: { from: number; to: number; updated: string }[] = [];
+  const result: { from: number; to: number; updated: string; shifts?: ObservationShift }[] = [];
   let cursor = 0;
   for (const [i, link] of map.links.entries()) {
     const block = base.blocks[index - map.links.length + i]!;
@@ -272,10 +329,15 @@ function sourceChanges(base: Projection, index: number, map: SourceMap | Project
         link.from < cursor || link.to <= link.from || link.to > source.length) throw new LatexError(i + 1);
     const old = source.slice(link.from, link.to);
     const linebreak = old.match(/\r\n?|\n/)?.[0] ?? defaultBreak;
-    let updated = old;
+    let updated = old, shifts: ObservationShift | undefined;
     if (digest(link.image ? canonical(block.node) : block.body) !== link.rendered) {
-      if (link.measured) throw new LatexError(i + 1);
-      if (link.image) {
+      if (link.measured) {
+        const origin = locate?.(link.from, link.to);
+        if (!ctx || !origin || map.version !== 2 || !Array.isArray(map.observations) ||
+            map.observations.length > 64 || block.node.type.name !== 'paragraph') throw new LatexError(i + 1);
+        ctx.advance(link.from);
+        ({ updated, shifts } = rewriteMeasured(ctx, old, origin, map.observations, link.rendered, block.body, base.doc.type.schema));
+      } else if (link.image) {
         const image = block.node.attrs.omiVisual;
         if (image?.kind !== 'image') throw new LatexError(i + 1);
         updated = changeCaption(old, image.caption || '');
@@ -288,7 +350,7 @@ function sourceChanges(base: Projection, index: number, map: SourceMap | Project
       if (link.measured) throw new LatexError(i + 1);
       updated = changePdfReference(updated, pdfNames.has(link.id) ? 1 : link.pdf.page, pdfNames.get(link.id));
     }
-    result.push({ from: link.from, to: link.to, updated });
+    result.push({ from: link.from, to: link.to, updated, shifts });
     cursor = link.to;
   }
   return result;
@@ -455,9 +517,9 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
   const current = [...assets.map(a => replaced.get(a.name) ?? a), ...extra];
   checkAssets(files, current);
   const project = assembleLatex(files, map.main);
-  const changes = sourceChanges(base, first, map, project.source, pdfNames);
+  const changes = sourceChanges(base, first, map, project.source, pdfNames, project.origin);
   const perFile = new Map<string, Map<number, typeof changes[number]>>();
-  for (const { from, to, updated } of changes) {
+  for (const { from, to, updated, shifts } of changes) {
     const origin = project.origin(from, to);
     if (!origin) throw new LatexError(0);
     const entries = perFile.get(origin.name) ?? new Map<number, typeof changes[number]>();
@@ -465,7 +527,7 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
     // Compare unchanged occurrences too. Editing just one occurrence of
     // a repeated input must never rewrite all the others by accident.
     if (prior && (prior.to !== origin.to || prior.updated !== updated)) throw new LatexError(0);
-    entries.set(origin.from, { from: origin.from, to: origin.to, updated });
+    entries.set(origin.from, { from: origin.from, to: origin.to, updated, shifts });
     perFile.set(origin.name, entries);
   }
   const output = files.map(({ name, source }) => {
@@ -483,6 +545,7 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
       let from = o.from;
       for (const e of perFile.get(o.name)?.values() ?? []) {
         if (e.to <= o.from) from += e.updated.length - (e.to - e.from);
+        else from += e.shifts?.get(o.from) ?? 0;
       }
       return { ...o, from };
     });

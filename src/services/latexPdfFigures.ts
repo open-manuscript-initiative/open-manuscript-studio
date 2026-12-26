@@ -4,8 +4,7 @@ import type { Projection } from '../editor/latexManuscript';
 import { decodeDataUrl } from '../model/assets';
 import { sha256HexSync } from '../model/stateDigest';
 import { inspectSvgImage } from './svgImageEditing';
-import { readVectorPath, parseVectorTransform } from './vectorDocumentEditing';
-import { DOMParser, type Element as XmlElement } from '@xmldom/xmldom';
+import { coords, vectorContent } from './latexVectorContent';
 
 export async function renderPdfPages(requests: PdfRequest[], assets: LatexAsset[], signal: AbortSignal) {
   const pages: PdfPage[] = [];
@@ -44,15 +43,10 @@ function join(parts: Uint8Array[]) {
 function stream(body: Uint8Array, fields = '') {
   return join([ascii('<< ' + fields + ' /Length ' + body.length + ' >>\nstream\n'), body, ascii('\nendstream')]);
 }
-function num(value: number) {
-  if (!Number.isFinite(value) || Math.abs(value) > 1e7) throw Error('coordinate');
-  return value.toFixed(8).replace(/\.?0+$/, '');
-}
-function coords(...values: number[]) { return values.map(num).join(' '); }
-function sheet(info: PdfInfo, content: string, images: Uint8Array[] = []) {
+function sheet(info: PdfInfo, content: string, images: Uint8Array[] = [], drawing = '') {
   if (![info.width, info.height].every(n => n >= 0.01 && n <= 14400)) throw Error('page');
   const media = coords(info.width, info.height);
-  const resources = images.length ? '/XObject << /Im 5 0 R >>' : '';
+  const resources = images.length ? '/XObject << /Im 5 0 R >>' : drawing;
   const objects = [
     ascii('<< /Type /Catalog /Pages 2 0 R >>'),
     ascii('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
@@ -73,71 +67,13 @@ function sheet(info: PdfInfo, content: string, images: Uint8Array[] = []) {
   return join(parts);
 }
 
-function rgb(value: string) {
-  if (!/^#[a-f\d]{6}$/i.test(value)) throw Error('paint');
-  return coords(...[1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16) / 255));
-}
-
-function simpleAttributes(el: XmlElement, allowed: string[]) {
-  for (let i = 0; i < el.attributes.length; i++) {
-    const name = el.attributes.item(i)!.name;
-    if (name !== 'id' && !name.startsWith('data-omi-') && !allowed.includes(name)) throw Error('attribute');
-  }
-}
-
-// Emit only numeric PDF operands and fixed operators. An unsupported SVG
-// feature must send the whole drawing through the reviewed bitmap path.
 export function vectorSheet(bytes: Uint8Array, info: PdfInfo) {
   return vectorPage(inspectSvgImage(bytes), info);
 }
 
-function vectorPage({ svg, viewBox, width, height }: ReturnType<typeof inspectSvgImage>, info: PdfInfo) {
-  const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement!;
-  simpleAttributes(root, ['width', 'height', 'viewBox', 'xmlns', 'xmlns:xlink', 'version']);
-  if (Math.abs(viewBox.width / viewBox.height - width / height) > 1e-5) throw Error('viewport');
-  const sx = info.width / viewBox.width, sy = info.height / viewBox.height;
-  const out = [coords(sx, 0, 0, -sy, -sx * viewBox.x, info.height + sy * viewBox.y) + ' cm'];
-  let paths = 0;
-  function draw(el: XmlElement) {
-    if (el !== root) {
-      out.push('q');
-      const transform = el.getAttribute('transform');
-      if (transform) out.push(coords(...parseVectorTransform(transform)) + ' cm');
-    }
-    if (el === root || el.localName === 'g') {
-      if (el !== root) simpleAttributes(el, ['transform']);
-      for (let i = 0; i < el.childNodes.length; i++) {
-        const child = el.childNodes.item(i)!;
-        if (child.nodeType === 1) draw(child as XmlElement);
-      }
-    } else {
-      if (el.localName !== 'path' || el.getElementsByTagName('*').length) throw Error('shape');
-      simpleAttributes(el, ['d', 'transform', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'fill-rule']);
-      const fill = el.getAttribute('fill') || '#000000', stroke = el.getAttribute('stroke') || 'none';
-      if (fill !== 'none') out.push(rgb(fill) + ' rg');
-      if (stroke !== 'none') {
-        const cap = ['butt', 'round', 'square'].indexOf(el.getAttribute('stroke-linecap') || 'butt');
-        const join = ['miter', 'round', 'bevel'].indexOf(el.getAttribute('stroke-linejoin') || 'miter');
-        const width = Number(el.getAttribute('stroke-width') || 1);
-        if (cap < 0 || join < 0 || !(width > 0)) throw Error('stroke');
-        out.push(rgb(stroke) + ' RG', num(width) + ' w', cap + ' J', join + ' j', num(Number(el.getAttribute('stroke-miterlimit') || 4)) + ' M');
-      }
-      for (const segment of readVectorPath(el.getAttribute('d') ?? '')) {
-        const { command, x, y, x1, y1, x2, y2 } = segment;
-        if (command === 'M' || command === 'L') out.push(coords(x!, y!) + (command === 'M' ? ' m' : ' l'));
-        else if (command === 'C') out.push(coords(x1!, y1!, x2!, y2!, x!, y!) + ' c');
-        else if (command === 'Z') out.push('h');
-        else throw Error('curve');
-      }
-      const op = fill === 'none' ? stroke === 'none' ? 'n' : 'S' : stroke === 'none' ? 'f' : 'B';
-      out.push(op + (fill !== 'none' && el.getAttribute('fill-rule') === 'evenodd' ? '*' : ''));
-      paths++;
-    }
-    if (el !== root) out.push('Q');
-  }
-  draw(root);
-  if (!paths) throw Error('empty');
-  return sheet(info, out.join('\n'));
+function vectorPage(svg: ReturnType<typeof inspectSvgImage>, info: PdfInfo) {
+  const { content, resources } = vectorContent(svg, info);
+  return sheet(info, content, [], resources);
 }
 
 async function bitmapSheet(src: string, info: PdfInfo) {

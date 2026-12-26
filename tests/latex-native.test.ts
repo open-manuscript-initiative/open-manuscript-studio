@@ -23,10 +23,19 @@ for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
 \input{part}
 \includegraphics[width=1cm]{figures/edited.pdf}
 \end{document}` },
-    { name: 'part.tex', source: String.raw`Intro \wrapper{John}, \nextitem{Joe} end. Count \arabic{xx}.` }];
+    { name: 'part.tex', source: String.raw`Intro \textit{\wrapper{John}}, \textbf{\nextitem{Joe}} end. Count \arabic{xx}.` }];
     const sites = latexSites(files, suggestedMacros(files));
     const measure = 'abc12345'.repeat(4);
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><path fill="#00ff00" d="M5 5L10 5L10 10Z"/></svg>';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120">
+      <defs>
+        <clipPath id="crop"><rect width="100" height="100"/></clipPath>
+        <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="90" y2="0">
+          <stop offset="0" stop-color="#0000ff"/><stop offset="1" stop-color="#00ff00"/>
+        </linearGradient>
+      </defs>
+      <g clip-path="url(#crop)"><circle cx="60" cy="50" r="48" fill="url(#ink)" fill-opacity=".7"
+        stroke="#f00" stroke-width="2" stroke-dasharray="4 2"/></g>
+    </svg>`;
     const page = vectorSheet(new TextEncoder().encode(svg), { width: 120, height: 90, count: 1, page: 1 });
     const result = await guest({ action: 'latex', engine, measure, files: instrumentLatex(files, sites, measure, engine),
       figures: [{ name: 'figures/edited.pdf', data: Buffer.from(page).toString('base64') }] }, dir);

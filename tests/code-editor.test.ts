@@ -2166,6 +2166,49 @@ Current \arabic{score}.
   };
   assert.deepEqual(apply(linked.source.replace('Start', 'Introduction')).files[0]!.source, source.replace('Start', 'Introduction'));
   assert.throws(() => apply(linked.source.replace('Passed', 'Edited')), LatexError);
+  const extended = apply(linked.source.replace('Start', 'A longer introduction').replace('Current 9.', 'Measured value 9.')
+    .replace('Current 10.', 'Final result 10.'));
+  assert.equal(extended.files[0]!.source, source.replace('Start', 'A longer introduction').replace('Current', 'Measured value').replace('Current', 'Final result'));
+  for (const changed of ['100', '-10', '10.5', '20,10']) {
+    assert.throws(() => apply(linked.source.replace('Current 10.', 'Current ' + changed + '.')), LatexError);
+  }
+  assert.throws(() => apply(linked.source.replace('Current 10.', '10 and 10.')), LatexError);
+});
+
+test('LaTeX retains measured calls inside formatting and edits only the surrounding prose across files', async () => {
+  const { importLatexProject, exportLatexPackage } = await import('../src/editor/latexSource.ts');
+  const { latexSites, readMeasurements, suggestedMacros } = await import('../src/editor/latexObservation.ts');
+  const source = String.raw`\documentclass{article}
+\newcommand{\nextitem}[1]{\stepcounter{item}\arabic{item}: #1}
+\begin{document}
+\input{part}
+\end{document}`;
+  const part = String.raw`Start \textbf{\nextitem{A}} and \textit{\nextitem{B}}.
+
+Last \nextitem{C}.`.replaceAll('\n', '\r\n');
+  const files = [{ name: 'main.tex', source }, { name: 'part.tex', source: part }];
+  const sites = latexSites(files, suggestedMacros(files));
+  assert.deepEqual(sites.map(s => s.call), ['\\nextitem{A}', '\\nextitem{B}', '\\nextitem{C}']);
+  const opaque = String.raw`\section[\textbf{\nextitem{short}}]{\textbf{\nextitem{A}}} \unknown{\textit{\nextitem{B}}} \textit{\textbf{\nextitem{C}}}`;
+  assert.deepEqual(latexSites([{ name: 'part.tex', source: opaque }], ['nextitem']).map(s => s.call), ['\\nextitem{C}']);
+  const observations = readMeasurements(sites, [[0, '1: A'], [1, '2: B'], [2, '3: C']]);
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]);
+  const base = projectLatex(doc);
+  const review = importLatexProject(base, files, 'main.tex', { observations });
+  assert.deepEqual(review.issues, []);
+  const state = EditorState.create({ doc: latexTransaction(EditorState.create({ doc }), base, review.plan)!.doc });
+  const linked = projectLatex(state.doc);
+  assert.ok(linked.source.includes('Start \\textbf{1: A} and \\textit{2: B}.'));
+  function save(value: string) {
+    const changed = latexTransaction(state, linked, planLatex(linked, value))!.doc;
+    return exportLatexPackage(projectLatex(changed), changed.childCount - 1, false);
+  }
+  const output = save(linked.source.replace('Start', 'First item').replace(' and ', ' followed by ').replace('Last', 'Finally'));
+  assert.equal(output.files[0]!.source, source);
+  assert.equal(output.files[1]!.source, part.replace('Start', 'First item').replace(' and ', ' followed by ').replace('Last', 'Finally'));
+  for (const [before, after] of [['1: A', '1: D'], ['2: B', '1: A'], ['3: C', ''], ['\\textbf{1: A}', '1: A']]) {
+    assert.throws(() => save(linked.source.replace(before!, after!)), LatexError);
+  }
 });
 
 test('LaTeX artwork, fonts and other payloads survive native save, replacement, undo and ZIP export', async () => {

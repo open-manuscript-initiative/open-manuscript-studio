@@ -40,8 +40,9 @@ export function suggestedMacros(files: LatexFile[]) {
   return [...names].filter(n => allowed.test(n) && !forbidden.test(n)).slice(0, 32);
 }
 
-// Instrument only selected, top-level calls in a temporary copy. Skip
-// comments, verbatim, declarations, grouped arguments and control flow.
+// Only transparent text formatting may surround a measured call. Moving
+// arguments (headings/captions), definitions and arbitrary groups remain opaque.
+const inlineText = /^(?:textbf|textit|emph|texttt|underline|textsc|textsuperscript|textsubscript|sout)$/;
 export function latexSites(files: LatexFile[], names: string[]) {
   if (!names.length || names.length > 32 || names.some(n => !allowed.test(n) || forbidden.test(n))) throw Error('macro names');
   const sites: LatexSite[] = [];
@@ -59,14 +60,38 @@ export function latexSites(files: LatexFile[], names: string[]) {
     if (!/\.(?:tex|ltx)$/i.test(file.name)) continue;
     const tokens = /\\([\p{L}@]+|.)|[{}]/gu;
     tokens.lastIndex = from;
-    let token, depth = 0, def = 0;
+    let token, depth = 0, def = 0, styled = 0;
     while ((token = tokens.exec(masked)) && token.index < to) {
       while (definitions[def] && definitions[def]!.to <= token.index) def++;
       const skip = opaque.get(token.index) ?? (definitions[def]?.from === token.index ? definitions[def]?.to : undefined);
       if (skip !== undefined) { tokens.lastIndex = skip; continue; }
       if (token[0] === '{') depth++;
-      if (token[0] === '}') depth = Math.max(0, depth - 1);
-      if (depth || !token[1] || !names.includes(token[1])) continue;
+      if (token[0] === '}') {
+        if (depth) depth--;
+        else if (styled) styled--;
+      }
+      if (depth || !token[1]) continue;
+      if (/^(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph|caption|captionof|title|author|footnote|includegraphics)$/.test(token[1])) {
+        // Also skip short titles and optional captions written to auxiliary files.
+        let start = tokens.lastIndex;
+        if (masked[start] === '*') start++;
+        while (/\s/.test(masked[start] ?? '')) start++;
+        if (masked[start] === '[') {
+          try { tokens.lastIndex = group(masked, start, '[').to; }
+          catch { break; }
+        }
+        continue;
+      }
+      if (inlineText.test(token[1]) && !signatures.has(token[1])) {
+        let start = tokens.lastIndex;
+        while (masked[start] === ' ' || masked[start] === '\t') start++;
+        if (masked[start] === '{') {
+          styled++;
+          tokens.lastIndex = start + 1;
+        }
+        continue;
+      }
+      if (!names.includes(token[1])) continue;
       const prefix = masked.slice(Math.max(from, token.index - 100), token.index);
       if (/\\(?:[egx]?def|let|newif|newcommand|renewcommand|providecommand|ifx|noexpand|expandafter|the|meaning|string)\s*$/.test(prefix)) continue;
       let end = tokens.lastIndex;
