@@ -1,3 +1,4 @@
+import { LatexBuild } from './latex/LatexBuild';
 import { type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { packageLanguages, typePackages } from '../../../scripts/code-tools/project-lsp/packages.mjs';
 import { canRun } from './runtime/protocol';
@@ -10,13 +11,13 @@ import type { ProjectFile } from './checks/project';
 export type LocalNavigation = (mode: 'definition' | 'references') => void;
 
 type Props = {
-  navigation: Ref<LocalNavigation>;
+  latexImages?: File[]; liveLatex?: boolean; navigation: Ref<LocalNavigation>;
   tools?: Toolchain; files: (ProjectFile & { id: string })[]; selected: Set<string>; lang: string; busy: boolean;
   pair: (value?: Pairing) => void; include: (ids: Set<string>) => void; enable: (checked: boolean) => void;
   remember: (hint?: RuntimeHint) => void; cursor: () => number; go: (file: ProjectFile, offset: number, end?: number) => void;
 };
 
-export function ToolchainPanel({ navigation, tools, files, selected, lang, busy, pair, include, enable, remember, cursor, go }: Props) {
+export function ToolchainPanel({ latexImages, liveLatex, navigation, tools, files, selected, lang, busy, pair, include, enable, remember, cursor, go }: Props) {
   const copy = codeTools(lang);
   const code = codeEditorCopy(lang);
   const input = useRef<HTMLInputElement>(null);
@@ -127,8 +128,10 @@ export function ToolchainPanel({ navigation, tools, files, selected, lang, busy,
             <div key={path}><code>{lib.id}@{lib.version} · {lib.path}</code></div>)}
         </>}
       </details>}
+      {language === 'latex' && supported && <strong>TexLab</strong>}
+      {language === 'latex' && <LatexBuild key={files[0]!.id + files[0]!.name} attachments={latexImages} live={liveLatex} lang={lang} tools={tools} disabled={busy || !valid} cursor={cursor} go={go} />}
       {supported ? <label><input type="checkbox" checked={tools.lsp} disabled={!valid || busy}
-        onChange={event => enable(event.target.checked)} />{copy.complete}</label> : <p>{!rebuild && (runtime || canRun(language)) ? copy.updateLsp : copy.noServer}</p>}
+        onChange={event => enable(event.target.checked)} />{copy.complete}</label> : language !== 'latex' && <p>{!rebuild && (runtime || canRun(language)) ? copy.updateLsp : copy.noServer}</p>}
     </>}
     {current?.pending ? <><span role="status">{copy.waiting}</span>
       <button type="button" onClick={() => { active.current?.abort(); active.current = null; show(undefined); }}>{code.stop}</button>

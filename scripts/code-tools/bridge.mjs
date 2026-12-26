@@ -45,6 +45,7 @@ export async function container(body, signal, launch = spawn, imageId) {
   signal.throwIfAborted();
   if (imageId === undefined) imageId = await resolveImage(signal);
   signal.throwIfAborted();
+  const budget = JSON.parse(body.toString()).action === 'latex' ? 9 * 1024 * 1024 : 512 * 1024;
   const child = launch('docker', [...daemon, ...dockerArgs(name, imageId)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const result = await new Promise(resolve => {
     let size = 0;
@@ -75,8 +76,8 @@ export async function container(body, signal, launch = spawn, imageId) {
     });
     child.stdout.on('data', chunk => {
       size += chunk.length;
-      if (size <= 512 * 1024) chunks.push(chunk);
-      else if (size - chunk.length <= 512 * 1024) stop();
+      if (size <= budget) chunks.push(chunk);
+      else if (size - chunk.length <= budget) stop();
     });
     child.stdin.on('error', () => {});
     child.stdin.end(body);
@@ -128,7 +129,7 @@ export function broker(origin, key, execute = localRunner()) {
       }
       const body = Buffer.concat(chunks);
       const job = JSON.parse(body.toString());
-      if (!['probe', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports'].includes(job?.action)) return reject(400);
+      if (!['probe', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports'].includes(job?.action)) return reject(400);
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(['run', 'observe', 'imports'].includes(job.action) ? 30000 : 45000)]);
       const result = await execute(body, signal);
       res.setHeader('Content-Type', 'application/json');

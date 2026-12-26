@@ -32,7 +32,7 @@ export function NewDocumentActions({
   const [creatingProject, setCreatingProject] = useState(false);
   const [name, setName] = useState('');
   const [notes, setNotes] = useState('');
-  const [language, setLanguage] = useState<Runnable | ''>('');
+  const [language, setLanguage] = useState<Runnable | 'latex' | ''>('');
   const [volumeKind, setVolumeKind] = useState<OmiVolumeKind | null>(null);
   const [publicationKind, setPublicationKind] = useState<PublicationKind>('volume');
   const [title, setTitle] = useState('');
@@ -109,8 +109,9 @@ export function NewDocumentActions({
         onSubmit={event => { event.preventDefault(); createProject(); }}>
         <label>{project.name}<input required maxLength={256} value={name} onChange={event => setName(event.target.value)} /></label>
         <label>{project.notes}<textarea rows={3} maxLength={8192} value={notes} onChange={event => setNotes(event.target.value)} /></label>
-        <label>{project.starter}<select value={language} onChange={event => setLanguage(event.target.value as Runnable | '')}>
+        <label>{project.starter}<select value={language} onChange={event => setLanguage(event.target.value as Runnable | 'latex' | '')}>
           <option value="">{project.none}</option>
+          <option value="latex">{languageNames.latex}</option>
           {runnable.map(id => <option key={id} value={id}>{languageNames[id]}</option>)}
         </select></label>
         <div className="omi-new-publication-form-actions">

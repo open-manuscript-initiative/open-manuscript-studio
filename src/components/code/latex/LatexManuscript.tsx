@@ -1,0 +1,338 @@
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
+import { EditorView, keymap, lineNumbers, highlightActiveLine } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { searchKeymap } from '@codemirror/search';
+import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import type { Node } from '@tiptap/pm/model';
+import { useStudioStore } from '../../../app/useStudioStore';
+import { useFormattingStore } from '../../../editor/useFormattingEditor';
+import { isExplicitAcceptanceMutationBlocked } from '../../../editor/publicationEditorActivity';
+import { importSource, updateSource } from '../../../editor/latexSource';
+import { isLatexArchive, packLatex, unpackLatex } from '../../../services/latexArchive';
+import { MAX_OMI_IMPORT_BYTES } from '../../../model/omiContainerLimits';
+import { decodeDataUrl, sha256Hex } from '../../../model/assets';
+import { LatexError, latexTransaction, planLatex, projectLatex } from '../../../editor/latexManuscript';
+import { codeEditorCopy } from '../../../i18n/codeEditor';
+import { latexCopy } from '../../../i18n/latex';
+import { saveExportBlob, saveExportText } from '../../../services/exportFileDelivery';
+import { tableMergeLayout, parseTableCellContent } from '../../../model/tableLayout';
+import { renderLatexMath } from '../../../model/equationRendering';
+import { ToolchainPanel } from '../ToolchainPanel';
+import type { Pairing } from '../runtime/toolchain';
+import { activeSharedResults } from '../beforePublication';
+import { sharedWritable } from '../sharedResults';
+import { syntax } from '../codeLanguages';
+import { completions } from '../checks/complete';
+import './latex.css';
+
+function capture(id: string) {
+  const editor = useFormattingStore.getState().target?.editor;
+  if (!editor || editor.isDestroyed) return;
+  const shared = activeSharedResults(id);
+  const doc = editor.state.doc;
+  const annotations = useStudioStore.getState().manuscript.annotations;
+  // A checkpoint can clone annotation records without editing their text.
+  // Compare the projected content and visibility when references change.
+  function sameNotes(next: typeof annotations) {
+    return next === annotations || (next.length === annotations.length && next.every((note, i) => {
+      const previous = annotations[i]!;
+      return note === previous || (note.id === previous.id && note.body === previous.body &&
+        note.type === previous.type && note.renderingHint === previous.renderingHint && !!note.visibility === !!previous.visibility);
+    }));
+  }
+  function current() {
+    const target = useFormattingStore.getState().target;
+    const state = useStudioStore.getState();
+    return !!editor && !editor.isDestroyed && editor.isEditable && editor.view.dom.isConnected &&
+      !editor.view.dom.closest('[hidden], [inert]') && editor.state.doc === doc && state.hasOpenDocument &&
+      sameNotes(state.manuscript.annotations) && state.manuscript.id === id && state.manuscript.documentStructure?.kind !== 'project' &&
+      !isExplicitAcceptanceMutationBlocked(id) && target?.editor === editor && !!target.canEditCode?.() &&
+      shared === activeSharedResults(id) && (!shared || sharedWritable(shared));
+  }
+  if (!current()) return;
+  try {
+    const base = projectLatex(doc, annotations);
+    return { base, editor, current, subscribe(notify: () => void) {
+      editor.on('transaction', notify);
+      editor.on('destroy', notify);
+      const stop = [useFormattingStore.subscribe(notify), useStudioStore.subscribe(notify)];
+      return () => {
+        editor.off('transaction', notify); editor.off('destroy', notify);
+        stop.forEach(dispose => dispose());
+      };
+    } };
+  } catch { return; }
+}
+
+function Block({ node }: { node: Node }) {
+  const visual = node.attrs.omiVisual;
+  if (visual?.kind === 'equation' && visual.notation === 'latex') {
+    const math = renderLatexMath(visual.source);
+    return math.error ? <code>{visual.source}</code> : <div dangerouslySetInnerHTML={{ __html: math.mathml }} />;
+  }
+  if (visual?.kind === 'table' || visual?.kind === 'chart') {
+    const layout = tableMergeLayout(visual.cells, visual.cellMerges, visual.headerRows);
+    return <table>
+      <caption>{visual.caption ?? visual.title}</caption><tbody>
+        {(visual.cells as string[][]).slice(0, 100).map((cells, i) => <tr key={i}>
+          {cells.slice(0, 50).map((value, j) => {
+            const key = i + ':' + j;
+            const merge = layout.at(i, j);
+            if (merge && (merge.row !== i || merge.column !== j)) return null;
+            const Cell = i < visual.headerRows ? 'th' : 'td';
+            const rich = parseTableCellContent(visual.cellContent?.[key]);
+            const runs = rich?.content?.length === 1 && rich.content[0]?.type === 'paragraph' ? rich.content[0].content : null;
+            return <Cell key={j} rowSpan={merge?.rowSpan} colSpan={merge?.colSpan}
+              style={{ textAlign: visual.cellFormats?.[key]?.horizontalAlign }}>
+              {runs?.length && runs.every(run => run.type === 'text') ? runs.map((run, k) =>
+                <span key={k} style={{ fontWeight: run.marks?.some(m => m.type === 'bold') ? 'bold' : undefined,
+                  fontStyle: run.marks?.some(m => m.type === 'italic') ? 'italic' : undefined }}>{run.text}</span>) : value}
+            </Cell>;
+          })}
+        </tr>)}
+      </tbody></table>;
+  }
+  if (visual?.kind === 'image') return <figure>{visual.alt}<figcaption>{visual.caption}</figcaption></figure>;
+  if (node.type.name === 'codeBlock' && !node.attrs.omiHideFromPublication) return <pre>{node.textContent}</pre>;
+  if (['blockquote', 'bulletList', 'orderedList'].includes(node.type.name)) {
+    const List = node.type.name === 'blockquote' ? 'blockquote' : node.type.name === 'orderedList' ? 'ol' : 'ul';
+    return <List>{node.content.content.map((item, i) => List === 'blockquote' ? <Block key={i} node={item} /> :
+      <li key={i}>{item.content.content.map((child, j) => <Block key={j} node={child} />)}</li>)}</List>;
+  }
+  if (node.type.name !== 'heading' && node.type.name !== 'paragraph') return <small>◆ {visual?.kind ?? node.type.name}</small>;
+  const items = node.content.content.map((child, i) => {
+    const marks = child.marks.map(m => m.type.name);
+    if (marks.includes('omiInlineMath')) {
+      const math = renderLatexMath(child.textContent);
+      if (!math.error) return <span key={i} dangerouslySetInnerHTML={{ __html: math.mathml.replace('display="block"', 'display="inline"') }} />;
+    }
+    return <span key={i} style={{ fontWeight: marks.includes('bold') ? 'bold' : undefined,
+      fontStyle: marks.includes('italic') ? 'italic' : undefined,
+      textDecoration: marks.includes('underline') || marks.includes('omiUnderline') ? 'underline' : marks.includes('strike') ? 'line-through' : undefined,
+      verticalAlign: marks.includes('omiSuperscript') ? 'super' : marks.includes('omiSubscript') ? 'sub' : undefined,
+      fontVariant: marks.includes('omiSmallCaps') ? 'small-caps' : undefined,
+      fontFamily: marks.includes('code') ? 'monospace' : undefined }}>{child.textContent || child.attrs.label || '◆'}</span>;
+  });
+  return node.type.name === 'heading' ? <h3>{items}</h3> : <p>{items}</p>;
+}
+
+type Props = { id: string; lang: string; close: () => void };
+type Session = NonNullable<ReturnType<typeof capture>>;
+function Source({ session, id: editorId, lang, close, reload }: Props & { session: Session; reload: () => void }) {
+  const { base, editor } = session;
+  const copy = latexCopy(lang);
+  const code = codeEditorCopy(lang);
+  const current = useSyncExternalStore(session.subscribe, session.current);
+  const [source, update] = useState(base.source);
+  const [incoming, review] = useState<{ value: string; data: ReturnType<typeof importSource> }>();
+  const [busy, setBusy] = useState(false);
+  const archives = useMemo(() => base.blocks.flatMap(({ node }, i) =>
+    node.type.name === 'codeBlock' && node.attrs.omiLatexMap ? [i] : []), [base]);
+  const [error, showError] = useState('');
+  const [pairing, pair] = useState<Pairing>();
+  const [lsp, enableLsp] = useState(false);
+  const [pdf, showPdf] = useState(false);
+  const parent = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const modal = useRef<HTMLDialogElement>(null);
+  const files = useMemo(() => [{ name: 'manuscript.tex', language: 'latex' as const, id: 'main', source }], [source]);
+  const latexImages = useMemo(() => {
+    if (!pairing || !pdf) return [];
+    const images: File[] = [];
+    let budget = 3 * 1024 * 1024;
+    for (const [i, block] of base.blocks.entries()) {
+      const image = block.node.attrs.omiVisual;
+      if (image?.kind !== 'image' || !['image/png', 'image/jpeg'].includes(image.mediaType) ||
+          typeof image.src !== 'string' || !image.src.startsWith('data:')) continue;
+      if (image.src.length > 4 * budget + 256 || images.length === 32) return [];
+      const data = decodeDataUrl(image.src);
+      if (!data || data.mediaType !== image.mediaType || data.bytes.length > budget) return [];
+      budget -= data.bytes.length;
+      const name = 'omi-figure-' + (i + 1) + (data.mediaType === 'image/jpeg' ? '.jpg' : '.png');
+      images.push(new File([Uint8Array.from(data.bytes)], name, { type: data.mediaType }));
+    }
+    return images;
+  }, [base, pairing, pdf]);
+  const tools = useMemo(() => pairing && { files, pairing, lsp }, [pairing, files, lsp]);
+  const paired = useRef(tools);
+  useLayoutEffect(() => { paired.current = tools; }, [tools]);
+  const preview = useMemo(() => {
+    try { return { plan: planLatex(base, source) }; }
+    catch (e) { return { error: copy.invalid + (e instanceof LatexError && e.block ? ' · ' + e.block : '') }; }
+  }, [base, source, copy]);
+  const changed = new Map(preview.plan?.changes.map(change => [change.pos, change.nodes]));
+  const locked = base.blocks.filter(block => block.locked).length;
+  useLayoutEffect(() => {
+    const dialog = modal.current!;
+    dialog.showModal();
+    const cm = new EditorView({
+      parent: parent.current!, doc: base.source,
+      extensions: [history(), lineNumbers(), highlightActiveLine(), bracketMatching(), closeBrackets(),
+        syntax('latex'), syntaxHighlighting(defaultHighlightStyle), EditorView.lineWrapping,
+        completions('latex', [], 'manuscript.tex', true, () => paired.current), EditorView.contentAttributes.of({ 'aria-label': copy.source }),
+        keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+        EditorView.updateListener.of(u => { if (u.docChanged) { update(u.state.doc.toString()); showError(''); } })],
+    });
+    view.current = cm;
+    cm.focus();
+    return () => { view.current = null; cm.destroy(); dialog.close(); };
+  }, [base, copy]);
+  function discard() { return base.source === view.current?.state.doc.toString() || window.confirm(copy.discard); }
+  function exit() { if (discard()) close(); }
+  function go(offset: number) {
+    const cm = view.current;
+    cm?.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: 'center' }) });
+    cm?.focus();
+  }
+  function apply() {
+    const plan = incoming?.data.plan ?? preview.plan;
+    if (!session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
+    if (plan.visual && !useFormattingStore.getState().target?.canEditVisualBlocks?.()) return showError(copy.unavailable);
+    try {
+      const tr = latexTransaction(editor.state, base, plan);
+      if (!tr) return showError(copy.stale);
+      editor.view.dispatch(tr);
+      if (editor.state.doc === base.doc) return showError(copy.stale);
+      close(); editor.commands.focus();
+    } catch { showError(copy.invalid); }
+  }
+  function linkDigest() {
+    return sha256Hex(new TextEncoder().encode(JSON.stringify([editorId, base.source])));
+  }
+  async function saveDraft() {
+    try {
+      await saveExportText('% OMI-LINK/1 ' + await linkDigest() + '\n' + source, 'manuscript.tex', 'text/x-tex');
+    } catch { showError(copy.error); }
+  }
+  async function backup() {
+    if (!useStudioStore.getState().manuscript.title.trim()) return showError(copy.titleRequired);
+    if (!session.current() || view.current?.state.doc.toString() !== base.source || !window.confirm(copy.warning)) return;
+    setBusy(true);
+    try {
+      useStudioStore.getState().checkpoint('export');
+      const snapshot = useStudioStore.getState().manuscript;
+      const { buildOmiContainer } = await import('../../../services/omiContainer');
+      const { inspectOmiContainer } = await import('../../../services/omiContainerImport');
+      const result = await buildOmiContainer(snapshot);
+      if (!result.validForExport) throw Error(result.diagnostics.filter(d => d.severity === 'error').map(d => d.message).join(' '));
+      const checked = await inspectOmiContainer(result.bytes);
+      if (!checked.validForImport || checked.manuscript?.id !== snapshot.id) {
+        throw Error(checked.diagnostics.filter(d => d.severity === 'error').map(d => d.message).join(' '));
+      }
+      const blob = await packLatex(base.source, result.bytes);
+      if (!session.current() || useStudioStore.getState().manuscript !== snapshot ||
+          view.current?.state.doc.toString() !== base.source) return showError(copy.stale);
+      await saveExportBlob(blob, 'manuscript.omi.tex');
+    } catch (e) { showError(copy.error + (e instanceof Error ? ' ' + e.message.slice(0, 512) : '')); }
+    finally { setBusy(false); }
+  }
+  async function saveLinked(index: number, original: boolean) {
+    try {
+      const value = original ? base.blocks[index]!.node.textContent : updateSource(base, index);
+      await saveExportText(value, original ? 'original.tex' : 'updated.tex', 'text/x-tex');
+    } catch { showError(copy.conflict); }
+  }
+  async function append(file: File) {
+    const cm = view.current;
+    if (!cm || !discard()) return;
+    const doc = cm.state.doc;
+    showError(''); setBusy(true);
+    try {
+      if (file.size > MAX_OMI_IMPORT_BYTES) throw Error();
+      const portable = isLatexArchive(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
+      if (!portable && file.size > 2 * 1024 * 1024 + 128) throw Error();
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const archive = isLatexArchive(bytes) ? await unpackLatex(bytes) : undefined;
+      const saved = archive && await (await import('../../../services/omiContainerImport')).inspectOmiContainer(archive.bytes);
+      if (saved && !saved.validForImport) throw Error();
+      if (archive && (saved?.manuscript?.id !== editorId ||
+          archive.originalDigest !== await sha256Hex(new TextEncoder().encode(base.source)))) {
+        if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);
+        if (window.confirm(copy.restore)) await saveExportBlob(new Blob([archive.bytes]), 'restored.omi');
+        return showError(copy.conflict);
+      }
+      if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);
+      showPdf(false);
+      if (archive) {
+        planLatex(base, archive.source);
+        cm.dispatch({ changes: { from: 0, to: doc.length, insert: archive.source } });
+      } else {
+        const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+        if (value.startsWith('% OMI-LINK/1 ')) {
+          const linked = value.replace(/\r\n?/g, '\n');
+          const header = '% OMI-LINK/1 ' + await linkDigest() + '\n';
+          if (!linked.startsWith(header)) return showError(copy.conflict);
+          if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);
+          const insert = linked.slice(header.length);
+          planLatex(base, insert);
+          cm.dispatch({ changes: { from: 0, to: doc.length, insert } });
+        } else review({ value, data: importSource(base, value) });
+      }
+    } catch (e) { showError(e instanceof LatexError ? copy.invalid : copy.error); }
+    finally { setBusy(false); }
+  }
+  return <dialog ref={modal} className="omi-tex" aria-label={copy.title} onCancel={e => { e.preventDefault(); exit(); }}>
+    <header>
+      <strong>{copy.title}</strong>
+      <input hidden ref={input} type="file" accept=".tex" onChange={e => {
+        const file = e.target.files?.[0]; e.target.value = ''; if (file) void append(file);
+      }} />
+      <button type="button" disabled={!current || busy} onClick={() => incoming ? review(undefined) : input.current?.click()}>{incoming ? copy.cancel : copy.import}</button>
+      {!incoming && <><button type="button" disabled={busy || !current || base.source !== source}
+        title={copy.warning} onClick={() => void backup()}>{copy.backup}</button>
+      <button type="button" onClick={() => void saveDraft()}>{code.save}</button>
+      <button type="button" aria-pressed={pdf} onClick={() => showPdf(!pdf)}>{pdf ? copy.preview : copy.tools}</button></>}
+      <button type="button" className="apply" disabled={!current || busy || (!incoming && (!changed.size || !!preview.error))} onClick={apply}>{copy.apply}</button>
+      <button type="button" onClick={exit}>{code.close}</button>
+    </header>
+    <div className="tex-help">{incoming ? copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>
+    {!incoming && archives.length > 0 && <div className="tex-help tex-files">{archives.map((i, j) => <span key={i}>
+      {j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{copy.original}</button>
+      <button type="button" disabled={!current || base.source !== source} onClick={() => void saveLinked(i, false)}>{copy.updated}</button>
+    </span>)}</div>}
+    {!current && <div role="alert">{copy.stale} <button type="button" onClick={() => { if (discard()) reload(); }}>{copy.reload}</button></div>}
+    {(error || (!incoming && preview.error)) && <div role="alert">{error || preview.error}</div>}
+    <div className="tex-panes">
+      <div ref={parent} hidden={!!incoming} className="tex-code" />
+      {incoming && <pre className="tex-code">{incoming.value}</pre>}
+      <aside>
+        {incoming ? <><strong>{copy.preview}</strong><p role="status">{copy.protected} · {incoming.data.protectedCount}</p>
+          {!!incoming.data.stats.definitions && <details>
+            <summary>{copy.definitions} · {incoming.data.stats.definitions} · {copy.expansions} · {incoming.data.stats.calls}</summary>
+            <code>{incoming.data.stats.names.join(', ')}</code>
+          </details>}
+          {!!incoming.data.issues.length && <details>
+            <summary>{copy.unresolved}</summary>
+            <ul>{incoming.data.issues.slice(0, 100).map(({ line, reason }, i) =>
+              <li key={i}>{copy.line} {line} · {reason === 'limit' ? copy.limit : copy.unknown}</li>)}</ul>
+          </details>}
+          {incoming.data.nodes.map((node, i) => <Block key={i} node={node} />)}</> :
+          pdf ? <ToolchainPanel latexImages={latexImages} liveLatex tools={tools} navigation={null} lang={lang} files={files} pair={value => { pair(value); enableLsp(false); }} selected={new Set()}
+          busy={!current} include={() => {}} remember={() => {}} enable={enableLsp}
+          cursor={() => view.current?.state.selection.main.head ?? 0} go={(_, offset) => go(offset)} /> :
+          <><strong>{copy.preview}</strong><div role="status">{copy.changes} · {changed.size}</div>
+            {!preview.error && base.blocks.map(({ node, pos }, i) => <div key={pos} className="tex-block" data-change={changed.has(pos)}>
+              <button type="button" onClick={() => {
+                const from = source.indexOf('% OMI:' + (i + 1) + '\n');
+                if (from >= 0) go(source.indexOf('\n', from) + 1);
+              }}>{i + 1}</button>
+              <div>{(changed.get(pos) ?? [node]).map((value, j) => <Block key={j} node={value} />)}</div>
+            </div>)}</>}
+      </aside>
+    </div>
+  </dialog>;
+}
+
+export default function LatexManuscript(props: Props) {
+  const [session, setSession] = useState(() => capture(props.id));
+  const [version, bump] = useState(0);
+  function reload() { setSession(capture(props.id)); bump(n => n + 1); }
+  return createPortal(session ? <Source {...props} key={version} session={session} reload={reload} /> :
+    <dialog className="omi-tex unavailable" ref={el => { if (el && !el.open) el.showModal(); }} onCancel={props.close}>
+      <p>{latexCopy(props.lang).unavailable}</p>
+      <button type="button" onClick={props.close}>{codeEditorCopy(props.lang).close}</button>
+    </dialog>, document.body);
+}

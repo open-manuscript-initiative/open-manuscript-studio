@@ -1,6 +1,6 @@
 import { useCodeEditor } from './code/useCodeEditor';
 import { Check, CodeXml, ChevronDown, FilePenLine, LayoutTemplate, Printer, SpellCheck } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from '../i18n';
 import { getWorkspaceSwitcherCopy } from '../i18n/workspaceSwitcher';
 import { workspaceIds, workspaceRegistry, type WorkspaceId } from '../workspace/registry';
@@ -8,6 +8,9 @@ import { useStudioStore } from '../app/useStudioStore';
 import { WorkspacePrintPreview } from './WorkspacePrintPreview';
 import '../styles/workspace-switcher.css';
 
+import { latexCopy } from '../i18n/latex';
+
+const LatexManuscript = lazy(() => import('./code/latex/LatexManuscript'));
 const icons = { 'file-pen-line': FilePenLine, 'spell-check': SpellCheck, 'layout-template': LayoutTemplate } as const;
 
 interface WorkspaceSwitcherProps {
@@ -31,9 +34,10 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
   const initialIndex = useRef(0);
   const [open, setOpen] = useState(false);
   const documentId = useStudioStore(state => state.hasOpenDocument ? state.manuscript.id : null);
+  const [latexId, openLatex] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [enteringFullscreen, setEnteringFullscreen] = useState(false);
-  useEffect(() => { setPreviewId(null); }, [documentId]);
+  useEffect(() => { setPreviewId(null); openLatex(null); }, [documentId]);
   const fullscreenRequest = useRef<Promise<void> | null>(null);
   useEffect(() => {
     const request = fullscreenRequest.current;
@@ -51,7 +55,8 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
       }).catch(() => {});
     };
   }, [previewId]);
-  const itemCount = workspaceIds.length + 2;
+  const canLink = useStudioStore(state => state.manuscript.documentStructure?.kind !== 'project') && active === 'manuscript';
+  const itemCount = workspaceIds.length + (canLink ? 3 : 2);
   const ActiveIcon = icons[workspaceRegistry[active].icon];
 
   const openMenu = (index = workspaceIds.indexOf(active)) => {
@@ -173,8 +178,16 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
             onClick={() => { closeMenu(true); code.openCode(); }}>
             <CodeXml size={17} aria-hidden="true" /><span>{code.label}</span>
           </button>
+          {canLink && <button type="button" role="menuitem" tabIndex={-1}
+            ref={element => { itemRefs.current[workspaceIds.length + 2] = element; }}
+            onKeyDown={event => handleItemKey(event, workspaceIds.length + 2)}
+            onClick={() => { closeMenu(true); openLatex(documentId); }}>
+            <FilePenLine size={17} aria-hidden="true" /><span>{latexCopy(locale).title}</span>
+          </button>}
         </div>
       ) : null}
+      {latexId && latexId === documentId && <Suspense fallback={null}><LatexManuscript id={latexId}
+        lang={locale} close={() => openLatex(null)} /></Suspense>}
       {code.dialog}
       {previewId && previewId === documentId && !enteringFullscreen &&
         <WorkspacePrintPreview title={copy.printPreview} onClose={() => setPreviewId(null)} />}

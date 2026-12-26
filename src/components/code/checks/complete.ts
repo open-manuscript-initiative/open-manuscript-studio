@@ -35,7 +35,8 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
       file.name === files[i]?.name && file.language === files[i]?.language);
   }
   const web: CompletionSource = async context => {
-    if (!context.explicit && !context.matchBefore(/[\p{ID_Continue}./#-]$/u)) return null;
+    if (!context.explicit && language === 'latex' && !context.matchBefore(/[\\{,\p{ID_Continue}:.@-]$/u)) return null;
+    if (!context.explicit && language !== 'latex' && !context.matchBefore(/[\p{ID_Continue}./#-]$/u)) return null;
     const files = filesFor(context.state);
     if (!withinBudget(files)) return null;
     const controller = new AbortController();
@@ -45,12 +46,28 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
       const result = await session.webCompletion({ files, position: context.pos, mode: 'complete' }, controller.signal);
       if (context.aborted) return null;
       if (!result) return base(context);
-      if (!result.options.length) return null;
       const { from, to } = result;
+      const tools = language === 'latex' && context.explicit ? local?.() : undefined;
+      // Only explicit requests can leave the browser. Keep the token range
+      // from our parser and accept no edits or snippets from a language server.
+      const extra = tools?.lsp && tools.pairing.servers.includes('latex') &&
+        tools.files[0]?.source === files[0]?.source
+        ? await completeTools(tools, context.pos, controller.signal).catch(() => []) : [];
+      if (context.aborted || (tools && local?.() !== tools)) return null;
+      const detail = new Map<string, string>();
+      const known = new Set(result.options.map(option => option.label));
+      for (const item of extra) {
+        const label = item.apply.startsWith('\\') ? item.apply.slice(1) : item.apply;
+        if (known.has(label) || !/^[\p{L}\p{M}\p{N}_:./*+@-]{1,200}$/u.test(label)) continue;
+        detail.set(label, 'TexLab · ' + item.detail);
+        known.add(label);
+        result.options.push({ label, index: 0 });
+      }
+      if (!result.options.length) return null;
       const options: Completion[] = result.options.map(({ label, index }) => ({
-        label, detail: files[index]!.name, boost: 30, type: 'text',
+        label, detail: detail.get(label) ?? files[index]!.name, boost: 30, type: 'text',
         apply(view) {
-          if (view.state.doc !== context.state.doc || !unchanged(view.state, files)) return;
+          if (view.state.doc !== context.state.doc || !unchanged(view.state, files) || (tools && local?.() !== tools)) return;
           view.dispatch({ changes: { from, to, insert: label }, selection: { anchor: from + label.length },
             annotations: isolateHistory.of('full'), userEvent: 'input.complete' });
         },
@@ -110,7 +127,7 @@ export function completions(language: CodeLanguage, siblings: ProjectFile[] | ((
   };
   const suggest: CompletionSource = async context => {
     if (!automatic && !context.explicit) return null;
-    if (language === 'html' || language === 'css') return web(context);
+    if (language === 'html' || language === 'css' || language === 'latex') return web(context);
     const runtime = runtimeCompletion(context, language, measured);
     let result = await base(context);
     if (context.aborted) return null;

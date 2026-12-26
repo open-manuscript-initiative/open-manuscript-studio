@@ -8,6 +8,7 @@ import { analyze, combine, installed } from './project-lsp/compiler.mjs';
 import { planRename } from './rename.mjs';
 import { renameLanguages } from './project-lsp/rename.mjs';
 import { importLanguages } from './importNames.mjs';
+import { compileLatex, engines } from './latex.mjs';
 import { inspect } from './lsp.mjs';
 
 const servers = JSON.parse(readFileSync(new URL('servers.json', import.meta.url), 'utf8'));
@@ -51,7 +52,7 @@ function command(program, args, cwd, stderrOnly = false) {
 
 export async function guest(job, root) {
   if (job.action === 'probe') return {
-    version: 1, servers: Object.keys(servers), compilers,
+    version: 1, latex: engines, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
     typePackages: true, references: true, importLanguages,
     renameServers: renameLanguages.filter(id => Object.hasOwn(servers, id) &&
@@ -78,6 +79,7 @@ async function processJob(job, root) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, files[i].source, { flag: 'wx' });
   }
+  if (job.action === 'latex') return compileLatex(job, root);
   const entry = paths[0];
   if (language === 'go') prepareGo(root, files);
   if (job.action === 'imports' && importLanguages.includes(language)) {

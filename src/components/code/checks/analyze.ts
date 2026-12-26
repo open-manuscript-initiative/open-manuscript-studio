@@ -1,3 +1,4 @@
+import { latexIssues } from '../latex/language';
 import { parseR, RSyntaxError } from './rSyntax';
 import { checkPythonTypes } from './pythonSymbols';
 import { sqlIncludes } from './sqlIncludes';
@@ -161,6 +162,7 @@ export function analyze({ language, source, pythonTypes = true }: CheckInput, co
             add(error.at === source.length ? 'incomplete' : 'syntax', error.at);
           }
           break;
+        case 'latex': for (const at of latexIssues(source)) add('syntax', at); break;
         case 'lua': checkLua(source, add, collect); break;
         case 'sql': {
           if (collect) sqlIncludes(source, collect);

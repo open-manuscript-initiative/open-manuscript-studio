@@ -398,6 +398,7 @@ const OmiCodePublication = Extension.create({
     return [{
       types: ['codeBlock'],
       attributes: {
+        omiLatexMap: { default: null, rendered: false, parseHTML: () => null },
         omiSourceName: { default: null, rendered: false, parseHTML: () => null },
         omiHideFromPublication: {
           default: null,
@@ -410,7 +411,18 @@ const OmiCodePublication = Extension.create({
   },
 });
 
+// Keep mathematical source editable as ordinary text in authoring surfaces.
+// Adjacent expressions need distinct marks so ProseMirror cannot join them.
+const OmiInlineMath = Mark.create({
+  name: 'omiInlineMath',
+  inclusive: false,
+  excludes: '_',
+  addAttributes() { return { index: { default: 0, rendered: false } }; },
+  renderHTML() { return ['span', { 'data-omi-inline-math': 'true', dir: 'ltr' }, 0]; },
+});
+
 export const OMI_RICH_TEXT_EXTENSIONS = [
+  OmiInlineMath,
   OmiCodePublication,
   OmiManuscriptBoundaryEditingExtension,
   OmiManuscriptSelectionExtension,
@@ -438,6 +450,7 @@ export const OMI_RICH_TEXT_EXTENSIONS = [
  * therefore stay out of this extension set.
  */
 export const OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS = [
+  OmiInlineMath,
   OmiCodePublication,
   OmiLinkExtension,
   OmiSuperscriptExtension,

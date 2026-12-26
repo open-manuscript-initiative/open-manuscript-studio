@@ -1,3 +1,4 @@
+import { latexSymbols, latexIssues } from '../src/components/code/latex/language.ts';
 import { formatBlocks } from '../src/components/code/checks/formatBlocks.ts';
 import { canFormat } from '../src/components/code/checks/format.ts';
 import { canFix } from '../src/components/code/checks/editingModes.ts';
@@ -48,6 +49,7 @@ const examples: Record<SyntaxLanguage, [string, string]> = {
   xml: ['<a></a>', '<a>'],
   yaml: ['key: [one, two]', 'key: [one, two'],
   html: ['<div></div>', '<div></span>'],
+  latex: ['\\begin{document}\\section{A}\\end{document}', '\\begin{itemize}\\end{enumerate}'],
   css: ['.a { color: red; }', '.a { color: red;'],
   php: ['<?php echo 2;', '$a = ;'],
   java: ['class Main {}', 'class A { int n = ; }'],
@@ -1835,4 +1837,29 @@ test('web project rejects out of bounds ranges, invalid suggestions and oversize
     { options: [{ label: 'note', index: 12 }] }]) assert.equal(readWebOptions({ ...result, ...change }, request), undefined);
   assert.equal(webSymbols({ ...request, position: -1 }), undefined);
   assert.equal(webQuery(['a.html', '<p class="n|">' + 'x'.repeat(checkLimit)]).result, undefined);
+});
+
+test('LaTeX completion and navigation cover references, BibTeX, macros and files', () => {
+  const query = (source: string, mode: 'complete' | 'definition' | 'references' = 'complete') => {
+    const position = source.indexOf('|');
+    const { files } = project(['main.tex', source.split('|').join('')],
+      ['part.tex', '% \\label{sec:hidden}\n\\section{Test}\\label{sec:abc}\n\\newcommand{\\myName}{Joe}'],
+      ['refs.bib', '@article{Kiss:2026, title={A}}']);
+    const request = { mode, files, position };
+    const value = latexSymbols(request);
+    if (mode === 'complete') return readWebOptions(value, request)?.options.map(item => item.label);
+    return value && 'hits' in value ? value.hits.map(hit => [hit.index, files[hit.index]!.source.slice(hit.from, hit.to)]) : [];
+  };
+  assert.deepEqual(query('\\ref{sec:|}'), ['sec:abc']);
+  assert.deepEqual(query('\\cite[p. 2]{author,Ki|}'), ['Kiss:2026']);
+  assert.deepEqual(query('\\myN|'), ['myName']);
+  assert.deepEqual(query('\\NewDocumentCommand{\\writer}{m}{#1} \\writ|er{X}', 'definition'), [[0, 'writer']]);
+  assert.deepEqual(query('\\newtheorem{claim}{Claim} \\begin{cl|aim}', 'definition'), [[0, 'claim']]);
+  assert.deepEqual(query('\\input{pa|}'), ['part.tex']);
+  assert.deepEqual(query('\\ref{sec:a|bc}', 'definition'), [[1, 'sec:abc']]);
+  assert.deepEqual(query('\\label{new|} \\eqref{new}', 'references'), [[0, 'new']]);
+  assert.deepEqual(query('\\cite{Kiss:2|026}', 'definition'), [[2, 'Kiss:2026']]);
+  assert.equal(query('% \\ref{sec:|}'), undefined);
+  assert.deepEqual(latexIssues('\\verb|{{| % }\n\\begin{verbatim}{\\end{verbatim}\\%\\{'), []);
+  assert.ok(latexIssues('\\begin{equation}x\\end{align}').length);
 });

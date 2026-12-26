@@ -245,3 +245,31 @@ The bridge accepts up to two concurrent jobs. Each uses the pinned local image I
 Install a trusted stdio LSP server in the Dockerfile before the USER instruction. Register its executable and fixed arguments under an existing Studio language ID in `servers.json`. The value `"project"` selects the bundled project server for supported languages. An explicit command replaces the entire bundled analysis for that language, including any compiler or Pyright integration.
 
 Rebuild, restart and pair again. The server must support UTF-16 positions. Studio opens a fresh workspace for each request and only accepts plain completion text, hover text, selected-file locations and diagnostics. Studio ignores commands and workspace edits. Adding a server does not enable execution for that language.
+
+## LaTeX projects and linked manuscripts
+
+Rebuild the image, restart the bridge and pair again using the steps above. The smoke suite also checks TexLab navigation and multi-file PDF generation with pdfLaTeX, XeLaTeX and LuaLaTeX. The browser editor and the linked manuscript preview work without pairing.
+
+Choose the main `.tex` file and select the needed `.tex`, `.bib`, `.cls`, `.sty`, `.bst`, `.tikz`, `.csv` or `.dat` files. The project panel can attach up to 32 PNG, JPEG or PDF figures (3 MiB combined) by basename for this session. They are separate from saved project sources. Check the displayed inputs before compiling. Only compile trusted material. The tools run TeX in the same disposable offline container as other code tools with shell escape disabled. LuaLaTeX can execute Lua inside that container. There is no package installation at compile time.
+
+The guest runs two passes and a third when indicated, choosing Biber for a generated `.bcf` or BibTeX for bibliography data in the main auxiliary file. Project build scripts are ignored. The bridge allows 45 seconds for the job. The existing text limits apply (256 files, 256 KiB per file, 4 MiB total). The serialized request including base64 figures must fit in 6 MiB. PDF output is limited to 6 MiB. SyncTeX provides approximate page and source line navigation for selected inputs. Rebuild after edits to refresh the PDF.
+
+In **Workspace → LaTeX source** the editable projection covers the active manuscript editor. It has a fixed preamble and preserves unsupported nodes in the original document. Protected block placeholders are omitted from the compiled PDF. Use a LaTeX project to retain arbitrary source files and custom macros.
+
+### Manuscript round trips
+
+**Save file** writes a linked draft with a comment identifying its base projection. Use **Open .tex** in the same manuscript to review external edits. The editor checks the linked source and manuscript identity and refuses to apply a stale draft.
+
+**Save .omi.tex** requires a titled manuscript with the current source edits applied. It adds a checksum-protected native OMI container after `\end{document}`. Use the normal document picker to recover an unchanged archive. Use the linked editor to review external changes against the matching base. If the base differs, extract the original OMI package first. The archive is unencrypted and can contain private notes, other studies, complete history and binary assets. Share only with trusted recipients. The linked editor keeps this archive out of language server requests and PDF jobs. Including local PNG and JPEG figures in PDF jobs requires a separate opt-in.
+
+**Open .tex** also accepts ordinary UTF-8 input up to 2 MiB. Applying an import adds supported blocks and a publication-hidden source block. **Stored .tex** saves that source, including its original line endings and BOM. **Updated .tex** substitutes only changed mapped blocks. An edit within such a block can normalize formatting and whitespace in that block. Direct edits to the stored copy or ambiguous changes to the mapped block sequence can prevent regeneration. Unknown macros and their surrounding paragraphs may stay entirely in the stored source. Referenced files must be kept separately.
+
+### Static interpretation of ordinary LaTeX input
+
+The manuscript importer runs in the browser without a paired service. It resolves top-level declarations in source order, including simple `\def` and `\gdef` parameters, LaTeX command and environment definitions, theorem titles, math operators and the `m`, `s`, `o` and `O{default}` subset of document command and environment signatures. It can select branches based on the presence of a star or optional argument. It does not evaluate arbitrary conditionals, load packages or read other files.
+
+The preview shows expansion counts and up to 100 source-only diagnostics. Supported projections include nested quotes and lists, inline and aligned math, theorem-like blocks as titled quotes and rectangular `tabular` data with basic alignment, booktabs headers, text emphasis and valid row or column spans. Numbering, labels and layout directives can remain in the original file. Other export formats may present inline math as plain text.
+
+For example, after `\newcommand{\writer}[1]{\textbf{#1}}`, editing the bold name Anna to Judit can change `\writer{Anna}` to `\writer{Judit}` in **Updated .tex**. The importer tries literal edits and replays the derived block against its definitions. A mismatch or ambiguous mapping can prevent export. Use **Stored .tex** to recover the original. Edits to generated wording, formatting, table geometry and conflicting copies of repeated arguments may require changing the source directly.
+
+Static processing has limits of 1,024 declaration attempts, 24 levels of expansion, 16,000 expansion steps and a cumulative work budget of 8,388,608 UTF-16 code units. A limit can leave part or all of a file in the stored source. Only compile trusted material separately.

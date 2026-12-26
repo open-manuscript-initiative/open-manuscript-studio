@@ -8,6 +8,7 @@ import { createAndroidDocumentReceiver } from '../src/services/androidDocumentOp
 import { isWordDocxPackage } from '../src/services/androidOpenedDocumentType.ts';
 import { createStoreZip, textZipEntry } from '../src/services/simpleZip.ts';
 import { serializeOmiJson } from '../src/services/exportOmi.ts';
+import { packLatex } from '../src/services/latexArchive.ts';
 import { buildOmiContainer } from '../src/services/omiContainer.ts';
 import { createAssetMetadata } from '../src/model/assets.ts';
 import { clearMemoryAssetCache, getAssetPayload, putAssetPayload } from '../src/services/assetRepository.ts';
@@ -38,6 +39,15 @@ test('shared local reader round-trips JSON and ZIP while preserving revision ide
   assert.equal(result.isContainer, true);
   assert.equal(result.manuscript.id, withAsset.id);
   assert.equal(result.manuscript.headRevisionId, withAsset.headRevisionId);
+  assert.deepEqual(await getAssetPayload(withAsset.id, asset.id), bytes);
+
+  const tex = await packLatex('\\documentclass{article}\n\\begin{document}\nBody\n\\end{document}', packed.bytes);
+  clearMemoryAssetCache();
+  await assert.rejects(readLocalManuscriptBytes(encode((await tex.text()).replace('Body', 'Edit'))));
+  assert.equal(await getAssetPayload(withAsset.id, asset.id), undefined);
+  const reopened = await readLocalManuscriptBytes(new Uint8Array(await tex.arrayBuffer()));
+  assert.equal(reopened.isContainer, true);
+  assert.deepEqual(reopened.manuscript, result.manuscript);
   assert.deepEqual(await getAssetPayload(withAsset.id, asset.id), bytes);
 });
 

@@ -21,6 +21,7 @@ const DESKTOP_OMI_FILTERS = [
 // The author can explicitly open a valid stage as a new working copy.
 const DESKTOP_OMI_OPEN_FILTERS = [
   ...DESKTOP_OMI_FILTERS,
+  { name: 'OMI LaTeX', extensions: ['tex'] },
   { name: 'Interrupted save (OMI staging file)', extensions: ['tmp'] },
 ];
 

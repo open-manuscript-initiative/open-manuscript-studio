@@ -1,4 +1,5 @@
 {
+  "latex": ["texlab"],
   "c": ["clangd", "-j=2", "--background-index=false", "--clang-tidy=false"],
   "cpp": ["clangd", "-j=2", "--background-index=false", "--clang-tidy=false"],
   "rust": ["rust-analyzer"],
