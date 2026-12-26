@@ -1,4 +1,6 @@
 const en = {
+  definitions: 'Definitions', expansions: 'Expanded calls', unresolved: 'Source-only regions (first 100)',
+  line: 'Line', limit: 'Expansion limit reached', unknown: 'Unsupported or incomplete syntax',
   attach: 'Include local manuscript images in PDF builds',
   titleRequired: 'Enter a document title in the manuscript before saving a complete OMI archive.',
   backup: 'Save .omi.tex', warning: 'Include the whole current manuscript, assets, private notes and revision history in this file? Apply any edits first. Share only with trusted recipients.',
@@ -19,6 +21,8 @@ const en = {
   error: 'Could not load or save this file.', reload: 'Read manuscript again', source: 'Source', tools: 'PDF and local tools',
 };
 const hu: typeof en = {
+  definitions: 'Definíciók', expansions: 'Feloldott hívások', unresolved: 'Csak a forrásban tárolt részek (első 100)',
+  line: 'Forrássor', limit: 'A makrókifejtés elérte a korlátot', unknown: 'Nem támogatott vagy hiányos szerkezet',
   attach: 'A kézirat helyi képeinek csatolása a PDF fordításához',
   titleRequired: 'A teljes OMI-archívum mentéséhez előbb add meg a kézirat címét a címadatoknál.',
   backup: '.omi.tex mentése', warning: 'A fájlba bekerül a teljes aktuális kézirat, a mellékletek, a privát jegyzetek és a verzióelőzmények is. Csak megbízható címzettel oszd meg. Elmented?',
@@ -39,6 +43,8 @@ const hu: typeof en = {
   error: 'A fájl megnyitása vagy mentése sikertelen.', reload: 'Kézirat újraolvasása', source: 'Forrás', tools: 'PDF és helyi eszközök',
 };
 const de: typeof en = {
+  definitions: 'Definitionen', expansions: 'Expandierte Aufrufe', unresolved: 'Nur im Quelltext gespeicherte Teile (erste 100)',
+  line: 'Zeile', limit: 'Grenze der Makroexpansion erreicht', unknown: 'Unbekannte oder unvollständige Syntax',
   attach: 'Lokale Bilder des Manuskripts für PDF einbinden',
   titleRequired: 'Vor dem Speichern des vollständigen OMI-Archivs einen Dokumenttitel eingeben.',
   backup: '.omi.tex speichern', warning: 'Das gesamte aktuelle Manuskript mit Anhängen, privaten Notizen und Versionsverlauf speichern? Nur mit vertrauenswürdigen Personen teilen.',

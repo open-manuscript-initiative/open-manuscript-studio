@@ -17,6 +17,7 @@ import { LatexError, latexTransaction, planLatex, projectLatex } from '../../../
 import { codeEditorCopy } from '../../../i18n/codeEditor';
 import { latexCopy } from '../../../i18n/latex';
 import { saveExportBlob, saveExportText } from '../../../services/exportFileDelivery';
+import { tableMergeLayout, parseTableCellContent } from '../../../model/tableLayout';
 import { renderLatexMath } from '../../../model/equationRendering';
 import { ToolchainPanel } from '../ToolchainPanel';
 import type { Pairing } from '../runtime/toolchain';
@@ -71,22 +72,42 @@ function Block({ node }: { node: Node }) {
     const math = renderLatexMath(visual.source);
     return math.error ? <code>{visual.source}</code> : <div dangerouslySetInnerHTML={{ __html: math.mathml }} />;
   }
-  if (visual?.kind === 'table' || visual?.kind === 'chart') return <table>
-    <caption>{visual.caption ?? visual.title}</caption><tbody>
-      {(visual.cells as string[][]).slice(0, 100).map((cells, i) => <tr key={i}>
-        {cells.slice(0, 50).map((value, j) => <td key={j}>{value}</td>)}
-      </tr>)}
-    </tbody></table>;
+  if (visual?.kind === 'table' || visual?.kind === 'chart') {
+    const layout = tableMergeLayout(visual.cells, visual.cellMerges, visual.headerRows);
+    return <table>
+      <caption>{visual.caption ?? visual.title}</caption><tbody>
+        {(visual.cells as string[][]).slice(0, 100).map((cells, i) => <tr key={i}>
+          {cells.slice(0, 50).map((value, j) => {
+            const key = i + ':' + j;
+            const merge = layout.at(i, j);
+            if (merge && (merge.row !== i || merge.column !== j)) return null;
+            const Cell = i < visual.headerRows ? 'th' : 'td';
+            const rich = parseTableCellContent(visual.cellContent?.[key]);
+            const runs = rich?.content?.length === 1 && rich.content[0]?.type === 'paragraph' ? rich.content[0].content : null;
+            return <Cell key={j} rowSpan={merge?.rowSpan} colSpan={merge?.colSpan}
+              style={{ textAlign: visual.cellFormats?.[key]?.horizontalAlign }}>
+              {runs?.length && runs.every(run => run.type === 'text') ? runs.map((run, k) =>
+                <span key={k} style={{ fontWeight: run.marks?.some(m => m.type === 'bold') ? 'bold' : undefined,
+                  fontStyle: run.marks?.some(m => m.type === 'italic') ? 'italic' : undefined }}>{run.text}</span>) : value}
+            </Cell>;
+          })}
+        </tr>)}
+      </tbody></table>;
+  }
   if (visual?.kind === 'image') return <figure>{visual.alt}<figcaption>{visual.caption}</figcaption></figure>;
   if (node.type.name === 'codeBlock' && !node.attrs.omiHideFromPublication) return <pre>{node.textContent}</pre>;
   if (['blockquote', 'bulletList', 'orderedList'].includes(node.type.name)) {
     const List = node.type.name === 'blockquote' ? 'blockquote' : node.type.name === 'orderedList' ? 'ol' : 'ul';
     return <List>{node.content.content.map((item, i) => List === 'blockquote' ? <Block key={i} node={item} /> :
-      <li key={i}>{item.textContent}</li>)}</List>;
+      <li key={i}>{item.content.content.map((child, j) => <Block key={j} node={child} />)}</li>)}</List>;
   }
   if (node.type.name !== 'heading' && node.type.name !== 'paragraph') return <small>◆ {visual?.kind ?? node.type.name}</small>;
   const items = node.content.content.map((child, i) => {
     const marks = child.marks.map(m => m.type.name);
+    if (marks.includes('omiInlineMath')) {
+      const math = renderLatexMath(child.textContent);
+      if (!math.error) return <span key={i} dangerouslySetInnerHTML={{ __html: math.mathml.replace('display="block"', 'display="inline"') }} />;
+    }
     return <span key={i} style={{ fontWeight: marks.includes('bold') ? 'bold' : undefined,
       fontStyle: marks.includes('italic') ? 'italic' : undefined,
       textDecoration: marks.includes('underline') || marks.includes('omiUnderline') ? 'underline' : marks.includes('strike') ? 'line-through' : undefined,
@@ -279,6 +300,15 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       {incoming && <pre className="tex-code">{incoming.value}</pre>}
       <aside>
         {incoming ? <><strong>{copy.preview}</strong><p role="status">{copy.protected} · {incoming.data.protectedCount}</p>
+          {!!incoming.data.stats.definitions && <details>
+            <summary>{copy.definitions} · {incoming.data.stats.definitions} · {copy.expansions} · {incoming.data.stats.calls}</summary>
+            <code>{incoming.data.stats.names.join(', ')}</code>
+          </details>}
+          {!!incoming.data.issues.length && <details>
+            <summary>{copy.unresolved}</summary>
+            <ul>{incoming.data.issues.slice(0, 100).map(({ line, reason }, i) =>
+              <li key={i}>{copy.line} {line} · {reason === 'limit' ? copy.limit : copy.unknown}</li>)}</ul>
+          </details>}
           {incoming.data.nodes.map((node, i) => <Block key={i} node={node} />)}</> :
           pdf ? <ToolchainPanel latexImages={latexImages} liveLatex tools={tools} navigation={null} lang={lang} files={files} pair={value => { pair(value); enableLsp(false); }} selected={new Set()}
           busy={!current} include={() => {}} remember={() => {}} enable={enableLsp}

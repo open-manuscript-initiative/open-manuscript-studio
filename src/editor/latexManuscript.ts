@@ -34,7 +34,10 @@ export class LatexError extends Error {
 function inline(node: Node, kept: Map<string, Node>, notes: Map<string, string>) {
   let text = '';
   node.forEach(child => {
-    if (child.isText && child.marks.every(mark => commands.has(mark.type.name) && Object.values(mark.attrs).every(value => value == null))) {
+    if (child.isText && child.marks.length === 1 && child.marks[0]!.type.name === 'omiInlineMath' &&
+        !/[\r\n]|\\[()]|\\(?:begin|end)\{document\}/.test(child.text!) && !renderLatexMath(child.text!).error) {
+      text += '\\(' + child.text + '\\)';
+    } else if (child.isText && child.marks.every(mark => commands.has(mark.type.name) && Object.values(mark.attrs).every(value => value == null))) {
       let value = escapeLatexText(child.text!);
       for (const mark of child.marks) value = '\\' + commands.get(mark.type.name) + '{' + value + '}';
       text += value;
@@ -74,14 +77,10 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     else if (node.type.name === 'codeBlock' && !node.attrs.omiHideFromPublication &&
         !/\\end\{verbatim\}|^% OMI(?::|-PACKAGE)/m.test(node.textContent)) {
       body = '\\begin{verbatim}\n' + node.textContent + '\n\\end{verbatim}';
-    } else if (simpleList(node)) {
-      const env = environments.get(node.type.name)!;
-      const lines: string[] = [];
-      node.forEach(child => {
-        lines.push(env === 'quote' ? inline(child, kept, notes) : '\\item ' + inline(child.firstChild!, kept, notes));
-      });
-      locked = kept.size > 0;
-      body = '\\begin{' + env + '}\n' + lines.join('\n') + '\n\\end{' + env + '}';
+    } else if (environments.has(node.type.name)) {
+      const content = nestedSource(node, kept, notes);
+      locked = !content || kept.size > 0;
+      body = content ?? '% OMI ' + node.type.name + ' [preserved]';
     } else if (node.type.name === 'omiVisualBlock' && (visual?.kind === 'table' || visual?.kind === 'chart') &&
         Array.isArray(visual.cells) && visual.cells[0]?.length && visual.cells[0].length <= 50 &&
         visual.cells.every((row: string[]) => row.length === visual.cells[0].length && row.every(v => typeof v === 'string'))) {
@@ -108,7 +107,7 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
 // expansion while converting it to manuscript content.
 function parseInline(text: string, schema: Schema, kept: Map<string, Node>, block: number) {
   const tokens = [...kept.entries()];
-  let offset = 0, used = 0;
+  let offset = 0, used = 0, mathIndex = 0;
   function parse(marks: readonly Mark[]): Node[] {
     const result: Node[] = [];
     let plain = '';
@@ -118,6 +117,19 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
     }
     while (offset < text.length) {
       const c = text[offset]!;
+      if (c === '$' || text.startsWith('\\(', offset)) {
+        if (marks.length || !schema.marks.omiInlineMath || mathIndex >= 256) throw new LatexError(block);
+        const delimiter = c === '$' ? '$' : '\\)';
+        offset += delimiter.length;
+        const start = offset;
+        while (offset < text.length && !text.startsWith(delimiter, offset)) offset += text[offset] === '\\' ? 2 : 1;
+        const math = text.slice(start, offset);
+        if (offset >= text.length || /[\r\n]|\\[()]/.test(math) || renderLatexMath(math).error) throw new LatexError(block);
+        flush();
+        result.push(schema.text(math, [schema.mark('omiInlineMath', { index: mathIndex++ })]));
+        offset += delimiter.length;
+        continue;
+      }
       if (c === '}') {
         if (!marks.length) throw new LatexError(block);
         offset++; flush(); return result;
@@ -157,12 +169,79 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
   return Fragment.fromArray(nodes);
 }
 
+// Lists and quotations are native block trees. Preserve identifiers, styles
+// and list attributes by matching the original shape when editing a projection.
 const environments = new Map([['bulletList', 'itemize'], ['orderedList', 'enumerate'], ['blockquote', 'quote']]);
-function simpleList(node: Node) {
-  if (!environments.has(node.type.name)) return false;
-  return node.content.content.every(child => node.type.name === 'blockquote'
-    ? child.type.name === 'paragraph'
-    : child.type.name === 'listItem' && child.childCount === 1 && child.firstChild?.type.name === 'paragraph');
+function nestedSource(node: Node, kept: Map<string, Node>, notes: Map<string, string>, depth = 0): string | undefined {
+  const name = environments.get(node.type.name);
+  if (!name || depth > 16) return;
+  const lines = ['\\begin{' + name + '}'];
+  function children(parent: Node, item: boolean) {
+    for (const [i, child] of parent.content.content.entries()) {
+      if (child.type.name === 'paragraph') {
+        const prefix = item && !i ? '\\item ' : i ? '\\par ' : '';
+        lines.push(prefix + inline(child, kept, notes));
+      } else {
+        const nested = nestedSource(child, kept, notes, depth + 1);
+        if (!nested) return false;
+        lines.push(nested);
+      }
+    }
+    return true;
+  }
+  if (name === 'quote') {
+    if (!children(node, false)) return;
+  } else {
+    for (const item of node.content.content) if (item.type.name !== 'listItem' || !children(item, true)) return;
+  }
+  lines.push('\\end{' + name + '}');
+  return lines.join('\n');
+}
+
+function readNested(source: string, schema: Schema, block: number, attrs: Node['attrs'], original?: Node) {
+  type Part = { name: string; children: (Part | string)[] };
+  const root: Part = { name: '', children: [] };
+  const stack = [root];
+  let at = 0, count = 0;
+  const fail = (): never => { throw new LatexError(block); };
+  function add(text: string) {
+    if (!text.trim()) return;
+    if (stack.length < 2) fail();
+    stack.at(-1)!.children.push(text.trim().split('\n').map(line => line.trim()).join(' '));
+  }
+  for (const match of source.matchAll(/\\(begin|end)\{(itemize|enumerate|quote)\}|\\(item|par)\b|\n[ \t]*\n+|\\./g)) {
+    if (!match[1] && !match[3] && match[0][0] === '\\') continue;
+    add(source.slice(at, match.index));
+    at = match.index + match[0].length;
+    if (++count > 30000 || stack.length > 34) fail();
+    if (match[1] === 'begin') {
+      const part: Part = { name: match[2]!, children: [] };
+      stack.at(-1)!.children.push(part);
+      stack.push(part);
+    } else if (match[1] === 'end' || match[3] === 'item') {
+      if (stack.at(-1)!.name === 'item') stack.pop();
+      if (match[1] === 'end') {
+        if (stack.pop()?.name !== match[2]) fail();
+      } else {
+        if (!['itemize', 'enumerate'].includes(stack.at(-1)!.name)) fail();
+        const item: Part = { name: 'item', children: [] };
+        stack.at(-1)!.children.push(item);
+        stack.push(item);
+      }
+    }
+  }
+  const main = root.children[0];
+  if (stack.length !== 1 || root.children.length !== 1 || !main || typeof main === 'string' || source.slice(at).trim()) return fail();
+  function build(part: Part | string, old?: Node): Node {
+    const type = typeof part === 'string' ? 'paragraph' : part.name === 'item' ? 'listItem'
+      : [...environments].find(([, env]) => env === part.name)?.[0];
+    if (!type || !schema.nodes[type] || (old && old.type.name !== type)) return fail();
+    if (typeof part !== 'string' && old && old.childCount !== part.children.length) return fail();
+    const content = typeof part === 'string' ? parseInline(part, schema, new Map(), block)
+      : part.children.map((child, i) => build(child, old?.child(i)));
+    return schema.nodes[type]!.createChecked(part === main ? attrs : old?.attrs, content, old?.marks);
+  }
+  return build(main, original);
 }
 
 function plain(text: string, block: number) {
@@ -200,7 +279,7 @@ function readStructure(source: string, schema: Schema, block: number, original?:
   const columns = /^\\begin\{tabular\}\{([lrc]{1,50})\}$/.exec(begin ?? '')?.[1];
   if (columns && (!node || (visual?.kind === 'table' || visual?.kind === 'chart') &&
       columns === 'l'.repeat(visual.cells[0].length))) {
-    const caption = visual?.caption ? lines.pop() : undefined;
+    const caption = visual?.caption || (!node && lines.at(-1)?.startsWith('\\par ')) ? lines.pop() : undefined;
     if (lines.pop() !== '\\end{tabular}' || !lines.length || (node && lines.length !== visual.cells.length) ||
         lines.length * columns.length > 10000 || (caption !== undefined && !caption.startsWith('\\par '))) throw new LatexError(block);
     const cells = lines.map((row, i) => {
@@ -217,19 +296,7 @@ function readStructure(source: string, schema: Schema, block: number, original?:
     return schema.nodes.omiVisualBlock!.createChecked({ ...attrs, omiBlockType: visual?.kind ?? 'table',
       omiVisual: { kind: 'table', ...visual, cells, ...(caption && { caption: plain(caption.slice(5), block) }) } });
   }
-  const pair = [...environments].find(([, env]) => begin === '\\begin{' + env + '}');
-  if (!pair || lines.pop() !== '\\end{' + pair[1] + '}' || !lines.length || lines.length > 10000 ||
-      (node && (node.type.name !== pair[0] || node.childCount !== lines.length))) throw new LatexError(block);
-  const items = lines.map((line, i) => {
-    const item = node?.child(i);
-    const quote = pair[1] === 'quote';
-    const para = quote ? item : item?.firstChild;
-    if (!quote && !line.startsWith('\\item ')) throw new LatexError(block);
-    const content = parseInline(quote ? line : line.slice(6), schema, original?.kept ?? new Map(), block);
-    const paragraph = schema.nodes.paragraph!.createChecked(para?.attrs, content);
-    return quote ? paragraph : schema.nodes.listItem!.createChecked(item?.attrs, [paragraph]);
-  });
-  return schema.nodes[pair[0]]!.createChecked(attrs, items, node?.marks);
+  return readNested(source, schema, block, attrs, node);
 }
 
 export function decodeLatex(source: string, schema: Schema, block: number, original?: Block): Node {

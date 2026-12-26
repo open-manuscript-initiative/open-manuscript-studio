@@ -1853,6 +1853,8 @@ test('LaTeX completion and navigation cover references, BibTeX, macros and files
   assert.deepEqual(query('\\ref{sec:|}'), ['sec:abc']);
   assert.deepEqual(query('\\cite[p. 2]{author,Ki|}'), ['Kiss:2026']);
   assert.deepEqual(query('\\myN|'), ['myName']);
+  assert.deepEqual(query('\\NewDocumentCommand{\\writer}{m}{#1} \\writ|er{X}', 'definition'), [[0, 'writer']]);
+  assert.deepEqual(query('\\newtheorem{claim}{Claim} \\begin{cl|aim}', 'definition'), [[0, 'claim']]);
   assert.deepEqual(query('\\input{pa|}'), ['part.tex']);
   assert.deepEqual(query('\\ref{sec:a|bc}', 'definition'), [[1, 'sec:abc']]);
   assert.deepEqual(query('\\label{new|} \\eqref{new}', 'references'), [[0, 'new']]);

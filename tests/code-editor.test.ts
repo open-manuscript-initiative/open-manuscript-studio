@@ -1677,12 +1677,13 @@ test('LaTeX source restoration survives native serialization and patches only ch
   }, marks: { italic: {}, omiUnderline: { attrs: { variant: { default: null } } } } });
   const doc = native.node('doc', null, [native.node('paragraph', { omiBlockId: 'original' }, native.text('Keep me'))]);
   const source = '\uFEFF% original\r\n\\documentclass{book}\r\n\\newcommand{\\my}[1]{#1}\r\n\\begin{document}\r\n' +
-    '\\section{Results}\r\n% comment\r\n\\emph{Hello}  \r\n\r\n\\my{Unknown}\r\n\r\n  Before  \r\n' +
+    '\\section{Results}\r\n% comment\r\n\\emph{Hello}  \r\n\r\n\\my{Recognized}\r\n\r\n\\other{Unknown}\r\n\r\n  Before  \r\n' +
     '\r\n\\[x^2\\]\r\n\\end{document}\r\n% tail';
   const base = projectLatex(doc);
   const review = importSource(base, source);
   assert.equal(review.protectedCount, 1);
-  assert.equal(review.nodes.length, 4);
+  assert.equal(review.nodes.length, 5);
+  assert.equal(review.nodes[2]!.textContent, 'Recognized');
   const state = EditorState.create({ doc, plugins: [history()] });
   const after = state.apply(latexTransaction(state, base, review.plan)!);
   assert.ok(undo(after, tr => assert.ok(after.apply(tr).doc.eq(doc))));
@@ -1770,4 +1771,218 @@ test('LaTeX edits preserve data styles, source IDs, note anchors and image paylo
   assert.throws(() => planLatex(base, source.replace('Source', 'Tampered')), LatexError);
   assert.throws(() => planLatex(base, source.replace('Cell', 'Cell & More')), LatexError);
   assert.throws(() => planLatex(base, base.source.replace(base.blocks[2]!.body, '\\[x\\]')), LatexError);
+});
+
+const texSchema = new Schema({ nodes: {
+  ...schema.spec.nodes.toObject(),
+  heading: { group: 'block', content: 'inline*', attrs: { ...attrs, level: { default: 1 } } },
+  bulletList: { group: 'block', content: 'listItem+', attrs },
+  orderedList: { group: 'block', content: 'listItem+', attrs },
+  blockquote: { group: 'block', content: 'block+', attrs },
+  listItem: { content: 'paragraph block*' },
+  codeBlock: { ...schema.spec.nodes.get('codeBlock'), attrs: {
+    ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexMap: { default: null },
+  } },
+}, marks: { italic: {}, bold: {}, omiSmallCaps: {}, omiInlineMath: { attrs: { index: { default: 0 } } } } });
+
+async function readTexSample(source: string) {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]);
+  const base = projectLatex(doc);
+  const review = importSource(base, source);
+  const tr = latexTransaction(EditorState.create({ doc }), base, review.plan)!;
+  const linked = projectLatex(tr.doc);
+  assert.equal(updateSource(linked, tr.doc.childCount - 1), source);
+  const rewrite = (value: string) => {
+    const plan = planLatex(linked, value);
+    const changed = latexTransaction(EditorState.create({ doc: tr.doc }), linked, plan)!.doc;
+    return updateSource(projectLatex(changed), changed.childCount - 1);
+  };
+  return { ...review, linked: linked.source, rewrite };
+}
+
+test('LaTeX expands named macros, optional defaults and nested arguments in declaration order', async () => {
+  const source = String.raw`% \def\fake{Hidden}
+\documentclass{article}
+\newcommand{\name}[1]{\textbf{#1}}
+\providecommand{\name}[1]{Wrong}
+\NewDocumentCommand{\study}{O{Author}m}{\section{#1 — \name{#2}}}
+\def\swap#1#2{\textit{#2} and \name{#1}}
+\begin{document}
+\study[Kiss]{History}
+\swap{Farkas}{Kovács}
+
+\renewcommand{\name}[1]{\textsc{#1}}
+\study{Results}
+\end{document}`.replaceAll('\n', '\r\n');
+  const { nodes, stats, protectedCount, linked, rewrite } = await readTexSample(source);
+  assert.equal(protectedCount, 0);
+  assert.equal(stats.definitions, 5);
+  assert.deepEqual(nodes.map(node => node.textContent), ['Kiss — History', 'Kovács and Farkas', 'Author — Results']);
+  assert.ok(linked.includes('\\textsc{Results}'));
+  assert.ok(linked.includes('\\textbf{History}'));
+  assert.equal(rewrite(linked.replace('History', 'Archives').replace('Farkas', 'Szabó').replace('Kovács', 'Kádár')),
+    source.replace('History', 'Archives').replace('Farkas', 'Szabó').replace('Kovács', 'Kádár'));
+  assert.throws(() => rewrite(linked.replace('Author — ', 'Editor — ')), LatexError);
+});
+
+test('LaTeX preserves a repeated argument and blocks inconsistent or generated edits', async () => {
+  const source = '\\newcommand{\\twice}[1]{\\textbf{#1} and \\emph{#1}}\n\\twice{Two}';
+  const { linked, rewrite } = await readTexSample(source);
+  assert.match(linked, /\\textbf\{Two\} and \\textit\{Two\}/);
+  assert.equal(rewrite(linked.replaceAll('Two', 'Három')), source.replace('Two', 'Három'));
+  assert.throws(() => rewrite(linked.replace('Two', 'One')), LatexError);
+  assert.throws(() => rewrite(linked.replace(' and ', ' or ')), LatexError);
+});
+
+test('LaTeX custom environments retain nested lists, theorem headings, aligned equations and booktabs data', async () => {
+  const source = String.raw`\newenvironment{memo}[1]{\begin{quote}\textbf{#1}}{\end{quote}}
+\newtheorem{claim}{Állítás}
+\newcommand{\sq}[1]{#1^2}
+\begin{document}
+\begin{memo}{Summary}
+\begin{itemize}
+\item Main
+\begin{enumerate}
+\item Subitem
+\end{enumerate}
+\item Final
+\end{itemize}
+\end{memo}
+\begin{claim}Test\end{claim}
+\begin{align*}
+\sq{x} &= 1 \\
+y &= 2
+\end{align*}
+\begin{table}[ht]
+\centering
+\begin{tabular}{|l|r|}
+\toprule
+Heading & Count \\
+\midrule
+A \& B & 32 \\
+\bottomrule
+\end{tabular}
+\caption{Data}\label{tab:result}
+\end{table}
+\end{document}`;
+  const { nodes, issues, linked, rewrite } = await readTexSample(source);
+  assert.deepEqual(issues, []);
+  assert.equal(nodes[0]!.child(1).firstChild!.child(1).type.name, 'orderedList');
+  assert.match(nodes[1]!.textContent, /Állítás\. Test/);
+  assert.match(nodes[2]!.attrs.omiVisual.source, /\\begin\{aligned\}.*x\^2/s);
+  assert.deepEqual(nodes[3]!.attrs.omiVisual.cells, [['Heading', 'Count'], ['A & B', '32']]);
+  assert.equal(nodes[3]!.attrs.omiVisual.caption, 'Data');
+  assert.equal(rewrite(linked.replace('Subitem', 'Nested').replace('32', '34')), source.replace('Subitem', 'Nested').replace('32', '34'));
+});
+
+test('LaTeX isolates recursion, malformed calls and active directives without expanding verbatim content', async () => {
+  const source = String.raw`\def\forever{\forever}
+\newcommand{\unsafe}{\input{other}}
+\begin{document}
+\forever
+
+\unsafe
+
+\begin{verbatim}
+\newcommand{\other}{hello}
+\unsafe
+\end{verbatim}
+\other
+
+After
+\end{document}`;
+  const { nodes, issues, stats } = await readTexSample(source);
+  assert.equal(stats.definitions, 2);
+  assert.deepEqual(issues.map(issue => issue.reason), ['limit', 'unknown', 'unknown']);
+  assert.equal(issues[0]!.line, 4);
+  assert.equal(nodes[0]!.type.name, 'codeBlock');
+  assert.ok(nodes[0]!.textContent.includes('\\unsafe'));
+  assert.equal(nodes[1]!.textContent, 'After');
+});
+
+test('LaTeX static argument tests, multiline templates and math macros work in prose', async () => {
+  const sample = String.raw`\NewDocumentCommand{\person}{s o m}{%
+  \IfBooleanTF{#1}{\textbf{#3}}{\emph{#3}}\IfValueT{#2}{ (#2)}}
+\DeclareMathOperator{\rank}{rank}
+\newcommand{\square}[1]{#1^2}
+\begin{document}
+\person*[Editor]{Anna} and \person{Dénes}.
+
+Value $\square{x}$ and \(\rank A\).
+\end{document}`;
+  const { linked, nodes, issues, rewrite } = await readTexSample(sample);
+  assert.deepEqual(issues, []);
+  assert.equal(nodes[0]!.textContent, 'Anna (Editor) and Dénes.');
+  assert.ok(linked.includes('\\textbf{Anna} (Editor) and \\textit{Dénes}.'));
+  assert.ok(linked.includes('Value \\(x^2\\) and \\(\\operatorname{rank} A\\).'));
+  assert.equal(nodes[1]!.child(1).marks[0]!.type.name, 'omiInlineMath');
+  assert.equal(rewrite(linked.replace('Anna', 'Berta').replace('x^2', 'y^2')),
+    sample.replace('Anna', 'Berta').replace('square{x}', 'square{y}'));
+});
+
+test('LaTeX import preserves the file when expansion or nesting exceeds the budget', async () => {
+  for (const text of [
+    '\\newcommand{\\a}[1]{\\a{#1#1}}\n\\a{abc}',
+    '\\begin{quote}'.repeat(40) + 'deep' + '\\end{quote}'.repeat(40),
+    '\\def\\x{hi}\n'.repeat(1026) + '\\x',
+  ]) {
+    const { nodes, issues } = await readTexSample(text);
+    assert.deepEqual(nodes, []);
+    assert.equal(issues[0]?.reason, 'limit');
+  }
+});
+
+test('LaTeX converts merged and bold table cells, and refuses overlapping spans', async () => {
+  const sample = String.raw`\begin{tabular}{lrr}
+\multicolumn{3}{c}{\textbf{Town}} \\
+\midrule
+\multirow{2}{*}{A} & 1 & 2 \\
+ & 3 & 4 \\
+\end{tabular}`;
+  const { nodes, issues } = await readTexSample(sample);
+  assert.deepEqual(issues, []);
+  const table = nodes[0]!.attrs.omiVisual;
+  assert.equal(table.headerRows, 1);
+  assert.equal(table.cellFormats['0:0'].horizontalAlign, 'center');
+  assert.equal(table.cellFormats['2:1'].horizontalAlign, 'right');
+  assert.match(table.cellContent['0:0'], /"bold"/);
+  assert.deepEqual(table.cells, [['Town', '', ''], ['A', '1', '2'], ['', '3', '4']]);
+  assert.deepEqual(table.cellMerges, [
+    { row: 0, column: 0, colSpan: 3, rowSpan: 1 }, { row: 1, column: 0, colSpan: 1, rowSpan: 2 },
+  ]);
+  const invalid = await readTexSample(sample.replace(' & 3 &', 'B & 3 &'));
+  assert.equal(invalid.protectedCount, 1);
+  assert.equal(invalid.nodes.length, 0);
+});
+
+test('LaTeX keeps both sides of dynamic branches in source and preserves comments during a static edit', async () => {
+  const sample = String.raw`\newcommand{\név}[1]{\textbf{#1}}
+\begin{document}
+\ifnum\value{page}>2
+
+\renewcommand{\név}[1]{#1}
+Maybe
+
+\else
+
+Alternative
+
+\fi
+\név{Anna} % Anna
+and \név{Judit}.
+
+$$
+x^2=0 \iff x=0
+$$
+After
+\end{document}`;
+  const { nodes, issues, stats, linked, rewrite } = await readTexSample(sample);
+  assert.equal(stats.definitions, 1);
+  assert.deepEqual(issues, [{ line: 3, reason: 'unknown' }]);
+  assert.equal(nodes.length, 3);
+  assert.match(linked, /\\textbf\{Anna\}/);
+  assert.equal(nodes[1]!.attrs.omiVisual.source.trim(), 'x^2=0 \\iff x=0');
+  assert.equal(nodes[2]!.textContent, 'After');
+  assert.equal(rewrite(linked.replace('Anna', 'Berta')), sample.replace('{Anna}', '{Berta}'));
 });

@@ -7,7 +7,9 @@ const commands = `documentclass usepackage RequirePackage input include includeo
 tableofcontents part chapter section subsection subsubsection paragraph subparagraph appendix item emph textbf textit
 texttt textsc underline footnote url href label ref eqref pageref autoref cref cite citep citet parencite textcite
 bibliography bibliographystyle addbibresource printbibliography bibitem includegraphics caption centering hline multicolumn
-newcommand renewcommand providecommand newenvironment renewenvironment def DeclareMathOperator newtheorem
+newcommand renewcommand providecommand newenvironment renewenvironment def gdef DeclareMathOperator newtheorem
+DeclareRobustCommand NewDocumentCommand RenewDocumentCommand ProvideDocumentCommand DeclareDocumentCommand
+NewDocumentEnvironment RenewDocumentEnvironment ProvideDocumentEnvironment DeclareDocumentEnvironment IfBooleanTF IfValueTF IfNoValueTF
 frac dfrac sqrt sum prod int lim left right mathbb mathcal mathbf mathrm text alpha beta gamma delta epsilon theta
 lambda mu pi sigma phi omega cdot times leq geq infty partial nabla begin end newpage clearpage pagebreak vspace
 hspace noindent smallskip medskip bigskip draw node path fill addplot tikzset`.split(/\s+/);
@@ -50,7 +52,7 @@ export function latexSymbols({ files, mode, position }: SymbolRequest): SearchRe
   const before = active.slice(Math.max(0, position - 512), position);
   const arg = /\\([A-Za-z]+)\*?(?:\[[^\]\n]*\]){0,2}\s*\{[^{}\n]*$/.exec(before);
   const group = arg && Object.hasOwn(groups, arg[1]!) ? groups[arg[1]!] : undefined;
-  const command = /\\([a-zA-Z@]*)$/.exec(before);
+  const command = /\\([\p{L}@]*)$/u.exec(before);
   const kind = command ? 'command' : group;
   if (mode === 'complete' && (!kind || active[position - 1] !== main.source[position - 1])) return;
   for (const [index, file] of files.entries()) {
@@ -65,16 +67,16 @@ export function latexSymbols({ files, mode, position }: SymbolRequest): SearchRe
       for (const m of body.matchAll(/\\([A-Za-z@]+)\*?(?:\[[^\]\n]*\]){0,2}\s*\{([^{}\n]*)\}/g)) {
         const name = m[1]!;
         const type = name === 'label' ? 'ref' : name === 'bibitem' ? 'cite' :
-          /^(?:new|renew)environment$/.test(name) ? 'env' : Object.hasOwn(groups, name) ? groups[name] : undefined;
+          /^(?:(?:new|renew)environment|(?:New|Renew|Provide|Declare)DocumentEnvironment|newtheorem)$/.test(name) ? 'env' : Object.hasOwn(groups, name) ? groups[name] : undefined;
         if (!type) continue;
         for (const token of m[2]!.matchAll(/[^\s,]+/g)) {
           add(type, token[0], m.index + m[0].length - 1 - m[2]!.length + token.index,
-            name === 'label' || name === 'bibitem' || name.endsWith('environment'));
+            name === 'label' || name === 'bibitem' || name.endsWith('environment') || name.endsWith('Environment') || name === 'newtheorem');
         }
       }
-      for (const m of body.matchAll(/\\([A-Za-z@]+)/g)) {
+      for (const m of body.matchAll(/\\([\p{L}@]+)/gu)) {
         const prefix = body.slice(Math.max(0, m.index - 48), m.index);
-        add('command', m[1]!, m.index + 1, /\\(?:(?:new|renew|provide)command|def|DeclareMathOperator)\*?\s*\{?\s*$/.test(prefix));
+        add('command', m[1]!, m.index + 1, /\\(?:(?:new|renew|provide)command|g?def|DeclareMathOperator|DeclareRobustCommand|(?:New|Renew|Provide|Declare)DocumentCommand)\*?\s*\{?\s*$/.test(prefix));
       }
     }
     if (sites.length >= 24000) return;
@@ -82,7 +84,7 @@ export function latexSymbols({ files, mode, position }: SymbolRequest): SearchRe
   if (mode === 'complete' && kind) {
     const prefix = command?.[1] ?? /[^\s{},]*$/.exec(before)![0];
     const from = position - prefix.length;
-    const suffix = command ? /^[a-zA-Z@]*/ : /^[\p{L}\p{M}\p{N}_:./*+@-]*/u;
+    const suffix = command ? /^[\p{L}@]*/u : /^[\p{L}\p{M}\p{N}_:./*+@-]*/u;
     const to = position + suffix.exec(active.slice(position, position + 256))![0].length;
     const options = new Map<string, number>();
     function offer(label: string, index: number) {

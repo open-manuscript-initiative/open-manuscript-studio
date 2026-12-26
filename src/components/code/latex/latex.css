@@ -35,4 +35,4 @@
 .omi-tex .tex-files { display: flex; flex-wrap: wrap; gap: .5rem; overflow: auto; max-height: 7rem; }
 .omi-tex pre.tex-code { margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .omi-tex aside table { border-collapse: collapse; }
-.omi-tex aside td { border: 1px solid #ccc; padding: .25rem .4rem; }
+.omi-tex aside :is(td, th) { border: 1px solid #ccc; padding: .25rem .4rem; }

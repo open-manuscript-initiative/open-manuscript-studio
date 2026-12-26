@@ -1219,6 +1219,33 @@ A **.tex megnyitása** legfeljebb 2 MiB-os UTF-8 fájlt fogad. A bal oldalon az 
 
 Újranyitás után a **Tárolt .tex** az eltett kódblokkot adja vissza. A **Frissített .tex** a változatlan részeket az eredeti karakterekkel és sorvégekkel tartja meg, a módosított blokkokat újragenerálja. A kapcsolt blokkok átrendezése, szétvágása vagy a tárolt kód közvetlen módosítása esetén az automatikus visszaírás megállhat. A forrás megőrzése nem garantálja minden egyéni makró szemantikus értelmezését és az eredeti tördelés visszaadását.
 
+### Saját makrók értelmezése a kéziratban
+
+A **.tex megnyitása** az adott fájlban, a hívás előtt megadott definíciókat automatikusan figyelembe veszi. Próbáld ki az alábbi rövid dokumentummal.
+
+```tex
+\documentclass{article}
+\newcommand{\szerzo}[1]{\textbf{#1}}
+\newtheorem{allitas}{Állítás}
+\begin{document}
+Szerző: \szerzo{Anna}.
+
+\begin{allitas}
+Ha $x=0$, akkor $x^2=0$.
+\end{allitas}
+\end{document}
+```
+
+Az előnézetben Anna neve félkövér, az állítás címes idézetblokk, a két képlet külön szerkeszthető. Alkalmazás után írd át a nevet a kéziratban Juditra, majd nyisd meg újra a LaTeX-forrást. A **Frissített .tex** fájlban `\szerzo{Judit}` szerepel. A definíció változatlan. A Stúdió újra értelmezi a javasolt módosítást, és csak akkor írja ki, ha a kapcsolt blokk tartalma egyezik a szerkesztett változattal. Ha a makró ugyanazt a nevet kétszer jeleníti meg, mindkét helyen azonosra javítsd. Az eltérő javításokat vagy a definícióban rögzített szöveget közvetlenül a forrásban módosítsd.
+
+Az előnézetben kinyitható a felismert definíciók és a kifejtett hívások összesítése. A csak forrásban megőrzött részeknél az első száz találat kezdősora és a kihagyás oka is látható.
+
+- A saját parancsok és környezetek egymást is használhatják. A Stúdió felismeri többek között a `\newcommand`, `\renewcommand`, `\providecommand`, `\DeclareRobustCommand`, `\newenvironment`, `\newtheorem` és `\DeclareMathOperator` alakokat. Az egyszerű `\def` és `\gdef` definíciókhoz sorszámozott paramétereket és kapcsos zárójeles hívásokat használj.
+- A `\NewDocumentCommand` és `\NewDocumentEnvironment` támogatott argumentumai az `m`, `o`, `O{alapérték}` és `s`. A csillag és az opcionális argumentum jelenléte alapján az `\IfBooleanTF`, `\IfValueTF` és `\IfNoValueTF` megfelelő ága jelenik meg.
+- A Stúdió felismer egymásba ágyazott listákat és idézeteket, soron belüli képleteket, valamint `equation`, `align` és `gather` képletsorokat. A tételszámozást a LaTeX végzi. A `tabular` táblázatban az `l`, `c`, `r` igazítást, a `\midrule` előtti fejlécet, az egyszerű kiemeléseket és a szabályos `\multicolumn` és `\multirow` összevonásokat is átveszi.
+
+A beolvasás helyben történik, TeX futtatása és csomagok betöltése nélkül. A mélyen egymásba ágyazott, önmagukat hívó, külső fájlt vagy futtatást igénylő szerkezetek csak a tárolt forrásban maradhatnak. A végleges tördelést és számozást a teljes LaTeX-projekt PDF-jében ellenőrizd.
+
 ## Önálló LaTeX-projekt és PDF
 
 Egyedi preambulumhoz, saját makrókhoz, több fájlhoz vagy teljes LaTeX-kézirathoz hozz létre **LaTeX** nyelvű projektet. A kezdőfájl neve `main.tex`. A gépelés közbeni javaslatok és a Ctrl+Space segítenek a parancsok, környezetek, csomagok, címkék, bibliográfiai kulcsok és fájlnevek megadásában. F12-vel a definícióhoz, Shift+F12-vel az előfordulásokhoz ugorhatsz. A böngészős ellenőrzés jelzi a zárójel- és környezethibákat. A makrók kifejtése nélkül egyes találatok pontatlanok lehetnek.

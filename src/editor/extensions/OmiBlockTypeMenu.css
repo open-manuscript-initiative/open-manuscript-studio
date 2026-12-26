@@ -140,3 +140,9 @@
     grid-template-columns: 1fr;
   }
 }
+
+[data-omi-inline-math] {
+  font-family: "Cambria Math", "STIX Two Math", math;
+  background-color: rgb(125 122 150 / 10%);
+  unicode-bidi: isolate;
+}

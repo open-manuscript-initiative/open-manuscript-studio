@@ -268,3 +268,60 @@ test('LaTeX plain linked drafts stay separate from full archives and reject stal
   await expect(dialog.getByRole('alert')).toContainText('no longer match');
   await expect(dialog.getByRole('button', { name: 'Apply to manuscript' })).toBeDisabled();
 });
+
+test('LaTeX projects macros to formatted text, nested lists and inline math and writes back the argument', async ({ page }) => {
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const editor = page.locator('.omi-continuous-tiptap-editor').first();
+  await editor.click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  async function open() {
+    await page.getByRole('button', { name: /^Workspace:/ }).click();
+    await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await open();
+  const source = String.raw`\documentclass{article}
+\newcommand{\writer}[1]{\textbf{#1}}
+\newcommand{\square}[1]{#1^2}
+\newenvironment{memo}{\begin{quote}}{\end{quote}}
+\begin{document}
+By \writer{Anna}. Result $\square{x}$.
+
+\begin{memo}
+\begin{enumerate}
+\item Main
+\begin{itemize}
+\item Child
+\end{itemize}
+\end{enumerate}
+\end{memo}
+\unknown{keep}
+\end{document}`;
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'study.tex', mimeType: 'text/plain', buffer: Buffer.from(source) });
+  const preview = dialog.locator('aside');
+  await expect(preview.locator('summary').first()).toContainText('Definitions · 3');
+  await expect(preview.locator('math')).toHaveCount(1);
+  await expect(preview.locator('blockquote ol ul')).toContainText('Child');
+  await preview.locator('summary').last().click();
+  await expect(preview).toContainText('Line 16');
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(editor.locator('[data-omi-inline-math]')).toHaveText('x^2');
+  await expect(editor.locator('blockquote ol ul')).toContainText('Child');
+  await expect(editor.locator('strong')).toHaveText('Anna');
+  await editor.locator('strong').evaluate(el => {
+    const selection = document.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.keyboard.insertText('Judit');
+  await expect(editor.locator('strong')).toHaveText('Judit');
+  await open();
+  const download = page.waitForEvent('download', { timeout: 10000 });
+  await dialog.getByRole('button', { name: 'Updated .tex' }).click();
+  const file = await download;
+  expect(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8')).toBe(source.replace('Anna', 'Judit'));
+});
