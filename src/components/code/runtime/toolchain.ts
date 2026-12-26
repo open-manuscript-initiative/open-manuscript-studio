@@ -10,7 +10,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
+export type Pairing = { latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -33,7 +33,7 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, imageId, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
+  const { version, imageId, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
   if (!valid(latex) || version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
@@ -44,7 +44,7 @@ export async function connectTools(key: string, signal: AbortSignal): Promise<Pa
       !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, imageId, ...(latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, imageId, ...(latexMeasurements === true && { latexMeasurements }), ...(latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 // All results must belong to the image admitted by the source-free probe.
@@ -278,4 +278,20 @@ export async function buildLatex(tools: Toolchain, engine: string, signal: Abort
   }
   signal.throwIfAborted();
   return readLatexResult(await pairedRequest(tools.pairing, { action: 'latex', engine, files, figures }, signal), tools.files);
+}
+
+export async function measureLatex(pairing: Pairing, engine: string, project: { name: string; source: string }[],
+  assets: { name: string; data: string }[], sites: import('../../../editor/latexObservation').LatexSite[], signal: AbortSignal) {
+  if (!pairing.latexMeasurements || !pairing.latex?.includes(engine) || !['pdflatex', 'xelatex', 'lualatex'].includes(engine)) throw Error('engine');
+  const { instrumentLatex, readMeasurements } = await import('../../../editor/latexObservation');
+  const measure = crypto.randomUUID().replaceAll('-', '');
+  const input = (sites.length ? instrumentLatex(project, sites, measure) : project).map(f => ({ ...f, language: 'latex' as const }));
+  const files = sources(input);
+  const figures = assets.map(({ name, data }) => ({ name, data }));
+  if (!files || !/\.tex$/i.test(files[0]!.name) || figures.length > 32 ||
+      figures.reduce((n, f) => n + f.data.length, 0) > 4 * 1024 * 1024) throw Error('project');
+  signal.throwIfAborted();
+  const reply = await pairedRequest(pairing, { action: 'latex', engine, files, figures, measure }, signal);
+  const result = readLatexResult(reply, input);
+  return { ...result, observations: result.pdf ? readMeasurements(sites, reply.samples) : [] };
 }

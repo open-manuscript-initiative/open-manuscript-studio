@@ -1,5 +1,12 @@
+import { decodeDataUrl } from '../model/assets';
+import { escapeLatexText } from '../services/latexEscaping';
+import { changeCaption, changedImage, checkAssets, figure, findAsset, graphicDirs, latexAsset, pictureType, type LatexAsset } from './latexAssets';
+import { measuredText, readMeasurements, type Measured } from './latexObservation';
+import { assembleLatex, type LatexFile, validateLatexFiles } from './latexFiles';
 import { latexContext, MacroLimit } from './latexMacros';
 import { regions, semanticTex, type TableOptions } from './latexStructures';
+import { closeHistory } from '@tiptap/pm/history';
+import type { EditorState } from '@tiptap/pm/state';
 import type { Node, Schema } from '@tiptap/pm/model';
 import { sha256HexSync } from '../model/stateDigest';
 import { decodeLatex, LatexError, projectLatex, type Plan, type Projection } from './latexManuscript';
@@ -7,15 +14,22 @@ import { decodeLatex, LatexError, projectLatex, type Plan, type Projection } fro
 const limit = 2 * 1024 * 1024;
 const digest = (s: string) => sha256HexSync(new TextEncoder().encode(s));
 type Range = { from: number; to: number };
-type Binding = Range & { id: string; rendered: string; derived?: boolean };
-type SourceMap = { version: number; digest: string; links: Binding[] };
+type Binding = Range & { id: string; rendered: string; derived?: boolean; measured?: boolean; image?: string };
+type SourceMap = { version: 1; digest: string; links: Binding[] };
+type ProjectMap = { version: 2; main: string; assets?: string; observations?: Measured[]; files: { id: string; name: string; digest: string }[];
+  digest: string; links: Binding[] };
+type Issue = { line: number; reason: 'limit' | 'unknown'; name?: string };
 
 // Static interpretation leaves the original source in the hidden block.
 // Rewriting a derived value is allowed only if replay reproduces the edit.
-function projectPart(ctx: ReturnType<typeof latexContext>, raw: string, schema: Schema) {
+function projectPart(ctx: ReturnType<typeof latexContext>, raw: string, schema: Schema, project?: Project, dirs: string[] = []) {
   const part = raw.replace(/\r\n?/g, '\n');
   const verbatim = part.startsWith('\\begin{verbatim}');
   const expanded = verbatim ? part : ctx.expand(part);
+  if (project?.assets?.length && !verbatim && /\\(?:includegraphics|includesvg)\b/.test(expanded)) {
+    const image = graphic(expanded, project, dirs, schema);
+    if (image) return image;
+  }
   const options: TableOptions = { decode: text => decodeLatex(text, schema, 1) };
   const normalized = semanticTex(expanded, options);
   if (!normalized || normalized.length > 512 * 1024) throw Error('unsupported');
@@ -25,7 +39,7 @@ function projectPart(ctx: ReturnType<typeof latexContext>, raw: string, schema: 
   }
   const block = projectLatex(schema.topNodeType.create(null, [node])).blocks[0]!;
   if (block.locked || !node.attrs.omiBlockId) throw Error('unsupported');
-  return { node, body: block.body, derived: !!options.metadata || part !== normalized || part.includes('$') || /^\\begin\{(?:quote|enumerate|itemize)\}/.test(part) };
+  return { node, body: block.body, image: undefined, derived: !!options.metadata || part !== normalized || part.includes('$') || /^\\begin\{(?:quote|enumerate|itemize)\}/.test(part) };
 }
 
 // Match plain literal spans, never command names, environment names, labels
@@ -107,8 +121,46 @@ function rewriteDerived(ctx: ReturnType<typeof latexContext>, raw: string, expec
 
 export function importSource(base: Projection, source: string) {
   if (!source.trim() || source.length > limit || source.includes('\0') || /^% OMI(?:-ARCHIVE|:|-(?:PACKAGE|END))/m.test(source)) throw new LatexError(0);
+  return interpret(base, source);
+}
+
+export type ProjectExtras = { assets?: LatexAsset[]; observations?: Measured[] };
+type Project = ReturnType<typeof assembleLatex> & ProjectExtras & { files: LatexFile[]; main: string };
+
+function graphic(text: string, project: Project, dirs: string[], schema: Schema) {
+  const match = figure(text);
+  if (!match) return;
+  const asset = findAsset(project.main, match.spec, project.assets ?? [], dirs);
+  const mediaType = asset && pictureType(asset);
+  if (!asset || !mediaType) throw Error('unavailable image');
+  let caption = '';
+  if (match.caption?.raw) {
+    const node = decodeLatex(match.caption.raw, schema, 1);
+    if (node.type.name !== 'paragraph' || node.content.content.some(n => !n.isText || n.marks.length)) throw Error('caption');
+    caption = node.textContent;
+  }
+  const id = crypto.randomUUID();
+  const fileName = asset.name.split('/').pop()!;
+  const node = schema.nodes.omiVisualBlock!.createChecked({ omiBlockId: id, omiAnchorId: id, omiBlockType: 'image',
+    omiVisual: { kind: 'image', fileName, mediaType, alt: fileName, caption, src: 'data:' + mediaType + ';base64,' + asset.data } });
+  return { node, body: canonical(node), derived: true, image: asset.name };
+}
+
+function canonical(node: Node) {
+  return projectLatex(node.type.schema.topNodeType.create(null, [node])).blocks[0]!.body;
+}
+export function importLatexProject(base: Projection, files: LatexFile[], main: string, extras: ProjectExtras = {}) {
+  checkAssets(files, extras.assets ?? []);
+  const project = { files, main, ...extras, ...assembleLatex(files, main) };
+  const result = interpret(base, project.source, project);
+  const names = [...new Set([...project.paths.names, ...result.stats.names])].slice(0, 40);
+  const stats = { ...result.stats, calls: result.stats.calls + project.paths.calls, names };
+  return { ...result, stats, dependencies: project.issues, used: project.used };
+}
+
+function interpret(base: Projection, source: string, project?: Project) {
   const schema = base.doc.type.schema;
-  const issues: { line: number; reason: 'limit' | 'unknown' }[] = [];
+  const issues: Issue[] = [];
   let ctx: ReturnType<typeof latexContext>;
   let ranges: ReturnType<typeof regions>;
   try {
@@ -119,52 +171,78 @@ export function importSource(base: Projection, source: string) {
     ranges = [];
     issues.push({ line: 1, reason: e instanceof MacroLimit ? 'limit' : 'unknown' });
   }
+  const dirs = project?.assets?.length ? graphicDirs(ctx.visible.slice(0, ctx.from)) : [];
+  let imageBudget = 32 * 1024 * 1024;
   const links: Binding[] = [];
   const nodes: Node[] = [];
   for (const { from, to, line } of ranges) {
     ctx.advance(from);
+    const origin = project?.origin(from, to);
     try {
+      if (project && !origin) throw Error('cross-file region');
       const text = ctx.visible.slice(from, to);
       const original = source.slice(from, to);
       const part = original.startsWith('\\begin{verbatim}') ? original : text;
-      const { node, body, derived } = projectPart(ctx, part, schema);
+      const measured = origin && project?.observations?.length ? measuredText(part, origin, project.observations) : undefined;
+      const preview = measured ?? part;
+      const { node, body, image, derived } = projectPart(ctx, preview, schema, project, dirs);
+      if (image && (imageBudget -= node.attrs.omiVisual.src.length) < 0) throw new MacroLimit();
       nodes.push(node);
       links.push({ from, to, id: node.attrs.omiBlockId, rendered: digest(body),
+        ...(image && { image }), ...(measured !== undefined && { measured: true }),
         ...(derived || original !== text ? { derived: true } : {}) });
     } catch (e) {
-      issues.push({ line, reason: e instanceof MacroLimit ? 'limit' : 'unknown' });
+      issues.push({ line: origin?.line ?? line, ...(origin && { name: origin.name }), reason: e instanceof MacroLimit ? 'limit' : 'unknown' });
     }
   }
-  if (nodes.length + base.blocks.length + 1 > 10000) throw new LatexError(0);
-  const map: SourceMap = { version: 1, digest: digest(source), links };
-  const id = crypto.randomUUID();
-  if (JSON.stringify(map).length > limit) throw new LatexError(0);
-  const archive = schema.nodes.codeBlock!.createChecked({ omiBlockId: id, omiBlockType: 'paragraph',
-    omiAnchorId: id, language: 'latex', omiSourceName: 'source-' + id + '.tex',
-    omiHideFromPublication: true, omiLatexMap: JSON.stringify(map) }, schema.text(source));
-  if (!archive.attrs.omiLatexMap || archive.attrs.omiHideFromPublication !== true) throw new LatexError(0);
-  nodes.push(archive);
-  // Applying an import must leave the entire linked view within its
-  // projection budget, including the protected source and expansion escapes.
-  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...nodes]));
-  const plan: Plan = { changes: [{ pos: base.doc.content.size, nodes }], visual: nodes.some(n => n.type.name === 'omiVisualBlock') };
-  return { plan, protectedCount: issues.length, issues, stats: ctx.stats(), nodes: nodes.slice(0, -1) };
+  const files = project?.files ?? [{ name: '', source }];
+  if (nodes.length + base.blocks.length + files.length > 10000) throw new LatexError(0);
+  const refs = files.map(f => ({ name: f.name, id: crypto.randomUUID(), digest: digest(f.source) }));
+  const payload = project?.assets?.length ? JSON.stringify({ original: project.assets }) : undefined;
+  const common = { digest: digest(source), links, ...(payload && { assets: digest(JSON.stringify(project!.assets)) }),
+    ...(project?.observations?.length && { observations: project.observations }) };
+  const map: SourceMap | ProjectMap = project ? { ...common, version: 2, main: project.main, files: refs } : { ...common, version: 1 };
+  const metadata = JSON.stringify(map);
+  if (metadata.length > limit) throw new LatexError(0);
+  const archives = files.map(({ name, source: original }, i) => {
+    const id = refs[i]!.id;
+    const last = i === files.length - 1;
+    const archive = schema.nodes.codeBlock!.createChecked({ omiBlockId: id, omiBlockType: 'paragraph',
+      omiAnchorId: id, language: 'latex', omiSourceName: name || 'source-' + id + '.tex',
+      omiHideFromPublication: true, omiLatexMap: last ? metadata : null, omiLatexAssets: last ? payload ?? null : null }, original ? schema.text(original) : undefined);
+    if ((last && payload && archive.attrs.omiLatexAssets !== payload) || (last && !archive.attrs.omiLatexMap) || archive.attrs.omiHideFromPublication !== true) throw new LatexError(0);
+    return archive;
+  });
+  const appended = [...nodes, ...archives];
+  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...appended]));
+  const plan: Plan = { changes: [{ pos: base.doc.content.size, nodes: appended }], visual: nodes.some(n => n.type.name === 'omiVisualBlock') };
+  return { plan, protectedCount: issues.length, issues, stats: ctx.stats(), nodes };
 }
 
-// Detect deleted, reordered, split or newly inserted nodes and edits to the
-// original source independently. Never guess which ranges an edit belongs to.
-export function updateSource(base: Projection, index: number) {
+function sourceMap(base: Projection, index: number): SourceMap | ProjectMap {
   const archive = base.blocks[index]?.node;
   if (!archive || archive.type.name !== 'codeBlock' || archive.attrs.language !== 'latex' ||
     typeof archive.attrs.omiLatexMap !== 'string' || archive.attrs.omiLatexMap.length > limit ||
     archive.textContent.length > limit) throw new LatexError(0);
-  const map: SourceMap = JSON.parse(archive.attrs.omiLatexMap);
-  const source = archive.textContent;
-  if (map.version !== 1 || !Array.isArray(map.links) || map.links.length > index ||
-      map.digest !== digest(source)) throw new LatexError(0);
+  const map = JSON.parse(archive.attrs.omiLatexMap);
+  if (![1, 2].includes(map?.version) || !Array.isArray(map.links) || map.links.length > 10000) throw new LatexError(0);
+  return map;
+}
+
+export function projectMain(base: Projection, index: number) {
+  try {
+    const map = sourceMap(base, index);
+    if (map.version === 2 && typeof map.main === 'string') return map.main;
+  } catch { /* The stored single-source text can still be recovered. */ }
+}
+
+// Detect deleted, reordered, split or newly inserted nodes and edits to the
+// original source independently. Never guess which ranges an edit belongs to.
+function sourceChanges(base: Projection, index: number, map: SourceMap | ProjectMap, source: string) {
+  if (map.links.length > index || map.digest !== digest(source)) throw new LatexError(0);
   const ctx = map.links.some(link => link?.derived) ? latexContext(source) : undefined;
   const defaultBreak = source.match(/\r\n?|\n/)?.[0] ?? '\n';
-  const result: string[] = [];
+  const result: { from: number; to: number; updated: string }[] = [];
   let cursor = 0;
   for (const [i, link] of map.links.entries()) {
     const block = base.blocks[index - map.links.length + i]!;
@@ -174,15 +252,215 @@ export function updateSource(base: Projection, index: number) {
     const old = source.slice(link.from, link.to);
     const linebreak = old.match(/\r\n?|\n/)?.[0] ?? defaultBreak;
     let updated = old;
-    if (digest(block.body) !== link.rendered) {
-      if (link.derived && ctx) {
+    if (digest(link.image ? canonical(block.node) : block.body) !== link.rendered) {
+      if (link.measured) throw new LatexError(i + 1);
+      if (link.image) {
+        const image = block.node.attrs.omiVisual;
+        if (image?.kind !== 'image') throw new LatexError(i + 1);
+        updated = changeCaption(old, image.caption || '');
+      } else if (link.derived && ctx) {
         ctx.advance(link.from);
         updated = rewriteDerived(ctx, old, link.rendered, block.body, base.doc.type.schema);
       } else updated = block.body.replace(/\n/g, linebreak);
     }
-    result.push(source.slice(cursor, link.from), updated);
+    result.push({ from: link.from, to: link.to, updated });
     cursor = link.to;
   }
-  result.push(source.slice(cursor));
-  return result.join('');
+  return result;
+}
+
+function patch(source: string, edits: ReturnType<typeof sourceChanges>) {
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { from, to, updated } of edits) {
+    if (from < cursor) throw new LatexError(0);
+    parts.push(source.slice(cursor, from), updated);
+    cursor = to;
+  }
+  parts.push(source.slice(cursor));
+  return parts.join('');
+}
+
+export function updateSource(base: Projection, index: number) {
+  const map = sourceMap(base, index);
+  if (map.version !== 1) throw new LatexError(0);
+  const source = base.blocks[index]!.node.textContent;
+  return patch(source, sourceChanges(base, index, map, source));
+}
+
+export function exportLatexProject(base: Projection, index: number, original: boolean) {
+  return exportLatexPackage(base, index, original).files;
+}
+
+function storedAssets(base: Projection, index: number, map: ProjectMap) {
+  const data = base.blocks[index]!.node.attrs.omiLatexAssets;
+  if (!map.assets && !data) return { original: [] as LatexAsset[], replacements: [] as LatexAsset[] };
+  if (typeof data !== 'string' || data.length > 34 * 1024 * 1024) throw new LatexError(0);
+  const { original, replacements = [] }: { original: LatexAsset[]; replacements?: LatexAsset[] } = JSON.parse(data);
+  if (!Array.isArray(original) || !Array.isArray(replacements) ||
+      (map.assets ? digest(JSON.stringify(original)) !== map.assets : original.length !== 0)) throw new LatexError(0);
+  checkAssets(map.files, original);
+  checkAssets(map.files, replacements);
+  return { original, replacements };
+}
+
+function combined(original: LatexAsset[], replacements: LatexAsset[]) {
+  const byName = new Map(original.map(f => [f.name, f]));
+  for (const asset of replacements) byName.set(asset.name, asset);
+  return [...byName.values()];
+}
+
+export function projectAttachments(base: Projection, index: number) {
+  const map = sourceMap(base, index);
+  if (map.version !== 2) throw new LatexError(0);
+  const { original, replacements } = storedAssets(base, index, map);
+  const result = combined(original, replacements);
+  checkAssets(map.files, result);
+  return result;
+}
+
+// Keep replacements separate so the original ZIP still recovers the import.
+// Replace all uses of a shared picture in one undoable editor transaction.
+export function replaceLatexAsset(state: EditorState, base: Projection, index: number, asset: LatexAsset) {
+  const map = sourceMap(base, index);
+  if (state.doc !== base.doc || map.version !== 2) throw new LatexError(0);
+  const stored = storedAssets(base, index, map);
+  const replacements = combined(stored.replacements, [asset]);
+  checkAssets(map.files, combined(stored.original, replacements));
+  const tr = closeHistory(state.tr);
+  const archive = base.blocks[index]!;
+  const payload = JSON.stringify({ original: stored.original, replacements });
+  tr.setNodeMarkup(archive.pos, undefined, { ...archive.node.attrs, omiLatexAssets: payload });
+  for (const [i, link] of map.links.entries()) {
+    if (link.image !== asset.name) continue;
+    const block = base.blocks[index + 1 - map.files.length - map.links.length + i];
+    const visual = block?.node.attrs.omiVisual;
+    const mediaType = pictureType(asset);
+    if (!block || block.node.attrs.omiBlockId !== link.id || visual?.kind !== 'image' || !mediaType) throw new LatexError(0);
+    const updated = { ...visual, mediaType, src: 'data:' + mediaType + ';base64,' + asset.data };
+    delete updated.assetId;
+    delete updated.imageEditing;
+    tr.setNodeMarkup(block.pos, undefined, { ...block.node.attrs, omiVisual: updated });
+  }
+  tr.doc.check();
+  return tr;
+}
+
+export function exportLatexPackage(base: Projection, index: number, original: boolean) {
+  const map = sourceMap(base, index);
+  if (map.version !== 2 || !Array.isArray(map.files) || !map.files.length || map.files.length > 128) throw new LatexError(0);
+  const first = index + 1 - map.files.length;
+  const files = map.files.map(({ id, name, digest: expected }, i) => {
+    const node = base.blocks[first + i]?.node;
+    if (!node || node.type.name !== 'codeBlock' || node.attrs.omiBlockId !== id ||
+        node.attrs.omiSourceName !== name || node.attrs.language !== 'latex' || node.attrs.omiHideFromPublication !== true ||
+        node.textContent.length > limit || digest(node.textContent) !== expected) throw new LatexError(0);
+    return { name, source: node.textContent };
+  });
+  validateLatexFiles(files);
+  const stored = storedAssets(base, index, map);
+  if (original) return { files, assets: stored.original };
+  const assets = combined(stored.original, stored.replacements);
+  checkAssets(files, assets);
+  const replaced = new Map<string, LatexAsset>();
+  for (const [i, link] of map.links.entries()) {
+    if (!link.image) continue;
+    const asset = assets.find(a => a.name === link.image);
+    const visual = base.blocks[first - map.links.length + i]?.node.attrs.omiVisual;
+    if (!asset || visual?.kind !== 'image') throw new LatexError(i + 1);
+    const changed = changedImage(asset, visual);
+    const prior = replaced.get(asset.name);
+    if (prior && prior.digest !== changed.digest) throw new LatexError(i + 1);
+    replaced.set(asset.name, changed);
+  }
+  const current = assets.map(a => replaced.get(a.name) ?? a);
+  const project = assembleLatex(files, map.main);
+  const changes = sourceChanges(base, first, map, project.source);
+  const perFile = new Map<string, Map<number, typeof changes[number]>>();
+  for (const { from, to, updated } of changes) {
+    const origin = project.origin(from, to);
+    if (!origin) throw new LatexError(0);
+    const entries = perFile.get(origin.name) ?? new Map<number, typeof changes[number]>();
+    const prior = entries.get(origin.from);
+    // Compare unchanged occurrences too. Editing just one occurrence of
+    // a repeated input must never rewrite all the others by accident.
+    if (prior && (prior.to !== origin.to || prior.updated !== updated)) throw new LatexError(0);
+    entries.set(origin.from, { from: origin.from, to: origin.to, updated });
+    perFile.set(origin.name, entries);
+  }
+  const output = files.map(({ name, source }) => {
+    const edits = perFile.get(name);
+    return { name, source: edits ? patch(source, [...edits.values()].sort((a, b) => a.from - b.from)) : source };
+  });
+  // Re-run the complete dependency graph as well as local argument checks.
+  // A new declaration, changed include boundary or lost block is a conflict.
+  if (output.some((f, i) => f.source !== files[i]!.source)) {
+    const empty = projectLatex(base.doc.type.create());
+    const observations = map.observations ?? [];
+    if (!Array.isArray(observations) || observations.length > 64) throw new LatexError(0);
+    readMeasurements(observations, observations.map((o, i) => [i, o.value]));
+    const shifted = observations.map(o => {
+      let from = o.from;
+      for (const e of perFile.get(o.name)?.values() ?? []) {
+        if (e.to <= o.from) from += e.updated.length - (e.to - e.from);
+      }
+      return { ...o, from };
+    });
+    const replay = importLatexProject(empty, output, map.main, { assets: current, observations: shifted });
+    if (replay.nodes.length !== changes.length || replay.nodes.some((node, i) =>
+      canonical(node) !== canonical(base.blocks[first - changes.length + i]!.node))) {
+      throw new LatexError(0);
+    }
+  }
+  return { files: output, assets: current };
+}
+
+// Resolve local asset-backed pictures without ever reading an external URL.
+// Work on an export-only copy, leaving the authoring nodes and history alone.
+export async function resolveLatexImages(base: Projection, load: (id: string) => Promise<Uint8Array | undefined>, index?: number) {
+  const blocks = base.blocks.slice();
+  let budget = 12 * 1024 * 1024;
+  const wanted = new Set<string>();
+  if (index !== undefined) for (const link of sourceMap(base, index).links) if (link.image) wanted.add(link.id);
+  for (const [i, block] of blocks.entries()) {
+    const node = block.node;
+    const image = node.attrs.omiVisual;
+    if (image?.kind !== 'image' || !image.assetId || (index !== undefined && !wanted.has(node.attrs.omiBlockId))) continue;
+    const bytes = await load(image.assetId);
+    if (!bytes && image.src?.startsWith('data:')) continue;
+    if (!bytes || (budget -= bytes.length) < 0) throw new LatexError(i + 1);
+    const data = latexAsset('picture.bin', bytes).data;
+    const visual = { ...image, src: 'data:' + image.mediaType + ';base64,' + data };
+    blocks[i] = { ...block, node: node.type.createChecked({ ...node.attrs, omiVisual: visual }) };
+  }
+  return { ...base, blocks };
+}
+
+// A portable, editable main.tex and its visible pictures. Do not copy
+// hidden listings, private project files, authoring history or annotations.
+export function manuscriptFiles(base: Projection) {
+  const assets: LatexAsset[] = [];
+  const parts = [base.source.slice(0, base.source.indexOf('\\begin{document}') + '\\begin{document}'.length)];
+  for (const [i, block] of base.blocks.entries()) {
+    const visual = block.node.attrs.omiVisual;
+    if (visual?.kind !== 'image') {
+      if (!block.locked) parts.push(block.body);
+      continue;
+    }
+    const ext = visual.mediaType === 'image/png' ? 'png' : visual.mediaType === 'image/jpeg' ? 'jpg' : '';
+    if (!ext) throw new LatexError(i + 1);
+    const name = 'figures/omi-' + (i + 1) + '.' + ext;
+    const data = decodeDataUrl(visual.src);
+    if (!data || data.mediaType !== visual.mediaType) throw new LatexError(i + 1);
+    const asset = latexAsset(name, data.bytes);
+    if (!pictureType(asset)) throw new LatexError(i + 1);
+    assets.push(asset);
+    parts.push('\\begin{figure}[htbp]\n\\centering\n\\includegraphics[width=\\linewidth]{' + name +
+      '}\n\\caption{' + escapeLatexText(visual.caption ?? '') + '}\n\\end{figure}');
+  }
+  parts.push('\\end{document}');
+  const files = [{ name: 'main.tex', source: parts.join('\n\n') }];
+  validateLatexFiles(files);
+  checkAssets(files, assets);
+  return { files, assets };
 }

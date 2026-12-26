@@ -1209,19 +1209,19 @@ A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek védettek. A ny
 
 ### Melyik mentést válasszam?
 
-- **Fájl mentése** – a szerkeszthető `manuscript.tex` fájl tartalmazza a kapcsolt forrást és az alapváltozat ellenőrző összegét. Külső szerkesztés után a **.tex megnyitása** gombbal olvasd vissza ugyanabba a kéziratváltozatba. Ellenőrizd az előnézetet, majd válaszd az **Alkalmazás a kéziratra** gombot. A módosítás egy lépésben visszavonható.
+- **Fájl mentése** – a szerkeszthető `manuscript.tex` fájl tartalmazza a kapcsolt forrást és az alapváltozat ellenőrző összegét. Külső szerkesztés után a **.tex vagy ZIP megnyitása** gombbal olvasd vissza ugyanabba a kéziratváltozatba. Ellenőrizd az előnézetet, majd válaszd az **Alkalmazás a kéziratra** gombot. A módosítás egy lépésben visszavonható.
 - **.omi.tex mentése** – előbb add meg a dokumentum címét és alkalmazd a módosításokat. Ez a fájl a kapcsolt forrás után a teljes, ellenőrzött OMI-csomagot is tartalmazza az összes tanulmánnyal, a mellékletekkel, a privát jegyzetekkel és az előzményekkel. **Csak megbízható címzettel oszd meg.** A csomag nincs titkosítva. A Stúdió szokásos dokumentummegnyitásával állíthatod vissza. A fordító a kapcsolt nézet szövegét kapja meg, a beágyazott csomagot a Stúdió kihagyja.
-- Külső szerkesztés után az archívum forrását a **LaTeX-forrás → .tex megnyitása** útvonalon ellenőrizd. Az eltérő alapváltozatot a Stúdió nem írja felül. Ilyenkor kimentheted a beágyazott `.omi` állományt, külön megnyithatod, majd ismét beolvashatod a szerkesztett fájlt. A megváltozott forrás és a sérült csomag külön ellenőrzést kap.
+- Külső szerkesztés után az archívum forrását a **LaTeX-forrás → .tex vagy ZIP megnyitása** útvonalon ellenőrizd. Az eltérő alapváltozatot a Stúdió nem írja felül. Ilyenkor kimentheted a beágyazott `.omi` állományt, külön megnyithatod, majd ismét beolvashatod a szerkesztett fájlt. A megváltozott forrás és a sérült csomag külön ellenőrzést kap.
 
 ### Külső LaTeX-dokumentum megőrzése
 
-A **.tex megnyitása** legfeljebb 2 MiB-os UTF-8 fájlt fogad. A bal oldalon az eredeti forrást, jobb oldalon a felismert blokkokat láthatod. Alkalmazáskor a Stúdió a kézirathoz fűzi ezeket és a teljes fájl egy példányát egy kiadásból kizárt kódblokkban. A preambulum, megjegyzések, makrók és ismeretlen szerkezetek megmaradnak a tárolt forrásban. Az import nem futtatja a parancsokat. Az ismeretlen szerkezetet tartalmazó bekezdés egészében is csak a forrásban maradhat. Többfájlos anyag esetén a hivatkozott fájlokat külön őrizd meg.
+A **.tex vagy ZIP megnyitása** legfeljebb 2 MiB-os UTF-8 fájlt fogad. A bal oldalon az eredeti forrást, jobb oldalon a felismert blokkokat láthatod. Alkalmazáskor a Stúdió a kézirathoz fűzi ezeket és a teljes fájl egy példányát egy kiadásból kizárt kódblokkban. A preambulum, megjegyzések, makrók és ismeretlen szerkezetek megmaradnak a tárolt forrásban. Az import nem futtatja a parancsokat. Az ismeretlen szerkezetet tartalmazó bekezdés egészében is csak a forrásban maradhat. Többfájlos anyag esetén a főfájllal együtt válaszd ki a kapcsolódó forrásokat is.
 
 Újranyitás után a **Tárolt .tex** az eltett kódblokkot adja vissza. A **Frissített .tex** a változatlan részeket az eredeti karakterekkel és sorvégekkel tartja meg, a módosított blokkokat újragenerálja. A kapcsolt blokkok átrendezése, szétvágása vagy a tárolt kód közvetlen módosítása esetén az automatikus visszaírás megállhat. A forrás megőrzése nem garantálja minden egyéni makró szemantikus értelmezését és az eredeti tördelés visszaadását.
 
 ### Saját makrók értelmezése a kéziratban
 
-A **.tex megnyitása** az adott fájlban, a hívás előtt megadott definíciókat automatikusan figyelembe veszi. Próbáld ki az alábbi rövid dokumentummal.
+A **.tex vagy ZIP megnyitása** az adott fájlban, a hívás előtt megadott definíciókat automatikusan figyelembe veszi. Próbáld ki az alábbi rövid dokumentummal.
 
 ```tex
 \documentclass{article}
@@ -1245,6 +1245,43 @@ Az előnézetben kinyitható a felismert definíciók és a kifejtett hívások 
 - A Stúdió felismer egymásba ágyazott listákat és idézeteket, soron belüli képleteket, valamint `equation`, `align` és `gather` képletsorokat. A tételszámozást a LaTeX végzi. A `tabular` táblázatban az `l`, `c`, `r` igazítást, a `\midrule` előtti fejlécet, az egyszerű kiemeléseket és a szabályos `\multicolumn` és `\multirow` összevonásokat is átveszi.
 
 A beolvasás helyben történik, TeX futtatása és csomagok betöltése nélkül. A mélyen egymásba ágyazott, önmagukat hívó, külső fájlt vagy futtatást igénylő szerkezetek csak a tárolt forrásban maradhatnak. A végleges tördelést és számozást a teljes LaTeX-projekt PDF-jében ellenőrizd.
+
+### Több fájlból álló LaTeX-kézirat
+
+1. A kéziratszerkesztőben nyisd meg a **LaTeX-forrás** nézetet. A **.tex vagy ZIP megnyitása** gombbal egyszerre jelöld ki az azonos mappában lévő forrásokat. Almappák esetén válassz egy ZIP-fájlt, hogy megmaradjanak a relatív útvonalak.
+2. Ellenőrizd a **Főfájl** mezőt. A Stúdió először a `main.tex` fájlt keresi, utána a dokumentum kezdetét tartalmazó fájlt. A főfájl átállítása újra elkészíti az előnézetet. A **Forrás** mezővel az egyes fájlokba nézhetsz bele a főfájl módosítása nélkül.
+3. Ellenőrizd a **Forráshivatkozások** listáját. A fájlnévre kattintva a bal oldalon kiemelve láthatod az érintett sort. A külső dokumentumosztály vagy csomag gyakran a TeX-telepítés része. A Stúdió csak a megadott fájlokból olvas definíciókat.
+4. Az **Alkalmazás a kéziratra** a felismert tartalmat és az összes felsorolt forrásfájlt egyetlen visszavonható lépésben adja a kézirathoz. A fel nem használt fájlok is bekerülnek az OMI-dokumentumba. Megosztás előtt ellenőrizd a lista egészét.
+
+Ha például a `main.tex` a `\usepackage{authors}` és a `\input{chapters/first}` parancsot tartalmazza, a Stúdió az `authors.sty` fájlban is keresi a saját parancsokat. A `chapters/first.tex` fájlból származó `\writer{Anna}` név javítása ugyanebbe a fejezetbe írható vissza. A többi fájlban a definíciók és a hivatkozások változatlanok maradnak.
+
+Szerkesztés után nyisd meg újra a **LaTeX-forrás** nézetet. A **Tárolt .zip** az eltett forrásokat tartalmazza az eredeti elérési útjukkal, a **Frissített .zip** pedig az ellenőrzött módosításokat is. Ha egy fájlt többször illesztettél be, ugyanazt a szövegrészt minden előfordulásnál azonosan javítsd. Az eltérő javítás, a tárolt források átírása vagy a kapcsolt blokkok átrendezése megakadályozhatja a visszaírást.
+
+A beolvasás legfeljebb 128 UTF-8 forrásfájlt fogad, összesen 2 MiB méretig. A támogatott kiterjesztések a `.tex`, `.sty`, `.cls`, `.ltx`, `.def` és `.bib`. A bibliográfiai fájlokat a Stúdió megőrzi. A többi fájl mellékletként kerül a kéziratba. Legfeljebb 128 mellékletet választhatsz, összesen 12 MiB méretig. A ZIP mérethatára 16 MiB. A Stúdió nem ment részleges csomagot, ha valamelyik határt túlléped.
+
+A beolvasó a főfájl mappájához viszonyítja az útvonalakat. Követi a felső szintű `\input`, `\include`, `\includeonly`, `\usepackage`, `\RequirePackage`, `\documentclass` és `\LoadClass` parancsokat, valamint a korábbi makrókból biztonságosan feloldható fájlneveket. A fejezeteket önálló blokkokként olvassa be. Egy mondat vagy környezet több fájl közé osztása, a csomagopciók hatása és a futás közbeni elágazások feldolgozása korlátozott.
+
+### Futás közbeni makróértékek
+
+Ha egy név, felirat vagy szám csak a fordításkor számítható ki, beolvasáskor nyisd le a **Futás közbeni makróértékek** részt. A fájl megnyitása önmagában nem futtatja a forrást.
+
+1. Frissítsd a [helyi eszközök](../scripts/code-tools/README.md) Docker-képét, indítsd újra a helyi kapcsolatot, és add meg a párosítási kulcsot. A kapcsolódás csak az elérhető funkciókat ellenőrzi.
+2. Ellenőrizd a javasolt makróneveket. További neveket vesszővel elválasztva is megadhatsz. A Stúdió az egyszerű, felső szintű hívásokat keresi, például `\eredmeny` vagy `\arabic{oldal}`.
+3. Ellenőrizd a felsorolt forrásokat. A további fájlok közül jelöld be a fordításhoz szükséges ábrákat, fontokat, adatfájlokat és bibliográfiákat. Válassz fordítót. A saját TrueType vagy OpenType betűkészlethez rendszerint XeLaTeX vagy LuaLaTeX szükséges.
+4. A **PDF fordítása** az eredeti forrást fordítja. A **Fordítás és mérés** egy ideiglenes másolatban minden kiválasztott hívást még egyszer kifejt. Csak megbízható kódot indíts el. A LuaLaTeX Lua-programot is futtathat, a mellékhatással járó makrók pedig a mérés miatt más eredményt adhatnak.
+5. Ellenőrizd a **Mért értékek** listáját és a kézirat előnézetét. A **Mérés elvetése** visszaállítja a statikus nézetet. Alkalmazás után az érintett blokkok a méréskori eredményt mutatják. A ZIP-ben megmaradnak a makróhívások. A mért szövegeket tartalmazó blokkok automatikus átírását a Stúdió letiltja. Ha az érték függősége megváltozik, nyisd meg a módosított forráscsomagot és mérj újra.
+
+A mérés legfeljebb 32 nevet és 64 hívási helyet vizsgál. Egy érték legfeljebb 512 karakter lehet. Ha ugyanazon a helyen egy futás során több különböző érték keletkezik, a Stúdió nem választ közülük. A további TeX-parancsokat tartalmazó eredmények, a csoportok belsejében és feltételes ágakban szereplő hívások nem mindig mérhetők. A mért eredmények a kézirat szövegének részévé válhatnak, ezért kiadás előtt ellenőrizd őket.
+
+### Mellékletek és ábrák
+
+A **Mellékletek** listán ellenőrizheted a fájlokat, hozzáadhatsz újat, vagy választhatsz azonos kiterjesztésű cserét. A **Betűminta** helyben mutatja meg a böngésző által támogatott betűkészletet. Nem telepíti a gépre. Ellenőrizd a fontok terjesztési feltételeit és a csomag teljes tartalmát, mielőtt másnak elküldöd. A nem használt mellékleteket is tartalmazza a mentés.
+
+A Stúdió az egyszerű `\includegraphics` és `\includesvg` hivatkozásokat követi, a preambulumban megadott `\graphicspath` útvonalakat is figyelembe veszi. PNG-, JPEG-, GIF-, WebP- és a Stúdió ellenőrzésén átment SVG-ábrákból szerkeszthető kéziratblokkot készíthet. A képaláírás átírása az eredeti `\caption` tartalmát változtatja meg. A képfájl cseréje az összes hozzá tartozó ábrára vonatkozik. Ha egyetlen fájlra mutató képek eltérő tartalmat kapnak, a visszaírás ütközést jelez. A PDF-ábrák, összetett ábracsoportok és más mellékletek a csomagban eredeti formátumban maradnak.
+
+Alkalmazás után a **Mellékletek** gombbal végzett csere visszavonható. A **Tárolt .zip** az alkalmazáskori csomag fájljait őrzi. A **Frissített .zip** a módosításokat és cseréket tartalmazza. A fájlok útvonala és változatlan tartalma megmarad, a ZIP tömörítése és időbélyege változhat.
+
+Ha már van egy szemantikus kéziratod, a **Kézirat képekkel** paranccsal önálló `main.tex` fájlt és a látható PNG- és JPEG-ábrákat mentheted ZIP-be. A védett blokkok és a többi melléklet ehhez a külön mentéshez nem tartoznak hozzá. Teljes kéziratmentéshez továbbra is az OMI-formátumot használd.
 
 ## Önálló LaTeX-projekt és PDF
 
