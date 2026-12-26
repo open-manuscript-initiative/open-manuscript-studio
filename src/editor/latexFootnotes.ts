@@ -1,11 +1,15 @@
+import type { CitationClusterCreation } from '../model/citationClusters';
+import type { NoteBibliography } from '../model/latexNoteBibliography';
 import { displayMath, inlineMath, latexCitation, noteMath, readLatexCitation } from '../model/latexNoteContent';
 import { group } from './latexMacros';
 import { isFootnoteNumber, nestedFootnote, maxFootnoteLevels } from '../model/footnoteNumbering';
 import type { NoteJsonNode } from '../model/noteRichText';
 import { maxBody, maxNotes, relativeMark, stepNotes } from '../services/latexFootnotes';
-import type { OmiAnnotation } from '../types/omi';
+import type { OmiAnnotation, OmiCitation } from '../types/omi';
 
-export const newNoteBatch = () => ({ notes: [] as OmiAnnotation[], count: 0, automatic: 0 });
+export const newNoteBatch = (library?: NoteBibliography) => ({
+  groups: [] as CitationClusterCreation[], bibliography: library && { ...library, occurrences: new Map<string, OmiCitation>() },
+  notes: [] as OmiAnnotation[], count: 0, automatic: 0 });
 export type NoteBatch = ReturnType<typeof newNoteBatch>;
 
 // Reuse the manuscript's inline parser for text between children. A command

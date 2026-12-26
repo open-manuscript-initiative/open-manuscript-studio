@@ -89,6 +89,7 @@ export function assembleLatex(files: LatexFile[], main: string) {
   const table = new Map(files.map(f => [f.name.normalize(), f]));
   if (!/\.tex$/i.test(main) || !files.some(f => f.name === main)) throw Error('main');
   const scanned = new Map<string, Scan>();
+  const bibliographies = new Set<string>();
   // The path expander only knows declarations encountered so far. Its
   // result is still subject to the same virtual path and file checks.
   const paths = latexContext('');
@@ -135,6 +136,22 @@ export function assembleLatex(files: LatexFile[], main: string) {
     for (const directive of parsed.directives) {
       if (++steps > 4096) throw new MacroLimit();
       const { command, from, to } = directive;
+      // Preserve source-map offsets. A bibliography is local reference
+      // data, never an input chapter or an implicit compiler attachment.
+      if (command === 'bibliography' || command === 'addbibresource') {
+        if (declarationsOnly) continue;
+        const names = command === 'bibliography' ? directive.value.split(',') : [directive.value];
+        for (const raw of names) {
+          if (++steps > 4096) throw new MacroLimit();
+          const target = raw.trim();
+          const spec = /\.bib$/i.test(target) ? target : target + '.bib';
+          const path = /^[\p{L}\p{M}\p{N}_. /-]{1,255}$/u.test(target) && relativePath(main, spec);
+          const resource = path && table.get(path.normalize());
+          if (resource) bibliographies.add(resource.name);
+          else issues.push({ ...location(name, from), reason: path ? 'missing' : 'computed', target: target.slice(0, 255) });
+        }
+        continue;
+      }
       emit(cursor, from);
       cursor = to;
       if (command === 'endinput') { cursor = source.length; break; }
@@ -186,5 +203,5 @@ export function assembleLatex(files: LatexFile[], main: string) {
     const start = part.offset + from - part.begin;
     return { ...location(part.name, start), from: start, to: start + to - from };
   }
-  return { source: chunks.join(''), origin, issues, used: [...scanned.keys()], paths: paths.stats() };
+  return { source: chunks.join(''), origin, issues, bibliographies, used: [...scanned.keys()], paths: paths.stats() };
 }

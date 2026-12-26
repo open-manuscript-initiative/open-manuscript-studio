@@ -1,3 +1,4 @@
+import { projectBibliography, updateBibliography } from './latexBibliography';
 import { linkNoteCitations } from '../model/latexNoteBibliography';
 import { readLatexMap, readLatexAttachments } from '../model/latexAuthoringProfile';
 import { notePairs, restorePairs } from './latexNotePairs';
@@ -43,7 +44,7 @@ function projectPart(ctx: ReturnType<typeof latexContext>, raw: string, schema: 
   if (options.metadata) {
     node = node.type.createChecked({ ...node.attrs, omiVisual: { ...node.attrs.omiVisual, ...options.metadata } });
   }
-  const block = projectLatex(schema.topNodeType.create(null, [node]), batch.notes.slice(start)).blocks[0]!;
+  const block = projectLatex(schema.topNodeType.create(null, [node]), batch.notes.slice(start), batch.bibliography).blocks[0]!;
   if (block.locked || !node.attrs.omiBlockId || (block.kept.size && block.external === undefined)) throw Error('unsupported');
   return { node, body: block.external ?? block.body, compiled: block.compiled, image: undefined, pdf: undefined, derived: !!options.metadata || (block.external !== undefined && part !== block.external) ||
     part !== normalized || part.includes('$') || /^\\begin\{(?:quote|enumerate|itemize)\}/.test(part) };
@@ -67,18 +68,19 @@ function literals(text: string) {
   return values;
 }
 
-function rewriteDerived(ctx: ReturnType<typeof latexContext>, raw: string, expected: string, body: string, schema: Schema, compiled?: string) {
-  const priorBlock = projectPart(ctx, ctx.maskComments(raw), schema);
+function rewriteDerived(ctx: ReturnType<typeof latexContext>, raw: string, expected: string, body: string, schema: Schema, compiled?: string, bibliography?: Projection['bibliography']) {
+  const decode = (text: string) => projectPart(ctx, text, schema, undefined, [], newNoteBatch(bibliography));
+  const priorBlock = decode(ctx.maskComments(raw));
   const before = priorBlock.body;
   if (digest(before) !== expected || raw.length > 65536) throw new LatexError(0);
   // The exact generated form can be regenerated as a unit. Otherwise keep
   // the existing conservative literal edits for macros and comments.
   if (compiled && priorBlock.compiled === raw && raw.includes('\\footnotemark[') &&
-      projectPart(ctx, compiled, schema).body === body) return compiled;
+      decode(compiled).body === body) return compiled;
   const spans = literals(raw);
   if (spans.length > 2048) throw new LatexError(0);
   const verify = (candidate: string) => {
-    try { return projectPart(ctx, ctx.maskComments(candidate), schema).body === body; }
+    try { return decode(ctx.maskComments(candidate)).body === body; }
     catch (e) { if (e instanceof MacroLimit) throw e; return false; }
   };
   // Preserve separate arguments, including reordered and repeated parameters.
@@ -131,9 +133,9 @@ function rewriteDerived(ctx: ReturnType<typeof latexContext>, raw: string, expec
   // regenerate literal notes when the raw text itself decodes identically
   // without macro expansion, comment masking or label removal.
   if (!answer && raw.includes('\\footnote') && body.includes('\\footnote')) {
-    const batch = newNoteBatch();
+    const batch = newNoteBatch(bibliography);
     const node = decodeLatex(raw.trim().replace(/\r\n?/g, '\n'), schema, 1, undefined, batch);
-    const plain = projectLatex(schema.topNodeType.create(null, [node]), batch.notes).blocks[0]!;
+    const plain = projectLatex(schema.topNodeType.create(null, [node]), batch.notes, batch.bibliography).blocks[0]!;
     if (plain.external === before) {
       const candidate = raw.slice(0, raw.length - raw.trimStart().length) +
         body.replace(/\n/g, raw.match(/\r\n?|\n/)?.[0] ?? '\n') + raw.slice(raw.trimEnd().length);
@@ -221,10 +223,13 @@ function interpret(base: Projection, source: string, project?: Project) {
   let imageBudget = 32 * 1024 * 1024;
   const links: Binding[] = [];
   const nodes: Node[] = [];
-  const batch = newNoteBatch();
+  const files = project?.files ?? [{ name: '', source }];
+  const refs = files.map(f => ({ name: f.name, id: crypto.randomUUID(), digest: digest(f.source) }));
+  const library = project?.bibliographies.size ? projectBibliography(files, project.bibliographies, refs, base.bibliography) : undefined;
+  const batch = newNoteBatch(library?.bibliography ?? base.bibliography);
   const { notes } = batch;
   for (const { from, to, line } of ranges) {
-    const noteStart = notes.length;
+    const noteStart = notes.length, groupStart = batch.groups.length;
     const { automatic, count } = batch;
     ctx.advance(from);
     const origin = project?.origin(from, to);
@@ -234,6 +239,7 @@ function interpret(base: Projection, source: string, project?: Project) {
       if (pair && !pair.raw.trim()) continue;
       const text = pair ? ctx.maskComments(pair.raw) : ctx.visible.slice(from, to);
       const original = pair?.raw ?? source.slice(from, to);
+      if (project && /^\\(?:bibliography(?:style)?\s*\{[^{}\\]+\}|addbibresource\s*(?:\[[^\]]*\]\s*)?\{[^{}\\]+\}|printbibliography(?:\[[^\]]*\])?)$/.test(text)) continue;
       const part = original.startsWith('\\begin{verbatim}') ? original : text;
       const measured = origin && project?.observations?.length ? measuredText(part, origin, project.observations) : undefined;
       const preview = measured ?? part;
@@ -246,14 +252,15 @@ function interpret(base: Projection, source: string, project?: Project) {
     } catch (e) {
       // A failure later in the paragraph must not create orphan notes.
       notes.length = noteStart;
+      for (const group of batch.groups.splice(groupStart)) {
+        for (const citation of group.citations) batch.bibliography?.occurrences.delete(citation.id);
+      }
       batch.automatic = automatic;
       batch.count = count;
       issues.push({ line: origin?.line ?? line, ...(origin && { name: origin.name }), reason: e instanceof MacroLimit ? 'limit' : 'unknown' });
     }
   }
-  const files = project?.files ?? [{ name: '', source }];
   if (nodes.length + base.blocks.length + files.length > 10000) throw new LatexError(0);
-  const refs = files.map(f => ({ name: f.name, id: crypto.randomUUID(), digest: digest(f.source) }));
   const payload = project?.assets?.length ? JSON.stringify({ original: project.assets }) : undefined;
   const common = { digest: digest(source), links, ...(payload && { assets: digest(JSON.stringify(project!.assets)) }),
     ...(project?.observations?.length && { observations: project.observations }) };
@@ -270,10 +277,13 @@ function interpret(base: Projection, source: string, project?: Project) {
     return archive;
   });
   const appended = [...nodes, ...archives];
-  linkNoteCitations(notes, base.bibliography);
-  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...appended]), [...base.notes.values(), ...notes], base.bibliography);
+  linkNoteCitations(notes, batch.bibliography);
+  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...appended]), [...base.notes.values(), ...notes], batch.bibliography);
   const plan: Plan = { notes, changes: [{ pos: base.doc.content.size, nodes: appended }], visual: nodes.some(n => n.type.name === 'omiVisualBlock') };
-  return { plan, protectedCount: issues.length, issues, stats: ctx.stats(), nodes, rendered: links.map(link => link.rendered) };
+  if (library?.records.length || batch.groups.length) plan.references = { records: library?.records ?? [], groups: batch.groups };
+  const references = library && { total: library.total, blocked: library.blocked, resources: library.resources, added: library.records.length };
+  const resolvedTargets = library && new Set(library.bibliography.targets.values());
+  return { plan, references, resolvedTargets, protectedCount: issues.length, issues, stats: ctx.stats(), nodes, rendered: links.map(link => link.rendered) };
 }
 
 function sourceMap(base: Projection, index: number): SourceMap | ProjectMap {
@@ -382,7 +392,7 @@ function sourceChanges(base: Projection, index: number, map: SourceMap | Project
         updated = changeCaption(old, image.caption || '');
       } else if (link.derived && ctx) {
         ctx.advance(link.from);
-        updated = rewriteDerived(ctx, old, link.rendered, body, base.doc.type.schema, block.compiled ?? body);
+        updated = rewriteDerived(ctx, old, link.rendered, body, base.doc.type.schema, block.compiled ?? body, base.bibliography);
       } else updated = body.replace(/\n/g, linebreak);
     }
     if (link.pdf && (pdfNames.has(link.id) || link.pdf.initial !== link.pdf.page)) {
@@ -416,7 +426,7 @@ export function updateSource(base: Projection, index: number) {
   const updated = patch(source, changes);
   const targets = base.blocks.slice(index - map.links.length, index);
   if (updated !== source && (targets.some(block => block.kept.size) || source.includes('\\footnote'))) {
-    const replay = importSource(projectLatex(base.doc.type.create()), updated);
+    const replay = importSource(projectLatex(base.doc.type.create(), [], base.bibliography), updated);
     verifyReplay(replay, targets, map.links);
   }
   return updated;
@@ -596,14 +606,18 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
     entries.set(origin.from, { from: origin.from, to: origin.to, updated, shifts });
     perFile.set(origin.name, entries);
   }
-  const output = files.map(({ name, source }) => {
+  const output = files.map(({ name, source }, i) => {
+    if (project.bibliographies.has(name) && base.bibliography) {
+      try { return updateBibliography({ name, source }, map.files[i]!, base.bibliography.byId); }
+      catch { throw new LatexError(0); }
+    }
     const edits = perFile.get(name);
     return { name, source: edits ? patch(source, [...edits.values()].sort((a, b) => a.from - b.from)) : source };
   });
   // Re-run the complete dependency graph as well as local argument checks.
   // A new declaration, changed include boundary or lost block is a conflict.
   if (output.some((f, i) => f.source !== files[i]!.source)) {
-    const empty = projectLatex(base.doc.type.create());
+    const empty = projectLatex(base.doc.type.create(), [], base.bibliography);
     const observations = map.observations ?? [];
     if (!Array.isArray(observations) || observations.length > 64) throw new LatexError(0);
     readMeasurements(observations, observations.map((o, i) => [i, o.value]));
@@ -616,7 +630,17 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
       return { ...o, from };
     });
     const replay = importLatexProject(empty, output, map.main, { assets: current, observations: shifted, pdfPages });
-    verifyReplay(replay, base.blocks.slice(first - map.links.length, first), map.links);
+    const targets = base.blocks.slice(first - map.links.length, first);
+    // A native note citation must not degrade to a literal mark on replay.
+    // The rendered TeX would be identical even with a missing record.
+    if (replay.resolvedTargets) for (const block of targets) {
+      for (const node of block.kept.values()) {
+        if (node.type.name !== 'omiNote') continue;
+        const citations = base.notes.get(node.attrs.noteId)?.noteCitations;
+        if (citations?.some(c => !replay.resolvedTargets!.has(c.target))) throw new LatexError(0);
+      }
+    }
+    verifyReplay(replay, targets, map.links);
   }
   return { files: output, assets: current };
 }

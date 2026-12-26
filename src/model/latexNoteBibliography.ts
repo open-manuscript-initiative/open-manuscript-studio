@@ -1,11 +1,12 @@
-import type { OmiAnnotation, OmiBibliographicRecord, OmiCitationStyleId } from '../types/omi';
+import type { OmiAnnotation, OmiBibliographicRecord, OmiCitation, OmiCitationStyleId } from '../types/omi';
 import { createNoteCitation, type OmiNoteCitation } from './noteCitations';
 import { noteBodyPlainText, noteCitationNode, parseNoteBodyContent, type NoteJsonNode } from './noteRichText';
 import { citationLabel, latexCitation } from './latexNoteContent';
 
 // Only use the original BibTeX identifier stored by referenceInterchange.
 // In particular an internal OMI ID is never a substitute for a missing key.
-export function noteBibliography(records: readonly OmiBibliographicRecord[] = [], style: OmiCitationStyleId = 'apa-7', locale = 'en') {
+export function noteBibliography(records: readonly OmiBibliographicRecord[] = [], style: OmiCitationStyleId = 'apa-7', locale = 'en',
+  occurrences: readonly OmiCitation[] = [], bodyStyle: OmiCitationStyleId = style) {
   const keys = new Map<string, string>();
   const targets = new Map<string, string>();
   for (const record of records) {
@@ -17,7 +18,8 @@ export function noteBibliography(records: readonly OmiBibliographicRecord[] = []
     }
   }
   for (const [id, key] of keys) if (targets.get(key) !== id) keys.delete(id);
-  return { records, keys, targets, style, locale };
+  return { records, keys, targets, style, locale, bodyStyle, byId: new Map(records.map(r => [r.id, r])),
+    occurrences: new Map(occurrences.map(c => [c.id, c])) };
 }
 
 export type NoteBibliography = ReturnType<typeof noteBibliography>;
@@ -35,7 +37,7 @@ export function nativeCitationSource(citation: OmiNoteCitation, bibliography?: N
 // variants and unrecognised locators stay editable as literal TeX marks.
 export function linkNoteCitations(notes: OmiAnnotation[], bibliography?: NoteBibliography) {
   if (!bibliography?.keys.size) return;
-  const { targets, records, style, locale } = bibliography;
+  const { targets, byId, style, locale } = bibliography;
   for (const note of notes) {
     if (!note.bodyContent?.includes(latexCitation)) continue;
     const doc = parseNoteBodyContent(note.bodyContent);
@@ -50,7 +52,7 @@ export function linkNoteCitations(notes: OmiAnnotation[], bibliography?: NoteBib
           const citation = createNoteCitation(target, value ? { type: /[-–]/.test(value) ? 'page-range' : 'page', value } : undefined);
           if (nativeCitationSource(citation, bibliography) === node.text) {
             citations.push(citation);
-            return noteCitationNode(citation, note, records, style, locale);
+            return noteCitationNode(citation, note, [byId.get(target)!], style, locale);
           }
         }
       }

@@ -7,6 +7,7 @@ import { group, MacroLimit, type latexContext } from './latexMacros';
 type Context = ReturnType<typeof latexContext>;
 type Region = { from: number; to: number; line: number };
 const environment = /\\(begin|end)\s*\{([\w@*-]+)\}/y;
+const bibliographyLine = /^\\(?:bibliography(?:style)?|printbibliography|addbibresource)\b/;
 const heading = /^\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\s*(?:\[|{)/;
 
 // Work in source coordinates, including CRLF. Group and environment nesting
@@ -49,7 +50,7 @@ export function regions(ctx: Context) {
       let nonspace = after;
       while (visible[nonspace] === ' ' || visible[nonspace] === '\t') nonspace++;
       if (!stack.length && !depth && (standalone || /[\r\n]/.test(visible[nonspace] ?? '') ||
-          heading.test(visible.slice(nonspace, nonspace + 64)))) flush(pos);
+          heading.test(visible.slice(nonspace, nonspace + 64)) || bibliographyLine.test(visible.slice(nonspace, nonspace + 32)))) flush(pos);
       pos = after; line++; continue;
     }
     if (first < 0 && /\s/.test(ch)) { pos++; continue; }
@@ -81,7 +82,7 @@ export function regions(ctx: Context) {
       first = pos; startLine = line;
       const head = visible.slice(pos, pos + 144);
       const name = /^\\([\p{L}@]+)/u.exec(head)?.[1];
-      standalone = heading.test(head) || /^\\(?:[ex]def|stepcounter|refstepcounter|newcounter|setcounter|addtocounter)\b/.test(head) || head.startsWith('\\[') ||
+      standalone = heading.test(head) || bibliographyLine.test(head) || /^\\(?:[ex]def|stepcounter|refstepcounter|newcounter|setcounter|addtocounter)\b/.test(head) || head.startsWith('\\[') ||
         (!!name && ctx.isBlock(name));
     }
     if (pos === first && visible.startsWith('$$', pos)) {

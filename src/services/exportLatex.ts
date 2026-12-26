@@ -1,3 +1,4 @@
+import { bodyCitationSource } from '../model/latexCitations';
 import { noteBibliography } from '../model/latexNoteBibliography';
 import { publicationSemanticLossDiagnostics, semanticLossWarnings, type PublicationSemanticLoss } from '../model/publicationSemanticLoss';
 import { writeFootnote } from './latexFootnotes';
@@ -28,6 +29,7 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
   const footnotes = publicationFootnotes(manuscript, context.sections);
   const semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'LaTeX')
     .filter(loss => loss.code !== 'note-role-projected-as-text' || !footnotes.has(loss.targetId));
+  const bibliography = noteBibliography(manuscript.bibliographicRecords, manuscript.citationStyle, manuscript.locale, manuscript.citations);
   const body: string[] = [];
 
   if (context.abstract) {
@@ -42,8 +44,8 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
       const command = sectionCommand(section.depth);
       body.push(`\\${command}{${escapeLatexText(section.title)}}`);
       for (const block of section.blocks) {
-        const runs = block.visual ? [] : extractOmiInlineRuns(block.content);
-        if (runs.length) body.push(renderLatexRuns(runs, footnotes), '');
+        const runs = block.visual ? [] : extractOmiInlineRuns(block.content, true);
+        if (runs.length) body.push(renderLatexRuns(runs, footnotes, block.id, bibliography), '');
         else {
           const text = blockPlainText(block);
           if (text) body.push(escapeLatexText(text), '');
@@ -137,8 +139,13 @@ function publicationFootnotes(manuscript: OmiManuscript, sections: OmiRenderedSe
   return result;
 }
 
-function renderLatexRuns(runs: readonly OmiInlineRun[], footnotes: ReadonlyMap<string, string>): string {
+function renderLatexRuns(runs: readonly OmiInlineRun[], footnotes: ReadonlyMap<string, string>, block: string,
+  bibliography: ReturnType<typeof noteBibliography>): string {
   return runs.map((run, i) => {
+    if (run.citation) {
+      const citation = bodyCitationSource(run.citation, block, bibliography);
+      if (citation) return citation;
+    }
     if (run.noteId && footnotes.has(run.noteId)) return footnotes.get(run.noteId);
     if (run.text === '\n') return '\\\\ ';
     // A final paragraph separator can coalesce with the last text run.

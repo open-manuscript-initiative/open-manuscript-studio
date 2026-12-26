@@ -46,7 +46,7 @@ function capture(id: string) {
   const shared = activeSharedResults(id);
   const doc = editor.state.doc;
   const manuscript = useStudioStore.getState().manuscript;
-  const { annotations, bibliographicRecords } = manuscript;
+  const { annotations, bibliographicRecords, citations } = manuscript;
   // A checkpoint can clone annotation records without editing their text.
   // Compare the projected content and visibility when references change.
   function sameNotes(next: typeof annotations) {
@@ -64,6 +64,7 @@ function capture(id: string) {
     const state = useStudioStore.getState();
     return !!editor && !editor.isDestroyed && editor.isEditable && editor.view.dom.isConnected &&
       !editor.view.dom.closest('[hidden], [inert]') && editor.state.doc === doc && state.hasOpenDocument &&
+      (state.manuscript.citations === citations || JSON.stringify(state.manuscript.citations) === JSON.stringify(citations)) &&
       (state.manuscript.bibliographicRecords === bibliographicRecords ||
         JSON.stringify(state.manuscript.bibliographicRecords) === JSON.stringify(bibliographicRecords)) &&
       sameNotes(state.manuscript.annotations) && state.manuscript.id === id && state.manuscript.documentStructure?.kind !== 'project' &&
@@ -73,7 +74,7 @@ function capture(id: string) {
   if (!current()) return;
   try {
     const base = projectLatex(doc, annotations, noteBibliography(bibliographicRecords,
-      manuscript.embeddedPublicationProfile?.rules.citations?.noteFirstStyle ?? manuscript.citationStyle, manuscript.locale));
+      manuscript.embeddedPublicationProfile?.rules.citations?.noteFirstStyle ?? manuscript.citationStyle, manuscript.locale, citations, manuscript.citationStyle));
     return { base, editor, current, subscribe(notify: () => void) {
       editor.on('transaction', notify);
       editor.on('destroy', notify);
@@ -387,6 +388,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   function apply() {
     const plan = incoming ? checked?.data.plan : preview.plan;
     if (!session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
+    if (plan.references && !useFormattingStore.getState().target?.canImportReferences?.()) return showError(copy.referencesUnavailable);
     if (plan.notes?.length && !useFormattingStore.getState().target?.canImportNotes?.()) return showError(copy.notesUnavailable);
     if (plan.visual && !useFormattingStore.getState().target?.canEditVisualBlocks?.()) return showError(copy.unavailable);
     try {
@@ -630,11 +632,11 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
           </select></label>}
           <label>{copy.source} <select value={incoming.selected} onChange={e => displayFile(e.target.value)}>
             {project.files.map(f => <option value={f.name} key={f.name}>
-              {f.name}{modified.includes(f) && ' *'}{runtime && !runtime.used.includes(f.name) && ' · ' + copy.unused}
+              {f.name}{modified.includes(f) && ' *'}{runtime && !runtime.used.includes(f.name) && !checked?.data.references?.resources.includes(f.name) && ' · ' + copy.unused}
             </option>)}
           </select></label>
           {!picking && <>
-            <span>{copy.used} · {runtime?.used.length ?? '…'}/{project.files.length}</span>
+            <span>{copy.used} · {runtime ? runtime.used.length + (checked?.data.references?.resources.length ?? 0) : '…'}/{project.files.length}</span>
             <span>{copy.assets} · {project.assets.length}</span>
           </>}
         </> : <span>{incoming.selected}{!!modified.length && ' *'}</span>}
@@ -666,6 +668,15 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       <aside hidden={!showPreview}>
         {incoming && !checked ? <p role="status">{failed === draft ? copy.previewError : copy.checking}</p> :
           checked ? <><strong>{copy.preview}</strong><p role="status">{copy.protected} · {checked.data.protectedCount}</p>
+          {checked.data.references && <details className="tex-bibliography">
+            <summary>{copy.bibliography} · {checked.data.references.added} / {checked.data.references.total}</summary>
+            <p>{copy.libraryHint}</p>
+            <ul>{checked.data.references.resources.map(name => <li key={name}>{name}</li>)}</ul>
+            {!!checked.data.references.blocked.length && <p>{copy.skippedKeys} · {checked.data.references.blocked.slice(0, 100).join(', ')}</p>}
+            <ul>{checked.data.plan.references?.records.slice(0, 100).map(record => <li key={record.id}>
+              <code>{record.identifiers.find(id => id.scheme === 'bibtex')?.value}</code> · {record.title}
+            </li>)}</ul>
+          </details>}
           {!!checked.data.stats.definitions && <details>
             <summary>{copy.definitions} · {checked.data.stats.definitions} · {copy.expansions} · {checked.data.stats.calls}</summary>
             <code>{checked.data.stats.names.join(', ')}</code>

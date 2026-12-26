@@ -18,7 +18,7 @@ export function readLatexCitation(source: string, from = 0) {
   const prefix = match[3] === undefined ? '' : match[2];
   const suffix = match[3] ?? match[2];
   const label = '[' + (prefix ? prefix + ' ' : '') + keys.join(', ') + (suffix ? ', ' + suffix : '') + ']';
-  return { text: match[0], to: pattern.lastIndex, label };
+  return { text: match[0], to: pattern.lastIndex, label, command: match[1]!, keys, prefix, suffix };
 }
 
 export function citationLabel(value: string) {

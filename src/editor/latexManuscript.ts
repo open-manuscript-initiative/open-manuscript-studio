@@ -1,3 +1,5 @@
+import { bodyCitationSource, readBodyCitation } from '../model/latexCitations';
+import type { ImportedReferences } from './insertedReferences';
 import { linkNoteCitations, type NoteBibliography } from '../model/latexNoteBibliography';
 import { privateLatexSource } from '../../scripts/code-tools/privateArchive.mjs';
 import { Fragment, type Mark, type Node, type Schema } from '@tiptap/pm/model';
@@ -30,7 +32,7 @@ const limit = 2 * 1024 * 1024;
 type Block = { node: Node; pos: number; body: string; external?: string; compiled?: string; locked: boolean; kept: Map<string, Node> };
 export type Projection = { doc: Node; source: string; blocks: Block[]; bibliography?: NoteBibliography; notes: Map<string, OmiAnnotation> };
 export type Change = { pos: number; original?: Node; nodes: Node[] };
-export type Plan = { changes: Change[]; visual: boolean; notes?: OmiAnnotation[] };
+export type Plan = { changes: Change[]; visual: boolean; notes?: OmiAnnotation[]; references?: ImportedReferences };
 export class LatexError extends Error {
   block: number;
   constructor(block: number) { super('Unsupported or protected LaTeX'); this.block = block; }
@@ -70,6 +72,10 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnot
         visible = value?.linked ?? fallbackFootnote(note);
         if (value !== undefined && note.targetBlockId === node.attrs.omiBlockId && note.anchorId && note.anchorId === child.attrs.anchorId &&
             child.attrs.noteType === 'footnote' && !child.marks.length) external?.push(value);
+      } else if (child.type.name === 'omiCitation' && !child.marks.length) {
+        const source = bodyCitationSource(child.attrs, node.attrs.omiBlockId, bibliography);
+        visible = source ?? escapeLatexText(String(child.attrs.label ?? ''));
+        if (source) external?.push({ original: source, linked: source });
       } else if (['omiCitation', 'omiCrossReference'].includes(child.type.name)) visible = escapeLatexText(String(child.attrs.label ?? ''));
       else if (child.type.name === 'hardBreak') visible = child.attrs.omiBreakType === 'page' ? '\\newpage{}' : '\\newline{}';
       else if (link && /^https?:\/\/[^\s{}\\%#]+$/i.test(link.attrs.href)) {
@@ -175,6 +181,22 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
         const token = tokens[used];
         if (token && !marks.length && text.startsWith(token[0], offset)) {
           result.push(token[1]); used++; offset += token[0].length; continue;
+        }
+        if (pending?.batch.bibliography && !marks.length && schema.nodes.omiCitation) {
+          const { batch, blockId } = pending;
+          try {
+            const found = readBodyCitation(text, offset, blockId, pending.batch.bibliography);
+            if (found) {
+              if (batch.bibliography!.occurrences.size + found.group.citations.length > 2000) throw Error('citation limit');
+              const anchor = schema.nodes.omiCitation.createChecked(found.attrs);
+              if (anchor.attrs.anchorId !== found.attrs.anchorId || anchor.attrs.citationId !== found.attrs.citationId) throw Error('anchor');
+              batch.groups.push(found.group);
+              for (const citation of found.group.citations) batch.bibliography!.occurrences.set(citation.id, citation);
+              result.push(anchor);
+              offset = found.to;
+              continue;
+            }
+          } catch { throw new LatexError(block); }
         }
         if (pending && !marks.length && schema.nodes.omiNote && text.startsWith('\\footnote', offset)) {
           let arg;
@@ -421,7 +443,7 @@ export function planLatex(base: Projection, source: string): Plan {
   });
   const paired = notePairs(body, regions);
   const changes: Change[] = [];
-  const batch = newNoteBatch();
+  const batch = newNoteBatch(base.bibliography);
   let count = base.blocks.length;
   for (const [i, block] of base.blocks.entries()) {
     const marker = markers[i]!;
@@ -451,7 +473,7 @@ export function planLatex(base: Projection, source: string): Plan {
     if (nodes.length > 1 || !nodes[0]!.eq(block.node)) changes.push({ pos: block.pos, original: block.node, nodes });
   }
   linkNoteCitations(batch.notes, base.bibliography);
-  return { changes, notes: batch.notes, visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
+  return { changes, notes: batch.notes, ...(batch.groups.length && { references: { groups: batch.groups, records: [] } }), visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
 }
 
 // External documents append to the current editor. Never replace the active
@@ -478,6 +500,7 @@ export function latexTransaction(state: EditorState, base: Projection, plan: Pla
     else tr.insert(change.pos, change.nodes);
   }
   tr.doc.check();
+  if (plan.references) tr.setMeta('omiInsertedReferences', plan.references);
   if (plan.notes?.length) tr.setMeta('omiInsertedNotes', plan.notes);
   return tr;
 }

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import type { Editor } from '@tiptap/core';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi } from './support/mockStudioApi';
 import { createStoreZip, textZipEntry } from '../src/services/simpleZip';
@@ -95,6 +96,56 @@ test('LaTeX ZIP changes resolve across files, keep separate undo and preserve at
   await expect(manuscript.locator('em')).toHaveText('Judit');
 });
 
+test('LaTeX project bibliography and native citation edits return to separate ZIP files after undo and redo', async ({ page }) => {
+  const { dialog, button, input, preview, apply, manuscript } = await open(page);
+  const main = '\\begin{document}\nSee \\cite[42]{work}.\\footnote{Also \\cite{work}.}\n\\bibliography{refs}\n\\end{document}';
+  const bib = '% Preserve\r\n@book{work, author={Kiss, Anna}, title={Old title}, year=2009}\r\n';
+  const extra = '@book{work,title={Unrelated}}';
+  const zip = createStoreZip([textZipEntry('main.tex', main), textZipEntry('refs.bib', bib), textZipEntry('other.bib', extra)]);
+  await input.setInputFiles({ name: 'paper.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+  await expect(preview.locator('.tex-bibliography summary')).toContainText('1 / 1');
+  await preview.locator('.tex-bibliography summary').click();
+  await expect(preview.locator('.tex-bibliography')).toContainText('Old title');
+  await expect(preview).not.toContainText('Unrelated');
+  await expect(preview.locator('.tex-notes')).toContainText('Kiss');
+  await apply.click();
+  const citation = manuscript.locator('[data-omi-citation]');
+  await expect(citation).toContainText('Kiss');
+  await manuscript.press('Control+z');
+  await expect(citation).toHaveCount(0);
+  await manuscript.press('Control+Shift+z');
+  await expect(citation).toContainText('Kiss');
+  await citation.click();
+  const card = page.locator('.omi-citation-editor-card:visible').first();
+  await expect(card).toContainText('Old title');
+  await card.getByLabel('Locator', { exact: true }).fill('67');
+  await expect(citation).toContainText('67');
+  await card.getByRole('button', { name: 'Close citation editor' }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'References', exact: true }).click();
+  await expect(page.locator('.omi-reference-item')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Edit reference', exact: true }).click();
+  const editor = page.locator('.omi-reference-editor');
+  await editor.getByPlaceholder('Title of the cited work').fill('Revised title');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('.omi-reference-item')).toContainText('Revised title');
+  await page.locator('.studio-menu-navigation-toggle').click();
+  await page.locator('[data-home-navigation]').click();
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('aside')).toContainText('67');
+  for (const original of [false, true]) {
+    const download = page.waitForEvent('download');
+    page.once('dialog', confirm => confirm.accept());
+    await button(original ? 'Stored .zip' : 'Updated .zip').click();
+    const saved = new OdtZip(Uint8Array.from(await readFile(await (await download).path())).buffer);
+    expect(await saved.text('main.tex')).toBe(original ? main : main.replace('42', '67'));
+    expect(await saved.text('refs.bib')).toBe(original ? bib : bib.replace('Old title', 'Revised title'));
+    expect(await saved.text('other.bib')).toBe(extra);
+  }
+});
+
 test('LaTeX completion uses the edited bibliography in another draft file', async ({ page }) => {
   const { button, input, dialog, cm } = await open(page);
   await input.setInputFiles([
@@ -169,7 +220,12 @@ test('LaTeX split notes retain two paragraphs, editable citation keys and insert
     const start = text.textContent!.indexOf('work_a') + 'work_'.length;
     document.getSelection()!.setBaseAndExtent(text, start, text, start + 1);
   });
-  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe('a');
+  // Chromium updates the DOM before ProseMirror receives selectionchange.
+  // Wait for the editor selection as well before sending either keystroke.
+  await expect.poll(() => editor.evaluate(element => {
+    const { doc, selection } = (element as HTMLElement & { editor: Editor }).editor.state;
+    return [document.getSelection()?.toString(), doc.textBetween(selection.from, selection.to)];
+  })).toEqual(['a', 'a']);
   await page.keyboard.insertText('b');
   await expect(key).toHaveText('\\cite[42]{work_b}');
   // Check that Chromium has actually moved the caret out of the
@@ -181,8 +237,9 @@ test('LaTeX split notes retain two paragraphs, editable citation keys and insert
     const tail = document.createRange();
     tail.selectNodeContents(element);
     tail.setStart(selection.anchorNode, selection.anchorOffset);
-    return tail.toString();
-  })).toBe('');
+    const { doc, selection: caret } = (element as HTMLElement & { editor: Editor }).editor.state;
+    return tail.toString() === '' && caret.empty && caret.from === doc.content.size - 1;
+  })).toBe(true);
   await page.keyboard.press('Enter');
   await expect(editor.locator('p')).toHaveText(['Intro x^2.', 'See \\cite[42]{work_b}.', '']);
   await page.keyboard.insertText('Sum ');

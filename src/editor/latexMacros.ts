@@ -174,7 +174,7 @@ export function scanLatex(source: string, directives?: SourceDirective[]) {
       to = token.index; break;
     } else if (token[1] === 'begin' || token[1] === 'begingroup') local++;
     else if (token[1] === 'end' || token[1] === 'endgroup') local = Math.max(0, local - 1);
-    else if (!local && directives && /^(?:input|include|includeonly|usepackage|RequirePackage|documentclass|LoadClass|endinput)$/.test(token[1])) {
+    else if (!local && directives && /^(?:input|include|includeonly|usepackage|RequirePackage|documentclass|LoadClass|endinput|bibliography|addbibresource)$/.test(token[1])) {
       if (directives.length >= 2048) throw new MacroLimit();
       const name = token[1];
       if (name === 'endinput') {

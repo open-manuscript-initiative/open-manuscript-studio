@@ -1,3 +1,4 @@
+import type { ImportedReferences } from '../editor/insertedReferences';
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { findManuscriptBlock, mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
 import { collectNoteAnchorsInBlock } from '../model/notes';
@@ -842,7 +843,7 @@ export function stageRemoveCitationCluster(clusterId: string): boolean {
  * citation occurrences attached to that marker while shared bibliographic
  * records remain reusable in the manuscript reference library.
  */
-export function reconcileCitationsAfterBlockEdit(): void {
+export function reconcileCitationsAfterBlockEdit(inserted?: ImportedReferences): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
@@ -850,6 +851,26 @@ export function reconcileCitationsAfterBlockEdit(): void {
     const timestamp = new Date().toISOString();
     const anchors = collectCitationAnchors(state.manuscript.sections);
     const anchorMap = new Map(anchors.map((anchor) => [anchor.citationId, anchor]));
+    const library = state.manuscript.bibliographicRecords ?? [];
+    const ids = new Set(library.map(record => record.id));
+    const additions = (inserted?.records ?? []).filter(record => {
+      if (!record.title || ids.has(record.id)) return false;
+      ids.add(record.id);
+      return true;
+    });
+    const records = additions.length ? [...library, ...additions] : library;
+    const existing = new Set(state.manuscript.citations.map(c => c.id));
+    const clusters = new Set(state.manuscript.citationClusters?.map(c => c.id));
+    const groups = (inserted?.groups ?? []).filter(({ cluster, citations }) => {
+      if (clusters.has(cluster.id) || !citations.length || !citations.every(c => {
+        const anchor = anchorMap.get(c.id);
+        return !existing.has(c.id) && ids.has(c.target) && anchor?.anchorId === c.anchorId &&
+          anchor.clusterId === cluster.id && anchor.targetBlockId === c.targetBlockId;
+      })) return false;
+      clusters.add(cluster.id);
+      for (const citation of citations) existing.add(citation.id);
+      return true;
+    });
     const removed = state.manuscript.citations.filter(
       (citation) => !anchorMap.has(citation.id),
     );
@@ -878,6 +899,8 @@ export function reconcileCitationsAfterBlockEdit(): void {
         return next;
       });
 
+    for (const group of groups) nextCitations.push(...group.citations);
+
     const removedClusters: OmiCitationCluster[] = [];
     const updatedClusters: Array<{ previous: OmiCitationCluster; next: OmiCitationCluster }> = [];
     const nextClusters = (state.manuscript.citationClusters ?? []).flatMap((cluster) => {
@@ -904,10 +927,11 @@ export function reconcileCitationsAfterBlockEdit(): void {
       return [nextCluster];
     });
 
+    for (const group of groups) nextClusters.push(group.cluster);
     const synchronizedSections = synchronizeForManuscript(
       state.manuscript,
       nextCitations,
-      state.manuscript.bibliographicRecords ?? [],
+      records,
       nextClusters,
     );
     const blockEvents = collectCitationBlockContentChanges(
@@ -915,6 +939,15 @@ export function reconcileCitationsAfterBlockEdit(): void {
       synchronizedSections,
     );
     const semanticEvents = [
+      ...additions.map(record => ({
+        operation: 'bibliographic.record.create' as never, targetId: record.id,
+        path: '/bibliographicRecords/-', nextValue: record,
+      })),
+      ...groups.flatMap(({ cluster, citations }) => [{
+        operation: 'citation.cluster.create' as never, targetId: cluster.id, path: '/citationClusters/-', nextValue: cluster,
+      }, ...citations.map(citation => ({
+        operation: 'citation.create' as never, targetId: citation.id, path: '/citations/-', nextValue: citation,
+      }))]),
       ...removed.map((citation) => ({
         operation: 'citation.remove' as const,
         targetId: citation.id,
@@ -964,6 +997,7 @@ export function reconcileCitationsAfterBlockEdit(): void {
     return {
       manuscript: {
         ...state.manuscript,
+        ...(additions.length && { bibliographicRecords: records }),
         citations: nextCitations,
         citationClusters: nextClusters,
         sections: synchronizedSections,

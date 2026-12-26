@@ -1774,6 +1774,10 @@ test('LaTeX edits preserve data styles, source IDs, note anchors and image paylo
 });
 
 const texSchema = new Schema({ nodes: {
+  omiCitation: { group: 'inline', inline: true, atom: true, attrs: {
+    citationId: { default: null }, citationIds: { default: null }, clusterId: { default: null }, anchorId: { default: null },
+    label: { default: '[citation]' }, omiLatexCommand: { default: null },
+  } },
   omiNote: { group: 'inline', inline: true, atom: true, attrs: {
     noteId: { default: null }, anchorId: { default: null }, label: { default: '?' }, noteType: { default: 'footnote' },
   } },
@@ -2062,6 +2066,133 @@ test('LaTeX binds unambiguous single citations to real BibTeX identifiers and pr
   const ambiguous = importSource(projectLatex(base.doc, [], duplicate), source);
   assert.equal(ambiguous.plan.notes![0]!.noteCitations?.length ?? 0, 0);
   assert.match(ambiguous.plan.notes![0]!.body, /\[hist, 42\]/);
+});
+
+test('LaTeX BibLaTeX sources import native citations, link notes and write only edited record fields after OMI recovery', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const { buildLatexExport } = await import('../src/services/exportLatex.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'paper/main.tex', source: '\\usepackage{biblatex}\n\\addbibresource[datatype=bibtex]{refs/a.bib}\n\\begin{document}\n' +
+      'See \\parencite[See][42]{one,two}.\\footnote{First \\cite[5]{one}.}\n\n\\textcite{two} argues.\n\\printbibliography\n\\end{document}' },
+    { name: 'paper/refs/a.bib', source: '% @book{ignored,title={Hidden}}\r\n@article{one,\r\n  TITLE = "Old",\r\n  author={Kiss, Anna}, date={2001},\r\n' +
+      '  journaltitle={A {Journal}}, note={Never publish this field},\r\n}\r\n@book{two, title={Other}, year=1990}\r\n' },
+    { name: 'paper/unrelated.bib', source: '@book{one,title={Private}}' },
+  ];
+  const result = importLatexProject(base, files, files[0]!.name);
+  assert.equal(result.protectedCount, 0);
+  assert.deepEqual(result.references, { total: 2, added: 2, blocked: [], resources: ['paper/refs/a.bib'] });
+  const { records, groups } = result.plan.references!;
+  assert.deepEqual(records.map(r => [r.title, r.containerTitle, r.issued]), [['Old', 'A Journal', '2001'], ['Other', undefined, '1990']]);
+  assert.deepEqual(groups.map(g => g.citations.length), [2, 1]);
+  assert.equal(groups[0]!.citations[1]!.locator?.value, '42');
+  assert.equal(groups[1]!.citations[0]!.mode, 'narrative');
+  assert.equal(result.plan.notes![0]!.noteCitations![0]!.target, records[0]!.id);
+  const tr = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!;
+  assert.equal(tr.getMeta('omiInsertedReferences'), result.plan.references);
+  const state = extractManuscriptState(createTestManuscript());
+  state.sections = projectContinuousManuscriptDocument(tr.doc.toJSON(), []);
+  state.annotations = result.plan.notes!;
+  state.bibliographicRecords = records;
+  state.citations = groups.flatMap(group => group.citations);
+  state.citationClusters = groups.map(group => group.cluster);
+  const pkg = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Bibliography', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const m = parsed.manuscript!;
+  const publication = buildLatexExport(m);
+  assert.match(publication.text, /\\parencite\[See\]\[42\]\{one,two\}/);
+  assert.doesNotMatch(publication.text, /Never publish|Private|@book/);
+  const doc = texSchema.nodeFromJSON(buildContinuousManuscriptDocument(m.sections));
+  const linked = () => projectLatex(doc, m.annotations, noteBibliography(m.bibliographicRecords, 'apa-7', 'en', m.citations));
+  const index = doc.childCount - 1;
+  assert.deepEqual(exportLatexProject(linked(), index, false), files);
+  m.bibliographicRecords![0]!.title = 'New & old';
+  m.bibliographicRecords![0]!.contributors[0]!.givenName = 'Erika';
+  m.bibliographicRecords![1]!.issued = '1991';
+  m.citations.find(c => c.locator)!.locator!.value = '71';
+  const output = exportLatexProject(linked(), index, false);
+  assert.equal(output[0]!.source, files[0]!.source.replace('[42]', '[71]'));
+  assert.equal(output[1]!.source, files[1]!.source.replace('Old', 'New \\& old').replace('Anna', 'Erika').replace('1990', '1991'));
+  assert.equal(output[2]!.source, files[2]!.source);
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+  const again = importLatexProject(base, output, files[0]!.name);
+  assert.equal(again.plan.references?.records[0]?.title, 'New & old');
+  assert.equal(again.plan.references?.groups[0]?.citations[1]?.locator?.value, '71');
+  m.bibliographicRecords![0]!.title = 'Escaped}\\input{file}';
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+});
+
+test('LaTeX BibTeX follows only literal local resources and protects duplicate keys, dynamic values and unknown citations', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'main.tex', source: '% \\bibliography{private}\n\\newcommand{\\lib}{\\bibliography{private}}\n' +
+      '\\begin{document}\n\\input{part}\n\\bibliographystyle{plain}\n\\bibliography{a,b}\n\\end{document}' },
+    { name: 'part.tex', source: 'See \\cite{ok}.\\footnote{Also \\cite{repeat}.}\n\n' +
+      'Mix \\cite{ok} \\cite{missing}.\n\n\\cite{repeat}\n\n\\cite{macro}\n' },
+    { name: 'a.bib', source: '@comment{comment}\n@book{ok,title={Stable},year=1998}\n@article{repeat,title={One}}' },
+    { name: 'b.bib', source: '@book{repeat,title={Two}}\n@string{ab="ABC"}\n@book{macro,title=ab # " C"}' },
+    { name: 'private.bib', source: '@book{ok,title={Secret}}' },
+  ];
+  const result = importLatexProject(base, files, 'main.tex');
+  assert.equal(result.protectedCount, 3);
+  assert.deepEqual(result.references?.blocked.sort(), ['macro', 'repeat']);
+  const { records, groups } = result.plan.references!;
+  assert.equal(groups.length, 1);
+  assert.deepEqual(records.map(item => item.title), ['Stable']);
+  assert.match(result.plan.notes![0]!.body, /\[repeat\]/);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!.doc;
+  const bibliography = noteBibliography(records, 'apa-7', 'en', groups[0]!.citations);
+  records[0]!.publisher = 'Edited';
+  const linked = projectLatex(doc, result.plan.notes, bibliography);
+  const output = exportLatexProject(linked, doc.childCount - 1, false);
+  assert.match(output[2]!.source, /publisher = \{Edited\}/);
+  assert.deepEqual(output.slice(3), files.slice(3));
+  assert.doesNotMatch(linked.source, /Secret|@book/);
+  assert.throws(() => planLatex(linked, linked.source.replace('See ', 'See \\cite{unknown} ')), LatexError);
+  const added = planLatex(linked, linked.source.replace('See ', 'See \\citep[8]{ok} '));
+  assert.equal(added.references!.groups[0]!.citations[0]!.target, records[0]!.id);
+  const unsafe = importLatexProject(base, [{ name: 'p.tex', source: '\\addbibresource{https://example.test/a.bib}\n\\bibliography{missing}' }], 'p.tex');
+  assert.deepEqual(unsafe.dependencies.map(issue => issue.reason), ['computed', 'missing']);
+  assert.equal(unsafe.plan.references, undefined);
+});
+
+test('LaTeX project keys stay scoped to the declared databases when the manuscript already has references', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'paper.tex', source: '\\begin{document}\nSee \\cite{ok}.\\footnote{Also \\cite{ok}.}\n\n\\cite{other}\n\\bibliography{a}\n\\end{document}' },
+    { name: 'a.bib', source: '@book{ok,title={Stable},year=1998}\n@book{bad,title={Bad},url={javascript:alert(1)}}' },
+  ];
+  const previous = importLatexProject(base, [files[0]!, { name: 'a.bib', source:
+    '@book{ok,title={Stable},year=1998}\n@book{other,title={Outside}}' }], 'paper.tex');
+  const records = previous.plan.references!.records;
+  const start = () => projectLatex(base.doc, [], noteBibliography(records));
+  const result = importLatexProject(start(), files, 'paper.tex');
+  assert.equal(result.protectedCount, 1);
+  assert.deepEqual(result.references?.blocked, ['bad']);
+  assert.equal(result.plan.references!.records.length, 0);
+  const items = result.plan.references!.groups[0]!.citations;
+  assert.equal(items[0]!.target, records[0]!.id);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), start(), result.plan)!.doc;
+  const linked = () => projectLatex(doc, result.plan.notes, noteBibliography(records, 'apa-7', 'en', items));
+  const index = doc.childCount - 1;
+  records[0]!.publisher = 'Unrelated library edit';
+  assert.deepEqual(exportLatexProject(linked(), index, false), files);
+  items[0]!.target = records[1]!.id;
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+  items[0]!.target = records[0]!.id;
+  result.plan.notes![0]!.noteCitations![0]!.target = records[1]!.id;
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+  records[0]!.issued = '2021';
+  assert.deepEqual(importLatexProject(start(), files, 'paper.tex').references?.blocked.sort(), ['bad', 'ok']);
 });
 
 test('LaTeX bounds all descendants, rolls back counters and rejects nonliteral marks', async () => {
