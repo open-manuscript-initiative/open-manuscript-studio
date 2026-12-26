@@ -1,4 +1,9 @@
 const en = {
+  editFile: 'Edit source', undo: 'Undo file edit', redo: 'Redo file edit', revertFile: 'Reset file',
+  saveTex: 'Save .tex', saveZip: 'Save ZIP', checking: 'Updating the manuscript preview…',
+  draftHint: 'Edit local copies. Applying stores the current files, including unused sources and attachments. Edits clear runtime measurements.',
+  draftError: 'The preview could not be updated. Check the source, reserved OMI markers, paths and 2 MiB limit. Your edits are still available.',
+  discardFiles: 'Discard changes to the imported LaTeX files?', modifiedFiles: 'Edited files',
   files: 'Files', cancelShort: 'Cancel', help: 'Editing guide', applyShort: 'Apply', previewShort: 'Preview', sourceOnly: 'Source only',
   pdfPage: 'PDF page', usePage: 'Use page', pageWarning: 'Replace this drawing with the selected PDF page? This discards edits to this drawing.',
   pdfError: 'The requested PDF page could not be opened. Check the file, permissions and page number.',
@@ -40,6 +45,11 @@ const en = {
   error: 'Could not load or save this file.', reload: 'Read manuscript again', source: 'Source', tools: 'PDF and local tools',
 };
 const hu: typeof en = {
+  editFile: 'Forrás szerkesztése', undo: 'Fájlmódosítás visszavonása', redo: 'Fájlmódosítás megismétlése', revertFile: 'Fájl visszaállítása',
+  saveTex: '.tex mentése', saveZip: 'ZIP mentése', checking: 'A kézirat előnézete frissül…',
+  draftHint: 'Helyi másolatokat szerkesztesz. Alkalmazáskor a jelenlegi fájlok kerülnek a kéziratba, a nem használt forrásokkal és mellékletekkel együtt. A módosítás törli a futáskor mért értékeket.',
+  draftError: 'Az előnézet nem frissült. Ellenőrizd a forrást, a védett OMI-jelölőket, az útvonalakat és a 2 MiB-os korlátot. A módosításaid megmaradtak.',
+  discardFiles: 'Elveted a beolvasott LaTeX-fájlok módosításait?', modifiedFiles: 'Módosított fájlok',
   files: 'Fájlok', cancelShort: 'Mégse', help: 'Szerkesztési útmutató', applyShort: 'Alkalmaz', previewShort: 'Előnézet', sourceOnly: 'Csak a forrás',
   pdfPage: 'PDF-oldal', usePage: 'Oldal használata', pageWarning: 'Lecseréled az ábrát a választott PDF-oldalra? Az ábra eddigi szerkesztései elvesznek.',
   pdfError: 'A kért PDF-oldal nem nyitható meg. Ellenőrizd a fájlt, a jogosultságokat és az oldalszámot.',
@@ -81,6 +91,11 @@ const hu: typeof en = {
   error: 'A fájl megnyitása vagy mentése sikertelen.', reload: 'Kézirat újraolvasása', source: 'Forrás', tools: 'PDF és helyi eszközök',
 };
 const de: typeof en = {
+  editFile: 'Quelltext bearbeiten', undo: 'Dateiänderung rückgängig machen', redo: 'Dateiänderung wiederholen', revertFile: 'Datei zurücksetzen',
+  saveTex: '.tex speichern', saveZip: 'ZIP speichern', checking: 'Manuskriptvorschau wird aktualisiert…',
+  draftHint: 'Sie bearbeiten lokale Kopien. Beim Übernehmen werden die aktuellen Dateien einschließlich ungenutzter Quellen und Anhänge gespeichert. Änderungen löschen Messwerte.',
+  draftError: 'Vorschau nicht aktualisiert. Quelltext, reservierte OMI-Marker, Pfade und die Grenze von 2 MiB prüfen. Ihre Änderungen bleiben erhalten.',
+  discardFiles: 'Änderungen an den eingelesenen LaTeX-Dateien verwerfen?', modifiedFiles: 'Geänderte Dateien',
   files: 'Dateien', cancelShort: 'Abbrechen', help: 'Bearbeitungshinweise', applyShort: 'Übernehmen', previewShort: 'Vorschau', sourceOnly: 'Nur Quelltext',
   pdfPage: 'PDF-Seite', usePage: 'Seite verwenden', pageWarning: 'Diese Zeichnung durch die gewählte PDF-Seite ersetzen? Die bisherigen Bearbeitungen der Zeichnung gehen verloren.',
   pdfError: 'Die PDF-Seite konnte nicht geöffnet werden. Datei, Berechtigungen und Seitenzahl prüfen.',

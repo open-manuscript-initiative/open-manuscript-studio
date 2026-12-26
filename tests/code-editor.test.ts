@@ -1987,6 +1987,88 @@ After
   assert.equal(rewrite(linked.replace('Anna', 'Berta')), sample.replace('{Anna}', '{Berta}'));
 });
 
+test('LaTeX file edits preserve untouched mixed line endings, Unicode offsets, BOM and the final newline', async () => {
+  const { editLatexText } = await import('../src/editor/latexDraft.ts');
+  const mixed = 'A\rB\nC';
+  const remove = CodeState.create({ doc: mixed }).update({ changes: { from: 2, to: 3 } });
+  assert.equal(editLatexText(mixed, remove.changes).replace(/\r\n?/g, '\n'), 'A\n\nC');
+  for (const eol of ['\n', '\r', '\r\n']) {
+    const raw = '\ufeff% 📝' + eol + 'First\r\nSecond\nThird\rFooter' + eol;
+    const state = CodeState.create({ doc: raw });
+    const first = state.doc.line(2), third = state.doc.line(4);
+    const update = state.update({ changes: [
+      { from: first.from, to: first.to, insert: 'Első\nKöztes' },
+      { from: third.from, to: third.to, insert: 'Utolsó' },
+    ] });
+    const edited = editLatexText(raw, update.changes);
+    assert.equal(edited, raw.replace('First', 'Első' + eol + 'Köztes').replace('Third', 'Utolsó'));
+    assert.equal(edited.replace(/\r\n?/g, '\n'), update.state.doc.toString());
+    assert.equal(editLatexText(edited, update.changes.invert(state.doc)), raw);
+  }
+});
+
+test('LaTeX draft review rejects reserved markers, invalid sizes and cancelled work before application', async () => {
+  const { inspectLatexDraft } = await import('../src/editor/latexDraft.ts');
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph')]);
+  const base = projectLatex(doc);
+  const review = (source: string, single: boolean, signal = new AbortController().signal) =>
+    inspectLatexDraft(base, { main: 'main.tex', single, files: [{ name: 'main.tex', source }], assets: [] },
+      signal, async () => assert.fail('Unexpected PDF request'));
+  for (const single of [true, false]) {
+    const ok = await review('Text before.', single);
+    assert.equal(ok.data.nodes[0]?.textContent, 'Text before.');
+    for (const source of ['% OMI:1\nCaption', '% OMI-LINK/1 forged', 'a\0b', 'Á'.repeat(1048577)]) {
+      await assert.rejects(review(source, single));
+    }
+    await assert.rejects(review('Lost', single, AbortSignal.abort()), { name: 'AbortError' });
+    assert.equal(base.doc, doc);
+  }
+});
+
+test('LaTeX draft analysis follows revised inputs and never carries measurements over to an edited source', async () => {
+  const { inspectLatexDraft } = await import('../src/editor/latexDraft.ts');
+  const { exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph')]);
+  const base = projectLatex(doc);
+  const input = { single: false, main: 'main.tex', assets: [], files: [
+    { name: 'main.tex', source: '\\input{first}' }, { name: 'first.tex', source: 'First.' },
+    { name: 'second.tex', source: 'Second.' },
+  ] };
+  const signal = new AbortController().signal;
+  const before = await inspectLatexDraft(base, input, signal, async () => []);
+  const next = { ...input, files: [{ name: 'main.tex', source: '\\input{second}' }, ...input.files.slice(1)] };
+  const after = await inspectLatexDraft(base, next, signal, async () => [], { ...before, observations: [] });
+  assert.equal(after.observations, undefined);
+  assert.deepEqual(before.runtime.used, ['main.tex', 'first.tex']);
+  assert.deepEqual(after.runtime.used, ['main.tex', 'second.tex']);
+  assert.equal(after.data.nodes[0]?.textContent, 'Second.');
+  const result = latexTransaction(EditorState.create({ doc }), base, after.data.plan)!.doc;
+  assert.deepEqual(exportLatexProject(projectLatex(result), result.childCount - 1, true), next.files);
+});
+
+test('LaTeX draft reuses only matching PDF previews and rejects late pages after cancellation', async () => {
+  const { inspectLatexDraft } = await import('../src/editor/latexDraft.ts');
+  const { latexAsset } = await import('../src/editor/latexAssets.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const name = 'figure.pdf';
+  const assets = [latexAsset(name, new TextEncoder().encode('%PDF-1.4'))];
+  const main = 'main.tex';
+  const input = (page: number) => ({ assets, single: false, main,
+    files: [{ name: main, source: '\\includegraphics[page=' + page + ']{figure.pdf}' }] });
+  const image = { name, count: 2, page: 1, width: 10, height: 10, src: 'data:image/png;base64,iVBORw0KGgo=' };
+  const controller = new AbortController();
+  const first = await inspectLatexDraft(base, input(1), controller.signal, async () => [image]);
+  assert.equal(first.data.nodes[0]?.attrs.omiVisual.kind, 'image');
+  const again = await inspectLatexDraft(base, input(1), controller.signal, async () => assert.fail('cached'), first);
+  assert.equal(again.pdfPages, first.pdfPages);
+  const missing = await inspectLatexDraft(base, { ...input(1), assets: [...assets] }, controller.signal, async () => [], first);
+  assert.equal(missing.missingPages, true);
+  await assert.rejects(inspectLatexDraft(base, input(2), controller.signal, async () => {
+    controller.abort();
+    return [{ ...image, page: 2 }];
+  }, first), { name: 'AbortError' });
+});
+
 async function projectSample(files: { name: string; source: string }[], main = 'main.tex') {
   const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
   const doc = texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' }, texSchema.text('Keep me'))]);
