@@ -1,3 +1,4 @@
+import { InsertedNotes } from '../editor/insertedNotes';
 import { linkedSource, refreshTargets } from '../editor/codeDocument';
 import { ProjectSources } from './code/ProjectSources';
 import { ReviewCodeContext, useCodeEditor } from './code/useCodeEditor';
@@ -221,6 +222,7 @@ function BlockEditorComponent({
   const suspendedRef = useRef(suspendExternalUpdates);
   const resumeSelectionRef = useRef(false);
   const resumedContentRef = useRef<string | null>(null);
+  const insertedNotes = useRef(new InsertedNotes());
   const recentLocalContentRef = useRef(new RecentLocalEditorContentHistory());
   const snapshotCache = useRef(new ContinuousSnapshotCache());
   const initialContentRef = useRef<JSONContent | null>(null);
@@ -583,9 +585,12 @@ function BlockEditorComponent({
           transaction,
           ...appendedTransactions,
         ]);
+        const additions = changedReferences.has('note') && capabilities.insertNotes && !collaboration
+          ? insertedNotes.current.read(transaction, useStudioStore.getState().manuscript.annotations)
+          : undefined;
         onUpdateRef.current(blockId, serializedContent, snapshot?.document);
         if (changedReferences.has('note')) {
-          reconcileNotesAfterBlockEdit();
+          reconcileNotesAfterBlockEdit(additions);
         }
         if (changedReferences.has('citation')) {
           reconcileCitationsAfterBlockEdit();
@@ -1026,7 +1031,9 @@ function BlockEditorComponent({
       onAssistant={externalIntegrationsAllowed ? () => openIntegrationAction('agent') : undefined}
     />
   ) : null;
-  useFormattingEditor(editor, { canEditVisualBlocks: capabilities.editVisualBlocks, canEditCode: continuous && effectiveEditable && capabilities.editStructure, volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
+  useFormattingEditor(editor, {
+    canImportNotes: capabilities.insertNotes && capabilities.reconcileWorkspaceReferences && !collaboration,
+    canEditVisualBlocks: capabilities.editVisualBlocks, canEditCode: continuous && effectiveEditable && capabilities.editStructure, volumeSurface: surface && shareDocumentSurface && sharedStudyRootSectionId && !collaboration ? surface : null, actions: selectionActions, onNote: effectiveEditable && capabilities.insertNotes && proofingMode !== 'none' ? insertNote : undefined });
 
   if (!editor) {
     return (

@@ -1217,9 +1217,21 @@ A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek védettek. A ny
 
 ### Külső LaTeX-dokumentum megőrzése
 
-A **.tex vagy ZIP megnyitása** legfeljebb 2 MiB-os UTF-8 fájlt fogad. A bal oldalon az eredeti forrást, jobb oldalon a felismert blokkokat láthatod. Alkalmazáskor a Stúdió a kézirathoz fűzi ezeket és a teljes fájl egy példányát egy kiadásból kizárt kódblokkban. A preambulum, megjegyzések, makrók és ismeretlen szerkezetek megmaradnak a tárolt forrásban. Az import nem futtatja a parancsokat. Az ismeretlen szerkezetet tartalmazó bekezdés egészében is csak a forrásban maradhat. Többfájlos anyag esetén a főfájllal együtt válaszd ki a kapcsolódó forrásokat is.
+A **.tex vagy ZIP megnyitása** legfeljebb 2 MiB-os UTF-8 fájlt fogad. A forrásnézetben a fájl tartalmát, az előnézetben a felismert blokkokat láthatod. Alkalmazáskor a Stúdió a kézirathoz fűzi ezeket és a teljes fájl egy példányát egy kiadásból kizárt kódblokkban. A preambulum, megjegyzések, makrók és ismeretlen szerkezetek megmaradnak a tárolt forrásban. Az import nem futtatja a parancsokat. Az ismeretlen szerkezetet tartalmazó bekezdés egészében is csak a forrásban maradhat. Többfájlos anyag esetén a főfájllal együtt válaszd ki a kapcsolódó forrásokat is.
 
 Újranyitás után a **Tárolt .tex** az eltett kódblokkot adja vissza. A **Frissített .tex** a változatlan részeket az eredeti karakterekkel és sorvégekkel tartja meg, a módosított blokkokat újragenerálja. A kapcsolt blokkok átrendezése, szétvágása vagy a tárolt kód közvetlen módosítása esetén az automatikus visszaírás megállhat. A forrás megőrzése nem garantálja minden egyéni makró szemantikus értelmezését és az eredeti tördelés visszaadását.
+
+### Külső forrás szerkesztése beolvasás előtt
+
+1. Nyiss meg egy külső `.tex` fájlt vagy egy többfájlos projektet, majd válaszd a **Forrás szerkesztése** gombot. A Stúdió helyi másolatot nyit meg. A lemezen lévő eredeti fájlok változatlanok maradnak.
+2. A **Forrás** mezőben válthatsz a fejezetek, a makrókat tartalmazó fájlok és a bibliográfia között. A csillag jelzi a módosított fájlokat. A visszavonás és az ismétlés az éppen kiválasztott fájlra érvényes. A **Fájl visszaállítása** a beolvasáskori szöveget állítja vissza.
+3. Gépelés után a Stúdió újra feldolgozza a főfájlt és a kapcsolódó forrásokat. Az előnézetben a hibás hivatkozásra vagy a csak forrásban megőrzött rész sorszámára kattintva a fájl megfelelő sorához ugorhatsz. Telefonon az **Előnézet** nézetben állíthatod át a főfájlt.
+4. A **.tex mentése** vagy a **ZIP mentése** gombbal külön másolatot készíthetsz a kézirat módosítása nélkül. A ZIP tartalmazza a mellékleteket és a fel nem használt fájlokat is. Megosztás előtt ellenőrizd a tartalmát.
+5. Az **Alkalmazás a kéziratra** a legutóbb ellenőrzött, aktuális fájlokat tárolja. Ezekből indul a későbbi visszaírás. Ha az előnézet frissítése sikertelen, az alkalmazás szünetel, amíg kijavítod a hibát. A **Beolvasás megszakítása** után az importált változtatások nem kerülnek a kéziratba.
+
+A **Ctrl+Szóköz** a többi megnyitott forrásban is keres kiegészítéseket. Ha például egy `.bib` fájlban új kulcsot adsz egy tételnek, a főfájlban a `\cite{` után már az új kulcsot választhatod. A hivatkozás végleges formázása a bibliográfiai feldolgozástól függ.
+
+Gépelés közben a helyi elemzés nem indít TeX-fordítást. Ha megváltozik a forrás, a főfájl vagy egy melléklet, a korábbi futáskor mért értékek érvényüket vesztik. Szükség esetén külön indíts új mérést a megbízható fájlokra. A kapcsolt `.omi.tex` archívumok és a `% OMI-LINK` fejléces fájlok továbbra is az eredeti kézirathoz kötött ellenőrzéssel nyílnak meg.
 
 ### Saját makrók értelmezése a kéziratban
 
@@ -1248,11 +1260,25 @@ Az előnézetben kinyitható a felismert definíciók és a kifejtett hívások 
 
 A beolvasás helyben történik, TeX futtatása és csomagok betöltése nélkül. A mélyen egymásba ágyazott, önmagukat hívó, külső fájlt vagy futtatást igénylő szerkezetek csak a tárolt forrásban maradhatnak. A végleges tördelést és számozást a teljes LaTeX-projekt PDF-jében ellenőrizd.
 
+### Lábjegyzetek a LaTeX-forrásban
+
+A bekezdésben a hivatkozás helyén írj `\footnote{…}` parancsot. Ez a saját kéziratod LaTeX-nézetében és külső `.tex` vagy ZIP megnyitásakor is működik.
+
+```tex
+A nyomtatvány 1653-ban jelent meg.\footnote{Lásd \textit{Régi könyvek}, 42. o.}
+```
+
+1. Az **Előnézet** a bekezdés alatt mutatja a jegyzet szövegét. A számozás itt ideiglenes. Alkalmazáskor a Stúdió a kézirat beállításai szerint számoz.
+2. Válaszd az **Alkalmazás a kéziratra** gombot. A kéziratban a jegyzetszámra kattintva módosíthatod a szöveget és a kiemeléseket. A LaTeX-nézetben a meglévő jegyzet `\OMIkeep` jelölője védi a kapcsolatot. Az új jegyzetek hozzáadásához helyben szerkeszthető kézirat szükséges.
+3. Külső forrás esetén nyisd meg újra a **LaTeX-forrás** nézetet. A **Frissített .tex** vagy **Frissített .zip** a módosított lábjegyzetet a megfelelő forrásfájlba írja. A tárolt eredeti külön letölthető, és a beolvasott jegyzetszövegeket továbbra is tartalmazza.
+
+Egy jegyzet egy bekezdésnyi szöveget tartalmazhat egyszerű formázással, például `\textbf{…}` vagy `\textit{…}` kiemeléssel. A külön számozott, egymásba ágyazott vagy `\footnotemark` és `\footnotetext` parancsokra bontott jegyzeteket tartalmazó részek a külső forrásban maradnak. Ha a jegyzet privát, hiányzik a hivatkozott jegyzet, vagy a szerkesztett tartalom nem írható vissza egyértelműen, a frissített fájl exportja megáll.
+
 ### Több fájlból álló LaTeX-kézirat
 
 1. A kéziratszerkesztőben nyisd meg a **LaTeX-forrás** nézetet. A **.tex vagy ZIP megnyitása** gombbal egyszerre jelöld ki az azonos mappában lévő forrásokat. Almappák esetén válassz egy ZIP-fájlt, hogy megmaradjanak a relatív útvonalak.
 2. Ellenőrizd a **Főfájl** mezőt. A Stúdió először a `main.tex` fájlt keresi, utána a dokumentum kezdetét tartalmazó fájlt. A főfájl átállítása újra elkészíti az előnézetet. A **Forrás** mezővel az egyes fájlokba nézhetsz bele a főfájl módosítása nélkül.
-3. Ellenőrizd a **Forráshivatkozások** listáját. A fájlnévre kattintva a bal oldalon kiemelve láthatod az érintett sort. A külső dokumentumosztály vagy csomag gyakran a TeX-telepítés része. A Stúdió csak a megadott fájlokból olvas definíciókat.
+3. Ellenőrizd a **Forráshivatkozások** listáját. A fájlnévre kattintva a forrásban kiemelve láthatod az érintett sort. A külső dokumentumosztály vagy csomag gyakran a TeX-telepítés része. A Stúdió csak a megadott fájlokból olvas definíciókat.
 4. Az **Alkalmazás a kéziratra** a felismert tartalmat és az összes felsorolt forrásfájlt egyetlen visszavonható lépésben adja a kézirathoz. A fel nem használt fájlok is bekerülnek az OMI-dokumentumba. Megosztás előtt ellenőrizd a lista egészét.
 
 Ha például a `main.tex` a `\usepackage{authors}` és a `\input{chapters/first}` parancsot tartalmazza, a Stúdió az `authors.sty` fájlban is keresi a saját parancsokat. A `chapters/first.tex` fájlból származó `\writer{Anna}` név javítása ugyanebbe a fejezetbe írható vissza. A többi fájlban a definíciók és a hivatkozások változatlanok maradnak.

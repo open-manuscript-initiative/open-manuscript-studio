@@ -95,3 +95,70 @@ test('LaTeX phone import opens the review and reveals a linked file and line on 
   await dialog.getByRole('button', { name: 'Cancel import' }).click();
   await expect(dialog.locator('.cm-content')).toBeVisible();
 });
+
+test('LaTeX phone draft follows linked lines, keeps edits across views and cancels without affecting the manuscript', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 642 });
+  await installMockStudioApi(page, { workflowRole: 'researcher', authenticated: true });
+  await page.addInitScript(() => localStorage.setItem('omi-studio-ui-locale', 'hu'));
+  await page.goto('/');
+  await page.getByRole('button', { name: /^Új OMI[ -]tanulmány/ }).click();
+  const manuscript = page.locator('.omi-continuous-tiptap-editor').first();
+  await manuscript.click();
+  await page.keyboard.insertText('Kezdet');
+  await page.getByRole('button', { name: /^Munkaterület/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX-forrás' }).click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX-forrás' });
+  await dialog.locator('input[type=file]').setInputFiles([
+    { name: 'main.tex', mimeType: 'text/plain', buffer: Buffer.from('\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\end{document}') },
+    { name: 'chapter.tex', mimeType: 'text/plain', buffer: Buffer.from('Bevezetés.\n\n\\input{missing}') },
+  ]);
+  const aside = dialog.locator('aside');
+  await expect(aside).toContainText('Bevezetés.');
+  await dialog.getByRole('button', { name: 'Forrás szerkesztése' }).click();
+  const cm = dialog.locator('.tex-draft .cm-content');
+  await expect(cm).toBeVisible();
+  const preview = dialog.getByRole('button', { name: 'Előnézet', exact: true });
+  await preview.click();
+  await aside.getByRole('button', { name: /chapter\.tex.*3/ }).click();
+  await expect(cm).toHaveAttribute('aria-label', 'chapter.tex');
+  await expect(cm).toBeFocused();
+  await page.keyboard.insertText('Eredmények.');
+  await expect(cm).toContainText('Eredmények.');
+  await page.setViewportSize({ width: 360, height: 290 });
+  await expect.poll(() => cm.evaluate(el => {
+    const rect = el.closest('.cm-scroller')!.getBoundingClientRect();
+    return rect.height > 70 && rect.bottom <= innerHeight && rect.width === innerWidth;
+  })).toBe(true);
+  await page.setViewportSize({ width: 360, height: 642 });
+  await preview.click();
+  await expect(aside).toContainText('Eredmények.');
+  await expect(aside).not.toContainText('missing');
+  await dialog.getByRole('button', { name: 'Forrás', exact: true }).click();
+  await expect(cm).toContainText('Eredmények.');
+  page.once('dialog', prompt => prompt.accept());
+  await dialog.getByRole('button', { name: 'Beolvasás megszakítása' }).click();
+  await expect(dialog.locator('aside')).not.toContainText('Eredmények.');
+  await expect(manuscript).toContainText('Kezdet');
+});
+
+test('LaTeX phone preview creates two native footnotes in the active paragraph', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 642 });
+  await installMockStudioApi(page, { workflowRole: 'researcher', authenticated: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const manuscript = page.locator('.omi-continuous-tiptap-editor').first();
+  await manuscript.click();
+  await page.keyboard.insertText('Original');
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  await dialog.locator('.cm-line').filter({ hasText: /^Original$/ }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('\\footnote{First} and text\\footnote{Second \\& last}.');
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(dialog.locator('aside .tex-notes > div')).toHaveText(['1 First', '2 Second & last']);
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(manuscript.locator('[data-omi-note]')).toHaveText(['1', '2']);
+  await manuscript.locator('[data-omi-note]').last().click();
+  await expect(page.locator('.omi-note-rich-editor:visible').first()).toHaveText('Second & last');
+});
