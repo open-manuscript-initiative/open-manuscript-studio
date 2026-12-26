@@ -1,15 +1,18 @@
+import { noteBibliography } from '../model/latexNoteBibliography';
 import { publicationSemanticLossDiagnostics, semanticLossWarnings, type PublicationSemanticLoss } from '../model/publicationSemanticLoss';
+import { writeFootnote } from './latexFootnotes';
+import { collectNoteAnchors } from '../model/notes';
 import { publicPublicationManuscript } from '../model/publicationAnnotations';
 import {
   extractOmiInlineRuns,
   type OmiInlineRun,
   type OmiInlineSemanticKind,
 } from '../model/inlineSemantics';
-import { buildPublicationRenderingContext } from '../model/publicationRendering';
+import { buildPublicationRenderingContext, type OmiRenderedSection } from '../model/publicationRendering';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import type { OmiManuscript } from '../types/omi';
 import { blockPlainText, exportFileStem, localizedPublicationLabel } from './exportTextUtils';
-import { escapeLatexText, escapeLatexUrl } from './latexEscaping';
+import { escapeLatexText, escapeLatexUrl, latexCitationPreview, latexStrikeSupport } from './latexEscaping';
 
 export interface LatexExportResult {
   text: string;
@@ -21,8 +24,10 @@ export interface LatexExportResult {
 
 export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
   manuscript = publicPublicationManuscript(manuscript);
-  const semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'LaTeX');
   const context = buildPublicationRenderingContext(manuscript, resolvePublicationProfile(manuscript));
+  const footnotes = publicationFootnotes(manuscript, context.sections);
+  const semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'LaTeX')
+    .filter(loss => loss.code !== 'note-role-projected-as-text' || !footnotes.has(loss.targetId));
   const body: string[] = [];
 
   if (context.abstract) {
@@ -38,7 +43,7 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
       body.push(`\\${command}{${escapeLatexText(section.title)}}`);
       for (const block of section.blocks) {
         const runs = block.visual ? [] : extractOmiInlineRuns(block.content);
-        if (runs.length) body.push(renderLatexRuns(runs), '');
+        if (runs.length) body.push(renderLatexRuns(runs, footnotes), '');
         else {
           const text = blockPlainText(block);
           if (text) body.push(escapeLatexText(text), '');
@@ -49,7 +54,7 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
   };
   renderSections(context.sections);
 
-  if (manuscript.annotations.length) {
+  if (manuscript.annotations.length && !footnotes.size) {
     body.push(`\\section*{${escapeLatexText(localizedPublicationLabel(context.locale, 'notes'))}}`);
     body.push('\\begin{enumerate}');
     manuscript.annotations.forEach((note) => body.push(`\\item ${escapeLatexText(note.body)}`));
@@ -66,12 +71,15 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
     '\\documentclass[11pt,a4paper]{article}',
     '\\usepackage[utf8]{inputenc}',
     '\\usepackage[T1]{fontenc}',
+    '\\IfFileExists{lmodern.sty}{\\usepackage{lmodern}}{}',
     `\\usepackage[${babel}]{babel}`,
     '\\usepackage{microtype}',
     '\\usepackage{hyperref}',
     '\\usepackage{graphicx}',
     '\\usepackage{amsmath}',
-    '\\usepackage[normalem]{ulem}',
+    latexStrikeSupport,
+    latexCitationPreview,
+    '\\providecommand{\\uline}[1]{\\underline{#1}}',
     '\\usepackage{relsize}',
     `\\title{${title}}`,
     authors ? `\\author{${authors}}` : '\\author{}',
@@ -93,10 +101,49 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
   };
 }
 
-function renderLatexRuns(runs: readonly OmiInlineRun[]): string {
-  return runs.map((run) => {
+// A mixed or incomplete note series still uses the disclosed list fallback.
+// Switching only some anchors to TeX counters would corrupt the other labels.
+function publicationFootnotes(manuscript: OmiManuscript, sections: OmiRenderedSection[]) {
+  const result = new Map<string, string>();
+  if (!manuscript.annotations.length) return result;
+  const notes = new Map(manuscript.annotations.map(note => [note.id, note]));
+  const anchors = collectNoteAnchors(manuscript);
+  if (anchors.length !== notes.size || notes.size !== manuscript.annotations.length) return result;
+  // Some table cells, child blocks and legacy anchors have no inline run
+  // in this adapter. Never suppress the list unless every body will appear.
+  const rendered = new Set<string>();
+  function visit(items: OmiRenderedSection[]) {
+    for (const section of items) {
+      for (const block of section.blocks) {
+        if (block.visual || !block.content.includes('omiNote')) continue;
+        for (const run of extractOmiInlineRuns(block.content)) {
+          if (run.noteId && notes.get(run.noteId)?.targetBlockId === block.id) rendered.add(run.noteId);
+        }
+      }
+      visit(section.children);
+    }
+  }
+  visit(sections);
+  if (rendered.size !== notes.size) return result;
+  const bibliography = noteBibliography(manuscript.bibliographicRecords);
+  for (const anchor of anchors) {
+    const note = notes.get(anchor.noteId);
+    if (!note || result.has(note.id) || note.anchorId !== anchor.anchorId || anchor.kind !== 'footnote' ||
+        note.targetBlockId !== anchor.blockId) return new Map<string, string>();
+    const value = writeFootnote(note, bibliography);
+    if (!value) return new Map<string, string>();
+    result.set(note.id, value.linked);
+  }
+  return result;
+}
+
+function renderLatexRuns(runs: readonly OmiInlineRun[], footnotes: ReadonlyMap<string, string>): string {
+  return runs.map((run, i) => {
+    if (run.noteId && footnotes.has(run.noteId)) return footnotes.get(run.noteId);
     if (run.text === '\n') return '\\\\ ';
-    let value = escapeLatexText(run.text);
+    // A final paragraph separator can coalesce with the last text run.
+    // The block writer has already supplied the inter-paragraph blank line.
+    let value = escapeLatexText(i === runs.length - 1 ? run.text.replace(/\n$/, '') : run.text);
     for (const semantic of run.semantics) {
       value = wrapSemantic(value, semantic);
     }

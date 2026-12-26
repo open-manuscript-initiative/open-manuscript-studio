@@ -1,19 +1,22 @@
+import { linkNoteCitations, type NoteBibliography } from '../model/latexNoteBibliography';
 import { privateLatexSource } from '../../scripts/code-tools/privateArchive.mjs';
 import { Fragment, type Mark, type Node, type Schema } from '@tiptap/pm/model';
 import { closeHistory } from '@tiptap/pm/history';
 import type { EditorState } from '@tiptap/pm/state';
 import type { OmiAnnotation } from '../types/omi';
-import { createNoteAnnotation, getNoteCustomMark, getNoteKind } from '../model/notes';
-import { noteBodyPlainText, parseNoteBodyContent } from '../model/noteRichText';
-import { group } from './latexMacros';
+import { createNoteAnnotation } from '../model/notes';
+import { noteBodyPlainText } from '../model/noteRichText';
+import { fallbackFootnote, writeFootnote } from '../services/latexFootnotes';
+import { notePairs } from './latexNotePairs';
+import { newNoteBatch, readFootnote, type NoteBatch } from './latexFootnotes';
 import { isPublicPublicationNote } from '../model/publicationAnnotations';
-import { escapeLatexText, escapeLatexUrl } from '../services/latexEscaping';
+import { escapeLatexText, escapeLatexUrl, latexTextCommands as commands, latexCitationPreview, latexStrikeSupport } from '../services/latexEscaping';
 import { renderLatexMath } from '../model/equationRendering';
 
 const header = String.raw`\documentclass[11pt,a4paper]{article}
 \usepackage{amsmath,amssymb,graphicx}
-\IfFileExists{ulem.sty}{\usepackage[normalem]{ulem}}{}
-\providecommand{\sout}[1]{\leavevmode\begingroup\setbox0=\hbox{#1}\rlap{\raisebox{.5ex}{\rule{\wd0}{.4pt}}}\box0\endgroup}
+${latexStrikeSupport}
+${latexCitationPreview}
 \usepackage{hyperref}
 \usepackage{iftex}
 \ifPDFTeX\usepackage[T1]{fontenc}\usepackage{lmodern}\fi
@@ -22,35 +25,15 @@ const header = String.raw`\documentclass[11pt,a4paper]{article}
 `;
 const footer = '\n\\end{document}';
 const levels = ['section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph'];
-const commands = new Map([['bold', 'textbf'], ['italic', 'textit'], ['omiUnderline', 'underline'], ['underline', 'underline'], ['code', 'texttt'],
-  ['omiSuperscript', 'textsuperscript'], ['omiSubscript', 'textsubscript'], ['omiSmallCaps', 'textsc'], ['strike', 'sout']]);
 const escapes = new Map([...'\\#$%&_{}~^'].map(c => [escapeLatexText(c), c]));
 const limit = 2 * 1024 * 1024;
-type Block = { node: Node; pos: number; body: string; external?: string; locked: boolean; kept: Map<string, Node> };
-export type Projection = { doc: Node; source: string; blocks: Block[]; notes: Map<string, OmiAnnotation> };
+type Block = { node: Node; pos: number; body: string; external?: string; compiled?: string; locked: boolean; kept: Map<string, Node> };
+export type Projection = { doc: Node; source: string; blocks: Block[]; bibliography?: NoteBibliography; notes: Map<string, OmiAnnotation> };
 export type Change = { pos: number; original?: Node; nodes: Node[] };
 export type Plan = { changes: Change[]; visual: boolean; notes?: OmiAnnotation[] };
 export class LatexError extends Error {
   block: number;
   constructor(block: number) { super('Unsupported or protected LaTeX'); this.block = block; }
-}
-
-// Only a single rich paragraph of reversible text marks can be written
-// back as native TeX. Other notes keep the protected compatibility text.
-function noteText(note: OmiAnnotation, schema: Schema) {
-  if (note.noteCitations?.length || getNoteCustomMark(note) || getNoteKind(note) !== 'footnote' ||
-      /[\r\n\0]/.test(note.body)) return;
-  if (!note.bodyContent) return escapeLatexText(note.body);
-  const rich = parseNoteBodyContent(note.bodyContent);
-  const paragraph = rich?.content?.[0];
-  if (!rich || rich.content?.length !== 1 || paragraph?.type !== 'paragraph' ||
-      !Array.isArray(paragraph.content) || !paragraph.content.every(child => child.type === 'text')) return;
-  try {
-    if (noteBodyPlainText(rich) !== note.body.trim()) return;
-    const children = paragraph.content.map(child => schema.nodeFromJSON(child));
-    if (!children.every(isNoteText)) return;
-    return children.map(markedText).join('');
-  } catch { return; }
 }
 
 function simpleText(child: Node) {
@@ -67,7 +50,7 @@ function markedText(child: Node) {
   return value;
 }
 
-function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnotation>, external?: string[]) {
+function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnotation>, external?: { original: string; linked: string }[], bibliography?: NoteBibliography) {
   let text = '';
   node.forEach(child => {
     const start = text.length;
@@ -83,10 +66,10 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnot
       const note = child.type.name === 'omiNote' && notes.get(child.attrs.noteId);
       const link = child.marks.find(m => m.type.name === 'omiLink');
       if (note && note.body) {
-        const value = noteText(note, child.type.schema);
-        visible = '\\footnote{' + (value ?? escapeLatexText(note.body)) + '}';
+        const value = writeFootnote(note, bibliography);
+        visible = value?.linked ?? fallbackFootnote(note);
         if (value !== undefined && note.targetBlockId === node.attrs.omiBlockId && note.anchorId && note.anchorId === child.attrs.anchorId &&
-            child.attrs.noteType === 'footnote' && !child.marks.length) external?.push(visible);
+            child.attrs.noteType === 'footnote' && !child.marks.length) external?.push(value);
       } else if (['omiCitation', 'omiCrossReference'].includes(child.type.name)) visible = escapeLatexText(String(child.attrs.label ?? ''));
       else if (child.type.name === 'hardBreak') visible = child.attrs.omiBreakType === 'page' ? '\\newpage{}' : '\\newline{}';
       else if (link && /^https?:\/\/[^\s{}\\%#]+$/i.test(link.attrs.href)) {
@@ -97,12 +80,12 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnot
       text += token;
       return;
     }
-    external?.push(text.slice(start));
+    external?.push({ original: text.slice(start), linked: text.slice(start) });
   });
   return text;
 }
 
-export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = []): Projection {
+export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = [], bibliography?: NoteBibliography): Projection {
   const notes = new Map(annotations.filter(isPublicPublicationNote).map(note => [note.id, note]));
   const blocks: Block[] = [];
   let source = header;
@@ -111,12 +94,15 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     let body: string, locked = false;
     const visual = node.attrs.omiVisual;
     const level = levels[node.attrs.level - 1];
-    let external: string | undefined;
+    let external: string | undefined, compiled: string | undefined;
     if (node.type.name === 'paragraph') {
-      const parts: string[] = [];
-      body = inline(node, kept, notes, parts);
+      const parts: { original: string; linked: string }[] = [];
+      body = inline(node, kept, notes, parts, bibliography);
       // A single unsupported or private anchor blocks external writeback.
-      if (kept.size && parts.length === node.childCount) external = parts.join('');
+      if (kept.size && parts.length === node.childCount) {
+        external = parts.map(part => part.original).join('');
+        compiled = parts.map(part => part.linked).join('');
+      }
     } else if (node.type.name === 'heading' && level) body = '\\' + level + '{' + inline(node, kept, notes) + '}';
     else if (node.type.name === 'omiVisualBlock' && visual?.kind === 'equation' && visual.notation === 'latex' &&
         !/^\s*% OMI:|\\end\{document\}/m.test(visual.source)) body = '\\[\n' + visual.source + '\n\\]';
@@ -143,17 +129,17 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
       locked = true;
       body = '% OMI ' + node.type.name + ' ' + (visual?.kind ?? '') + ' [preserved]';
     }
-    blocks.push({ node, pos, body, external, locked, kept });
+    blocks.push({ node, pos, body, external, compiled, locked, kept });
     source += '% OMI:' + blocks.length + '\n' + body + '\n\n';
     if (source.length > limit || blocks.length > 10000) throw new LatexError(blocks.length);
   });
-  return { doc, source: source + footer, blocks, notes };
+  return { doc, source: source + footer, blocks, notes, bibliography };
 }
 
 // Parse a small reversible grammar. Never interpret TeX as HTML or run
 // expansion while converting it to manuscript content.
 function parseInline(text: string, schema: Schema, kept: Map<string, Node>, block: number,
-  pending?: { notes: OmiAnnotation[]; blockId: string }) {
+  pending?: { batch: NoteBatch; blockId: string }) {
   const tokens = [...kept.entries()];
   let offset = 0, used = 0, mathIndex = 0;
   function parse(marks: readonly Mark[]): Node[] {
@@ -190,21 +176,24 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
         if (token && !marks.length && text.startsWith(token[0], offset)) {
           result.push(token[1]); used++; offset += token[0].length; continue;
         }
-        if (pending && !marks.length && schema.nodes.omiNote && text.startsWith('\\footnote{', offset)) {
+        if (pending && !marks.length && schema.nodes.omiNote && text.startsWith('\\footnote', offset)) {
           let arg;
-          try { arg = group(text, offset + 9); } catch { throw new LatexError(block); }
-          if (arg.value.length > 16384 || /\n\s*\n/.test(arg.value) || pending.notes.length >= 2000) throw new LatexError(block);
-          // No nested notes, protected tokens or executable content in a body.
-          const content = parseInline(arg.value, schema, new Map(), block);
-          if (!content.content.every(isNoteText)) throw new LatexError(block);
-          const rich = { type: 'doc', content: [{ type: 'paragraph', content: content.toJSON() }] };
+          try {
+            arg = readFootnote(text, offset, pending.batch, value => {
+              const fragment = parseInline(value, schema, new Map(), block);
+              if (!fragment.content.every(isNoteText)) throw new LatexError(block);
+              return fragment.content.map(run => run.toJSON());
+            });
+          } catch { throw new LatexError(block); }
+          const rich = { type: 'doc', content: arg.paragraphs };
           const body = noteBodyPlainText(rich);
           if (!body) throw new LatexError(block);
           const id = 'note-' + crypto.randomUUID(), anchorId = 'note-anchor-' + crypto.randomUUID();
           const note = createNoteAnnotation({ id, anchorId, body, targetBlockId: pending.blockId });
+          if (arg.number !== undefined) note.noteExplicitNumber = arg.number;
           note.bodyContent = JSON.stringify(rich);
-          pending.notes.push(note);
-          const anchor = schema.nodes.omiNote.createChecked({ noteId: id, anchorId, noteType: 'footnote', label: String(pending.notes.length) });
+          pending.batch.notes.push(note);
+          const anchor = schema.nodes.omiNote.createChecked({ noteId: id, anchorId, noteType: 'footnote', label: String(arg.label) });
           if (anchor.attrs.noteId !== id || anchor.attrs.anchorId !== anchorId) throw new LatexError(block);
           result.push(anchor);
           offset = arg.to;
@@ -367,7 +356,7 @@ function readStructure(source: string, schema: Schema, block: number, original?:
   return readNested(source, schema, block, attrs, node);
 }
 
-export function decodeLatex(source: string, schema: Schema, block: number, original?: Block, notes?: OmiAnnotation[]): Node {
+export function decodeLatex(source: string, schema: Schema, block: number, original?: Block, batch?: NoteBatch): Node {
   const node = original?.node;
   if (original?.locked) throw new LatexError(block);
   if (source.startsWith('\\begin{')) return readStructure(source, schema, block, original);
@@ -387,59 +376,82 @@ export function decodeLatex(source: string, schema: Schema, block: number, origi
   const type = head ? 'heading' : 'paragraph';
   if (node && node.type.name !== type) throw new LatexError(block);
   const content = parseInline(head?.[2] ?? source, schema, original?.kept ?? new Map(), block,
-    !head && notes ? { notes, blockId: id } : undefined);
+    !head && batch ? { batch, blockId: id } : undefined);
   const level = head ? levels.indexOf(head[1]!) + 1 : undefined;
   const section = head ? node?.attrs.omiSectionId ?? crypto.randomUUID() : null;
   return schema.nodes[type]!.createChecked({ ...(node?.attrs ?? { ...attrs, omiBlockType: type }),
     ...(head && { level, omiSectionId: section, omiAnchorId: section }) }, content, node?.marks);
 }
 
+// A blank line inside an argument belongs to the note, including inside
+// the second argument of a protected \OMIkeep in a linked manuscript.
+function paragraphRanges(source: string) {
+  const ranges = [];
+  let from = 0, depth = 0;
+  for (const match of source.matchAll(/\\.|[{}]|\n[ \t]*\n+/g)) {
+    if (match[0] === '{') depth++;
+    else if (match[0] === '}') depth--;
+    else if (match[0][0] === '\n' && !depth) {
+      ranges.push({ from, to: match.index });
+      from = match.index + match[0].length;
+    }
+  }
+  ranges.push({ from, to: source.length });
+  return ranges;
+}
+
 function splitBody(source: string) {
-  return source.split(/\n[ \t]*\n+/).map(item => item.trim()).filter(Boolean);
+  return paragraphRanges(source).map(({ from, to }) => source.slice(from, to).trim()).filter(Boolean);
 }
 
 export function planLatex(base: Projection, source: string): Plan {
   if (source.length > limit + footer.length || !source.startsWith(header) || !source.endsWith(footer)) throw new LatexError(0);
   const body = source.slice(header.length, -footer.length);
   if (source === base.source) return { changes: [], visual: false };
-  const markers = [];
+  const markers: RegExpExecArray[] = [];
   for (const match of body.matchAll(/^% OMI:(\d+)\n/gm)) {
     if (markers.push(match) > base.blocks.length) throw new LatexError(0);
   }
   if (markers.length !== base.blocks.length || markers[0]?.index !== 0) throw new LatexError(0);
+  const regions = markers.map((marker, i) => {
+    const from = marker.index + marker[0].length;
+    let to = markers[i + 1]?.index ?? body.length;
+    while (to > from && body[to - 1] === '\n') to--;
+    return { from, to };
+  });
+  const paired = notePairs(body, regions);
   const changes: Change[] = [];
-  const notes: OmiAnnotation[] = [];
+  const batch = newNoteBatch();
   let count = base.blocks.length;
   for (const [i, block] of base.blocks.entries()) {
     const marker = markers[i]!;
     if (marker[1] !== String(i + 1)) throw new LatexError(i + 1);
-    let end = markers[i + 1]?.index ?? body.length;
-    const start = marker.index + marker[0].length;
-    while (end > start && body[end - 1] === '\n') end--;
-    const raw = body.slice(start, end);
+    const { from, to } = regions[i]!;
+    const raw = paired.get(from)?.raw.trim() ?? body.slice(from, to);
     if (raw === block.body) continue;
     if (raw.startsWith(block.body + '\n\n') && block.body.startsWith('\\begin{')) {
       const parts = splitBody(raw.slice(block.body.length));
       count += parts.length;
       if (count > 10000) throw new LatexError(i + 1);
-      const nodes = [block.node, ...parts.map(part => decodeLatex(part, base.doc.type.schema, i + 1, undefined, notes))];
+      const nodes = [block.node, ...parts.map(part => decodeLatex(part, base.doc.type.schema, i + 1, undefined, batch))];
       changes.push({ pos: block.pos, original: block.node, nodes });
       continue;
     }
     if (block.body.startsWith('\\begin{') && raw.startsWith('\\begin{')) {
-      const replacement = decodeLatex(raw, base.doc.type.schema, i + 1, block, notes);
+      const replacement = decodeLatex(raw, base.doc.type.schema, i + 1, block, batch);
       if (!replacement.eq(block.node)) changes.push({ pos: block.pos, original: block.node, nodes: [replacement] });
       continue;
     }
-    const parts = raw.split(/\n[ \t]*\n+/);
+    const parts = paragraphRanges(raw).map(range => raw.slice(range.from, range.to));
     count += parts.length - 1;
     if (count > 10000) throw new LatexError(i + 1);
     const first = parts.shift()!;
-    const nodes = [first === block.body ? block.node : decodeLatex(first, base.doc.type.schema, i + 1, block, notes)];
-    for (const part of parts) if (part.trim()) nodes.push(decodeLatex(part.trim(), base.doc.type.schema, i + 1, undefined, notes));
+    const nodes = [first === block.body ? block.node : decodeLatex(first, base.doc.type.schema, i + 1, block, batch)];
+    for (const part of parts) if (part.trim()) nodes.push(decodeLatex(part.trim(), base.doc.type.schema, i + 1, undefined, batch));
     if (nodes.length > 1 || !nodes[0]!.eq(block.node)) changes.push({ pos: block.pos, original: block.node, nodes });
   }
-  return { changes, notes, visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
+  linkNoteCitations(batch.notes, base.bibliography);
+  return { changes, notes: batch.notes, visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
 }
 
 // External documents append to the current editor. Never replace the active

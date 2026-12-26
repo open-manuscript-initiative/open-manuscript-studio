@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EditorContent, useEditor, type JSONContent } from '@tiptap/react';
+import { EditorContent, useEditor, useEditorState, type JSONContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 
+import { stageUpdateNote } from '../app/noteActions';
+import { useStudioStore } from '../app/useStudioStore';
+import { LatexNoteMarks } from '../editor/extensions/LatexNoteMarks';
+import { citationLabel, inlineMath, displayMath, latexCitation, noteMath } from '../model/latexNoteContent';
+import { NestedFootnote } from '../editor/extensions/NestedFootnote';
+import { getNoteKind, buildNoteNumberMap } from '../model/notes';
+import { nestedFootnote, isFootnoteNumber, maxFootnoteLevels } from '../model/footnoteNumbering';
 import { stageAddNoteCitations } from '../app/noteCitationActions';
 import { stageUpdateNoteRichText } from '../app/noteRichTextActions';
 import { OmiCitationExtension } from '../editor/extensions/OmiCitationExtension';
@@ -36,12 +43,20 @@ export function NoteBodyEditor({
   subsequentCitationStyle,
   previouslyCitedTargets,
 }: NoteBodyEditorProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const canNumber = getNoteKind(note) === 'footnote' && !note.noteCustomMark;
+  const start = useStudioStore(state => {
+    if (!note.bodyContent?.includes(nestedFootnote)) return 0;
+    const nestedStarts = new Map<string, number>();
+    buildNoteNumberMap(state.manuscript, undefined, { nestedStarts });
+    return nestedStarts.get(note.id) ?? 0;
+  });
   const previousTargetsKey = (previouslyCitedTargets ?? []).join('\u0000');
   const styleOptions = useMemo<NoteCitationStyleOptions>(() => ({
     subsequentStyle: subsequentCitationStyle,
     previouslyCitedTargets: previousTargetsKey ? previousTargetsKey.split('\u0000') : [],
   }), [previousTargetsKey, subsequentCitationStyle]);
+  const [tex, setTex] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const noteIdRef = useRef(note.id);
   const insertionPosRef = useRef<number | null>(null);
@@ -59,6 +74,8 @@ export function NoteBodyEditor({
       StarterKit.configure({ heading: false, horizontalRule: false }),
       ...OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS.filter((extension) => extension.name !== 'omiBlockTypeMenu'),
       OmiCitationExtension,
+      NestedFootnote,
+      ...LatexNoteMarks,
     ],
     content: initial,
     editorProps: {
@@ -81,12 +98,33 @@ export function NoteBodyEditor({
     },
   });
 
-  useFormattingEditor(editor, { noteId: note.id, onCitation: togglePicker });
+  const selected = useEditorState({ editor, selector: ({ editor: current }) => {
+    if (!current) return null;
+    const { $from } = current.state.selection;
+    for (let depth = $from.depth; depth > 0; depth--) {
+      const node = $from.node(depth);
+      if (node.type.name === nestedFootnote) return { pos: $from.before(depth), number: node.attrs.number };
+    }
+    return null;
+  } });
+
+  function insertChild() {
+    if (!editor || !editor.isEditable || !editor.state.selection.empty) return;
+    const { $from, from } = editor.state.selection;
+    if ($from.depth >= maxFootnoteLevels || !['paragraph', nestedFootnote].includes($from.parent.type.name)) return;
+    editor.chain().focus().insertContent({ type: nestedFootnote }).setTextSelection(from + 1).run();
+  }
+
+  useFormattingEditor(editor, { noteId: note.id, onCitation: togglePicker, onNote: canNumber ? insertChild : undefined });
 
   useEffect(() => {
     if (!editor) return;
     // Both the footer and the note card edit the same annotation. Apply external
     // edits without writing them back or moving the current text selection.
+    // A render can lag behind a second keystroke. Never replay that
+    // intermediate body over the most recent local edit.
+    const latest = useStudioStore.getState().manuscript.annotations.find(item => item.id === note.id);
+    if (latest && (latest.bodyContent !== note.bodyContent || latest.body !== note.body)) return;
     const synchronized = editor.schema.nodeFromJSON(createNoteBodyDocument(
       note, records, citationStyle, manuscriptLocale, styleOptions,
     )).toJSON() as JSONContent;
@@ -132,9 +170,47 @@ export function NoteBodyEditor({
 
   if (!editor) return null;
 
+  const formula = /^\\\((.+)\\\)$/.exec(tex)?.[1];
+  const display = /^\\\[(.+)\\\]$/.exec(tex)?.[1];
+  const math = formula ?? display;
+  const kind = math && noteMath(math, !!display) ? (display ? displayMath : inlineMath) :
+    citationLabel(tex) ? latexCitation : undefined;
+  const insert = locale.startsWith('hu') ? 'Beszúrás' : locale.startsWith('de') ? 'Einfügen' : 'Insert';
+  const copy = locale.startsWith('hu') ? ['Lábjegyzetszám', 'Belső jegyzet száma', 'Automatikus']
+    : locale.startsWith('de') ? ['Fußnotennummer', 'Innere Fußnotennummer', 'Automatisch']
+      : ['Footnote number', 'Nested footnote number', 'Automatic'];
   return (
-    <div className="omi-note-rich-body">
+    <div className="omi-note-rich-body" style={{ counterReset: 'omi-child ' + start }}>
+      {canNumber && <label className="omi-note-number-field">
+        {selected ? copy[1] : copy[0]}
+        <input type="number" min={0} max={2147483647} step={1} placeholder={copy[2]}
+          value={(selected ? selected.number : note.noteExplicitNumber) ?? ''}
+          onChange={event => {
+            const field = event.currentTarget;
+            const number = field.value === '' ? null : field.valueAsNumber;
+            if (!field.validity.valid || (number !== null && !isFootnoteNumber(number))) return;
+            if (selected) {
+              if (editor.state.doc.nodeAt(selected.pos)?.type.name === nestedFootnote) {
+                editor.view.dispatch(editor.state.tr.setNodeAttribute(selected.pos, 'number', number));
+              }
+            } else stageUpdateNote(note.id, { explicitNumber: number });
+          }} />
+      </label>}
       <EditorContent editor={editor} />
+      {canNumber && <details className="omi-note-tex">
+        <summary>LaTeX</summary>
+        <div>
+          <input value={tex} dir="ltr" aria-label="LaTeX" spellCheck={false} maxLength={8196}
+            placeholder={'\\(x^2\\)   \\[x^2\\]   \\cite[42]{key}'}
+            onChange={event => setTex(event.currentTarget.value)} />
+          <button type="button" disabled={!kind} onClick={() => {
+            if (!kind) return;
+            const index = editor.state.doc.content.size + 1;
+            if (editor.chain().focus().insertContent({ type: 'text', text: math ?? tex,
+              marks: [{ type: kind, attrs: { index } }] }).run()) setTex('');
+          }}>{insert}</button>
+        </div>
+      </details>}
       {pickerOpen ? (
         <CitationPicker
           onInsert={insertCitations}

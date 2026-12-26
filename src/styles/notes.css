@@ -232,3 +232,46 @@
   .omi-note-actions button,
   .omi-note-rich-actions button { justify-content: center; width: 100%; }
 }
+
+.omi-note-number-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-bottom: .35rem;
+  font-size: .82rem;
+}
+.omi-note-number-field input {
+  width: 9rem;
+  max-width: 100%;
+  border: 1px solid #d0d5dd;
+  border-radius: .35rem;
+  padding: .2rem .4rem;
+  font: inherit;
+}
+.omi-note-rich-editor [data-omi-nested-footnote] {
+  background: #edf2f7;
+  border-radius: .3em;
+  padding-inline: .25em;
+  box-decoration-break: clone;
+}
+.omi-note-rich-editor [data-omi-nested-footnote]:not([data-number]) { counter-increment: omi-child; }
+.omi-note-rich-editor [data-omi-nested-footnote]::before {
+  content: counter(omi-child) ' ';
+  font-size: .8em;
+  vertical-align: super;
+  font-weight: 650;
+}
+.omi-note-rich-editor [data-omi-nested-footnote][data-number]::before { content: attr(data-number) ' '; }
+
+.omi-note-tex { margin-block: .4rem; font-size: .82rem; }
+.omi-note-tex summary { cursor: pointer; }
+.omi-note-tex > div { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .3rem; }
+.omi-note-tex input { min-width: 0; flex: 1 1 15rem; padding: .3rem; font-family: monospace; }
+.omi-note-rich-editor [data-omi-note-tex] {
+  background: rgb(70 119 165 / 12%);
+  font-family: monospace;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+}
+.omi-note-rich-editor [data-omi-note-tex="omiNoteDisplayMath"] { display: block; text-align: center; }
