@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import type { Editor } from '@tiptap/core';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installMockStudioApi } from './support/mockStudioApi';
 import { createStoreZip, textZipEntry } from '../src/services/simpleZip';
 import { OdtZip } from '../src/services/odtZip';
@@ -17,6 +18,21 @@ async function open(page: Page) {
   const button = (name: string) => dialog.getByRole('button', { name, exact: true });
   return { manuscript, dialog, button, input: dialog.locator('input[type=file]').first(),
     cm: dialog.locator('.tex-draft .cm-content'), preview: dialog.locator('aside'), apply: button('Apply to manuscript') };
+}
+
+// Chromium can move the DOM caret before ProseMirror updates its selection.
+// Both must reach the end before a keyboard or toolbar command uses it.
+async function moveToNoteEnd(editor: Locator) {
+  await editor.press('Control+End');
+  await expect.poll(() => editor.evaluate(element => {
+    const selection = document.getSelection();
+    if (!selection?.anchorNode || !element.contains(selection.anchorNode)) return null;
+    const tail = document.createRange();
+    tail.selectNodeContents(element);
+    tail.setStart(selection.anchorNode, selection.anchorOffset);
+    const { doc, selection: caret } = (element as HTMLElement & { editor: Editor }).editor.state;
+    return tail.toString() === '' && caret.empty && caret.from === doc.content.size - 1;
+  })).toBe(true);
 }
 
 test('LaTeX drafts reject stale or invalid previews and keep the last local edits until confirmed', async ({ page }) => {
@@ -95,6 +111,92 @@ test('LaTeX ZIP changes resolve across files, keep separate undo and preserve at
   await expect(manuscript.locator('em')).toHaveText('Judit');
 });
 
+test('LaTeX project bibliography and native citation edits return to separate ZIP files after undo and redo', async ({ page }) => {
+  const { dialog, button, input, preview, apply, manuscript } = await open(page);
+  const main = '\\begin{document}\nSee \\cite[42]{work}.\\footnote{Also \\cite{work}.}\n\\bibliography{refs}\n\\end{document}';
+  const bib = '% Preserve\r\n@book{work, author={Kiss, Anna}, title={Old title}, year=2009}\r\n';
+  const extra = '@book{work,title={Unrelated}}';
+  const zip = createStoreZip([textZipEntry('main.tex', main), textZipEntry('refs.bib', bib), textZipEntry('other.bib', extra)]);
+  await input.setInputFiles({ name: 'paper.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+  await expect(preview.locator('.tex-bibliography summary')).toContainText('1 / 1');
+  await preview.locator('.tex-bibliography summary').click();
+  await expect(preview.locator('.tex-bibliography')).toContainText('Old title');
+  await expect(preview).not.toContainText('Unrelated');
+  await expect(preview.locator('.tex-notes')).toContainText('Kiss');
+  await apply.click();
+  const citation = manuscript.locator('[data-omi-citation]');
+  await expect(citation).toContainText('Kiss');
+  await manuscript.press('Control+z');
+  await expect(citation).toHaveCount(0);
+  await manuscript.press('Control+Shift+z');
+  await expect(citation).toContainText('Kiss');
+  await citation.click();
+  const card = page.locator('.omi-citation-editor-card:visible').first();
+  await expect(card).toContainText('Old title');
+  await card.getByLabel('Locator', { exact: true }).fill('67');
+  await expect(citation).toContainText('67');
+  await card.getByRole('button', { name: 'Close citation editor' }).click();
+  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'References', exact: true }).click();
+  await expect(page.locator('.omi-reference-item')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Edit reference', exact: true }).click();
+  const editor = page.locator('.omi-reference-editor');
+  await editor.getByPlaceholder('Title of the cited work').fill('Revised title');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('.omi-reference-item')).toContainText('Revised title');
+  await page.locator('.studio-menu-navigation-toggle').click();
+  await page.locator('[data-home-navigation]').click();
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('aside')).toContainText('67');
+  for (const original of [false, true]) {
+    const download = page.waitForEvent('download');
+    page.once('dialog', confirm => confirm.accept());
+    await button(original ? 'Stored .zip' : 'Updated .zip').click();
+    const saved = new OdtZip(Uint8Array.from(await readFile(await (await download).path())).buffer);
+    expect(await saved.text('main.tex')).toBe(original ? main : main.replace('42', '67'));
+    expect(await saved.text('refs.bib')).toBe(original ? bib : bib.replace('Old title', 'Revised title'));
+    expect(await saved.text('other.bib')).toBe(extra);
+  }
+});
+
+test('LaTeX cross-references can be retargeted in the manuscript after undo and redo', async ({ page }) => {
+  const { button, input, preview, apply, manuscript } = await open(page);
+  const original = '\\section{Origins}\\label{sec:one}\nSee \\ref{sec:two} and \\eqref{eq:sum}.\n' +
+    '\\section{Findings}\n\\label{sec:two}\n\\begin{equation}\nx+y=3\\label{eq:sum}\n\\end{equation}\n';
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(preview.locator('.tex-cross-references summary')).toContainText('2 / 3');
+  await apply.click();
+  const links = manuscript.locator('[data-omi-cross-reference]');
+  await expect(links).toHaveCount(2);
+  await expect(links.last()).toHaveText('(1)');
+  await manuscript.press('Control+z');
+  await expect(links).toHaveCount(0);
+  await manuscript.press('Control+Shift+z');
+  await expect(links).toHaveCount(2);
+  await expect(links.last()).toHaveText('(1)');
+  await links.first().click();
+  const card = page.locator('.omi-xref-editor-card:visible').first();
+  const target = card.locator('select').first();
+  await expect(target.locator('option:checked')).toContainText('Findings');
+  const next = target.locator('option').filter({ hasText: 'Origins' }).first();
+  await target.selectOption(await next.getAttribute('value') as string);
+  await expect(target.locator('option:checked')).toContainText('Origins');
+  await card.locator('select').last().selectOption('label-number');
+  await expect(links.first()).toContainText('Section');
+  await card.locator('header button').click();
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  for (const [command, expected] of [['Updated .tex', original.replace('\\ref{sec:two}', '\\autoref{sec:one}')], ['Stored .tex', original]] as const) {
+    const download = page.waitForEvent('download');
+    page.once('dialog', confirm => confirm.accept());
+    await button(command).click();
+    expect(await readFile(await (await download).path(), 'utf8')).toBe(expected);
+  }
+});
+
 test('LaTeX completion uses the edited bibliography in another draft file', async ({ page }) => {
   const { button, input, dialog, cm } = await open(page);
   await input.setInputFiles([
@@ -145,4 +247,125 @@ test('LaTeX footnotes survive undo, redo, rich editing and updated source downlo
     await button(command).click();
     expect(await readFile(await (await download).path(), 'utf8')).toBe(expected);
   }
+});
+
+test('LaTeX split notes retain two paragraphs, editable citation keys and inserted math in the updated file', async ({ page }) => {
+  const { dialog, manuscript, button, input, preview, apply } = await open(page);
+  const original = 'Body\\footnotemark[15].\r\n\r\nOther text.\r\n\r\n\\footnotetext[15]{Intro \\(x^2\\).\r\n\r\nSee \\cite[42]{work_a}.}\r\n';
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(preview.locator('.tex-notes')).toContainText('See [work_a, 42].');
+  await expect(preview.locator('.tex-notes math')).toHaveCount(1);
+  await apply.click();
+  const anchor = manuscript.locator('[data-omi-note]');
+  await expect(anchor).toHaveCount(1);
+  await anchor.click();
+  const editor = page.locator('.omi-note-rich-editor:visible').first();
+  await expect(editor.locator('p')).toHaveCount(2);
+  const key = editor.locator('[data-omi-note-tex="omiLatexCitation"]');
+  await expect(key).toHaveText('\\cite[42]{work_a}');
+  // Mark boundaries can be extra left-arrow stops in Chromium. Select
+  // the precise character as a user would with the mouse.
+  await editor.focus();
+  await key.evaluate(element => {
+    const text = element.firstChild!;
+    const start = text.textContent!.indexOf('work_a') + 'work_'.length;
+    document.getSelection()!.setBaseAndExtent(text, start, text, start + 1);
+  });
+  // Chromium updates the DOM before ProseMirror receives selectionchange.
+  // Wait for the editor selection as well before sending either keystroke.
+  await expect.poll(() => editor.evaluate(element => {
+    const { doc, selection } = (element as HTMLElement & { editor: Editor }).editor.state;
+    return [document.getSelection()?.toString(), doc.textBetween(selection.from, selection.to)];
+  })).toEqual(['a', 'a']);
+  await page.keyboard.insertText('b');
+  await expect(key).toHaveText('\\cite[42]{work_b}');
+  // Check that Chromium has actually moved the caret out of the
+  // citation before starting a new paragraph.
+  await moveToNoteEnd(editor);
+  await page.keyboard.press('Enter');
+  await expect(editor.locator('p')).toHaveText(['Intro x^2.', 'See \\cite[42]{work_b}.', '']);
+  await page.keyboard.insertText('Sum ');
+  await expect(editor.locator('p').last()).toHaveText('Sum');
+  const controls = page.locator('.omi-note-tex:visible').first();
+  await controls.locator('summary').click();
+  const insert = controls.getByRole('button', { name: 'Insert' });
+  await controls.locator('input').fill('\\[\\input{file}\\]');
+  await expect(insert).toBeDisabled();
+  await controls.locator('input').fill('\\[a+b\\]');
+  await insert.click();
+  await expect(editor.locator('[data-omi-note-tex="omiNoteDisplayMath"]')).toHaveText('a+b');
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('.tex-notes math')).toHaveCount(2);
+  await expect(dialog.locator('.tex-notes')).toContainText('See [work_b, 42].');
+  const download = page.waitForEvent('download');
+  page.once('dialog', confirm => confirm.accept());
+  await button('Updated .tex').click();
+  expect(await readFile(await (await download).path(), 'utf8')).toBe(
+    original.replace('work_a}.}', 'work_b}.\r\n\r\nSum \\[a+b\\]}'));
+});
+
+test('LaTeX fixed and nested footnotes can be renumbered and edited after undo and redo', async ({ page }) => {
+  const { dialog, manuscript, button, input, preview, apply } = await open(page);
+  const original = 'A\\footnote[42]{Outer\\footnote[7]{\\textit{Inner}} end} B\\footnote{Next}.\r\n';
+  await input.setInputFiles({ name: 'notes.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(preview.locator('.tex-notes sup')).toHaveText(['42', '7', '1']);
+  await apply.click();
+  const anchors = manuscript.locator('[data-omi-note]');
+  await expect(anchors).toHaveText(['42', '1']);
+  await manuscript.press('Control+z');
+  await expect(anchors).toHaveCount(0);
+  await manuscript.press('Control+Shift+z');
+  await expect(anchors).toHaveText(['42', '1']);
+  await anchors.first().click();
+  const body = page.locator('.omi-note-rich-editor:visible').first();
+  const nested = body.locator('[data-omi-nested-footnote]');
+  await expect(nested.locator('em')).toHaveText('Inner');
+  const field = body.locator('xpath=ancestor::div[contains(@class,"omi-note-rich-body")]').getByRole('spinbutton');
+  await expect(field).toHaveValue('42');
+  await field.fill('12');
+  await expect(anchors).toHaveText(['12', '1']);
+  await nested.locator('em').click();
+  await expect(field).toHaveValue('7');
+  await field.fill('');
+  await expect(anchors).toHaveText(['12', '2']);
+  await nested.locator('em').dblclick();
+  await expect.poll(() => body.evaluate(element => {
+    const { doc, selection } = (element as HTMLElement & { editor: Editor }).editor.state;
+    return [document.getSelection()?.toString(), doc.textBetween(selection.from, selection.to)];
+  })).toEqual(['Inner', 'Inner']);
+  await page.keyboard.insertText('New & revised');
+  await expect(nested.locator('em')).toHaveText('New & revised');
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('.tex-notes sup')).toHaveText(['12', '1', '2']);
+  const downloaded = page.waitForEvent('download');
+  page.once('dialog', confirm => confirm.accept());
+  await button('Updated .tex').click();
+  expect(await readFile(await (await downloaded).path(), 'utf8')).toBe(
+    original.replace('[42]', '[12]').replace('[7]', '').replace('Inner', 'New \\& revised'));
+});
+
+test('A manuscript note can gain a nested numbered footnote from the header', async ({ page }) => {
+  const { dialog, manuscript, button, input, apply } = await open(page);
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from('A\\footnote{Outer}.') });
+  await apply.click();
+  await manuscript.locator('[data-omi-note]').click();
+  const body = page.locator('.omi-note-rich-editor:visible').first();
+  await body.getByText('Outer', { exact: true }).click();
+  await moveToNoteEnd(body);
+  await page.locator('.focus-insert-note-button:visible').first().click();
+  await page.keyboard.insertText('New child');
+  await expect(body.locator('[data-omi-nested-footnote]')).toHaveText('New child');
+  await page.getByRole('spinbutton', { name: 'Nested footnote number' }).first().fill('37');
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('.tex-notes sup')).toHaveText(['1', '37']);
+  const downloaded = page.waitForEvent('download');
+  page.once('dialog', confirm => confirm.accept());
+  await button('Updated .tex').click();
+  expect(await readFile(await (await downloaded).path(), 'utf8')).toBe('A\\footnote{Outer\\footnote[37]{New child}}.');
 });

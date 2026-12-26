@@ -7,6 +7,8 @@ interface FormattingTarget {
   editor: Editor;
   noteId: string | null;
   canImportNotes?: () => boolean;
+  canImportCrossReferences?: () => boolean;
+  canImportReferences?: () => boolean;
   canEditCode?: () => boolean;
   canEditVisualBlocks?: () => boolean;
   volumeSurface?: () => SharedStudySurface | null;
@@ -36,7 +38,7 @@ useFormattingStore.subscribe((state, previous) => {
 /** Keep the last editable surface selected while the user operates the header. */
 export function useFormattingEditor(
   editor: Editor | null,
-  options: { canImportNotes?: boolean; canEditCode?: boolean; canEditVisualBlocks?: boolean; noteId?: string; onCitation?: () => void; onNote?: () => void; actions?: ReactNode; volumeSurface?: SharedStudySurface | null } = {},
+  options: { canImportNotes?: boolean; canImportCrossReferences?: boolean; canImportReferences?: boolean; canEditCode?: boolean; canEditVisualBlocks?: boolean; noteId?: string; onCitation?: () => void; onNote?: () => void; actions?: ReactNode; volumeSurface?: SharedStudySurface | null } = {},
 ): void {
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -52,6 +54,8 @@ export function useFormattingEditor(
       useFormattingStore.setState({ target: {
         editor,
         noteId,
+        canImportCrossReferences: () => optionsRef.current.canImportCrossReferences === true,
+        canImportReferences: () => optionsRef.current.canImportReferences === true,
         canImportNotes: () => optionsRef.current.canImportNotes === true,
         canEditCode: () => optionsRef.current.canEditCode === true,
         canEditVisualBlocks: () => optionsRef.current.canEditVisualBlocks === true,

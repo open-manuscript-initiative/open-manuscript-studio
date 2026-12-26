@@ -1,3 +1,5 @@
+import { citationLabel, displayMath, inlineMath, latexCitation, noteMath } from '../model/latexNoteContent';
+import { isFootnoteNumber, nestedFootnote } from '../model/footnoteNumbering';
 import { createNoteBodyDocument, noteBodyPlainText, type NoteCitationStyleOptions, type NoteJsonNode } from '../model/noteRichText';
 import { authorFontStyle } from './embeddedCss';
 import { normalizeExternalHref, normalizeInlineLanguageTag } from '../model/richText';
@@ -41,7 +43,18 @@ export function renderPublicationNoteBody(
 function render(node: NoteJsonNode, previewOnly: boolean): string {
   const children = (separator = '') => (node.content ?? []).map((child) => render(child, previewOnly)).join(separator);
   switch (node.type) {
-    case 'text': return applyMarks(escape(node.text ?? '').replace(/\r\n?|\n/g, '<br>'), node.marks ?? [], previewOnly);
+    case 'text': {
+      const kind = node.marks?.[0]?.type;
+      if (kind === latexCitation) return escape(citationLabel(node.text ?? '') ?? node.text ?? '');
+      if (kind === inlineMath || kind === displayMath) {
+        return noteMath(node.text ?? '', kind === displayMath) ?? escape(node.text ?? '');
+      }
+      return applyMarks(escape(node.text ?? '').replace(/\r\n?|\n/g, '<br>'), node.marks ?? [], previewOnly);
+    }
+    case nestedFootnote: {
+      const number = node.attrs?.number;
+      return ' <span class="omi-nested-footnote">[' + (isFootnoteNumber(number) ? '<sup>' + number + '</sup> ' : '') + children() + ']</span>';
+    }
     case 'hardBreak': return '<br>';
     case 'omiTab': return '\t';
     case 'omiCitation': return `<span class="citation omi-note-citation">${applyMarks(escape(typeof node.attrs?.label === 'string' ? node.attrs.label : ''), node.marks ?? [], previewOnly)}</span>`;

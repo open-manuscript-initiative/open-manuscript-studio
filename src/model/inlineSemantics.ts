@@ -24,6 +24,8 @@ export interface OmiInlineRun {
   language?: string;
   link?: string;
   linkTitle?:string;
+  citation?: Record<string, unknown>;
+  crossReference?: Record<string, unknown>;
   noteId?: string;
   noteType?: string;
 }
@@ -125,7 +127,7 @@ export function inlineLinkTitleFromMarks(marks:readonly OmiInlineMarkLike[]|unde
 }
 
 /** Extracts semantic text runs from one stored OMI/Tiptap block. */
-export function extractOmiInlineRuns(content: string): OmiInlineRun[] {
+export function extractOmiInlineRuns(content: string, keepReferences = false): OmiInlineRun[] {
   const input = content.trim();
   if (!input) return [];
 
@@ -137,7 +139,7 @@ export function extractOmiInlineRuns(content: string): OmiInlineRun[] {
   }
 
   const runs: OmiInlineRun[] = [];
-  walk(root, runs);
+  walk(root, runs, keepReferences);
   return coalesceRuns(runs);
 }
 
@@ -155,7 +157,7 @@ export function omiCharacterStyleName(
   return OMI_CHARACTER_STYLE_NAMES[semantics[0]!];
 }
 
-function walk(node: JsonNode, runs: OmiInlineRun[]): void {
+function walk(node: JsonNode, runs: OmiInlineRun[], keepReferences: boolean): void {
   if (typeof node.text === 'string') {
     runs.push({
       text: node.text,
@@ -198,11 +200,13 @@ function walk(node: JsonNode, runs: OmiInlineRun[]): void {
   // Atomic semantic objects keep their visible label when one is available.
   if (node.type === 'omiCitation' || node.type === 'omiCrossReference') {
     const label = node.attrs?.label;
-    if (typeof label === 'string' && label) runs.push({ text: label, semantics: [] });
+    if (typeof label === 'string' && label) runs.push({ text: label, semantics: [],
+      ...(keepReferences && node.type === 'omiCitation' && !node.marks?.length && { citation: node.attrs }),
+      ...(keepReferences && node.type === 'omiCrossReference' && !node.marks?.length && { crossReference: node.attrs }) });
     return;
   }
 
-  for (const child of node.content ?? []) walk(child, runs);
+  for (const child of node.content ?? []) walk(child, runs, keepReferences);
 
   if (
     (node.type === 'paragraph' || node.type === 'blockquote' || node.type === 'codeBlock') &&
@@ -226,6 +230,7 @@ function coalesceRuns(runs: readonly OmiInlineRun[]): OmiInlineRun[] {
       previous.language === run.language &&
       previous.link === run.link &&
       previous.linkTitle===run.linkTitle &&
+      !previous.citation && !run.citation && !previous.crossReference && !run.crossReference &&
       previous.noteId === run.noteId &&
       previous.noteType === run.noteType &&
       previous.semantics.join('|') === run.semantics.join('|')

@@ -1774,6 +1774,14 @@ test('LaTeX edits preserve data styles, source IDs, note anchors and image paylo
 });
 
 const texSchema = new Schema({ nodes: {
+  omiCrossReference: { group: 'inline', inline: true, atom: true, attrs: {
+    crossReferenceId: { default: null }, anchorId: { default: null }, label: { default: '[reference]' },
+    unresolved: { default: false }, omiLatexCommand: { default: null },
+  } },
+  omiCitation: { group: 'inline', inline: true, atom: true, attrs: {
+    citationId: { default: null }, citationIds: { default: null }, clusterId: { default: null }, anchorId: { default: null },
+    label: { default: '[citation]' }, omiLatexCommand: { default: null },
+  } },
   omiNote: { group: 'inline', inline: true, atom: true, attrs: {
     noteId: { default: null }, anchorId: { default: null }, label: { default: '?' }, noteType: { default: 'footnote' },
   } },
@@ -1820,12 +1828,591 @@ test('LaTeX footnotes attach rich text to independent anchors and write back wit
   }
 });
 
+test('LaTeX fixed numbers and nested footnotes survive reconciliation and an OMI container', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const { reconcileNoteState, buildNoteLabelMap } = await import('../src/model/notes.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]));
+  const source = '% Keep\r\nA\\footnote{First} B\\footnote[42]{Outer\\footnote{Inner\\footnote[5]{\\textit{Book}}} after' +
+    '\\footnote{Last}} C\\footnote[42]{Repeated}.\r\n\r\nD\\footnote{Next}.\r\n';
+  const review = importSource(base, source);
+  assert.equal(review.protectedCount, 0);
+  assert.deepEqual(review.nodes.flatMap(n => n.content.content.filter(c => !c.isText).map(c => c.attrs.label)), ['1', '42', '42', '4']);
+  const notes = review.plan.notes!;
+  assert.deepEqual(notes.map(n => n.noteExplicitNumber), [undefined, 42, 42, undefined]);
+  assert.match(notes[1]!.bodyContent!, /"italic"/);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const state = extractManuscriptState(createTestManuscript());
+  state.sections = projectContinuousManuscriptDocument(doc.toJSON(), []);
+  state.annotations = notes;
+  const reconciled = reconcileNoteState(state, { removeOrphanAnnotations: true }).state;
+  assert.deepEqual([...buildNoteLabelMap(reconciled).values()], ['1', '42', '42', '4']);
+  const pkg = await buildOmiContainer({ ...reconciled, ...createInitialVersioningEnvelope(reconciled,
+    { summary: 'Nested notes', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const { buildLatexExport } = await import('../src/services/exportLatex.ts');
+  const published = buildLatexExport(parsed.manuscript!);
+  assert.match(published.text, /\\footnote\[42\]\{Outer\\footnotemark/);
+  assert.doesNotMatch(published.text, /OMIkeep|\\item |\\begin\{enumerate\}/);
+  assert.ok(!published.semanticLosses.some(loss => loss.code === 'note-role-projected-as-text'));
+  const publication = importSource(base, published.text);
+  assert.deepEqual(publication.plan.notes?.map(n => [n.noteExplicitNumber, n.bodyContent]),
+    notes.map(n => [n.noteExplicitNumber, n.bodyContent]));
+  const importedDoc = latexTransaction(EditorState.create({ doc: base.doc }), base, publication.plan)!.doc;
+  const numbered = publication.plan.notes!.map((n, i) => i !== 1 ? n : { ...n,
+    body: n.body.replace('5.', '33.'), bodyContent: n.bodyContent!.replace('"number":5', '"number":33') });
+  const changedText = updateSource(projectLatex(importedDoc, numbered), importedDoc.childCount - 1);
+  assert.equal(changedText, published.text.replaceAll('[5]', '[33]'));
+  const broken = published.text.replace('\\footnotetext[5]', '\\footnotetext[6]');
+  assert.deepEqual(importSource(base, broken).plan.notes?.map(n => n.body), ['Next']);
+  const privateCopy = structuredClone(parsed.manuscript!);
+  privateCopy.annotations[1]!.visibility = 'editor_only';
+  assert.doesNotMatch(buildLatexExport(privateCopy).text, /Outer|Inner|Book|Last/);
+  const restored = texSchema.nodeFromJSON(buildContinuousManuscriptDocument(parsed.manuscript!.sections));
+  const reopened = parsed.manuscript!.annotations;
+  const linked = projectLatex(restored, reopened);
+  const index = restored.childCount - 1;
+  assert.equal(updateSource(linked, index), source);
+  assert.match(linked.source, /\\footnote\[42\]\{Outer\\footnotemark/);
+  assert.match(linked.source, /\\footnotetext\[5\]\{\\textit\{Book\}\}/);
+  assert.ok(linked.source.includes('\\addtocounter{footnote}{2}'));
+  assert.throws(() => planLatex(linked, linked.source.replace('Book', 'Forged')), LatexError);
+  const edited = reopened.map((n, i) => i !== 1 ? n : { ...n, noteExplicitNumber: 8,
+    body: n.body.replace('Book', 'New & old'), bodyContent: n.bodyContent!.replace('Book', 'New & old') });
+  const result = updateSource(projectLatex(restored, edited), index);
+  assert.equal(result, source.replace('[42]', '[8]').replace('Book', 'New \\& old'));
+  const replay = importSource(base, result);
+  assert.deepEqual(replay.plan.notes?.map(n => [n.noteExplicitNumber, n.bodyContent]), edited.map(n => [n.noteExplicitNumber, n.bodyContent]));
+  const hiddenState = structuredClone(reconciled);
+  hiddenState.annotations[1]!.renderingHint = 'hidden';
+  const afterEdit = reconcileNoteState(hiddenState, { removeOrphanAnnotations: true }).state;
+  assert.doesNotMatch(projectLatex(restored, afterEdit.annotations).source, /Outer|Inner|Book|Last/);
+  const hidden = projectLatex(restored, edited.map((n, i) => i === 1 ? { ...n, visibility: 'editor_only' } : n));
+  assert.doesNotMatch(hidden.source, /Outer|Inner|New|Last/);
+  assert.throws(() => updateSource(hidden, index), LatexError);
+});
+
+test('LaTeX nested notes inserted in linked paragraphs return to their source file', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [{ name: 'main.tex', source: '\\begin{document}\n\\input{a}\n\\end{document}' },
+    { name: 'a.tex', source: 'Example.\r\n' }];
+  const imported = importLatexProject(base, files, 'main.tex');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, imported.plan)!.doc;
+  const linked = projectLatex(doc);
+  const text = 'Example\\footnote[0]{\\footnote[17]{Only \\textbf{one} \\{1\\}}}\\footnote{Auto}.';
+  const plan = planLatex(linked, linked.source.replace('Example.', text));
+  assert.deepEqual(plan.notes?.map(n => n.noteExplicitNumber), [0, undefined]);
+  const changed = latexTransaction(EditorState.create({ doc }), linked, plan)!.doc;
+  const projection = projectLatex(changed, plan.notes);
+  const index = changed.childCount - 1;
+  assert.deepEqual(exportLatexProject(projection, index, true), files);
+  assert.deepEqual(exportLatexProject(projection, index, false), [files[0], { name: 'a.tex', source: text + '\r\n' }]);
+  const bad = plan.notes!.map(n => ({ ...n, bodyContent: n.bodyContent!.replace('"number":17', '"number":"x"') }));
+  assert.throws(() => exportLatexProject(projectLatex(changed, bad), index, false), LatexError);
+});
+
+test('LaTeX pairs remote marks by literal value and restores inline text sites and exact file boundaries', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'main.tex', source: '\\begin{document}\n\\input{marks}\n\\input{notes}\n\\end{document}' },
+    { name: 'marks.tex', source: 'One\\footnotemark[11] and two\\footnotemark[9].\r\n\r\nThird\\footnotemark.\r\n' },
+    { name: 'notes.tex', source: '% Keep\nMiddle\\footnotetext[9]{Two} text.\n\n\\footnotetext{Three}\n\n\\footnotetext[11]{First \\cite[3]{work_a}.\n\nMore \\(x^2\\).}\n' },
+    { name: 'refs.bib', source: '@book{work_a,title={Title}}' },
+  ];
+  const result = importLatexProject(base, files, 'main.tex');
+  assert.equal(result.protectedCount, 0);
+  assert.deepEqual(result.nodes.map(n => n.textContent), ['One and two.', 'Third.', 'Middle text.']);
+  const notes = result.plan.notes!;
+  assert.deepEqual(notes.map(n => [n.noteExplicitNumber, n.body]), [[11, 'First [work_a, 3].\nMore x^2.'], [9, 'Two'], [undefined, 'Three']]);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!.doc;
+  const index = doc.childCount - 1;
+  assert.deepEqual(exportLatexProject(projectLatex(doc, notes), index, false), files);
+  const edit = (value: string) => value.replace('work_a', 'work_b').replace('x^2', 'y^2').replace('Two', 'Second').replace('Three', 'Third');
+  const revised = notes.map((n, i) => ({ ...n, noteExplicitNumber: i === 0 ? 21 : n.noteExplicitNumber,
+    body: edit(n.body), bodyContent: edit(n.bodyContent!) }));
+  const linked = projectLatex(doc, revised);
+  const exported = exportLatexProject(linked, index, false);
+  assert.deepEqual(exported, files.map((file, i) => i === 1 || i === 2 ?
+    { ...file, source: edit(file.source.replace('[11]', '[21]')) } : file));
+  assert.deepEqual(exportLatexProject(linked, index, true), files);
+  assert.deepEqual(importLatexProject(base, exported, 'main.tex').plan.notes?.map(n => n.bodyContent), revised.map(n => n.bodyContent));
+  assert.throws(() => exportLatexProject(projectLatex(doc, revised.map((n, i) => i ? n : { ...n, noteExplicitNumber: 9 })), index, false), LatexError);
+  const privateCopy = projectLatex(doc, revised.map((n, i) => i ? n : { ...n, visibility: 'editor_only' }));
+  assert.doesNotMatch(privateCopy.source, /work_b|y\^2/);
+  assert.throws(() => exportLatexProject(privateCopy, index, false), LatexError);
+});
+
+test('LaTeX split notes retain prose, position, explicit zero, comments and automatic counters', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = '% \\footnotemark[0]\r\n\\footnotetext[0]{Zero}\r\n\r\nA\\footnotemark[0] B\\footnotemark.' +
+    '\r\n\\footnotetext{Auto}\r\n\r\nC\\footnotemark[8] here\\footnotetext[8]{Eight} next\\footnote{End}.';
+  const review = importSource(base, source);
+  assert.equal(review.protectedCount, 0);
+  assert.deepEqual(review.plan.notes!.map(n => n.body), ['Zero', 'Auto', 'Eight', 'End']);
+  assert.deepEqual(review.nodes.flatMap(n => n.content.content.filter(c => !c.isText).map(c => c.attrs.label)), ['0', '1', '8', '2']);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const changed = review.plan.notes!.map(n => ({ ...n, body: 'New ' + n.body, bodyContent: n.bodyContent!.replace(n.body, 'New ' + n.body) }));
+  const result = updateSource(projectLatex(doc, changed), doc.childCount - 1);
+  assert.equal(result, source.replace(/Zero|Auto|Eight|End/g, value => 'New ' + value));
+});
+
+test('LaTeX split notes never borrow duplicate labels, reset counters, verbatim or hidden commands', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = [
+    'A\\footnotemark[2]', 'B\\footnotemark[2]', '\\footnotetext[2]{Duplicate}',
+    'C\\footnotemark', '\\setcounter{footnote}{9}', '\\footnotetext{Counter}',
+    'D\\footnotemark[4]', '\\begin{verbatim}\n\\footnotetext[4]{Verb}\n\\end{verbatim}',
+    'E\\footnotemark[5]', '\\iffalse\\footnotetext[5]{Branch}\\fi',
+    '\\newcommand{\\hidden}{\\footnotetext[6]{Macro}}', 'F\\footnotemark[6]',
+    'G\\footnotemark[7]', '\\footnotetext[7]{\\bad{Unsafe}}',
+    'J\\footnotemark', '\\footnotetext{One}', '\\footnotetext{Two}',
+    'H\\footnote{Good}', 'I\\footnotemark[8]', '\\footnotetext[8]{Fine}',
+  ].join('\n\n');
+  const review = importSource(base, source);
+  assert.deepEqual(review.plan.notes?.map(n => n.body), ['Good', 'Fine']);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  assert.equal(updateSource(projectLatex(doc, review.plan.notes), doc.childCount - 1), source);
+});
+
+test('LaTeX rich notes preserve paragraphs, nested math and citation commands through edit, OMI and publication replay', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const { buildLatexExport } = await import('../src/services/exportLatex.ts');
+  const { renderPublicationNoteBody } = await import('../src/services/publicationNoteBody.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = 'Text\\footnote[7]{First $a^2$ \\cite[42]{alpha,beta}.\\par Next \\[\\frac{3}{2}\\]' +
+    '\\footnote{Child \\textcite{gamma}.\n\nMore $$x^3$$ \\parencite[See][p. 7]{test:1}.}}.';
+  const result = importSource(base, source);
+  assert.equal(result.protectedCount, 0);
+  const note = result.plan.notes![0]!;
+  assert.equal(JSON.parse(note.bodyContent!).content.length, 2);
+  assert.match(note.body, /First a\^2 \[alpha, beta, 42\]\.\nNext/);
+  assert.match(note.body, /Child \[gamma\]\.\nMore x\^3 \[See test:1, p\. 7\]/);
+  const html = renderPublicationNoteBody(note, [], 'apa-7', 'en').html;
+  assert.match(html, /display="inline"/);
+  assert.match(html, /display="block"/);
+  assert.match(html, /<br>More/);
+  assert.match(html, /\[alpha, beta, 42\]/);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!.doc;
+  assert.equal(updateSource(projectLatex(doc, [note]), doc.childCount - 1), source);
+  const state = extractManuscriptState(createTestManuscript());
+  state.sections = projectContinuousManuscriptDocument(doc.toJSON(), []);
+  state.annotations = [note];
+  const pkg = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Rich notes', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const published = buildLatexExport(parsed.manuscript!);
+  assert.match(published.text, /\\cite\[42\]\{alpha,beta\}/);
+  assert.match(published.text, /\\footnotetext\[.*?\]\{Child/);
+  assert.deepEqual(importSource(base, published.text).plan.notes?.map(n => n.bodyContent), [note.bodyContent]);
+  const edit = (text: string) => text.replace('a^2', 'b^4').replace('alpha', 'key_2').replace('test:1', 'test:2');
+  const edited = { ...note, body: edit(note.body), bodyContent: edit(note.bodyContent!) };
+  const changed = updateSource(projectLatex(doc, [edited]), doc.childCount - 1);
+  assert.equal(importSource(base, changed).plan.notes![0]!.bodyContent, edited.bodyContent);
+  const forged = { ...note, bodyContent: note.bodyContent!.replace('alpha', 'evil}\\\\input{file') };
+  assert.throws(() => updateSource(projectLatex(doc, [forged]), doc.childCount - 1), LatexError);
+});
+
+test('LaTeX linked edits pair new notes across markers without splitting protected paragraphs', async () => {
+  const base = projectLatex(texSchema.node('doc', null, [
+    texSchema.node('paragraph', { omiBlockId: 'p' }, [texSchema.text('First.')]),
+    texSchema.node('paragraph', { omiBlockId: 'q' }, [texSchema.text('Second.')]),
+  ]));
+  const text = base.source.replace('First.', 'First\\footnotemark.').replace('Second.',
+    'Second.\n\n\\footnotetext{Paragraph.\n\n\\citep{foo} and \\citet{bar} \\autocite{baz}.}');
+  const plan = planLatex(base, text);
+  assert.equal(plan.notes?.length, 1);
+  assert.equal(plan.notes![0]!.body, 'Paragraph.\n[foo] and [bar] [baz].');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, plan)!.doc;
+  assert.equal(doc.childCount, 2);
+  const linked = projectLatex(doc, plan.notes);
+  assert.equal(planLatex(linked, linked.source.replace('First', 'Start')).changes.length, 1);
+  assert.throws(() => planLatex(linked, linked.source.replace('foo', 'private')), LatexError);
+  const appended = appendLatex(base, 'Body\\footnote{One\n\nTwo}.\n\nAfter.');
+  assert.equal(planLatex(base, appended).notes![0]!.body, 'One\nTwo');
+  for (const value of ['\\cite{a,,b}', '\\cite[\\input{x}]{b}', '\\cite{bad#key}', '$\\input{file}$', '$x%$', '\\[x', '$x$\\bad']) {
+    assert.throws(() => planLatex(base, base.source.replace('First.', 'Body\\footnote{' + value + '}')), LatexError);
+  }
+});
+
+test('LaTeX binds unambiguous single citations to real BibTeX identifiers and preserves unresolved keys', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const { parseReferenceInterchange } = await import('../src/services/referenceInterchange.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const { buildLatexExport } = await import('../src/services/exportLatex.ts');
+  const { records } = parseReferenceInterchange('@book{hist,title={History},author={Smith, Ann},year={2008}}');
+  const bibliography = noteBibliography(records);
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]), [], bibliography);
+  const source = 'A\\footnotemark.\n\n\\footnotetext{See \\cite[42]{hist} \\cite{unknown}\\footnote{\\cite{hist}}.}';
+  const review = importSource(base, source);
+  const note = review.plan.notes![0]!;
+  assert.deepEqual(note.noteCitations?.map(item => [item.target, item.locator?.value]), [[records[0]!.id, '42'], [records[0]!.id, undefined]]);
+  assert.match(note.body, /\[unknown\]/);
+  assert.match(note.bodyContent!, /"omiCitation"/);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const index = doc.childCount - 1;
+  assert.equal(updateSource(projectLatex(doc, [note], bibliography), index), source);
+  const changed = { ...note, bodyContent: note.bodyContent!.replace('See', 'Read'), body: note.body.replace('See', 'Read') };
+  assert.equal(updateSource(projectLatex(doc, [changed], bibliography), index), source.replace('See', 'Read'));
+  const manuscript = createTestManuscript();
+  manuscript.sections = projectContinuousManuscriptDocument(doc.toJSON(), []);
+  manuscript.annotations = [changed];
+  manuscript.bibliographicRecords = records;
+  assert.match(buildLatexExport(manuscript).text, /Read \\cite\[42\]\{hist\} \\cite\{unknown\}/);
+  const duplicate = noteBibliography([...records, { ...records[0]!, id: 'other' }]);
+  assert.throws(() => updateSource(projectLatex(doc, [changed], duplicate), index), LatexError);
+  const ambiguous = importSource(projectLatex(base.doc, [], duplicate), source);
+  assert.equal(ambiguous.plan.notes![0]!.noteCitations?.length ?? 0, 0);
+  assert.match(ambiguous.plan.notes![0]!.body, /\[hist, 42\]/);
+});
+
+test('LaTeX BibLaTeX sources import native citations, link notes and write only edited record fields after OMI recovery', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const { buildLatexExport } = await import('../src/services/exportLatex.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'paper/main.tex', source: '\\usepackage{biblatex}\n\\addbibresource[datatype=bibtex]{refs/a.bib}\n\\begin{document}\n' +
+      'See \\parencite[See][42]{one,two}.\\footnote{First \\cite[5]{one}.}\n\n\\textcite{two} argues.\n\\printbibliography\n\\end{document}' },
+    { name: 'paper/refs/a.bib', source: '% @book{ignored,title={Hidden}}\r\n@article{one,\r\n  TITLE = "Old",\r\n  author={Kiss, Anna}, date={2001},\r\n' +
+      '  journaltitle={A {Journal}}, note={Never publish this field},\r\n}\r\n@book{two, title={Other}, year=1990}\r\n' },
+    { name: 'paper/unrelated.bib', source: '@book{one,title={Private}}' },
+  ];
+  const result = importLatexProject(base, files, files[0]!.name);
+  assert.equal(result.protectedCount, 0);
+  assert.deepEqual(result.references, { total: 2, added: 2, blocked: [], resources: ['paper/refs/a.bib'] });
+  const { records, groups } = result.plan.references!;
+  assert.deepEqual(records.map(r => [r.title, r.containerTitle, r.issued]), [['Old', 'A Journal', '2001'], ['Other', undefined, '1990']]);
+  assert.deepEqual(groups.map(g => g.citations.length), [2, 1]);
+  assert.equal(groups[0]!.citations[1]!.locator?.value, '42');
+  assert.equal(groups[1]!.citations[0]!.mode, 'narrative');
+  assert.equal(result.plan.notes![0]!.noteCitations![0]!.target, records[0]!.id);
+  const tr = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!;
+  assert.equal(tr.getMeta('omiInsertedReferences'), result.plan.references);
+  const state = extractManuscriptState(createTestManuscript());
+  state.sections = projectContinuousManuscriptDocument(tr.doc.toJSON(), []);
+  state.annotations = result.plan.notes!;
+  state.bibliographicRecords = records;
+  state.citations = groups.flatMap(group => group.citations);
+  state.citationClusters = groups.map(group => group.cluster);
+  const pkg = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Bibliography', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const m = parsed.manuscript!;
+  const publication = buildLatexExport(m);
+  assert.match(publication.text, /\\parencite\[See\]\[42\]\{one,two\}/);
+  assert.doesNotMatch(publication.text, /Never publish|Private|@book/);
+  const doc = texSchema.nodeFromJSON(buildContinuousManuscriptDocument(m.sections));
+  const linked = () => projectLatex(doc, m.annotations, noteBibliography(m.bibliographicRecords, 'apa-7', 'en', m.citations));
+  const index = doc.childCount - 1;
+  assert.deepEqual(exportLatexProject(linked(), index, false), files);
+  m.bibliographicRecords![0]!.title = 'New & old';
+  m.bibliographicRecords![0]!.contributors[0]!.givenName = 'Erika';
+  m.bibliographicRecords![1]!.issued = '1991';
+  m.citations.find(c => c.locator)!.locator!.value = '71';
+  const output = exportLatexProject(linked(), index, false);
+  assert.equal(output[0]!.source, files[0]!.source.replace('[42]', '[71]'));
+  assert.equal(output[1]!.source, files[1]!.source.replace('Old', 'New \\& old').replace('Anna', 'Erika').replace('1990', '1991'));
+  assert.equal(output[2]!.source, files[2]!.source);
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+  const again = importLatexProject(base, output, files[0]!.name);
+  assert.equal(again.plan.references?.records[0]?.title, 'New & old');
+  assert.equal(again.plan.references?.groups[0]?.citations[1]?.locator?.value, '71');
+  m.bibliographicRecords![0]!.title = 'Escaped}\\input{file}';
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+});
+
+test('LaTeX BibTeX edits escape plain punctuation once and reject raw backslashes', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'main.tex', source: 'See \\cite{work}.\n\\bibliography{refs}\n' },
+    { name: 'refs.bib', source: '@book{work, title="Old", publisher={A \\& B}, note={\\emph{Original}}}\n' },
+  ];
+  const { plan } = importLatexProject(base, files, 'main.tex');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, plan)!.doc;
+  const { records, groups } = plan.references!;
+  const record = records[0]!;
+  const save = (original = false) => exportLatexProject(projectLatex(doc, [], noteBibliography(
+    records, 'apa-7', 'en', groups[0]!.citations)), doc.childCount - 1, original);
+  record.title = 'Ár $5 & 25% #1_A';
+  record.publisher = 'A && B';
+  const output = save();
+  assert.equal(output[1]!.source, files[1]!.source.replace('Old', 'Ár \\$5 \\& 25\\% \\#1\\_A').replace('A \\& B', 'A \\&\\& B'));
+  const restored = importLatexProject(base, output, 'main.tex').plan.references!.records[0]!;
+  assert.equal(restored.title, record.title);
+  assert.equal(restored.publisher, record.publisher);
+  for (const value of ['one\\two', 'end\\', 'A \\& B', '\\\\', '\\input file']) {
+    record.title = value;
+    assert.throws(() => save(), LatexError);
+    assert.deepEqual(save(true), files);
+  }
+});
+
+test('LaTeX BibTeX follows only literal local resources and protects duplicate keys, dynamic values and unknown citations', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'main.tex', source: '% \\bibliography{private}\n\\newcommand{\\lib}{\\bibliography{private}}\n' +
+      '\\begin{document}\n\\input{part}\n\\bibliographystyle{plain}\n\\bibliography{a,b}\n\\end{document}' },
+    { name: 'part.tex', source: 'See \\cite{ok}.\\footnote{Also \\cite{repeat}.}\n\n' +
+      'Mix \\cite{ok} \\cite{missing}.\n\n\\cite{repeat}\n\n\\cite{macro}\n' },
+    { name: 'a.bib', source: '@comment{comment}\n@book{ok,title={Stable},year=1998}\n@article{repeat,title={One}}' },
+    { name: 'b.bib', source: '@book{repeat,title={Two}}\n@string{ab="ABC"}\n@book{macro,title=ab # " C"}' },
+    { name: 'private.bib', source: '@book{ok,title={Secret}}' },
+  ];
+  const result = importLatexProject(base, files, 'main.tex');
+  assert.equal(result.protectedCount, 3);
+  assert.deepEqual(result.references?.blocked.sort(), ['macro', 'repeat']);
+  const { records, groups } = result.plan.references!;
+  assert.equal(groups.length, 1);
+  assert.deepEqual(records.map(item => item.title), ['Stable']);
+  assert.match(result.plan.notes![0]!.body, /\[repeat\]/);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!.doc;
+  const bibliography = noteBibliography(records, 'apa-7', 'en', groups[0]!.citations);
+  records[0]!.publisher = 'Edited';
+  const linked = projectLatex(doc, result.plan.notes, bibliography);
+  const output = exportLatexProject(linked, doc.childCount - 1, false);
+  assert.match(output[2]!.source, /publisher = \{Edited\}/);
+  assert.deepEqual(output.slice(3), files.slice(3));
+  assert.doesNotMatch(linked.source, /Secret|@book/);
+  assert.throws(() => planLatex(linked, linked.source.replace('See ', 'See \\cite{unknown} ')), LatexError);
+  const added = planLatex(linked, linked.source.replace('See ', 'See \\citep[8]{ok} '));
+  assert.equal(added.references!.groups[0]!.citations[0]!.target, records[0]!.id);
+  const unsafe = importLatexProject(base, [{ name: 'p.tex', source: '\\addbibresource{https://example.test/a.bib}\n\\bibliography{missing}' }], 'p.tex');
+  assert.deepEqual(unsafe.dependencies.map(issue => issue.reason), ['computed', 'missing']);
+  assert.equal(unsafe.plan.references, undefined);
+});
+
+test('LaTeX project keys stay scoped to the declared databases when the manuscript already has references', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'paper.tex', source: '\\begin{document}\nSee \\cite{ok}.\\footnote{Also \\cite{ok}.}\n\n\\cite{other}\n\\bibliography{a}\n\\end{document}' },
+    { name: 'a.bib', source: '@book{ok,title={Stable},year=1998}\n@book{bad,title={Bad},url={javascript:alert(1)}}' },
+  ];
+  const previous = importLatexProject(base, [files[0]!, { name: 'a.bib', source:
+    '@book{ok,title={Stable},year=1998}\n@book{other,title={Outside}}' }], 'paper.tex');
+  const records = previous.plan.references!.records;
+  const start = () => projectLatex(base.doc, [], noteBibliography(records));
+  const result = importLatexProject(start(), files, 'paper.tex');
+  assert.equal(result.protectedCount, 1);
+  assert.deepEqual(result.references?.blocked, ['bad']);
+  assert.equal(result.plan.references!.records.length, 0);
+  const items = result.plan.references!.groups[0]!.citations;
+  assert.equal(items[0]!.target, records[0]!.id);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), start(), result.plan)!.doc;
+  const linked = () => projectLatex(doc, result.plan.notes, noteBibliography(records, 'apa-7', 'en', items));
+  const index = doc.childCount - 1;
+  records[0]!.publisher = 'Unrelated library edit';
+  assert.deepEqual(exportLatexProject(linked(), index, false), files);
+  items[0]!.target = records[1]!.id;
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+  items[0]!.target = records[0]!.id;
+  result.plan.notes![0]!.noteCitations![0]!.target = records[1]!.id;
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+  records[0]!.issued = '2021';
+  assert.deepEqual(importLatexProject(start(), files, 'paper.tex').references?.blocked.sort(), ['bad', 'ok']);
+});
+
+test('LaTeX cross-references resolve across files, retain command variants and follow native targets after OMI recovery', async () => {
+  const { importLatexProject, exportLatexProject, manuscriptFiles } = await import('../src/editor/latexSource.ts');
+  const { synchronizeCrossReferenceLabels, validateCrossReferences } = await import('../src/model/crossReferences.ts');
+  const { buildLatexExport } = await import('../src/services/exportLatex.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]));
+  const files = [
+    { name: 'main.tex', source: '\\documentclass{article}\n\\usepackage{amsmath,hyperref}\n\\begin{document}\n' +
+      '\\input{first}\n\\input{other}\n\\end{document}\n' },
+    { name: 'first.tex', source: '\\section{One}\\label{sec:one}\r\nSee \\ref{sec:two}, \\eqref{eq:sum}, \\ref{eq:sum} and \\autoref{tab:data}.\r\n' },
+    { name: 'other.tex', source: '\\section{Two}\n\\label{sec:two}\n% \\label{sec:two}\n\\begin{equation}\nx+y=3\\label{eq:sum}\n\\end{equation}\n' +
+      '\\begin{table}\n\\begin{tabular}{lr}\nA & 2 \\\\\n\\end{tabular}\n\\caption{Values}\\label{tab:data}\n\\end{table}\nBack \\autoref{sec:one}.' },
+    { name: 'unused.tex', source: '\\section{Never}\\label{sec:one}' },
+  ];
+  const result = importLatexProject(base, files, 'main.tex');
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.labelsReview.linked, 5);
+  assert.deepEqual(result.labelsReview.targets, ['sec:one', 'sec:two', 'eq:sum', 'tab:data']);
+  const tr = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!;
+  assert.equal(tr.getMeta('omiInsertedCrossReferences'), result.plan.links);
+  const { crossReferences, namedAnchors } = result.plan.links!;
+  assert.deepEqual(crossReferences.map(r => [r.targetKind, r.displayStyle]), [
+    ['section', 'number'], ['equation', 'number'], ['equation', 'number'], ['table', 'label-number'], ['section', 'label-number']]);
+  assert.equal(crossReferences[0]!.targetId, result.nodes[2]!.attrs.omiSectionId);
+  const state = extractManuscriptState(createTestManuscript());
+  state.namedAnchors = namedAnchors;
+  state.crossReferences = crossReferences;
+  state.sections = synchronizeCrossReferenceLabels(projectContinuousManuscriptDocument(tr.doc.toJSON(), []), crossReferences);
+  assert.deepEqual(validateCrossReferences(state), []);
+  const pkg = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Cross-references', timestamp: state.updatedAt, completeness: 'complete' }) });
+  assert.ok(pkg.validForExport, JSON.stringify(pkg.diagnostics));
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const m = parsed.manuscript!;
+  const doc = texSchema.nodeFromJSON(buildContinuousManuscriptDocument(m.sections));
+  const linked = () => projectLatex(doc, [], undefined, m);
+  const index = doc.childCount - 1;
+  assert.deepEqual(exportLatexProject(linked(), index, false), files);
+  for (const text of [linked().source, buildLatexExport(m).text, manuscriptFiles(linked()).files[0]!.source]) {
+    for (const token of ['\\label{sec:two}', '\\ref{sec:two}', '\\eqref{eq:sum}', '\\ref{eq:sum}', '\\autoref{tab:data}', '\\label{tab:data}']) {
+      assert.ok(text.includes(token), token + ' in ' + text);
+    }
+    assert.doesNotMatch(text, /Never|unused\.tex/);
+  }
+  const changedSlot = planLatex(linked(), linked().source.replace('\\ref{sec:two}', '\\autoref{sec:one}'));
+  const replacement = changedSlot.links!.crossReferences[0]!;
+  assert.equal(replacement.id, crossReferences[0]!.id);
+  assert.equal(replacement.anchorId, crossReferences[0]!.anchorId);
+  assert.equal(replacement.displayStyle, 'label-number');
+  assert.equal(replacement.targetId, namedAnchors[0]!.targetId);
+  assert.throws(() => planLatex(linked(), linked().source.replace('\\ref{sec:two}', '\\ref{sec:one}\\input{x}')), LatexError);
+  assert.doesNotMatch(buildLatexExport(m).text, /\\section\{\}|\{sec:one\}\nOne\n/);
+  const first = m.crossReferences!.find(r => r.id === crossReferences[0]!.id)!;
+  first.targetId = namedAnchors[0]!.targetId;
+  first.displayStyle = 'label-number';
+  const updated = exportLatexProject(linked(), index, false);
+  assert.equal(updated[1]!.source, files[1]!.source.replace('\\ref{sec:two}', '\\autoref{sec:one}'));
+  assert.deepEqual(updated.slice(2), files.slice(2));
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+  const view = linked();
+  const edited = planLatex(view, view.source.replace('One}', 'New}').replace('x+y=3', 'x+y=4').replace('Values}', 'Edited}'));
+  const changed = latexTransaction(EditorState.create({ doc }), view, edited)!.doc;
+  const output = exportLatexProject(projectLatex(changed, [], undefined, m), index, false);
+  assert.equal(output[1]!.source, updated[1]!.source.replace('One}', 'New}'));
+  assert.equal(output[2]!.source, files[2]!.source.replace('x+y=3', 'x+y=4').replace('Values}', 'Edited}'));
+  const more = planLatex(view, view.source.replace('See ', 'See \\ref{sec:two} and '));
+  assert.equal(more.links?.crossReferences[0]?.targetId, namedAnchors[1]!.targetId);
+  assert.throws(() => planLatex(view, view.source.replace('See ', 'See \\ref{missing} ')), LatexError);
+  first.targetId = 'now-missing';
+  assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
+  assert.deepEqual(exportLatexProject(linked(), index, true), files);
+});
+
+test('LaTeX cross-references protect ambiguous, mismatched and unavailable targets without creating orphan references', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = '\\section{Intro}\\label{intro}\n\\section{Second}\\label{dup}\n\\section{Third}\\label{dup}\n' +
+    'See \\ref{intro}.\n\n\\eqref{intro}\n\n\\ref{dup}\n\n\\ref{missing}\n\n\\ref{bad}\n\n' +
+    '\\begin{equation}\\badmacro{test}\\label{bad}\\end{equation}\n' +
+    '\\begin{verbatim}\n\\label{intro}\n\\end{verbatim}\n';
+  const result = importSource(base, source);
+  assert.equal(result.plan.links!.crossReferences.length, 1);
+  assert.deepEqual(result.labelsReview.targets, ['intro']);
+  assert.deepEqual(result.labelsReview.skipped.sort(), ['bad', 'dup', 'intro', 'missing']);
+  assert.equal(result.protectedCount, 5);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!.doc;
+  const linked = projectLatex(doc, [], undefined, result.plan.links);
+  assert.equal(updateSource(linked, doc.childCount - 1), source);
+  assert.throws(() => planLatex(linked, linked.source.replace('\\label{intro}', '\\label{new}')), LatexError);
+});
+
+test('LaTeX cross-references keep a numbered figure and its label in a portable project', async () => {
+  const { importLatexProject, exportLatexProject, manuscriptFiles } = await import('../src/editor/latexSource.ts');
+  const { latexAsset } = await import('../src/editor/latexAssets.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const source = 'See \\autoref{fig:x}.\n\\begin{figure}\n\\includegraphics{x.png}\n\\caption{Diagram}\\label{fig:x}\n\\end{figure}\n';
+  const files = [{ name: 'main.tex', source }];
+  const review = importLatexProject(base, files, 'main.tex', { assets: [latexAsset('x.png', png)] });
+  assert.equal(review.plan.links?.crossReferences[0]?.targetKind, 'figure');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const linked = projectLatex(doc, [], undefined, review.plan.links);
+  assert.deepEqual(exportLatexProject(linked, doc.childCount - 1, false), files);
+  const portable = manuscriptFiles(linked);
+  assert.match(portable.files[0]!.source, /\\caption\{Diagram\}\\label\{fig:x\}/);
+  assert.equal(portable.assets.length, 1);
+});
+
+test('LaTeX cross-references accept two-column floats but never label unnumbered equations or malformed stars', async () => {
+  const { scanLabels, insertTargetLabel } = await import('../src/editor/latexLabels.ts');
+  const { latexContext } = await import('../src/editor/latexMacros.ts');
+  const { regions } = await import('../src/editor/latexStructures.ts');
+  for (const kind of ['figure', 'table', 'equation']) {
+    for (const suffix of ['', '*', '**']) {
+      const env = kind + suffix;
+      const body = kind === 'equation' ? 'x=1' : '\\caption{Example}';
+      const start = '\\begin{' + env + '}' + body;
+      const end = '\\end{' + env + '}';
+      const labelled = start + '\\label{item}' + end;
+      const ctx = latexContext(labelled);
+      const labels = scanLabels(ctx, regions(ctx));
+      const numbered = !suffix || (suffix === '*' && kind !== 'equation');
+      assert.equal(labels.index.targets.get('item')?.kind, numbered ? kind : undefined, env);
+      assert.equal(labels.skipped.has('item'), !numbered, env);
+      assert.equal(insertTargetLabel(start + end, kind, 'item'), numbered ? labelled : undefined, env);
+    }
+  }
+});
+
+test('LaTeX cross-references add missing labels only at safe native targets and preserve other projects with identical keys', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = '\\section{Origins}\\label{one}\nSee \\ref{one}.\n\\section{Details}\n\\begin{equation}x=2\\end{equation}\n';
+  const review = importSource(base, source);
+  const links = review.plan.links!;
+  const ref = links.crossReferences[0]!;
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const linked = () => projectLatex(doc, [], undefined, links);
+  const original = ref.targetId;
+  ref.targetId = review.nodes[2]!.attrs.omiSectionId;
+  const changed = updateSource(linked(), doc.childCount - 1);
+  assert.match(changed, /\\ref\{omi-section-1\}/);
+  assert.match(changed, /\\section\{Details\}\\label\{omi-section-1\}/);
+  ref.targetKind = 'equation';
+  ref.targetId = review.nodes[3]!.attrs.omiBlockId;
+  assert.match(updateSource(linked(), doc.childCount - 1), /x=2\\label\{omi-equation-1\}\\end/);
+  ref.targetKind = 'section';
+  ref.targetId = original;
+  const other = importSource(linked(), source);
+  const combined = latexTransaction(EditorState.create({ doc }), linked(), other.plan)!.doc;
+  const both = () => projectLatex(combined, [], undefined, {
+    namedAnchors: [...links.namedAnchors, ...other.plan.links!.namedAnchors],
+    crossReferences: [...links.crossReferences, ...other.plan.links!.crossReferences],
+  });
+  assert.equal(updateSource(both(), combined.childCount - 1), source);
+  assert.equal(both().source.match(/\\label\{one\}/g)?.length, 1);
+  other.plan.links!.crossReferences[0]!.targetId = original;
+  assert.throws(() => updateSource(both(), combined.childCount - 1), LatexError);
+});
+
+test('LaTeX bounds all descendants, rolls back counters and rejects nonliteral marks', async () => {
+  const { importSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const chain = (levels: number) => '\\footnote{'.repeat(levels) + 'Leaf' + '}'.repeat(levels);
+  const rejected = ['-1', '1.2', '', '2147483648', '\\value{counter}', '1]x[2'].map(n => 'A\\footnote[' + n + ']{Bad}');
+  rejected.push('A' + chain(9), 'B' + chain(4) + '\\unknown', 'C\\footnote{Bad\\footnote{ }}',
+    'D\\footnote{Lost\\footnote{\\input{missing}}}', 'E\\footnote{\\textit{bad\\footnote{child}}}');
+  const source = [...rejected, 'F' + chain(8), 'G\\footnote [ 0021 ] {Valid} H\\footnote{After}'].join('\n\n');
+  const result = importSource(base, source);
+  assert.equal(result.protectedCount, rejected.length);
+  assert.equal(result.plan.notes?.length, 3);
+  assert.equal(result.nodes[0]!.lastChild!.attrs.label, '1');
+  assert.equal(result.nodes[1]!.child(1).attrs.label, '21');
+  assert.equal(result.nodes[1]!.lastChild!.attrs.label, '9');
+  assert.throws(() => planLatex(base, appendLatex(base, 'A' + chain(9))), LatexError);
+  const many = importSource(base, 'A' + chain(2).repeat(1000) + '\n\nB\\footnote{Over}');
+  assert.equal(many.plan.notes?.length, 1000);
+  assert.equal(many.protectedCount, 1);
+});
+
 test('LaTeX footnotes reject unsupported bodies and discard notes from partially parsed blocks', async () => {
   const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
   const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
   const source = [
-    'A\\footnote{Lost}\\unknown{command}', 'B\\footnote{\\footnote{Nested}}', 'C\\footnote[42]{Special}',
-    'D\\footnotemark', 'E\\footnote{\\cite{record}}', 'F\\footnote{  }', 'G\\footnote{' + 'x'.repeat(16385) + '}',
+    'A\\footnote{Lost}\\unknown{command}', 'B\\footnote{\\footnote{\\bad{Nested}}}', 'C\\footnote[abc]{Special}',
+    'D\\footnotemark', 'E\\footnote{\\cite{record,}}', 'F\\footnote{  }', 'G\\footnote{' + 'x'.repeat(16385) + '}',
     'H\\footnote{Kept}',
   ].join('\n\n');
   const result = importSource(base, source);

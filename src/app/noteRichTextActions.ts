@@ -1,4 +1,6 @@
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
+import { stageUpdateNote } from './noteActions';
+import { automaticChildren } from '../model/footnoteNumbering';
 import { useStudioStore } from './useStudioStore';
 import { isNoteAnnotation } from '../model/notes';
 import { extractManuscriptState } from '../model/versioning';
@@ -13,6 +15,14 @@ export function stageUpdateNoteRichText(
   body: string,
   retainedCitationIds: readonly string[],
 ): boolean {
+  // Adding/removing an automatic child also renumbers later anchors.
+  // Reconcile and stage their changes in the same operation as this edit.
+  const current = useStudioStore.getState().manuscript.annotations.find(note => note.id === noteId);
+  if (current && automaticChildren(current) !== automaticChildren({ ...current, bodyContent })) {
+    const retained = new Set(retainedCitationIds);
+    const noteCitations = (current.noteCitations ?? []).filter(citation => retained.has(citation.id));
+    return stageUpdateNote(noteId, { body, rich: { bodyContent, noteCitations } });
+  }
   let changed = false;
 
   useStudioStore.setState((state) => {

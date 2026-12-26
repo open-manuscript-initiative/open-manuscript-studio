@@ -34,6 +34,7 @@ export const OmiCrossReferenceExtension = Node.create({
 
   addAttributes() {
     return {
+      omiLatexCommand: { default: null, rendered: false, parseHTML: () => null },
       crossReferenceId: {
         default: null,
         parseHTML: (element: HTMLElement) =>

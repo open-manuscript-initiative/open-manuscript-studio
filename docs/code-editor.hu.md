@@ -1207,7 +1207,7 @@ Telefonon a **Forrás**, az **Előnézet** és a **PDF** gombbal válthatsz néz
 
 Szerkeszthetők a bekezdések, az első öt címsorszint, a kiemelések, a felső és alsó index, a kiskapitális és az áthúzás, a különálló LaTeX-képletek, az egyszerű idézetek és listák, a látható kódblokkok és a képaláírások. A táblázatok és diagramok adatai `tabular` környezetben jelennek meg. A sorok és oszlopok száma maradjon változatlan. Az összetett vagy egyesített cellákat és a kódból számított eredményeket a saját szerkesztőjükben módosítsd.
 
-A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` elemek védettek. A nyilvános jegyzetek szövege lábjegyzetként, a hivatkozások a feliratukkal jelenhetnek meg. A kapcsolt PDF-hez külön bekapcsolhatod a helyi PNG- és JPEG-képek, valamint az SVG-rajzokból készített egyoldalas PDF-ek csatolását a méretkorláton belül. Képfájl nélkül a helyettesítő szöveg látszik. A megjegyzéssel jelölt blokkok kimaradnak a PDF-ből. A kapcsolt nézet legfeljebb 10 000 blokkot és mintegy kétmillió karaktert kezel.
+A bevezető rész, a `% OMI:` sorszámok és a `\OMIkeep` jelölők helye és azonosítója védett. Kereszthivatkozásnál a jelölőben lévő parancsot és a célpontot átírhatod. A nyilvános jegyzetek szövege lábjegyzetként, a hivatkozások a feliratukkal jelenhetnek meg. A kapcsolt PDF-hez külön bekapcsolhatod a helyi PNG- és JPEG-képek, valamint az SVG-rajzokból készített egyoldalas PDF-ek csatolását a méretkorláton belül. Képfájl nélkül a helyettesítő szöveg látszik. A megjegyzéssel jelölt blokkok kimaradnak a PDF-ből. A kapcsolt nézet legfeljebb 10 000 blokkot és mintegy kétmillió karaktert kezel.
 
 ### Melyik mentést válasszam?
 
@@ -1264,17 +1264,48 @@ A beolvasás helyben történik, TeX futtatása és csomagok betöltése nélkü
 
 ### Lábjegyzetek a LaTeX-forrásban
 
-A bekezdésben a hivatkozás helyén írj `\footnote{…}` parancsot. Ez a saját kéziratod LaTeX-nézetében és külső `.tex` vagy ZIP megnyitásakor is működik.
+A bekezdésben a hivatkozás helyén írj `\footnote{…}` parancsot. Ha a számot te szeretnéd megadni, használd a `\footnote[42]{…}` alakot. Mindkét forma működik a kézirat LaTeX-nézetében és külső `.tex` vagy ZIP megnyitásakor. A jegyzet szövegébe újabb lábjegyzetet is írhatsz.
 
 ```tex
-A nyomtatvány 1653-ban jelent meg.\footnote{Lásd \textit{Régi könyvek}, 42. o.}
+Az első kiadás\footnote{Kolozsvár, 1653.} ritka.
+A másodikat\footnote[42]{A címlap szerint\footnote{A javított példányban.}
+1655-ben adták ki.} újraszedték.\footnote{Vö. \textit{Régi könyvek}, 42. o.}
 ```
 
-1. Az **Előnézet** a bekezdés alatt mutatja a jegyzet szövegét. A számozás itt ideiglenes. Alkalmazáskor a Stúdió a kézirat beállításai szerint számoz.
-2. Válaszd az **Alkalmazás a kéziratra** gombot. A kéziratban a jegyzetszámra kattintva módosíthatod a szöveget és a kiemeléseket. A LaTeX-nézetben a meglévő jegyzet `\OMIkeep` jelölője védi a kapcsolatot. Az új jegyzetek hozzáadásához helyben szerkeszthető kézirat szükséges.
-3. Külső forrás esetén nyisd meg újra a **LaTeX-forrás** nézetet. A **Frissített .tex** vagy **Frissített .zip** a módosított lábjegyzetet a megfelelő forrásfájlba írja. A tárolt eredeti külön letölthető, és a beolvasott jegyzetszövegeket továbbra is tartalmazza.
+A példában az első jegyzet az 1-es számot kapja. A 42 kézzel megadott szám, így a belső jegyzet a 2-es, az utolsó pedig a 3-as lesz. A rögzített szám többször is előfordulhat. Az azonos számú jegyzetek külön szerkeszthetők.
 
-Egy jegyzet egy bekezdésnyi szöveget tartalmazhat egyszerű formázással, például `\textbf{…}` vagy `\textit{…}` kiemeléssel. A külön számozott, egymásba ágyazott vagy `\footnotemark` és `\footnotetext` parancsokra bontott jegyzeteket tartalmazó részek a külső forrásban maradnak. Ha a jegyzet privát, hiányzik a hivatkozott jegyzet, vagy a szerkesztett tartalom nem írható vissza egyértelműen, a frissített fájl exportja megáll.
+1. Az **Előnézet** a bekezdés alatt mutatja a jegyzeteket. A szögletes zárójelben megjelenő belső jegyzet a megelőző szövegrészhez tartozik. Az előnézetben a számozás ideiglenes. Alkalmazáskor a Stúdió a kézirat számozási beállításait követi.
+2. Válaszd az **Alkalmazás a kéziratra** gombot, majd kattints a jegyzetszámra. A **Lábjegyzetszám** mezőben megadhatsz egy egész számot 0 és 2 147 483 647 között. Ha kitörlöd, a számozás ismét automatikus lesz.
+3. Belső jegyzet beszúrásához kattints a jegyzet szövegébe, majd a fejléc jegyzetbeszúró gombjára. Írd be a szöveget a kiemelt részbe. Ha a kurzor ezen belül van, a **Belső jegyzet száma** mező az adott szintre vonatkozik. A jegyzet és a benne lévő jegyzetek együtt menthetők, és ugyanazok a hozzáférési szabályok vonatkoznak rájuk.
+4. Nyisd meg újra a **LaTeX-forrás** nézetet. A meglévő jegyzet kapcsolatát a `\OMIkeep` jelölő védi. A **Frissített .tex** vagy **Frissített .zip** a szerkesztett jegyzetet a megfelelő forrásfájlba írja vissza. A tárolt eredeti külön letölthető, és a beolvasott jegyzetszövegeket továbbra is tartalmazza.
+
+**PDF készítése.** A közvetlenül egymásba írt `\footnote` parancsoknál egyes LaTeX-dokumentumokban csak a belső szám látszik. A kapcsolt PDF-hez előbb alkalmazd a módosításokat, majd nyisd meg ismét a LaTeX-nézetet. A Stúdió a belső jeleket a helyükön hagyja, és a hozzájuk tartozó szövegeket a külső jegyzet után adja át a fordítónak. A különálló LaTeX-kiadványexport is ezt használja, ha a teljes jegyzetsor egyértelműen kapcsolt, támogatott lábjegyzetekből áll. Vegyes vagy hiányos jegyzetsornál figyelmeztetés mellett megmarad a jegyzetlista. Külső projekt frissítésekor az eredeti beágyazás és a projekt saját tördelési szabályai maradnak érvényben.
+
+#### Külön elhelyezett jel és szöveg
+
+Ha a jel és a szöveg másik bekezdésben vagy másik betöltött fájlban van, ugyanazt a számot add meg mindkettőnél. A számozott szövegek sorrendje eltérhet a jelekétől.
+
+```tex
+Az első kiadást\footnotemark[12] később átdolgozták.\footnotemark[15]
+
+\footnotetext[15]{A javított példányban két lapot cseréltek.}
+
+\footnotetext[12]{A példány leírását lásd \cite[42]{katalogus}.
+
+A két változat aránya \(a/b\).}
+```
+
+A `\footnotemark` és `\footnotetext{…}` szám nélkül is összetartozhat, ha közben nem lép tovább a lábjegyzetszámláló. Ha több szöveg verseng ugyanazért a jelért, a Stúdió nem választ közülük. A frissített forrásban mindkét parancs az eredeti helyén marad. A szám átírása a pár mindkét tagját módosítja. A kapcsolt kézirat saját nézetében a két részt egyetlen jegyzetként látod.
+
+#### Bekezdések, képletek és hivatkozások
+
+- A forrásban üres sorral vagy `\par` paranccsal kezdhetsz új bekezdést. A jegyzetszerkesztőben az Enter, belső jegyzetben a Shift+Enter hoz létre bekezdéshatárt.
+- Szövegközi képlethez `\(x^2\)` vagy `$x^2$`, külön sorhoz `\[x^2\]` vagy `$$x^2$$` használható. A szerkesztett jegyzet visszaírásakor a határolók és a bekezdéstörések egységesedhetnek.
+- A `\cite`, `\citep`, `\citet`, `\textcite`, `\parencite` és `\autocite` parancsokban több kulcsot és egyszerű elő- vagy utószöveget is megadhatsz, például `\parencite[Vö.][42–43]{egyik,masik}`.
+- Ha a kézirat bibliográfiájában a kulcs egyetlen, egyértelmű BibTeX-azonosító, a `\cite{kulcs}` és a `\cite[42]{kulcs}` a megfelelő rekordhoz kapcsolódik. Az így beszúrt hivatkozást a kézirat hivatkozásválasztójával is cserélheted. A többi támogatott alak kulcsai közvetlenül szerkeszthetők. Többfájlos projektben a Stúdió a forrásban megadott helyi bibliográfiákból is beolvassa a rekordokat.
+- Új képlethez vagy hivatkozáshoz állítsd a kurzort a jegyzetbe, nyisd le a **LaTeX** mezőt, írd be a teljes `\(…\)`, `\[…\]` vagy `\cite{…}` alakot, majd válaszd a **Beszúrás** gombot. A kapcsolt PDF és a különálló kiadványexport a kulcsokat és a megadott oldalszámot jeleníti meg. A frissített külső projekt a saját bibliográfiai beállításait használja.
+
+**Korlátok.** A külső jegyzettel együtt legfeljebb nyolc szint, egy beolvasáskor összesen 2000 jegyzet kezelhető. Egy külső jegyzet legfeljebb 16 384 karaktert és 256 képletet vagy hivatkozást tartalmazhat a belső jegyzetekkel együtt. Az önálló jel és szöveg párosítása bekezdésekben működik. Ismételt azonos számok, számított jelölők, összetett makrók és nem támogatott képletek esetén az érintett rész az eredeti forrásban maradhat. Ha egy szerkesztett jegyzet helye már nem egyértelmű, hiányzik a hivatkozott rekord, vagy a jegyzet privát lett, a frissített export megáll. A tárolt eredeti ilyenkor is elérhető.
 
 ### Több fájlból álló LaTeX-kézirat
 
@@ -1290,6 +1321,42 @@ Szerkesztés után nyisd meg újra a **LaTeX-forrás** nézetet. A **Tárolt .zi
 A beolvasás legfeljebb 128 UTF-8 forrásfájlt fogad, összesen 2 MiB méretig. A támogatott kiterjesztések a `.tex`, `.sty`, `.cls`, `.ltx`, `.def` és `.bib`. A bibliográfiai fájlokat a Stúdió megőrzi. A többi fájl mellékletként kerül a kéziratba. Legfeljebb 128 mellékletet választhatsz, összesen 12 MiB méretig. A ZIP mérethatára 16 MiB. A Stúdió nem ment részleges csomagot, ha valamelyik határt túlléped.
 
 A beolvasó a főfájl mappájához viszonyítja az útvonalakat. Követi a felső szintű `\input`, `\include`, `\includeonly`, `\usepackage`, `\RequirePackage`, `\documentclass` és `\LoadClass` parancsokat, valamint a korábbi makrókból biztonságosan feloldható fájlneveket. A fejezeteket önálló blokkokként olvassa be. Egy mondat vagy környezet több fájl közé osztása, a csomagopciók hatása és a futás közbeni elágazások feldolgozása korlátozott.
+
+#### Szemantikus kereszthivatkozások
+
+Az alábbi példában az egyenletre már a bevezetésben hivatkozhatsz. A Stúdió a főfájlból elérhető fejezetekben is megkeresi a címkéket.
+
+```latex
+\documentclass{article}
+\usepackage{amsmath,hyperref}
+\begin{document}
+\section{Bevezetés}\label{sec:bevezetes}
+A megoldást a \ref{sec:eredmeny}. szakasz és az \eqref{eq:osszeg} egyenlet adja meg.
+
+\section{Eredmény}
+\label{sec:eredmeny}
+\begin{equation}
+  x+y=3\label{eq:osszeg}
+\end{equation}
+Vö. \autoref{sec:bevezetes}.
+\end{document}
+```
+
+1. Helyezd a `\label{…}` parancsot a számozott szakaszcím után, az `equation` környezet belsejébe, vagy egy `figure` vagy `table` környezetben a `\caption{…}` után. A szakaszcímhez tartozó címke külön sorba is kerülhet. A címke betűvel vagy számjeggyel kezdődjön. A latin ábécé ékezet nélküli betűit, számjegyeket és a `:`, `.`, `_`, `/`, `-` jeleket használhatod.
+2. A **Kereszthivatkozások / címkék** előnézetben nézd meg a kapcsolatok és a célpontok számát, valamint a kihagyott neveket. Alkalmazás után a címkéből könyvjelző lesz. A főszövegbeli hivatkozás a célpont állandó azonosítóját követi. A `\ref` a számot, az `\eqref` a zárójelezett egyenletszámot, az `\autoref` a típust és a számot jeleníti meg.
+3. A célpont vagy a megjelenítés módosításához kattints a hivatkozásra. A kapcsolt LaTeX-nézetben is módosíthatod a parancsot. A `\OMIkeep{0}{\ref{sec:eredmeny}}` például átírható `\OMIkeep{0}{\autoref{sec:bevezetes}}` alakra. A sorszámot és a külső jelölőt hagyd meg. Új hivatkozáshoz elég a bekezdésbe beírni a parancsot egy létező címkével.
+4. A **Frissített .tex** és a **Frissített .zip** az eredeti helyen módosítja a hivatkozást. Ha címke nélküli, számozott célpontot választottál, a Stúdió egyértelmű helyen új címkét is beilleszt. Az exportot visszaolvasással ellenőrzi. Az eredeti fájlok a tárolt változatban megmaradnak.
+
+A számozást a kéziratban a Stúdió, a fordított dokumentumban a használt LaTeX-osztály és a csomagok szabályozzák. A kereszthivatkozások beolvasása egyszerű főszövegbeli bekezdésekre terjed ki. A hiányzó, ismétlődő vagy számított címkéket a Stúdió nem rendeli találomra célponthoz. A nem értelmezhető bekezdések az eredeti forrásban maradnak. Másik projektbe mutató kapcsolat, nem támogatott megjelenítés vagy elveszett célpont esetén a frissített fájl mentése leállhat. A címkék átnevezését az eredeti forrás szerkesztőjében végezd el, még az alkalmazás előtt.
+
+#### BibTeX- és BibLaTeX-hivatkozások szerkesztése
+
+1. Nyisd meg együtt a főfájlt, a fejezeteket és a bibliográfiákat. A `\bibliography{irodalom,forrasok}` az `irodalom.bib` és a `forrasok.bib` fájlt jelöli ki. BibLaTeX használatakor például a `\addbibresource{refs/konyvek.bib}` választja ki a főfájl mappáján belüli bibliográfiát. A Stúdió a projektből olvas, külső címről nem tölt le adatot.
+2. Az előnézetben nyisd le az **Új források / bejegyzések** részt. Az első szám az újonnan felveendő rekordok száma, a második a felismert bejegyzéseké. Ellenőrizd a fájlneveket, a címeket és a kihagyott kulcsokat. Az alkalmazás a teljes kijelölt bibliográfiából felveszi a támogatott tételeket, az idézésre még nem használtakat is. A kéziratba csak helyi szerkesztéskor veheted át őket.
+3. A főszövegben kattints a hivatkozásra. A `\cite[42]{kiss}` oldalszámát így például 67-re javíthatod. A fenti hat parancs egyszerű elő- és utószöveggel, egy vagy több egyértelmű kulccsal kapcsolható a rekordokhoz. A szerzőt, címet vagy évszámot a kézirat bibliográfiai rekordjában módosítsd. A kéziratba illesztés visszavonása eltávolítja a hivatkozásokat. A felvett rekordok a könyvtárban maradnak.
+4. Nyisd meg újra a **LaTeX-forrás** nézetet. A **Frissített .zip** a hivatkozás javítását a megfelelő `.tex` fájlba, az ebből a projektből felvett rekord módosított mezőit az eredeti `.bib` fájlba írja. A megjegyzések, az érintetlen mezők és a többi fájl megmaradnak. A **Tárolt .zip** az eredeti fájlokat adja vissza. Helyi fordításkor külön jelöld ki a szükséges bibliográfiákat is.
+
+A beolvasás legfeljebb 2000 bejegyzést kezel. Az egyszerű, kapcsos zárójeles, idézőjeles vagy számmal megadott mezők támogatottak. Az ismétlődő kulcsok, az ütköző adatok és a makrókból összefűzött értékek az eredeti forrásban maradnak. Korábban felvett, egyező rekordhoz csatlakozhat hivatkozás, de az ilyen rekord szerkesztése nem írja át egy új projekt adatbázisát. Új kulcs létrehozását és a rekord típusának cseréjét a forrásban végezd el. Ha a módosított értékeket a Stúdió nem tudja egyértelműen visszaolvasni, a frissített csomag mentése leáll.
 
 ### Futás közbeni makróértékek
 

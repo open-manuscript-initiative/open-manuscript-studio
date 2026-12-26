@@ -1,3 +1,4 @@
+import { noteBibliography } from '../../../model/latexNoteBibliography';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Info, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
@@ -26,6 +27,9 @@ import { LatexError, latexTransaction, planLatex, projectLatex } from '../../../
 import { codeEditorCopy } from '../../../i18n/codeEditor';
 import { latexCopy } from '../../../i18n/latex';
 import { saveExportBlob, saveExportText } from '../../../services/exportFileDelivery';
+import { automaticChildren, isFootnoteNumber, nestedFootnote, maxFootnoteLevels } from '../../../model/footnoteNumbering';
+import { citationLabel, displayMath, inlineMath, latexCitation, noteMath } from '../../../model/latexNoteContent';
+import { parseNoteBodyContent, type NoteJsonNode } from '../../../model/noteRichText';
 import { tableMergeLayout, parseTableCellContent } from '../../../model/tableLayout';
 import { renderLatexMath } from '../../../model/equationRendering';
 import { ToolchainPanel } from '../ToolchainPanel';
@@ -41,7 +45,8 @@ function capture(id: string) {
   if (!editor || editor.isDestroyed) return;
   const shared = activeSharedResults(id);
   const doc = editor.state.doc;
-  const annotations = useStudioStore.getState().manuscript.annotations;
+  const manuscript = useStudioStore.getState().manuscript;
+  const { annotations, bibliographicRecords, citations, crossReferences, namedAnchors } = manuscript;
   // A checkpoint can clone annotation records without editing their text.
   // Compare the projected content and visibility when references change.
   function sameNotes(next: typeof annotations) {
@@ -49,8 +54,8 @@ function capture(id: string) {
       const previous = annotations[i]!;
       return note === previous || (note.id === previous.id && note.body === previous.body &&
         note.bodyContent === previous.bodyContent && note.anchorId === previous.anchorId &&
-        note.noteCustomMark === previous.noteCustomMark && note.targetBlockId === previous.targetBlockId &&
-        note.noteKind === previous.noteKind && note.noteCitations?.length === previous.noteCitations?.length &&
+        note.noteExplicitNumber === previous.noteExplicitNumber && note.noteCustomMark === previous.noteCustomMark && note.targetBlockId === previous.targetBlockId &&
+        note.noteKind === previous.noteKind && JSON.stringify(note.noteCitations) === JSON.stringify(previous.noteCitations) &&
         note.type === previous.type && note.renderingHint === previous.renderingHint && !!note.visibility === !!previous.visibility);
     }));
   }
@@ -59,13 +64,19 @@ function capture(id: string) {
     const state = useStudioStore.getState();
     return !!editor && !editor.isDestroyed && editor.isEditable && editor.view.dom.isConnected &&
       !editor.view.dom.closest('[hidden], [inert]') && editor.state.doc === doc && state.hasOpenDocument &&
+      (state.manuscript.crossReferences === crossReferences || JSON.stringify(state.manuscript.crossReferences) === JSON.stringify(crossReferences)) &&
+      (state.manuscript.namedAnchors === namedAnchors || JSON.stringify(state.manuscript.namedAnchors) === JSON.stringify(namedAnchors)) &&
+      (state.manuscript.citations === citations || JSON.stringify(state.manuscript.citations) === JSON.stringify(citations)) &&
+      (state.manuscript.bibliographicRecords === bibliographicRecords ||
+        JSON.stringify(state.manuscript.bibliographicRecords) === JSON.stringify(bibliographicRecords)) &&
       sameNotes(state.manuscript.annotations) && state.manuscript.id === id && state.manuscript.documentStructure?.kind !== 'project' &&
       !isExplicitAcceptanceMutationBlocked(id) && target?.editor === editor && !!target.canEditCode?.() &&
       shared === activeSharedResults(id) && (!shared || sharedWritable(shared));
   }
   if (!current()) return;
   try {
-    const base = projectLatex(doc, annotations);
+    const base = projectLatex(doc, annotations, noteBibliography(bibliographicRecords,
+      manuscript.embeddedPublicationProfile?.rules.citations?.noteFirstStyle ?? manuscript.citationStyle, manuscript.locale, citations, manuscript.citationStyle), { crossReferences, namedAnchors });
     return { base, editor, current, subscribe(notify: () => void) {
       editor.on('transaction', notify);
       editor.on('destroy', notify);
@@ -78,7 +89,57 @@ function capture(id: string) {
   } catch { return; }
 }
 
-function Block({ node, notes }: { node: Node; notes?: ReadonlyMap<string, OmiAnnotation> }) {
+type PreviewNote = { note: OmiAnnotation; label: string; start: number };
+
+function previewNotes(nodes: readonly Node[], notes: ReadonlyMap<string, OmiAnnotation>) {
+  const result = new Map<string, PreviewNote>();
+  let counter = 0;
+  for (const node of nodes) {
+    if (node.type.name !== 'paragraph') continue;
+    node.forEach(child => {
+      if (child.type.name !== 'omiNote') return;
+      const note = notes.get(child.attrs.noteId);
+      if (!note || result.has(note.id)) return;
+      const fixed = note.noteExplicitNumber ?? note.noteCustomMark;
+      const label = String(fixed ?? ++counter);
+      result.set(note.id, { note, label, start: counter });
+      counter += automaticChildren(note);
+    });
+  }
+  return result;
+}
+
+function NotePreview({ entry }: { entry: PreviewNote }) {
+  const { note, start } = entry;
+  const rich = parseNoteBodyContent(note.bodyContent);
+  if (!Array.isArray(rich?.content) || !rich.content.length ||
+      !rich.content.every(p => p.type === 'paragraph' && Array.isArray(p.content))) return note.body;
+  let counter = start;
+  function runs(children: NoteJsonNode[], depth: number): React.ReactNode {
+    if (depth > maxFootnoteLevels) return '…';
+    return children.map((child, i) => {
+      if (child?.type === nestedFootnote && Array.isArray(child.content)) {
+        const fixed = child.attrs?.number;
+        const label = isFootnoteNumber(fixed) ? fixed : ++counter;
+        return <span className="tex-inner-note" key={i}> [<sup>{label}</sup> {runs(child.content, depth + 1)}]</span>;
+      }
+      if (child?.type === 'hardBreak') return <br key={i} />;
+      if (child?.type === 'omiCitation' && typeof child.attrs?.label === 'string') return <span key={i}>{child.attrs.label}</span>;
+      if (typeof child?.text !== 'string' || (child.marks && !Array.isArray(child.marks))) return null;
+      const kind = child.marks?.[0]?.type;
+      if (kind === latexCitation) return <span key={i} title={child.text}>{citationLabel(child.text) ?? child.text}</span>;
+      if (kind === inlineMath || kind === displayMath) {
+        const math = noteMath(child.text, kind === displayMath);
+        if (math) return <span key={i} dangerouslySetInnerHTML={{ __html: math }} />;
+      }
+      return <span key={i} style={{ fontWeight: child.marks?.some(m => m.type === 'bold') ? 'bold' : undefined,
+        fontStyle: child.marks?.some(m => m.type === 'italic') ? 'italic' : undefined }}>{child.text}</span>;
+    });
+  }
+  return rich.content.map((paragraph, i) => <span key={i}>{i > 0 && <br />}{runs(paragraph.content!, 1)}</span>);
+}
+
+function Block({ node, notes }: { node: Node; notes?: ReadonlyMap<string, PreviewNote> }) {
   const visual = node.attrs.omiVisual;
   if (visual?.kind === 'equation' && visual.notation === 'latex') {
     const math = renderLatexMath(visual.source);
@@ -115,12 +176,12 @@ function Block({ node, notes }: { node: Node; notes?: ReadonlyMap<string, OmiAnn
       <li key={i}>{item.content.content.map((child, j) => <Block key={j} node={child} />)}</li>)}</List>;
   }
   if (node.type.name !== 'heading' && node.type.name !== 'paragraph') return <small>◆ {visual?.kind ?? node.type.name}</small>;
-  const references: { label: string; body: string }[] = [];
+  const references: PreviewNote[] = [];
   const items = node.content.content.map((child, i) => {
     if (child.type.name === 'omiNote') {
-      const note = notes?.get(child.attrs.noteId);
-      const label = child.attrs.label || '•';
-      if (note?.body) references.push({ label, body: note.body });
+      const entry = notes?.get(child.attrs.noteId);
+      const label = entry?.label || child.attrs.label || '•';
+      if (entry?.note.body) references.push(entry);
       return <sup key={i}>{label}</sup>;
     }
     const marks = child.marks.map(m => m.type.name);
@@ -136,8 +197,8 @@ function Block({ node, notes }: { node: Node; notes?: ReadonlyMap<string, OmiAnn
       fontFamily: marks.includes('code') ? 'monospace' : undefined }}>{child.textContent || child.attrs.label || '◆'}</span>;
   });
   return <>{node.type.name === 'heading' ? <h3>{items}</h3> : <p>{items}</p>}
-    {!!references.length && <div className="tex-notes">{references.map(({ label, body }, i) =>
-      <div key={i}><sup>{label}</sup> {body}</div>)}</div>}</>;
+    {!!references.length && <div className="tex-notes">{references.map((entry, i) =>
+      <div key={i}><sup>{entry.label}</sup> <NotePreview entry={entry} /></div>)}</div>}</>;
 }
 
 type Incoming = { initial: LatexInput; input: LatexInput; selected: string; editing: boolean; jump?: { line: number } };
@@ -262,9 +323,11 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     try { return { plan: planLatex(base, source) }; }
     catch (e) { return { error: copy.invalid + (e instanceof LatexError && e.block ? ' · ' + e.block : '') }; }
   }, [base, source, copy]);
-  const notes = new Map(incoming ? [] : base.notes);
-  for (const note of (incoming ? checked?.data.plan : preview.plan)?.notes ?? []) notes.set(note.id, note);
+  const annotations = new Map(incoming ? [] : base.notes);
+  for (const note of (incoming ? checked?.data.plan : preview.plan)?.notes ?? []) annotations.set(note.id, note);
   const changed = new Map(preview.plan?.changes.map(change => [change.pos, change.nodes]));
+  const notes = previewNotes(incoming ? checked?.data.nodes ?? [] :
+    base.blocks.flatMap(({ node, pos }) => changed.get(pos) ?? [node]), annotations);
   const locked = base.blocks.filter(block => block.locked).length;
   useLayoutEffect(() => {
     const dialog = modal.current!;
@@ -327,6 +390,8 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   function apply() {
     const plan = incoming ? checked?.data.plan : preview.plan;
     if (!session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
+    if (plan.links && !useFormattingStore.getState().target?.canImportCrossReferences?.()) return showError(copy.linksUnavailable);
+    if (plan.references && !useFormattingStore.getState().target?.canImportReferences?.()) return showError(copy.referencesUnavailable);
     if (plan.notes?.length && !useFormattingStore.getState().target?.canImportNotes?.()) return showError(copy.notesUnavailable);
     if (plan.visual && !useFormattingStore.getState().target?.canEditVisualBlocks?.()) return showError(copy.unavailable);
     try {
@@ -570,11 +635,11 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
           </select></label>}
           <label>{copy.source} <select value={incoming.selected} onChange={e => displayFile(e.target.value)}>
             {project.files.map(f => <option value={f.name} key={f.name}>
-              {f.name}{modified.includes(f) && ' *'}{runtime && !runtime.used.includes(f.name) && ' · ' + copy.unused}
+              {f.name}{modified.includes(f) && ' *'}{runtime && !runtime.used.includes(f.name) && !checked?.data.references?.resources.includes(f.name) && ' · ' + copy.unused}
             </option>)}
           </select></label>
           {!picking && <>
-            <span>{copy.used} · {runtime?.used.length ?? '…'}/{project.files.length}</span>
+            <span>{copy.used} · {runtime ? runtime.used.length + (checked?.data.references?.resources.length ?? 0) : '…'}/{project.files.length}</span>
             <span>{copy.assets} · {project.assets.length}</span>
           </>}
         </> : <span>{incoming.selected}{!!modified.length && ' *'}</span>}
@@ -606,6 +671,20 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       <aside hidden={!showPreview}>
         {incoming && !checked ? <p role="status">{failed === draft ? copy.previewError : copy.checking}</p> :
           checked ? <><strong>{copy.preview}</strong><p role="status">{copy.protected} · {checked.data.protectedCount}</p>
+          {!!(checked.data.labelsReview.targets.length || checked.data.labelsReview.skipped.length) && <details className="tex-cross-references">
+            <summary>{copy.crossReferences} · {checked.data.labelsReview.linked} / {checked.data.labelsReview.targets.length}</summary>
+            <p>{checked.data.labelsReview.targets.slice(0, 100).join(', ')}</p>
+            {!!checked.data.labelsReview.skipped.length && <p>{copy.skippedLabels} · {checked.data.labelsReview.skipped.slice(0, 100).join(', ')}</p>}
+          </details>}
+          {checked.data.references && <details className="tex-bibliography">
+            <summary>{copy.bibliography} · {checked.data.references.added} / {checked.data.references.total}</summary>
+            <p>{copy.libraryHint}</p>
+            <ul>{checked.data.references.resources.map(name => <li key={name}>{name}</li>)}</ul>
+            {!!checked.data.references.blocked.length && <p>{copy.skippedKeys} · {checked.data.references.blocked.slice(0, 100).join(', ')}</p>}
+            <ul>{checked.data.plan.references?.records.slice(0, 100).map(record => <li key={record.id}>
+              <code>{record.identifiers.find(id => id.scheme === 'bibtex')?.value}</code> · {record.title}
+            </li>)}</ul>
+          </details>}
           {!!checked.data.stats.definitions && <details>
             <summary>{copy.definitions} · {checked.data.stats.definitions} · {copy.expansions} · {checked.data.stats.calls}</summary>
             <code>{checked.data.stats.names.join(', ')}</code>

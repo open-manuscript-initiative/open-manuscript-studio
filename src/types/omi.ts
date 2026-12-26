@@ -63,6 +63,8 @@ export interface OmiAnnotation {
   noteKind?: 'footnote' | 'endnote' | 'author-note';
   /** Explicit source custom reference; does not consume a numbered note. */
   noteCustomMark?: '*';
+  /** Literal footnote label. Leaves the automatic counter unchanged. */
+  noteExplicitNumber?: number;
 
   /**
    * Stable semantic anchor carried by the inline Tiptap note marker.

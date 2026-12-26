@@ -40,6 +40,7 @@ export const OmiCitationExtension = Node.create({
 
   addAttributes() {
     return {
+      omiLatexCommand: { default: null, rendered: false },
       citationId: {
         default: null,
         parseHTML: (element: HTMLElement) =>

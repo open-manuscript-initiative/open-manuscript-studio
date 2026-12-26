@@ -1,3 +1,4 @@
+import { isFootnoteNumber } from '../model/footnoteNumbering';
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
 import { getExternalIdentifierValue } from '../model/identity';
@@ -38,6 +39,8 @@ export interface CreateStudioNoteInput {
 }
 
 export interface UpdateStudioNoteInput {
+  explicitNumber?: number | null;
+  rich?: Pick<OmiAnnotation, 'bodyContent' | 'noteCitations'>;
   body?: string;
   kind?: OmiNoteKind;
 }
@@ -126,11 +129,14 @@ export function stageUpdateNote(
 
     const timestamp = new Date().toISOString();
     const nextKind = input.kind ?? getNoteKind(previous);
+    if (input.explicitNumber !== undefined && (nextKind !== 'footnote' || previous.noteCustomMark ||
+        (input.explicitNumber !== null && !isFootnoteNumber(input.explicitNumber)))) return state;
     const nextAnnotation: OmiAnnotation = {
       ...previous,
+      ...input.rich,
       body: input.body ?? previous.body,
       noteKind: nextKind,
-      renderingHint:
+      renderingHint: previous.renderingHint === 'hidden' ? 'hidden' :
         nextKind === 'endnote'
           ? 'endnote'
           : nextKind === 'author-note'
@@ -138,6 +144,9 @@ export function stageUpdateNote(
             : 'footnote',
       modifiedAt: timestamp,
     };
+
+    if (input.explicitNumber === null || nextKind !== 'footnote') delete nextAnnotation.noteExplicitNumber;
+    else if (input.explicitNumber !== undefined) nextAnnotation.noteExplicitNumber = input.explicitNumber;
 
     if (annotationsEqual(previous, nextAnnotation)) {
       return state;

@@ -1,3 +1,4 @@
+import { isFootnoteNumber } from '../model/footnoteNumbering';
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
 import validateImageAuthoringTone from '../schemas/generated/imageAuthoringTone.js';
 import validateImageAuthoringScan from '../schemas/generated/imageAuthoringScan.js';
@@ -502,6 +503,9 @@ function validateReferences(
 
   optionalArray(document.annotations, 'annotations').forEach((item, index) => {
     if (!isRecord(item)) invalid(`/annotations/${index} must be an object.`);
+    if (item.noteExplicitNumber !== undefined && (!isFootnoteNumber(item.noteExplicitNumber) || item.noteCustomMark !== undefined)) {
+      invalid(`/annotations/${index}/noteExplicitNumber must be a nonnegative integer without a custom mark.`);
+    }
     if(item.noteCustomMark!==undefined&&item.noteCustomMark!=='*')invalid(`/annotations/${index}/noteCustomMark must be a supported custom mark.`);
     requireReference(item.targetBlockId, indexes.blocks, `/annotations/${index}/targetBlockId`);
     if (item.creatorAgentId !== undefined) {

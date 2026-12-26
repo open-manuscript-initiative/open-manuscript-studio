@@ -250,6 +250,7 @@ function parseBibTeX(content: string): ReferenceInterchangeImportResult {
       subtitle: cleanOptionalBibValue(entry.fields.subtitle),
       contributors,
       containerTitle:
+        cleanOptionalBibValue(entry.fields.journaltitle) ??
         cleanOptionalBibValue(entry.fields.journal) ??
         cleanOptionalBibValue(entry.fields.booktitle),
       issued:

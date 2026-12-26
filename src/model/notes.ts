@@ -7,6 +7,7 @@ import type {
 } from '../types/omi';
 import { sameTableCitationAnchors } from './citationClusters';
 import { tableCellDocument, tableCellPlainText, cellNestedTable, tableMergeLayout } from './tableLayout';
+import { automaticChildren, isFootnoteNumber, nestedFootnote } from './footnoteNumbering';
 import type { NoteJsonNode } from './noteRichText';
 import { getDocumentStructureProfile } from './documentProfile';
 import { getStudyRootSectionId } from './sectionStructure';
@@ -265,7 +266,7 @@ export function reconcileNoteState(
       anchorId: occurrence.anchorId,
       targetBlockId: occurrence.blockId,
       noteKind: getNoteKind(annotation),
-      renderingHint: renderingHintForNoteKind(getNoteKind(annotation)),
+      renderingHint: annotation.renderingHint === 'hidden' ? 'hidden' : renderingHintForNoteKind(getNoteKind(annotation)),
     };
 
     if (!annotationsAreEqual(annotation, nextAnnotation)) {
@@ -507,27 +508,29 @@ function uniqueNoteIdentifiers(
 export function buildNoteNumberMap(
   state: Pick<OmiManuscriptState, 'sections' | 'documentStructure'> & Partial<Pick<OmiManuscriptState, 'annotations'>>,
   occurrences: NoteAnchorOccurrence[] = collectNoteAnchors(state),
-  options: { includeLocalNotes?: boolean } = {},
+  options: { includeLocalNotes?: boolean; nestedStarts?: Map<string, number> } = {},
 ): Map<string, number> {
   const scope = getDocumentStructureProfile(state).noteNumberingScope;
   const counters = new Map<string, number>();
   const result = new Map<string, number>();
-  const kindById = new Map(
-    (state.annotations ?? []).filter(isNoteAnnotation).map((note) => [note.id, getNoteKind(note)]),
-  );
+  const notes = new Map((state.annotations ?? []).filter(isNoteAnnotation).map(note => [note.id, note]));
   const customIds=new Set((state.annotations??[]).filter(note=>getNoteCustomMark(note)).map(note=>note.id));
 
   for (const occurrence of occurrences) {
     if (result.has(occurrence.noteId)||customIds.has(occurrence.noteId)) continue;
-    if (!options.includeLocalNotes && (kindById.get(occurrence.noteId) ?? occurrence.kind) === 'author-note') continue;
+    const note = notes.get(occurrence.noteId);
+    const kind = note ? getNoteKind(note) : occurrence.kind;
+    if (!options.includeLocalNotes && kind === 'author-note') continue;
     const scopeKey = scope === 'continuous'
       ? 'document'
       : scope === 'section'
         ? `section:${occurrence.sectionId}`
         : `study:${getStudyRootSectionId(state.sections, occurrence.sectionId) ?? occurrence.sectionId}`;
-    const number = (counters.get(scopeKey) ?? 0) + 1;
-    counters.set(scopeKey, number);
-    result.set(occurrence.noteId, number);
+    const fixed = kind === 'footnote' && isFootnoteNumber(note?.noteExplicitNumber) ? note.noteExplicitNumber : undefined;
+    const counter = (counters.get(scopeKey) ?? 0) + (fixed === undefined ? 1 : 0);
+    if (note?.bodyContent?.includes(nestedFootnote)) options.nestedStarts?.set(occurrence.noteId, counter);
+    counters.set(scopeKey, counter + automaticChildren(note));
+    result.set(occurrence.noteId, fixed ?? counter);
   }
 
   return result;
