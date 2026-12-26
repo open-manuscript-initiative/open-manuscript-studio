@@ -1,5 +1,14 @@
 ## Unreleased
 
+## 1.0.0-rc.15 — 2026-12-26
+
+- Work on the same LaTeX draft in the manuscript and code editor. Round-trip supported footnotes, cross-references, bibliography keys and edited PDF figures. Compile trusted multi-file projects with pdfLaTeX, XeLaTeX or LuaLaTeX.
+- Edit, check and run multi-file code projects locally. Review dependencies, navigate symbols and choose which source files to exchange with GitHub.
+- Compare linked research results by key, distinguish reordered rows from changed values and recover saved review decisions. Preview selected tables and charts before publication.
+- Explore statics, strength of materials and beam vibration in [Mechanics](docs/mechanics.hu.md). Exchange references with ReadCube and configure Enterprise synchronization where available.
+- Preserve more DOCX index entries and manual page breaks. Restore the Windows Store file association for OMI documents.
+- See the [RC15 release notes](docs/release/1.0.0-rc.15.md) for package versions, local tool requirements and upgrade checks.
+
 ## 1.0.0-rc.14 — 2026-12-17
 
 - Read scanned images and PDF pages in the [palaeography workspace](docs/palaeography.hu.md). Compare hands, find similar letter forms, straighten lines and review transcription suggestions one line at a time.
