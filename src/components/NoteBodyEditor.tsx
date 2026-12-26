@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EditorContent, useEditor, type JSONContent } from '@tiptap/react';
+import { EditorContent, useEditor, useEditorState, type JSONContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 
+import { stageUpdateNote } from '../app/noteActions';
+import { useStudioStore } from '../app/useStudioStore';
+import { NestedFootnote } from '../editor/extensions/NestedFootnote';
+import { getNoteKind, buildNoteNumberMap } from '../model/notes';
+import { nestedFootnote, isFootnoteNumber, maxFootnoteLevels } from '../model/footnoteNumbering';
 import { stageAddNoteCitations } from '../app/noteCitationActions';
 import { stageUpdateNoteRichText } from '../app/noteRichTextActions';
 import { OmiCitationExtension } from '../editor/extensions/OmiCitationExtension';
@@ -36,7 +41,14 @@ export function NoteBodyEditor({
   subsequentCitationStyle,
   previouslyCitedTargets,
 }: NoteBodyEditorProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const canNumber = getNoteKind(note) === 'footnote' && !note.noteCustomMark;
+  const start = useStudioStore(state => {
+    if (!note.bodyContent?.includes(nestedFootnote)) return 0;
+    const nestedStarts = new Map<string, number>();
+    buildNoteNumberMap(state.manuscript, undefined, { nestedStarts });
+    return nestedStarts.get(note.id) ?? 0;
+  });
   const previousTargetsKey = (previouslyCitedTargets ?? []).join('\u0000');
   const styleOptions = useMemo<NoteCitationStyleOptions>(() => ({
     subsequentStyle: subsequentCitationStyle,
@@ -59,6 +71,7 @@ export function NoteBodyEditor({
       StarterKit.configure({ heading: false, horizontalRule: false }),
       ...OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS.filter((extension) => extension.name !== 'omiBlockTypeMenu'),
       OmiCitationExtension,
+      NestedFootnote,
     ],
     content: initial,
     editorProps: {
@@ -81,7 +94,24 @@ export function NoteBodyEditor({
     },
   });
 
-  useFormattingEditor(editor, { noteId: note.id, onCitation: togglePicker });
+  const selected = useEditorState({ editor, selector: ({ editor: current }) => {
+    if (!current) return null;
+    const { $from } = current.state.selection;
+    for (let depth = $from.depth; depth > 0; depth--) {
+      const node = $from.node(depth);
+      if (node.type.name === nestedFootnote) return { pos: $from.before(depth), number: node.attrs.number };
+    }
+    return null;
+  } });
+
+  function insertChild() {
+    if (!editor || !editor.isEditable || !editor.state.selection.empty) return;
+    const { $from, from } = editor.state.selection;
+    if ($from.depth >= maxFootnoteLevels || !['paragraph', nestedFootnote].includes($from.parent.type.name)) return;
+    editor.chain().focus().insertContent({ type: nestedFootnote }).setTextSelection(from + 1).run();
+  }
+
+  useFormattingEditor(editor, { noteId: note.id, onCitation: togglePicker, onNote: canNumber ? insertChild : undefined });
 
   useEffect(() => {
     if (!editor) return;
@@ -132,8 +162,26 @@ export function NoteBodyEditor({
 
   if (!editor) return null;
 
+  const copy = locale.startsWith('hu') ? ['Lábjegyzetszám', 'Belső jegyzet száma', 'Automatikus']
+    : locale.startsWith('de') ? ['Fußnotennummer', 'Innere Fußnotennummer', 'Automatisch']
+      : ['Footnote number', 'Nested footnote number', 'Automatic'];
   return (
-    <div className="omi-note-rich-body">
+    <div className="omi-note-rich-body" style={{ counterReset: 'omi-child ' + start }}>
+      {canNumber && <label className="omi-note-number-field">
+        {selected ? copy[1] : copy[0]}
+        <input type="number" min={0} max={2147483647} step={1} placeholder={copy[2]}
+          value={(selected ? selected.number : note.noteExplicitNumber) ?? ''}
+          onChange={event => {
+            const field = event.currentTarget;
+            const number = field.value === '' ? null : field.valueAsNumber;
+            if (!field.validity.valid || (number !== null && !isFootnoteNumber(number))) return;
+            if (selected) {
+              if (editor.state.doc.nodeAt(selected.pos)?.type.name === nestedFootnote) {
+                editor.view.dispatch(editor.state.tr.setNodeAttribute(selected.pos, 'number', number));
+              }
+            } else stageUpdateNote(note.id, { explicitNumber: number });
+          }} />
+      </label>}
       <EditorContent editor={editor} />
       {pickerOpen ? (
         <CitationPicker

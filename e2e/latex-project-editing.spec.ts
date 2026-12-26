@@ -146,3 +146,62 @@ test('LaTeX footnotes survive undo, redo, rich editing and updated source downlo
     expect(await readFile(await (await download).path(), 'utf8')).toBe(expected);
   }
 });
+
+test('LaTeX fixed and nested footnotes can be renumbered and edited after undo and redo', async ({ page }) => {
+  const { dialog, manuscript, button, input, preview, apply } = await open(page);
+  const original = 'A\\footnote[42]{Outer\\footnote[7]{\\textit{Inner}} end} B\\footnote{Next}.\r\n';
+  await input.setInputFiles({ name: 'notes.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(preview.locator('.tex-notes sup')).toHaveText(['42', '7', '1']);
+  await apply.click();
+  const anchors = manuscript.locator('[data-omi-note]');
+  await expect(anchors).toHaveText(['42', '1']);
+  await manuscript.press('Control+z');
+  await expect(anchors).toHaveCount(0);
+  await manuscript.press('Control+Shift+z');
+  await expect(anchors).toHaveText(['42', '1']);
+  await anchors.first().click();
+  const body = page.locator('.omi-note-rich-editor:visible').first();
+  const nested = body.locator('[data-omi-nested-footnote]');
+  await expect(nested.locator('em')).toHaveText('Inner');
+  const field = body.locator('xpath=ancestor::div[contains(@class,"omi-note-rich-body")]').getByRole('spinbutton');
+  await expect(field).toHaveValue('42');
+  await field.fill('12');
+  await expect(anchors).toHaveText(['12', '1']);
+  await nested.locator('em').click();
+  await expect(field).toHaveValue('7');
+  await field.fill('');
+  await expect(anchors).toHaveText(['12', '2']);
+  await nested.locator('em').dblclick();
+  await page.keyboard.insertText('New & revised');
+  await expect(nested.locator('em')).toHaveText('New & revised');
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('.tex-notes sup')).toHaveText(['12', '1', '2']);
+  const downloaded = page.waitForEvent('download');
+  page.once('dialog', confirm => confirm.accept());
+  await button('Updated .tex').click();
+  expect(await readFile(await (await downloaded).path(), 'utf8')).toBe(
+    original.replace('[42]', '[12]').replace('[7]', '').replace('Inner', 'New \\& revised'));
+});
+
+test('A manuscript note can gain a nested numbered footnote from the header', async ({ page }) => {
+  const { dialog, manuscript, button, input, apply } = await open(page);
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from('A\\footnote{Outer}.') });
+  await apply.click();
+  await manuscript.locator('[data-omi-note]').click();
+  const body = page.locator('.omi-note-rich-editor:visible').first();
+  await body.press('Control+End');
+  await page.locator('.focus-insert-note-button:visible').first().click();
+  await page.keyboard.insertText('New child');
+  await expect(body.locator('[data-omi-nested-footnote]')).toHaveText('New child');
+  await page.getByRole('spinbutton', { name: 'Nested footnote number' }).first().fill('37');
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('.tex-notes sup')).toHaveText(['1', '37']);
+  const downloaded = page.waitForEvent('download');
+  page.once('dialog', confirm => confirm.accept());
+  await button('Updated .tex').click();
+  expect(await readFile(await (await downloaded).path(), 'utf8')).toBe('A\\footnote{Outer\\footnote[37]{New child}}.');
+});

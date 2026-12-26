@@ -1264,17 +1264,24 @@ A beolvasás helyben történik, TeX futtatása és csomagok betöltése nélkü
 
 ### Lábjegyzetek a LaTeX-forrásban
 
-A bekezdésben a hivatkozás helyén írj `\footnote{…}` parancsot. Ez a saját kéziratod LaTeX-nézetében és külső `.tex` vagy ZIP megnyitásakor is működik.
+A bekezdésben a hivatkozás helyén írj `\footnote{…}` parancsot. Ha a számot te szeretnéd megadni, használd a `\footnote[42]{…}` alakot. Mindkét forma működik a kézirat LaTeX-nézetében és külső `.tex` vagy ZIP megnyitásakor. A jegyzet szövegébe újabb lábjegyzetet is írhatsz.
 
 ```tex
-A nyomtatvány 1653-ban jelent meg.\footnote{Lásd \textit{Régi könyvek}, 42. o.}
+Az első kiadás\footnote{Kolozsvár, 1653.} ritka.
+A másodikat\footnote[42]{A címlap szerint\footnote{A javított példányban.}
+1655-ben adták ki.} újraszedték.\footnote{Vö. \textit{Régi könyvek}, 42. o.}
 ```
 
-1. Az **Előnézet** a bekezdés alatt mutatja a jegyzet szövegét. A számozás itt ideiglenes. Alkalmazáskor a Stúdió a kézirat beállításai szerint számoz.
-2. Válaszd az **Alkalmazás a kéziratra** gombot. A kéziratban a jegyzetszámra kattintva módosíthatod a szöveget és a kiemeléseket. A LaTeX-nézetben a meglévő jegyzet `\OMIkeep` jelölője védi a kapcsolatot. Az új jegyzetek hozzáadásához helyben szerkeszthető kézirat szükséges.
-3. Külső forrás esetén nyisd meg újra a **LaTeX-forrás** nézetet. A **Frissített .tex** vagy **Frissített .zip** a módosított lábjegyzetet a megfelelő forrásfájlba írja. A tárolt eredeti külön letölthető, és a beolvasott jegyzetszövegeket továbbra is tartalmazza.
+A példában az első jegyzet az 1-es számot kapja. A 42 kézzel megadott szám, így a belső jegyzet a 2-es, az utolsó pedig a 3-as lesz. A rögzített szám többször is előfordulhat. Az azonos számú jegyzetek külön szerkeszthetők.
 
-Egy jegyzet egy bekezdésnyi szöveget tartalmazhat egyszerű formázással, például `\textbf{…}` vagy `\textit{…}` kiemeléssel. A külön számozott, egymásba ágyazott vagy `\footnotemark` és `\footnotetext` parancsokra bontott jegyzeteket tartalmazó részek a külső forrásban maradnak. Ha a jegyzet privát, hiányzik a hivatkozott jegyzet, vagy a szerkesztett tartalom nem írható vissza egyértelműen, a frissített fájl exportja megáll.
+1. Az **Előnézet** a bekezdés alatt mutatja a jegyzeteket. A szögletes zárójelben megjelenő belső jegyzet a megelőző szövegrészhez tartozik. Az előnézetben a számozás ideiglenes. Alkalmazáskor a Stúdió a kézirat számozási beállításait követi.
+2. Válaszd az **Alkalmazás a kéziratra** gombot, majd kattints a jegyzetszámra. A **Lábjegyzetszám** mezőben megadhatsz egy egész számot 0 és 2 147 483 647 között. Ha kitörlöd, a számozás ismét automatikus lesz.
+3. Belső jegyzet beszúrásához kattints a jegyzet szövegébe, majd a fejléc jegyzetbeszúró gombjára. Írd be a szöveget a kiemelt részbe. Ha a kurzor ezen belül van, a **Belső jegyzet száma** mező az adott szintre vonatkozik. A jegyzet és a benne lévő jegyzetek együtt menthetők, és ugyanazok a hozzáférési szabályok vonatkoznak rájuk.
+4. Nyisd meg újra a **LaTeX-forrás** nézetet. A meglévő jegyzet kapcsolatát a `\OMIkeep` jelölő védi. A **Frissített .tex** vagy **Frissített .zip** a szerkesztett jegyzetet a megfelelő forrásfájlba írja vissza. A tárolt eredeti külön letölthető, és a beolvasott jegyzetszövegeket továbbra is tartalmazza.
+
+**PDF készítése.** A közvetlenül egymásba írt `\footnote` parancsoknál egyes LaTeX-dokumentumokban csak a belső szám látszik. A kapcsolt PDF-hez előbb alkalmazd a módosításokat, majd nyisd meg ismét a LaTeX-nézetet. A Stúdió a belső jeleket a helyükön hagyja, és a hozzájuk tartozó szövegeket a külső jegyzet után adja át a fordítónak. A különálló LaTeX-kiadványexport is ezt használja, ha a teljes jegyzetsor egyértelműen kapcsolt, támogatott lábjegyzetekből áll. Vegyes vagy hiányos jegyzetsornál figyelmeztetés mellett megmarad a jegyzetlista. Külső projekt frissítésekor az eredeti beágyazás és a projekt saját tördelési szabályai maradnak érvényben.
+
+**Korlátok.** A külső jegyzettel együtt legfeljebb nyolc szint, egy jegyzeten belül egy bekezdés és egyszerű kiemelések használhatók. Egy beolvasás legfeljebb 2000 jegyzetet kezel, a belsőket is beleszámítva. A külső jegyzet szövege a belső parancsokkal együtt legfeljebb 16 384 karakter lehet. A Stúdió visszaolvassa az általa írt, közvetlenül összetartozó `\footnotemark` és `\footnotetext` párokat. A távoli vagy nem egyértelmű párok, a számításból származó jelölők és az összetett jegyzettartalmak az eredeti forrásban maradhatnak. Hiányzó, privát vagy nem egyértelműen visszaírható jegyzet esetén a frissített fájl exportja megáll.
 
 ### Több fájlból álló LaTeX-kézirat
 

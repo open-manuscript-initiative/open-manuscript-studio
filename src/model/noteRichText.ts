@@ -1,3 +1,4 @@
+import { isFootnoteNumber, nestedFootnote } from './footnoteNumbering';
 import { renderNoteCitation, type OmiNoteCitation } from './noteCitations';
 import type {
   OmiAnnotation,
@@ -136,6 +137,10 @@ function textFromNode(node: NoteJsonNode): string {
   if (node.type === 'omiCitation') {
     const label = node.attrs?.label;
     return typeof label === 'string' ? label : '';
+  }
+  if (node.type === nestedFootnote) {
+    const number = node.attrs?.number;
+    return ' [' + (isFootnoteNumber(number) ? number + '. ' : '') + (node.content ?? []).map(textFromNode).join('') + ']';
   }
   if (node.type === 'hardBreak') return '\n';
   if (node.type === 'omiTab') return '\t';

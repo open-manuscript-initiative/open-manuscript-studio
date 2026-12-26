@@ -1,3 +1,9 @@
+export const latexStrikeSupport = String.raw`\IfFileExists{ulem.sty}{\usepackage[normalem]{ulem}}{}
+\providecommand{\sout}[1]{\leavevmode\begingroup\setbox0=\hbox{#1}\rlap{\raisebox{.5ex}{\rule{\wd0}{.4pt}}}\box0\endgroup}`;
+
+export const latexTextCommands = new Map([['bold', 'textbf'], ['italic', 'textit'], ['omiUnderline', 'underline'], ['underline', 'underline'], ['code', 'texttt'],
+  ['omiSuperscript', 'textsuperscript'], ['omiSubscript', 'textsubscript'], ['omiSmallCaps', 'textsc'], ['strike', 'sout']]);
+
 const LATEX_TEXT_ESCAPES: Readonly<Record<string, string>> = {
   '\\': '\\textbackslash{}',
   '#': '\\#',
