@@ -1,19 +1,23 @@
-// Optional trusted fixture. Invokes local TeX engines without Docker.
+// Optional trusted fixture. Docker mode never falls back to a host compiler.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { container, resolveImage } from '../scripts/code-tools/bridge.mjs';
 import { guest } from '../scripts/code-tools/guest.mjs';
 import { instrumentLatex, latexSites, readMeasurements, suggestedMacros } from '../src/editor/latexObservation.ts';
 import { renderedSamples } from '../src/services/latexRenderedText.ts';
 import { vectorSheet } from '../src/services/latexPdfFigures.ts';
 
+const docker = process.env.OMI_DOCKER_LATEX_TESTS === '1';
+const imageId = docker ? await resolveImage(AbortSignal.timeout(5000)) : undefined;
+
 for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
   test('LaTeX ' + engine + ' observes a single state change per call and includes the exported PDF',
-    { skip: process.env.OMI_NATIVE_LATEX_TESTS !== '1' }, async t => {
-    const dir = mkdtempSync(join(tmpdir(), 'omi-latex-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    { skip: !docker && process.env.OMI_NATIVE_LATEX_TESTS !== '1' }, async t => {
+    const dir = docker ? undefined : mkdtempSync(join(tmpdir(), 'omi-latex-'));
+    if (dir) t.after(() => rmSync(dir, { recursive: true, force: true }));
     const files = [{ name: 'main.tex', source: String.raw`\documentclass{article}
 \usepackage{graphicx}
 \newcounter{xx}
@@ -37,12 +41,20 @@ for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
         stroke="#f00" stroke-width="2" stroke-dasharray="4 2"/></g>
     </svg>`;
     const page = vectorSheet(new TextEncoder().encode(svg), { width: 120, height: 90, count: 1, page: 1 });
-    const result = await guest({ action: 'latex', engine, measure, files: instrumentLatex(files, sites, measure, engine),
-      figures: [{ name: 'figures/edited.pdf', data: Buffer.from(page).toString('base64') }] }, dir);
+    const job = { action: 'latex', engine, measure, files: instrumentLatex(files, sites, measure, engine),
+      figures: [{ name: 'figures/edited.pdf', data: Buffer.from(page).toString('base64') }] };
+    const result = dir ? await guest(job, dir)
+      : await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(45000), undefined, imageId);
     assert.equal(result.status, 'done', result.output);
+    if (docker) {
+      assert.equal(result.imageId, imageId);
+      assert.ok(result.locations.some(([index]: number[]) => index === 1), engine + ' missing part.tex in SyncTeX');
+    }
     const blob = new Blob([Buffer.from(result.pdf, 'base64')]);
     const samples = await renderedSamples(blob, measure, sites.length, new AbortController().signal);
     assert.deepEqual(readMeasurements(sites, samples).map(s => s.value), ['First: John 1', 'Later: Joe 2', '2']);
+    // Docker deletes the private auxiliary files when each request ends.
+    if (!dir) return;
     const aux = readFileSync(join(dir, 'omi-output.aux'), 'utf8');
     assert.equal(aux.match(/\\newlabel\{item:/g)?.length, 2);
     assert.match(aux, /\\newlabel\{item:Joe\}\{\{2\}/);

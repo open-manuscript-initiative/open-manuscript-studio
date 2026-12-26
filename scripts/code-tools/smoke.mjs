@@ -1,37 +1,71 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { importExamples, extendedImports, exampleJob } from './importExamples.mjs';
 import { observationExamples, renameExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
 import { container, resolveImage } from './bridge.mjs';
 
 const imageId = await resolveImage(AbortSignal.timeout(5000));
 
-async function check(language, pairs, action = 'run', position = 0, next) {
-  const files = pairs.map(([name, source]) => ({ name, source }));
-  const job = Buffer.from(JSON.stringify({ action, language, files, position, next, completion: action === 'observe' }));
-  const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000), undefined, imageId);
-  assert.equal(result.imageId, imageId);
-  assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
+const engines = ['pdflatex', 'xelatex', 'lualatex'];
+const servers = JSON.parse(readFileSync(new URL('./servers.json', import.meta.url), 'utf8'));
+const probe = await container(Buffer.from('{"action":"probe"}'), AbortSignal.timeout(45000), undefined, imageId);
+assert.equal(probe.imageId, imageId);
+assert.deepEqual(probe.latex, engines);
+assert.equal(probe.latexMeasurements, true);
+assert.deepEqual(new Set(probe.servers), new Set(Object.keys(servers)));
+const lookedUp = new Set();
+
+// Capture bounded diagnostics only for these fixed smoke fixtures. The editor
+// bridge keeps ignoring Docker stderr and rejects malformed replies as before.
+async function runFixture(job) {
+  let exit, stdout = '', stderr = '';
+  function launch(program, args, options) {
+    if (!args.includes('run')) return spawn(program, args, options);
+    const child = spawn(program, args, { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
+    child.stdout.on('data', chunk => { if (stdout.length < 512) stdout += chunk.toString('utf8', 0, 512 - stdout.length); });
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-1024); });
+    child.on('close', (code, signal) => { exit = signal ?? code; });
+    return child;
+  }
+  const ms = ['run', 'observe', 'imports'].includes(job.action) ? 30000 : 45000;
+  const result = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(ms), launch, imageId);
+  const label = job.language + ' ' + job.action;
+  assert.equal(result.status, 'done', label + ' ' + JSON.stringify({ status: result.status, exit, stdout, stderr }));
+  assert.equal(result.imageId, imageId, label);
   return result;
 }
 
-for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
+async function check(language, pairs, action = 'run', position = 0, next) {
+  const files = pairs.map(([name, source]) => ({ name, source }));
+  const result = await runFixture({ action, language, files, position, next, completion: action === 'observe' });
+  if (action === 'inspect' || action === 'complete') lookedUp.add(language);
+  return result;
+}
+
+for (const engine of engines) {
   const measure = 'abc12345'.repeat(4);
   const job = { action: 'latex', engine, measure, files: [
     { name: 'main.tex', source: '\\documentclass{article}\\begin{document}\n\\input{part}\n\\end{document}' },
     { name: 'part.tex', source: 'OMI \\LaTeX{} test\\typeout{OMI' + measure + '-0[\\arabic{page}]OMI}' },
   ] };
   const rendered = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(45000), undefined, imageId);
+  assert.equal(rendered.imageId, imageId);
   assert.equal(rendered.status, 'done', engine + ' ' + rendered.output);
   assert.ok(Buffer.from(rendered.pdf, 'base64').subarray(0, 5).equals(Buffer.from('%PDF-')));
   assert.deepEqual(rendered.samples, [[0, '1']]);
   assert.ok(rendered.locations.some(([index]) => index === 1), engine);
+  console.log(engine, 'multi-file PDF, log sample and SyncTeX OK');
 }
 
 const texSource = '\\documentclass{article}\n\\begin{document}\n\\section{Result}\\label{sec:answer}\n\\ref{sec:answer}\n\\end{document}';
 const texInfo = await check('latex', [['main.tex', texSource]], 'inspect', texSource.lastIndexOf('answer') + 1);
 assert.ok(texInfo.definitions.some(item => item.index === 0 && item.position.line === 2));
+
+console.log('TexLab definition OK');
 
 const programs = {
   java: [['src/Main.java', 'package demo; public class Main { public static void main(String[] args) { System.out.println(Calc.value()); } }'],
@@ -107,6 +141,9 @@ for (const [language, [ext, source, library, name]] of Object.entries(examples))
   console.log(language, 'project definition, references and completion OK');
 }
 
+assert.deepEqual(lookedUp, new Set(probe.servers), 'Every registered LSP mode needs a functional smoke case');
+console.log(lookedUp.size, 'language modes exercised');
+
 for (const [language, ext, source, lib, type, warning] of semanticExamples) {
   const files = [['main.' + ext, source], ['calc.' + ext, lib]];
   const info = await check(language, files, 'inspect', source.lastIndexOf('result') + 2);
@@ -124,24 +161,25 @@ for (const [language, ext, pkg, main, src, symbol, type] of packageExamples) {
 }
 
 for (const [language, ext, source, first, second] of observationExamples) {
-  const result = await check(language, [['main.' + ext, source]], 'observe', source.indexOf('result') + 2);
-  assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
-  assert.ok(result.hints?.after > result.position && result.hints.until <= source.length, language);
-  console.log(language, 'runtime types and completion scope OK');
+  test(language + ' runtime types and completion scope', async () => {
+    const result = await check(language, [['main.' + ext, source]], 'observe', source.indexOf('result') + 2);
+    assert.deepEqual(result.types, [{ name: first, count: 2 }, { name: second, count: 1 }], language);
+    assert.ok(result.hints?.after > result.position && result.hints.until <= source.length, language);
+  });
 }
 
 for (const [language, files] of renameExamples) {
-  const plan = await check(language, files, 'rename', files[0][1].indexOf('total') + 1, 'amount');
-  assert.deepEqual(plan.edits.map(edit => edit.index), files.map((_, i) => i), language);
-  console.log(language, 'cross-file rename OK');
+  test(language + ' cross-file rename', async () => {
+    const plan = await check(language, files, 'rename', files[0][1].indexOf('total') + 1, 'amount');
+    assert.deepEqual(plan.edits.map(edit => edit.index), files.map((_, i) => i), language);
+  });
 }
 
 for (const examples of [importExamples, extendedImports]) for (const language of Object.keys(examples)) {
-  const { job, expected, count } = exampleJob(language, examples);
-  const result = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(30000), undefined, imageId);
-  assert.equal(result.imageId, imageId);
-  assert.equal(result.status, 'done', language + ' import probe ' + JSON.stringify(result));
-  assert.equal(result.truncated, false);
-  assert.deepEqual(result.samples, [{ site: 0, value: expected, count }], language);
-  console.log(language, 'runtime import request OK');
+  test(language + (examples === extendedImports ? ' extended' : '') + ' runtime import request', async () => {
+    const { job, expected, count } = exampleJob(language, examples);
+    const result = await runFixture(job);
+    assert.equal(result.truncated, false);
+    assert.deepEqual(result.samples, [{ site: 0, value: expected, count }], language);
+  });
 }

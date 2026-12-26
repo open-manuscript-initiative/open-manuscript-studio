@@ -24,6 +24,27 @@ Use the exact origin shown in **Local tools** for your installation, for example
 4. For a registered language, choose **Inspect at cursor** for symbol information, definitions in the selection and available diagnostics. Enable **Use LSP on Ctrl+Space** for explicit completion. Ordinary typing uses the built-in editor. Diagnostics are a snapshot of notifications received during the lookup. Some servers may still be analysing files when it finishes.
 5. **Disconnect** or close the editor to forget the key in Studio. Stop the bridge with Ctrl+C to invalidate the key. A restart prints a new one.
 
+## Container CI
+
+[Studio local tools in Docker](../../.github/workflows/code-tools.yml) runs on relevant pull requests and pushes to main. It can also be started manually from Actions. The job builds the local image once on a GitHub-hosted Ubuntu runner. It does not publish an image or deploy Studio. A missing Docker daemon or tool fails the check. The job is path-filtered, so review the trigger list before making it mandatory for all changes.
+
+To reproduce the job on a trusted Linux checkout with Docker, cgroup v2 (including swap accounting) and Node 24, run these commands from the repository root. Allow space for the multi-stage toolchain build and the root dependencies.
+
+```sh
+node --test tests/code-tools.test.mjs
+docker build --progress=plain --tag omi-code-tools:1 scripts/code-tools
+node --test scripts/code-tools/isolation-smoke.mjs
+npm ci --ignore-scripts --no-audit --no-fund
+node --test scripts/code-tools/bibliography-smoke.mjs
+OMI_DOCKER_LATEX_TESTS=1 node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/latex-native.test.ts
+node scripts/code-tools/smoke.mjs
+```
+
+- The isolation tests read kernel and mount settings inside a disposable job, check rejected inputs and the output cap, then observe a running container and check removal on cancellation. These are regression checks for the documented settings. They do not establish that arbitrary input is safe.
+- Each TeX engine builds a BibTeX project and a Biber project with shell escape disabled. PDF.js checks the citation number and the title supplied only in the bibliography file.
+- The Docker macro regression uses the same edited figure and PDF markers as the optional host regression. It checks the final text and the included source's SyncTeX mapping. Only the host variant can inspect the temporary auxiliary file.
+- The full smoke suite checks the image probe against `servers.json` and requires an actual inspection or completion for every registered mode, including TexLab. Its log sample also checks compatibility with the earlier guest protocol.
+
 ## Finding uses in selected files
 
 Rebuild the image, restart the bridge and pair again to enable **References in selected files**. Place the cursor on a name and use **Shift+F12** to list its uses or **F12** to follow a definition. A single definition opens directly. For Python, JavaScript, TypeScript, JSX and TSX projects these shortcuts keep using the browser analysis. The panel button explicitly queries the paired server for any supported language. Pairing alone sends no source files.
