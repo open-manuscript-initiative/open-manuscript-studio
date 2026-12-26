@@ -89,7 +89,8 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
       if (visual.caption) body += '\n\\par ' + escapeLatexText(visual.caption);
       locked = !!visual.sourceCodeBlockId;
     } else if (node.type.name === 'omiVisualBlock' && visual?.kind === 'image' && typeof visual.alt === 'string') {
-      const file = 'omi-figure-' + (blocks.length + 1) + (visual.mediaType === 'image/jpeg' ? '.jpg' : '.png');
+      const ext = visual.mediaType === 'image/svg+xml' ? '.pdf' : visual.mediaType === 'image/jpeg' ? '.jpg' : '.png';
+      const file = 'omi-figure-' + (blocks.length + 1) + ext;
       body = '\\begin{figure}[htbp]\n\\centering\n\\IfFileExists{' + file + '}{\\includegraphics[width=\\linewidth]{' +
         file + '}}{\\fbox{' + escapeLatexText(visual.alt) + '}}\n\\caption{' + escapeLatexText(visual.caption ?? '') + '}\n\\end{figure}';
     } else {

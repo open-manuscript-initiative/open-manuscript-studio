@@ -46,5 +46,7 @@
 .omi-tex .tex-runtime, .omi-tex .tex-samples { margin-block: .6rem; padding: .65rem; background: #fff; border-radius: .45rem; }
 .omi-tex .tex-runtime fieldset, .omi-tex .tex-assets { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; min-width: 0; border: 1px solid #d5cdca; }
 .omi-tex :is(.tex-runtime, .tex-assets) label { min-width: 0; }
+.omi-tex .tex-assets input[type="number"] { width: 5.5rem; }
+.omi-tex .tex-assets > span { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .omi-tex .tex-runtime pre { white-space: pre-wrap; max-height: 10rem; overflow: auto; }
 .omi-tex .tex-samples { border-left: 3px solid #782436; }

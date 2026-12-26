@@ -92,6 +92,7 @@ export function graphicDirs(preamble: string) {
 
 export function figure(text: string) {
   let pos = 0;
+  let graphic: { start: number; end: number; options?: string; arg: number } | undefined;
   const wrapper = /^\\begin\{(figure\*?)\}(?:\[[^\]\n]*\])?/.exec(text);
   if (wrapper) pos = wrapper[0].length;
   let spec = '', caption: { from: number; to: number; raw: string } | undefined;
@@ -101,18 +102,22 @@ export function figure(text: string) {
     const match = /^\\(includegraphics\*?|includesvg|caption)\s*/.exec(text.slice(pos));
     if (!match) break;
     pos += match[0].length;
-    if (text[pos] === '[') pos = group(text, pos, '[').to;
+    const start = pos;
+    const options = text[pos] === '[' ? group(text, pos, '[') : undefined;
+    if (options) pos = options.to;
+    const end = pos;
     const arg = group(text, pos);
     pos = arg.to;
     if (match[1] === 'caption' && !caption && wrapper) {
       caption = { from: pos - 1 - arg.value.length, to: pos - 1, raw: arg.value };
     } else if (match[1] !== 'caption' && !spec) {
+      graphic = { start, end, options: options?.value, arg: pos - 1 - arg.value.length };
       spec = match[1] === 'includesvg' && !/\.svg$/i.test(arg.value) ? arg.value + '.svg' : arg.value;
     }
     else return;
   }
-  if (!spec || text.slice(pos) !== (wrapper ? '\\end{' + wrapper[1] + '}' : '')) return;
-  return { spec, caption, end: pos, wrapped: !!wrapper };
+  if (!spec || !graphic || text.slice(pos) !== (wrapper ? '\\end{' + wrapper[1] + '}' : '')) return;
+  return { spec, caption, graphic, end: pos, wrapped: !!wrapper };
 }
 
 export function changeCaption(raw: string, value: string) {
@@ -123,4 +128,48 @@ export function changeCaption(raw: string, value: string) {
   const caption = '\\caption{' + text + '}';
   if (parsed.wrapped) return raw.slice(0, parsed.end) + caption + raw.slice(parsed.end);
   return '\\begin{figure}' + raw + caption + '\\end{figure}';
+}
+
+// Resolve only literal graphicx page numbers. Leave computed or ambiguous
+// options untouched in the archive instead of silently choosing page one.
+export function pdfOption({ graphic }: NonNullable<ReturnType<typeof figure>>) {
+  const options = graphic.options ?? '';
+  const matches = [...options.matchAll(/(?:^|,)\s*page\s*=\s*(?:\{\s*(\d+)\s*\}|(\d+))\s*(?=,|$)/g)];
+  if (matches.length > 1 || (options.match(/\bpage\b/g)?.length ?? 0) !== matches.length) throw Error('page');
+  const match = matches[0];
+  const page = match ? Number(match[1] ?? match[2]) : 1;
+  if (!Number.isSafeInteger(page) || page < 1) throw Error('page');
+  return { page, match };
+}
+
+export function changePdfReference(raw: string, page: number, spec?: string) {
+  const parsed = figure(raw);
+  if (!parsed || !Number.isSafeInteger(page) || page < 1) throw Error('graphic');
+  const { start, end, options, arg } = parsed.graphic;
+  const previous = pdfOption(parsed);
+  if (spec) raw = raw.slice(0, arg) + spec + raw.slice(arg + parsed.spec.length);
+  if (previous.page === page) return raw;
+  if (previous.match) {
+    const { index, 0: fragment } = previous.match;
+    const from = start + 1 + index!;
+    return raw.slice(0, from) + fragment.replace(/\d+/, String(page)) + raw.slice(from + fragment.length);
+  }
+  return raw.slice(0, start) + '[page=' + page + (options?.trim() ? ',' + options : '') + ']' + raw.slice(end);
+}
+
+export type PdfRequest = { name: string; page: number };
+export type PdfInfo = { page: number; count: number; width: number; height: number };
+export type PdfPage = PdfRequest & PdfInfo & { src: string };
+export function pdfImage(page: PdfPage) {
+  const type = /^data:(image\/(?:png|svg\+xml));base64,/.exec(page.src)?.[1];
+  if (!type || !Number.isSafeInteger(page.page) || !Number.isSafeInteger(page.count) ||
+      page.page < 1 || page.page > page.count || ![page.width, page.height].every(n => Number.isFinite(n) && n > 0 && n <= 14400)) {
+    throw Error('pdf page');
+  }
+  const fileName = page.name.split('/').pop()!.replace(/\.pdf$/i, type === 'image/png' ? '.png' : '.svg');
+  const data = decodeDataUrl(page.src);
+  if (!data || pictureType(latexAsset(fileName, data.bytes)) !== type) throw Error('preview');
+  const { width, height, count, page: number } = page;
+  return { fileName, mediaType: type, src: page.src,
+    pdf: { page: number, count, width, height, digest: sha256HexSync(data.bytes) } };
 }

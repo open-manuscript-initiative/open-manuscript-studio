@@ -363,6 +363,8 @@ function transformedBounds(bounds: VectorBounds, matrix: VectorMatrix): VectorBo
     [bounds.x, bounds.y + bounds.height], [bounds.x + bounds.width, bounds.y + bounds.height]].map(([x, y]) => transformVectorPoint(matrix, x!, y!)));
 }
 
+export { arc as vectorArc, arcPoint as vectorArcPoint, shapePath as vectorShapePath };
+
 interface Arc { cx: number; cy: number; rx: number; ry: number; phi: number; theta: number; delta: number }
 function arc(x: number, y: number, segment: VectorPathSegment): Arc | null {
   if (!segment.rx || !segment.ry || (x === segment.x && y === segment.y)) return null;

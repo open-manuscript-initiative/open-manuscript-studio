@@ -285,7 +285,7 @@ export async function measureLatex(pairing: Pairing, engine: string, project: { 
   if (!pairing.latexMeasurements || !pairing.latex?.includes(engine) || !['pdflatex', 'xelatex', 'lualatex'].includes(engine)) throw Error('engine');
   const { instrumentLatex, readMeasurements } = await import('../../../editor/latexObservation');
   const measure = crypto.randomUUID().replaceAll('-', '');
-  const input = (sites.length ? instrumentLatex(project, sites, measure) : project).map(f => ({ ...f, language: 'latex' as const }));
+  const input = (sites.length ? instrumentLatex(project, sites, measure, engine) : project).map(f => ({ ...f, language: 'latex' as const }));
   const files = sources(input);
   const figures = assets.map(({ name, data }) => ({ name, data }));
   if (!files || !/\.tex$/i.test(files[0]!.name) || figures.length > 32 ||
@@ -293,5 +293,8 @@ export async function measureLatex(pairing: Pairing, engine: string, project: { 
   signal.throwIfAborted();
   const reply = await pairedRequest(pairing, { action: 'latex', engine, files, figures, measure }, signal);
   const result = readLatexResult(reply, input);
-  return { ...result, observations: result.pdf ? readMeasurements(sites, reply.samples) : [] };
+  if (!result.pdf || !sites.length) return { ...result, observations: [] };
+  const { renderedSamples } = await import('../../../services/latexRenderedText');
+  const samples = await renderedSamples(result.pdf, measure, sites.length, signal);
+  return { ...result, observations: readMeasurements(sites, samples) };
 }
