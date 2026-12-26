@@ -9,7 +9,7 @@ import type { OmiBibliographicRecord as Record } from '../types/omi';
 import type { LatexFile } from './latexFiles';
 
 type Field = { from: number; to: number };
-type Entry = { from: number; to: number; key: string; keyFrom: number; fields: Map<string, Field>; record?: Record };
+type Entry = { from: number; to: number; key: string; keyFrom: number; fields: Map<string, Field>; opaqueLinks?: boolean; record?: Record };
 export type Resource = { name: string; id: string };
 const limit = 2000;
 
@@ -33,8 +33,33 @@ function end(source: string, from: number) {
   return -1;
 }
 
-// Parse only literal field boundaries. The reference interchange adapter
-// remains the single authority for converting bibliographic values.
+const dependencyFields = ['crossref', 'xref', 'xdata', 'related', 'entryset'];
+const possibleDependency = /\b(?:crossref|xref|xdata|related|entryset)\s*=/i;
+
+// Skip macros and concatenations without expanding them. A literal crossref
+// later in the same entry still needs to follow its parent, even if the
+// reference interchange adapter cannot import the entry as an editable work.
+function fieldValue(source: string, from: number, close: number) {
+  let at = from, literal = true;
+  const atom = /[^#,\s"{}()]+/y;
+  while (at < close) {
+    if (source[at] === '{' || source[at] === '"') at = end(source, at);
+    else {
+      atom.lastIndex = at;
+      if (!atom.test(source)) return;
+      at = atom.lastIndex;
+      literal = literal && /^\d+$/.test(source.slice(from, at));
+    }
+    if (at <= from || at > close) return;
+    const to = at;
+    while (at < close && /\s/.test(source[at]!)) at++;
+    if (source[at] !== '#') return { to, at, literal };
+    literal = false;
+    at++;
+    while (at < close && /\s/.test(source[at]!)) at++;
+  }
+}
+
 function entries(source: string, file: Resource) {
   const result: Entry[] = [];
   const token = /%[^\r\n]*|@([a-z]+)\s*[{(]/gi;
@@ -53,8 +78,12 @@ function entries(source: string, file: Resource) {
     if (!id || id.length > 256 || !citationLabel('\\cite{' + id + '}')) continue;
     const item: Entry = { from: m.index, to, key: id, keyFrom: source.indexOf(id, pos), fields: new Map() };
     if (result.push(item) > limit) throw Error('bibliography limit');
-    if (to - m.index > 65536) continue;
+    if (to - m.index > 65536) {
+      item.opaqueLinks = possibleDependency.test(source.slice(key.lastIndex, to));
+      continue;
+    }
     let at = key.lastIndex;
+    let literalOnly = true;
     while (at < to - 1) {
       while (at < to - 1 && /\s/.test(source[at]!)) at++;
       if (at === to - 1) break;
@@ -62,18 +91,19 @@ function entries(source: string, file: Resource) {
       const name = field.exec(source)?.[1]?.toLowerCase();
       if (!name || item.fields.has(name) || item.fields.size >= 128) break;
       const from = field.lastIndex;
-      if (source[from] === '{' || source[from] === '"') at = end(source, from);
-      else {
-        at = from;
-        while (/\d/.test(source[at] ?? '')) at++;
+      const value = fieldValue(source, from, to - 1);
+      if (!value) break;
+      if (!value.literal) {
+        literalOnly = false;
+        if (dependencyFields.includes(name)) item.opaqueLinks = true;
       }
-      if (at <= from || at >= to) { at = -1; break; }
-      item.fields.set(name, { from, to: at });
-      while (at < to - 1 && /\s/.test(source[at]!)) at++;
+      item.fields.set(name, { from, to: value.to });
+      at = value.at;
       if (source[at] === ',') at++;
       else if (at !== to - 1) break;
     }
-    if (at !== to - 1 || !item.fields.has('title')) continue;
+    if (at !== to - 1 && possibleDependency.test(source.slice(at, to))) item.opaqueLinks = true;
+    if (at !== to - 1 || !literalOnly || !item.fields.has('title')) continue;
     const record = parseReferenceInterchange(source.slice(item.from, to), 'bibtex').records[0];
     if (record && getBibliographicIdentifier(record, 'bibtex') === id &&
         (!record.url || (/^https?:\/\//i.test(record.url) && normalizeExternalHref(record.url)))) {
@@ -254,7 +284,8 @@ export function updateBibliography(db: Changes['databases'][number], changes: Ch
     // BibTeX parents and BibLaTeX related-entry lists may refer to a key
     // declared in another resource. Keep the original delimiter and spacing.
     if (changes.renames.size || changes.deleted.size) {
-      for (const field of ['crossref', 'xref', 'xdata', 'related', 'entryset']) {
+      if (entry.opaqueLinks) throw Error('computed dependency');
+      for (const field of dependencyFields) {
         const span = entry.fields.get(field);
         if (!span) continue;
         const raw = source.slice(span.from, span.to);

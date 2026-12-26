@@ -2361,6 +2361,27 @@ test('LaTeX rename covers split note references, keeps example text and rejects 
   assert.equal(broken.protectedCount, 4);
 });
 
+test('LaTeX bibliography key changes follow literal parents after macros and block computed dependencies', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  for (const relation of ['{p}', 'parentKey', '"p" # suffix']) {
+    const source = '@book{p,title={Parent}}\n@incollection{child,title={A},month=jan,note=prefix # {, vol. 2},crossref=' + relation + '}';
+    const files = [{ name: 'main.tex', source: 'Study.\n\\bibliography{a}\n' }, { name: 'a.bib', source }];
+    const { plan } = importLatexProject(base, files, 'main.tex');
+    const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, plan)!.doc;
+    const records = plan.references!.records;
+    assert.equal(records.length, 1);
+    const update = () => exportLatexProject(projectLatex(doc, [], noteBibliography(records)), doc.childCount - 1, false);
+    assert.deepEqual(update(), files);
+    records[0]!.identifiers[0]!.value = 'parent';
+    if (relation === '{p}') assert.equal(update()[1]!.source, source.replace('{p,', '{parent,').replace('{p}', '{parent}'));
+    else assert.throws(update, LatexError);
+    records.pop();
+    assert.throws(update, LatexError);
+  }
+});
+
 test('LaTeX project record dependencies and OMI recovery protect uncited parents and other libraries', async () => {
   const { importLatexProject, exportLatexProject, linkedDatabases } = await import('../src/editor/latexSource.ts');
   const { newProjectRecord } = await import('../src/editor/latexBibliography.ts');
