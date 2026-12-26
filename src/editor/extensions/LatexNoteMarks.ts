@@ -7,6 +7,8 @@ export const LatexNoteMarks = [displayMath, latexCitation].map(name => Mark.crea
   name,
   inclusive: false,
   excludes: '_',
-  addAttributes() { return { index: { default: 0, rendered: false } }; },
+  addAttributes() { return { index: { default: 0, rendered: false },
+    ...(name === latexCitation && { omiLatexTargets: { default: null, rendered: false, parseHTML: () => null } }),
+  }; },
   renderHTML() { return ['span', { 'data-omi-note-tex': name, dir: 'ltr' }, 0]; },
 }));

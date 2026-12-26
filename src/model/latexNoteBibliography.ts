@@ -1,7 +1,7 @@
 import type { OmiAnnotation, OmiBibliographicRecord, OmiCitation, OmiCitationStyleId } from '../types/omi';
 import { createNoteCitation, type OmiNoteCitation } from './noteCitations';
 import { noteBodyPlainText, noteCitationNode, parseNoteBodyContent, type NoteJsonNode } from './noteRichText';
-import { citationLabel, latexCitation } from './latexNoteContent';
+import { citationLabel, latexCitation, readLatexCitation } from './latexNoteContent';
 
 // Only use the original BibTeX identifier stored by referenceInterchange.
 // In particular an internal OMI ID is never a substitute for a missing key.
@@ -33,8 +33,27 @@ export function nativeCitationSource(citation: OmiNoteCitation, bibliography?: N
   return citationLabel(result) ? result : undefined;
 }
 
-// Resolve only a command we can map back byte for byte. Clusters, package
-// variants and unrecognised locators stay editable as literal TeX marks.
+// Keep package-specific citation commands and their whitespace editable.
+// Bind each known key to a stable ID but never reuse a binding after the
+// author has replaced that key in the note editor.
+export function markedCitationSource(node: NoteJsonNode, library?: NoteBibliography) {
+  const part = node.text && readLatexCitation(node.text);
+  if (!part || part.to !== node.text!.length) return;
+  const bindings = node.marks?.[0]?.attrs?.omiLatexTargets;
+  if (!library || !Array.isArray(bindings)) return part.text;
+  const at = part.text.lastIndexOf('{') + 1;
+  let i = 0;
+  const keys = part.text.slice(at, -1).replace(/[^,\s]+/g, key => {
+    const binding = bindings[i++];
+    if (!binding || binding.key !== key || typeof binding.id !== 'string') return key;
+    const updated = library.keys.get(binding.id);
+    if (!updated) throw Error('unresolved note citation');
+    return updated;
+  });
+  const result = part.text.slice(0, at) + keys + '}';
+  return citationLabel(result) ? result : undefined;
+}
+
 export function linkNoteCitations(notes: OmiAnnotation[], bibliography?: NoteBibliography) {
   if (!bibliography?.keys.size) return;
   const { targets, byId, style, locale } = bibliography;
@@ -55,12 +74,18 @@ export function linkNoteCitations(notes: OmiAnnotation[], bibliography?: NoteBib
             return noteCitationNode(citation, note, [byId.get(target)!], style, locale);
           }
         }
+        const keys = readLatexCitation(node.text)?.keys;
+        if (keys?.some(key => targets.get(key))) {
+          const mark = node.marks[0]!;
+          const omiLatexTargets = keys.map(key => targets.get(key) ? { key, id: targets.get(key) } : null);
+          return { ...node, marks: [{ ...mark, attrs: { ...mark.attrs, omiLatexTargets } }] };
+        }
       }
       return node.content ? { ...node, content: node.content.map(link) } : node;
     }
     const rich = link(doc);
-    if (citations.length) {
-      note.noteCitations = citations;
+    if (citations.length || JSON.stringify(rich) !== note.bodyContent) {
+      if (citations.length) note.noteCitations = citations;
       note.bodyContent = JSON.stringify(rich);
       note.body = noteBodyPlainText(rich);
     }

@@ -1,7 +1,6 @@
 import { validProjectPath, relativePath } from '../model/codeFiles';
 import { sha256HexSync } from '../model/stateDigest';
 import { decodeDataUrl } from '../model/assets';
-import { escapeLatexText } from '../services/latexEscaping';
 import { inspectSvgImage } from '../services/svgImageEditing';
 import { group } from './latexMacros';
 
@@ -120,10 +119,9 @@ export function figure(text: string) {
   return { spec, caption, graphic, end: pos, wrapped: !!wrapper };
 }
 
-export function changeCaption(raw: string, value: string) {
+export function changeCaption(raw: string, text: string) {
   const parsed = figure(raw);
   if (!parsed) throw Error('figure');
-  const text = escapeLatexText(value);
   if (parsed.caption) return raw.slice(0, parsed.caption.from) + text + raw.slice(parsed.caption.to);
   const caption = '\\caption{' + text + '}';
   if (parsed.wrapped) return raw.slice(0, parsed.end) + caption + raw.slice(parsed.end);

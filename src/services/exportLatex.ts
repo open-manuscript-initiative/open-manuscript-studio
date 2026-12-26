@@ -1,3 +1,4 @@
+import { visualWriter } from './latexVisualLinks';
 import { crossIndex, crossReferenceSource, type CrossIndex, type LatexDestination } from '../model/latexCrossReferences';
 import { noteMath } from '../model/latexNoteContent';
 import { bodyCitationSource } from '../model/latexCitations';
@@ -28,9 +29,6 @@ export interface LatexExportResult {
 export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
   manuscript = publicPublicationManuscript(manuscript);
   const context = buildPublicationRenderingContext(manuscript, resolvePublicationProfile(manuscript));
-  const footnotes = publicationFootnotes(manuscript, context.sections);
-  const semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'LaTeX')
-    .filter(loss => loss.code !== 'note-role-projected-as-text' || !footnotes.has(loss.targetId));
   const bibliography = noteBibliography(manuscript.bibliographicRecords, manuscript.citationStyle, manuscript.locale, manuscript.citations);
   const body: string[] = [];
   const destinations: LatexDestination[] = [];
@@ -49,6 +47,9 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
   }
   if (manuscript.crossReferences?.length || manuscript.namedAnchors?.length) scan(context.sections);
   const links = crossIndex(manuscript, destinations);
+  const footnotes = publicationFootnotes(manuscript, context.sections, links);
+  const semanticLosses = publicationSemanticLossDiagnostics(manuscript, 'LaTeX')
+    .filter(loss => loss.code !== 'note-role-projected-as-text' || !footnotes.has(loss.targetId));
   const label = (id: string) => links.keys.has(id) ? '\\label{' + links.keys.get(id) + '}' : '';
 
   if (context.abstract) {
@@ -72,17 +73,19 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
           body.push('\\begin{equation}', visual.source, tag, '\\end{equation}', '');
           continue;
         }
-        if (tag && visual?.kind === 'table') {
+        if (visual?.kind === 'table' && (tag || visual.latexLinks?.length)) {
+          const writer = visualWriter(visual.latexLinks, block.id, links);
           body.push('\\begin{table}[htbp]', '\\begin{tabular}{' + 'l'.repeat(visual.cells[0]!.length) + '}',
-            ...visual.cells.map(row => row.map(escapeLatexText).join(' & ') + ' \\\\'),
-            '\\end{tabular}', '\\caption{' + escapeLatexText(visual.caption ?? '') + '}' + tag, '\\end{table}', '');
+            ...visual.cells.map((row, i) => row.map((value, j) => writer.write(value, i + ':' + j)).join(' & ') + ' \\\\'),
+            '\\end{tabular}', '\\caption{' + writer.write(visual.caption ?? '', 'caption') + '}' + tag, '\\end{table}', '');
           continue;
         }
-        if (tag && visual?.kind === 'image') {
+        if (visual?.kind === 'image' && (tag || visual.latexLinks?.length)) {
+          const writer = visualWriter(visual.latexLinks, block.id, links);
           // A single .tex download has no binary attachments. The project
           // ZIP exporter supplies the real file at this same destination.
           body.push('\\begin{figure}[htbp]', '\\centering\\fbox{' + escapeLatexText(visual.alt) + '}',
-            '\\caption{' + escapeLatexText(visual.caption ?? '') + '}' + tag, '\\end{figure}', '');
+            '\\caption{' + writer.write(visual.caption ?? '', 'caption') + '}' + tag, '\\end{figure}', '');
           continue;
         }
         const runs = block.visual ? [] : extractOmiInlineRuns(block.content, true);
@@ -120,6 +123,7 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
     '\\usepackage{hyperref}',
     '\\usepackage{graphicx}',
     '\\usepackage{amsmath}',
+    ...(body.some(line => /\\[cC]ref\{/.test(line)) ? ['\\usepackage{cleveref}'] : []),
     latexStrikeSupport,
     latexCitationPreview,
     '\\providecommand{\\uline}[1]{\\underline{#1}}',
@@ -146,7 +150,7 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
 
 // A mixed or incomplete note series still uses the disclosed list fallback.
 // Switching only some anchors to TeX counters would corrupt the other labels.
-function publicationFootnotes(manuscript: OmiManuscript, sections: OmiRenderedSection[]) {
+function publicationFootnotes(manuscript: OmiManuscript, sections: OmiRenderedSection[], links: CrossIndex) {
   const result = new Map<string, string>();
   if (!manuscript.annotations.length) return result;
   const notes = new Map(manuscript.annotations.map(note => [note.id, note]));
@@ -173,7 +177,7 @@ function publicationFootnotes(manuscript: OmiManuscript, sections: OmiRenderedSe
     const note = notes.get(anchor.noteId);
     if (!note || result.has(note.id) || note.anchorId !== anchor.anchorId || anchor.kind !== 'footnote' ||
         note.targetBlockId !== anchor.blockId) return new Map<string, string>();
-    const value = writeFootnote(note, bibliography);
+    const value = writeFootnote(note, bibliography, links);
     if (!value) return new Map<string, string>();
     result.set(note.id, value.linked);
   }

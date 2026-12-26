@@ -1,3 +1,4 @@
+import { crossMembers, noteCrossAnchors } from '../model/crossReferences';
 import { isHistoryTransaction } from '@tiptap/pm/history';
 import type { Node } from '@tiptap/pm/model';
 import type { Transaction } from '@tiptap/pm/state';
@@ -10,7 +11,7 @@ export type LinkChanges = ImportedLinks & { removed?: string[] };
 // History replays the original nodes without the initial transaction metadata.
 // Keep semantic data only for those exact nodes, never for copied attributes.
 export class InsertedCrossReferences {
-  private readonly references = new WeakMap<Node, OmiCrossReference>();
+  private readonly references = new WeakMap<Node, OmiCrossReference[]>();
   private readonly labels = new WeakMap<Node, OmiNamedAnchor>();
 
   read(tr: Transaction, manuscript: OmiManuscript): LinkChanges | undefined {
@@ -24,10 +25,19 @@ export class InsertedCrossReferences {
       const label = targets.get(id(node));
       if (label) this.labels.set(node, label);
     });
+    const nested = new Map(manuscript.annotations?.map(note => [note.id, noteCrossAnchors(note)]));
     tr.before.descendants(node => {
-      if (node.type.name !== 'omiCrossReference') return;
-      const item = items.get(node.attrs.crossReferenceId);
-      if (item && item.anchorId === node.attrs.anchorId) this.references.set(node, item);
+      const anchors = node.type.name === 'omiCrossReference' ? crossMembers(node.attrs) :
+        node.type.name === 'omiNote' ? nested.get(node.attrs.noteId) :
+        node.type.name === 'omiVisualBlock' && Array.isArray(node.attrs.omiVisual?.latexLinks) ?
+          node.attrs.omiVisual.latexLinks.flatMap((link: { attrs: Node['attrs'] }) => crossMembers(link.attrs)) : undefined;
+      if (!anchors?.length) return;
+      const found: OmiCrossReference[] = [];
+      for (const anchor of anchors) {
+        const item = items.get(anchor.crossReferenceId);
+        if (item && item.anchorId === anchor.anchorId) found.push(item);
+      }
+      this.references.set(node, found);
     });
     if (inserted) return inserted;
     const after = new Set<string>();
@@ -42,11 +52,11 @@ export class InsertedCrossReferences {
       if (label && !after.has(label.targetId)) changes.removed!.push(label.id);
     });
     tr.doc.descendants(node => {
-      if (node.type.name !== 'omiCrossReference') return;
-      const item = this.references.get(node);
-      const current = item && items.get(item.id);
-      if (item && (!current || current.targetId !== item.targetId || current.displayStyle !== item.displayStyle)) {
-        changes.crossReferences.push(item);
+      for (const item of this.references.get(node) ?? []) {
+        const current = items.get(item.id);
+        if (!current || current.targetId !== item.targetId || current.displayStyle !== item.displayStyle) {
+          changes.crossReferences.push(item);
+        }
       }
       this.references.delete(node);
     });

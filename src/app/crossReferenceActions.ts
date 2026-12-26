@@ -1,3 +1,5 @@
+import { labelKey } from '../model/latexCrossReferences';
+import { renameNamedAnchor } from '../model/namedAnchors';
 import type { LinkChanges } from '../editor/insertedCrossReferences';
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
 import { useStudioStore } from './useStudioStore';
@@ -6,6 +8,7 @@ import {
   collectCrossReferenceTargets,
   removeCrossReferenceAnchorFromSections,
   synchronizeCrossReferenceLabels,
+  synchronizeNoteReferences,
 } from '../model/crossReferences.ts';
 import { getExternalIdentifierValue } from '../model/identity';
 import { stagePendingChanges } from '../model/workingState';
@@ -29,6 +32,26 @@ export interface CrossReferenceUpdateInput {
   targetId?: string;
   targetKind?: OmiCrossReferenceTargetKind;
   displayStyle?: OmiCrossReferenceDisplayStyle;
+}
+
+export function stageRenameLatexLabel(id: string, key: string): boolean {
+  const state = useStudioStore.getState();
+  const { manuscript } = state;
+  const previous = manuscript.namedAnchors ?? [];
+  const target = previous.find(a => a.id === id);
+  if (!target || target.source?.format !== 'latex' || isExplicitAcceptanceMutationBlocked(manuscript.id) ||
+      !labelKey.test(key) || previous.some(a => a.name.toLowerCase() === key.toLowerCase())) return false;
+  const timestamp = new Date().toISOString();
+  const namedAnchors = previous.map(a => a === target ? renameNamedAnchor(a, key, timestamp) : a);
+  const pendingChangeSet = stagePendingChanges(state.pendingChangeSet, {
+    baseRevisionId: manuscript.headRevisionId, summary: 'Renamed LaTeX label',
+    events: [{ operation: 'manuscript.structure.set', targetId: manuscript.id, path: '/namedAnchors',
+      previousValue: previous, nextValue: namedAnchors }],
+    actorAgentId: resolveCurrentActorAgentId(manuscript), timestamp,
+  });
+  useStudioStore.setState({ manuscript: { ...manuscript, namedAnchors, updatedAt: timestamp }, pendingChangeSet });
+  scheduleCrossReferenceCheckpoint();
+  return true;
 }
 
 export function stageCreateCrossReference(
@@ -92,6 +115,7 @@ export function stageCreateCrossReference(
       manuscript: {
         ...state.manuscript,
         crossReferences: nextReferences,
+        annotations: synchronizeNoteReferences(state.manuscript, nextSections, nextReferences),
         sections: nextSections,
         updatedAt: timestamp,
       },
@@ -178,6 +202,7 @@ export function stageUpdateCrossReference(
       manuscript: {
         ...state.manuscript,
         crossReferences: nextReferences,
+        annotations: synchronizeNoteReferences(state.manuscript, nextSections, nextReferences),
         sections: nextSections,
         updatedAt: timestamp,
       },
@@ -245,6 +270,7 @@ export function stageRemoveCrossReference(
       manuscript: {
         ...state.manuscript,
         crossReferences: nextReferences,
+        annotations: synchronizeNoteReferences(state.manuscript, nextSections, nextReferences),
         sections: nextSections,
         updatedAt: timestamp,
       },
@@ -343,7 +369,7 @@ export function reconcileCrossReferencesAfterBlockEdit(inserted?: LinkChanges): 
 
     const timestamp = new Date().toISOString();
     const anchors = collectCrossReferenceAnchors(
-      state.manuscript.sections,
+      state.manuscript.sections, state.manuscript.annotations,
     );
     const anchorMap = new Map(
       anchors.map((anchor) => [anchor.crossReferenceId, anchor]),
@@ -446,6 +472,7 @@ export function reconcileCrossReferencesAfterBlockEdit(inserted?: LinkChanges): 
         ...state.manuscript,
         ...(labelsChanged && { namedAnchors: labels }),
         crossReferences: nextReferences,
+        annotations: synchronizeNoteReferences(state.manuscript, nextSections, nextReferences),
         sections: nextSections,
         updatedAt: timestamp,
       },

@@ -1,3 +1,4 @@
+import { isHistoryTransaction } from '@tiptap/pm/history';
 import { InsertedCrossReferences } from '../editor/insertedCrossReferences';
 import { InsertedReferences } from '../editor/insertedReferences';
 import { InsertedNotes } from '../editor/insertedNotes';
@@ -599,12 +600,12 @@ function BlockEditorComponent({
           : undefined;
         onUpdateRef.current(blockId, serializedContent, snapshot?.document);
         if (changedReferences.has('note')) {
-          reconcileNotesAfterBlockEdit(additions);
+          reconcileNotesAfterBlockEdit(additions, isHistoryTransaction(transaction));
         }
         if (changedReferences.has('citation') || references) {
-          reconcileCitationsAfterBlockEdit(references);
+          reconcileCitationsAfterBlockEdit(references, isHistoryTransaction(transaction));
         }
-        if (changedReferences.has('cross-reference') || crossChanges) {
+        if (changedReferences.has('cross-reference') || changedReferences.has('note') || crossChanges) {
           reconcileCrossReferencesAfterBlockEdit(crossChanges);
         }
         return;

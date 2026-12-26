@@ -1,3 +1,4 @@
+import { referencePattern } from '../model/latexCrossReferences';
 import { tableMergeLayout, parseTableCellContent, tableCellPlainText } from '../model/tableLayout';
 import type { OmiTableBlockData } from '../types/omi';
 import { escapeLatexText } from '../services/latexEscaping';
@@ -167,6 +168,12 @@ function table(text: string, options: TableOptions) {
     if (!align || !/^[lcr]$/.test(align) || column + colSpan > columns.length) throw Error('alignment');
     if (colSpan > 1 || rowSpan > 1) merges.push({ row, column, colSpan, rowSpan });
     if (align !== 'l') styles[row + ':' + column] = { horizontalAlign: align === 'r' ? 'right' : 'center' };
+    // Decode fields with references once, with the final visual block ID.
+    if (referencePattern.test(raw)) {
+      if (rowSpan !== 1 || colSpan !== 1) throw Error('merged reference');
+      cells.push(raw);
+      return;
+    }
     let value = raw;
     if (raw && /[\\{}$%#_^~]/.test(raw)) {
       const node = options.decode(raw);
@@ -203,7 +210,7 @@ function table(text: string, options: TableOptions) {
     ...(Object.keys(styles).length && { cellFormats: styles }),
     ...(Object.keys(rich).length && { cellContent: rich }),
   };
-  const rendered = rows.map(row => row.map(escapeLatexText).join(' & ') + ' \\\\');
+  const rendered = rows.map(row => row.map(value => referencePattern.test(value) ? value : escapeLatexText(value)).join(' & ') + ' \\\\');
   return '\\begin{tabular}{' + columns + '}\n' + rendered.join('\n') + '\n\\end{tabular}' + caption;
 }
 

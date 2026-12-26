@@ -14,6 +14,7 @@ import { useFormattingStore } from '../../../editor/useFormattingEditor';
 import { isExplicitAcceptanceMutationBlocked } from '../../../editor/publicationEditorActivity';
 import { latexZip, readLatexFiles } from '../../../editor/latexFiles';
 import { inspectLatexDraft, type LatexInput, type LatexReview } from '../../../editor/latexDraft';
+import { LatexLinks } from './LatexLinks';
 import { LatexFileEditor } from './LatexFileEditor';
 import { LatexRuntime, AttachmentEditor } from './LatexResources';
 import type { Measured } from '../../../editor/latexObservation';
@@ -124,7 +125,7 @@ function NotePreview({ entry }: { entry: PreviewNote }) {
         return <span className="tex-inner-note" key={i}> [<sup>{label}</sup> {runs(child.content, depth + 1)}]</span>;
       }
       if (child?.type === 'hardBreak') return <br key={i} />;
-      if (child?.type === 'omiCitation' && typeof child.attrs?.label === 'string') return <span key={i}>{child.attrs.label}</span>;
+      if ((child?.type === 'omiCitation' || child?.type === 'omiCrossReference') && typeof child.attrs?.label === 'string') return <span key={i}>{child.attrs.label}</span>;
       if (typeof child?.text !== 'string' || (child.marks && !Array.isArray(child.marks))) return null;
       const kind = child.marks?.[0]?.type;
       if (kind === latexCitation) return <span key={i} title={child.text}>{citationLabel(child.text) ?? child.text}</span>;
@@ -229,12 +230,15 @@ function sourceViewport() {
   };
 }
 
-function Source({ session, id: editorId, lang, close, reload }: Props & { session: Session; reload: () => void }) {
+function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
+  session: Session; reload: (index?: number) => void; panel?: number;
+}) {
   const { base, editor } = session;
   const copy = latexCopy(lang);
   const code = codeEditorCopy(lang);
   const current = useSyncExternalStore(session.subscribe, session.current);
   const [source, update] = useState(base.source);
+  const [linksIndex, showLinks] = useState(panel);
   const [incoming, review] = useState<Incoming>();
   const [result, setResult] = useState<LatexReview>();
   const [failed, fail] = useState<LatexInput>();
@@ -648,12 +652,18 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
       <div hidden={!!incoming || (compact && !fileMenu)}>
         {archives.length > 0 && <div className="tex-help tex-files">{archives.map(({ i, main }, j) => <span key={i}>
           {main ?? j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{main ? copy.originalZip : copy.original}</button>
+          <button type="button" aria-expanded={linksIndex === i} disabled={!current || base.source !== source}
+            onClick={() => { manage(undefined); showLinks(linksIndex === i ? undefined : i); }}>{copy.linksPanel}</button>
           {main && <button type="button" disabled={!current || base.source !== source} onClick={() => {
+            showLinks(undefined);
             try { manage(manager?.index === i ? undefined : { index: i, assets: projectAttachments(base, i), links: linkedPdfFigures(base, i) }); }
             catch { showError(copy.conflict); }
           }}>{copy.assets}</button>}
           <button type="button" disabled={!current || base.source !== source} onClick={() => void saveLinked(i, false)}>{main ? copy.updatedZip : copy.updated}</button>
         </span>)}</div>}
+        {!incoming && linksIndex !== undefined && <LatexLinks key={linksIndex} base={base} index={linksIndex} lang={lang}
+          current={() => session.current() && view.current?.state.doc.toString() === base.source}
+          disabled={!current || busy || base.source !== source} reload={() => reload(linksIndex)} />}
         {!incoming && manager && <AttachmentEditor key={manager.index} assets={manager.assets} lang={lang}
           replace={editAttachment} links={manager.links} disabled={busy || !current || base.source !== source} />}
       </div>
@@ -740,8 +750,9 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
 export default function LatexManuscript(props: Props) {
   const [session, setSession] = useState(() => capture(props.id));
   const [version, bump] = useState(0);
-  function reload() { setSession(capture(props.id)); bump(n => n + 1); }
-  return createPortal(session ? <Source {...props} key={version} session={session} reload={reload} /> :
+  const [panel, setPanel] = useState<number>();
+  function reload(index?: number) { setPanel(index); setSession(capture(props.id)); bump(n => n + 1); }
+  return createPortal(session ? <Source {...props} panel={panel} key={version} session={session} reload={reload} /> :
     <dialog className="omi-tex unavailable" ref={el => { if (el && !el.open) el.showModal(); }} onCancel={props.close}>
       <p>{latexCopy(props.lang).unavailable}</p>
       <button type="button" onClick={props.close}>{codeEditorCopy(props.lang).close}</button>

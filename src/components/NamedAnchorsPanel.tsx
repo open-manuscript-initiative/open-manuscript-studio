@@ -1,3 +1,4 @@
+import { stageRenameLatexLabel } from '../app/crossReferenceActions';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Bookmark, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -70,7 +71,11 @@ export function NamedAnchorsPanel({ onNavigate }: { onNavigate?: () => void }) {
       setMessage(copy.duplicate);
       return;
     }
-    setAnchors(anchors.map((anchor) => anchor.id === anchorId ? renameNamedAnchor(anchor, normalized) : anchor));
+    if (anchors.find(a => a.id === anchorId)?.source?.format === 'latex') {
+      if (!stageRenameLatexLabel(anchorId, normalized)) return setMessage(copy.invalid);
+    } else {
+      setAnchors(anchors.map((anchor) => anchor.id === anchorId ? renameNamedAnchor(anchor, normalized) : anchor));
+    }
     setEditingId(null);
     setEditingName('');
     setMessage(copy.renamed);

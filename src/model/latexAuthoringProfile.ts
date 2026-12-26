@@ -30,7 +30,10 @@ export function readLatexAttachments(value: unknown): Record<string, unknown> | 
 export function invalidLatexNodeFields(node: Record<string, unknown>): string[] {
   const issues: string[] = [];
   if (record(node.attrs)) {
-    const { omiLatexMap, omiLatexAssets } = node.attrs;
+    const { omiLatexMap, omiLatexAssets, omiLatexRecords } = node.attrs;
+    if (omiLatexRecords != null && (node.type !== 'codeBlock' || !Array.isArray(omiLatexRecords) ||
+        omiLatexRecords.length > 2000 || new Set(omiLatexRecords).size !== omiLatexRecords.length ||
+        omiLatexRecords.some(id => typeof id !== 'string' || !/^bib-[0-9a-f]{32}$/.test(id)))) issues.push('omiLatexRecords');
     const map = omiLatexMap == null ? undefined : readLatexMap(omiLatexMap);
     if (omiLatexMap != null && (node.type !== 'codeBlock' || !map)) issues.push('omiLatexMap');
     // Unknown future map versions may carry opaque attachment representations.

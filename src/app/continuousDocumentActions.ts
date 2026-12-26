@@ -1,5 +1,5 @@
 import { isExplicitAcceptanceMutationBlocked } from '../editor/publicationEditorActivity';
-import { synchronizeCrossReferenceLabels } from '../model/crossReferences';
+import { synchronizeCrossReferenceLabels, synchronizeNoteReferences } from '../model/crossReferences';
 import { reconcileContinuousSourceAttributions } from '../model/continuousSourceAttributions';
 import { recordSectionTextChanges } from '../model/proofing';
 import { reduceVolumeWorkingPublication, type prepareVolumeWorkingPublication } from '../editor/volumeWorkingFormatting';
@@ -93,6 +93,7 @@ export function stageContinuousDocumentChange(
         ...manuscriptWithoutLegacyAuthors,
         tombstones: state.manuscript.tombstones ?? [],
         sections: synchronizedSections,
+        annotations: synchronizeNoteReferences(state.manuscript, synchronizedSections, crossReferences),
         ...(sourceAttributionsChanged ? { sourceAttributions } : {}),
         ...(proofing ? { proofing } : {}),
         updatedAt: timestamp,

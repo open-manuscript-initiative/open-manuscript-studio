@@ -1,4 +1,10 @@
 const en = {
+  linksPanel: 'Links and bibliography', label: 'LaTeX label', key: 'New key', rename: 'Rename',
+  database: 'Bibliography file', record: 'Record', newRecord: 'New record', create: 'Create record',
+  recordTitle: 'Record title', remove: 'Delete record', confirmRemove: 'Delete this unused record from the manuscript and updated ZIP?',
+  blockedEdit: 'Check the key, file and references. Keys must be unique. Records in use cannot be deleted.',
+  occurrence: 'Reference', destination: 'Destination', retarget: 'Change destination', noLinks: 'No linked labels or bibliography files.',
+  type: 'Record type', book: 'Book', article: 'Journal article', chapter: 'Book chapter',
   editFile: 'Edit source', undo: 'Undo file edit', redo: 'Redo file edit', revertFile: 'Reset file',
   saveTex: 'Save .tex', saveZip: 'Save ZIP', checking: 'Updating the manuscript preview…',
   draftHint: 'Edit local copies. Applying stores the current files, including unused sources and attachments. Edits clear runtime measurements.',
@@ -51,6 +57,12 @@ const en = {
   error: 'Could not load or save this file.', reload: 'Read manuscript again', source: 'Source', tools: 'PDF and local tools',
 };
 const hu: typeof en = {
+  linksPanel: 'Hivatkozások és bibliográfia', label: 'LaTeX-címke', key: 'Új kulcs', rename: 'Átnevezés',
+  database: 'Bibliográfiai fájl', record: 'Rekord', newRecord: 'Új rekord', create: 'Rekord létrehozása',
+  recordTitle: 'A mű címe', remove: 'Rekord törlése', confirmRemove: 'Törlöd ezt a nem használt rekordot a kéziratból és a frissített ZIP-ből?',
+  blockedEdit: 'Ellenőrizd a kulcsot, a fájlt és a hivatkozásokat. A kulcs legyen egyedi. Használatban lévő rekord nem törölhető.',
+  occurrence: 'Hivatkozás', destination: 'Célpont', retarget: 'Célpont módosítása', noLinks: 'Nincs kapcsolt címke vagy bibliográfiai fájl.',
+  type: 'Rekordtípus', book: 'Könyv', article: 'Folyóiratcikk', chapter: 'Könyvfejezet',
   editFile: 'Forrás szerkesztése', undo: 'Fájlmódosítás visszavonása', redo: 'Fájlmódosítás megismétlése', revertFile: 'Fájl visszaállítása',
   saveTex: '.tex mentése', saveZip: 'ZIP mentése', checking: 'A kézirat előnézete frissül…',
   draftHint: 'Helyi másolatokat szerkesztesz. Alkalmazáskor a jelenlegi fájlok kerülnek a kéziratba, a nem használt forrásokkal és mellékletekkel együtt. A módosítás törli a futáskor mért értékeket.',
@@ -103,6 +115,12 @@ const hu: typeof en = {
   error: 'A fájl megnyitása vagy mentése sikertelen.', reload: 'Kézirat újraolvasása', source: 'Forrás', tools: 'PDF és helyi eszközök',
 };
 const de: typeof en = {
+  linksPanel: 'Verweise und Literatur', label: 'LaTeX-Marke', key: 'Neuer Schlüssel', rename: 'Umbenennen',
+  database: 'Literaturdatei', record: 'Eintrag', newRecord: 'Neuer Eintrag', create: 'Eintrag erstellen',
+  recordTitle: 'Titel des Werkes', remove: 'Eintrag löschen', confirmRemove: 'Diesen ungenutzten Eintrag aus Manuskript und aktualisierter ZIP-Datei löschen?',
+  blockedEdit: 'Schlüssel, Datei und Verweise prüfen. Schlüssel müssen eindeutig sein. Verwendete Einträge können nicht gelöscht werden.',
+  occurrence: 'Verweis', destination: 'Ziel', retarget: 'Ziel ändern', noLinks: 'Keine verknüpften Marken oder Literaturdateien.',
+  type: 'Eintragstyp', book: 'Buch', article: 'Zeitschriftenartikel', chapter: 'Buchkapitel',
   editFile: 'Quelltext bearbeiten', undo: 'Dateiänderung rückgängig machen', redo: 'Dateiänderung wiederholen', revertFile: 'Datei zurücksetzen',
   saveTex: '.tex speichern', saveZip: 'ZIP speichern', checking: 'Manuskriptvorschau wird aktualisiert…',
   draftHint: 'Sie bearbeiten lokale Kopien. Beim Übernehmen werden die aktuellen Dateien einschließlich ungenutzter Quellen und Anhänge gespeichert. Änderungen löschen Messwerte.',

@@ -204,3 +204,12 @@ test('continuous editor can retain immutable event values until checkpoint', () 
   assert.notEqual(descriptor.events[0]?.nextValue, next);
   assert.deepEqual(descriptor.events[0]?.nextValue, next);
 });
+
+test('note and citation removals keep their order across undo and redo before a checkpoint', () => {
+  const events = (['annotation.remove', 'citation.remove', 'annotation.restore', 'citation.restore',
+    'annotation.remove', 'citation.remove', 'annotation.restore', 'citation.restore'] as const)
+    .map(operation => ({ operation, targetId: operation.startsWith('annotation') ? 'note' : 'cite' }));
+  const first = stagePendingChanges(null, { baseRevisionId: 'original', summary: 'Undo and redo', events: events.slice(0, 4) });
+  const next = stagePendingChanges(first, { baseRevisionId: 'original', summary: 'Repeat', events: events.slice(4) });
+  assert.deepEqual(createCheckpointDescriptor(next).events.map(event => event.operation), events.map(event => event.operation));
+});

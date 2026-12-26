@@ -346,6 +346,7 @@ export function stripContinuousAttributes(node: JSONContent): JSONContent {
     delete attrs.omiTabStopsMm;
     delete attrs.omiVisual;
     if (next.type !== 'codeBlock' || typeof attrs.omiLatexAssets !== 'string') delete attrs.omiLatexAssets;
+    if (next.type !== 'codeBlock' || !Array.isArray(attrs.omiLatexRecords)) delete attrs.omiLatexRecords;
     if (next.type !== 'codeBlock' || typeof attrs.omiLatexMap !== 'string') delete attrs.omiLatexMap;
     if (next.type !== 'codeBlock' || typeof attrs.omiSourceName !== 'string') delete attrs.omiSourceName;
     if (next.type !== 'codeBlock' || attrs.omiHideFromPublication !== true) delete attrs.omiHideFromPublication;

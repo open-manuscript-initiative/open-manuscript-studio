@@ -11,6 +11,7 @@ import { getNoteKind, buildNoteNumberMap } from '../model/notes';
 import { nestedFootnote, isFootnoteNumber, maxFootnoteLevels } from '../model/footnoteNumbering';
 import { stageAddNoteCitations } from '../app/noteCitationActions';
 import { stageUpdateNoteRichText } from '../app/noteRichTextActions';
+import { OmiCrossReferenceExtension } from '../editor/extensions/OmiCrossReferenceExtension';
 import { OmiCitationExtension } from '../editor/extensions/OmiCitationExtension';
 import { OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS } from '../editor/extensions/OmiRichTextExtensions';
 import { useFormattingEditor } from '../editor/useFormattingEditor';
@@ -74,6 +75,7 @@ export function NoteBodyEditor({
       StarterKit.configure({ heading: false, horizontalRule: false }),
       ...OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS.filter((extension) => extension.name !== 'omiBlockTypeMenu'),
       OmiCitationExtension,
+      OmiCrossReferenceExtension,
       NestedFootnote,
       ...LatexNoteMarks,
     ],

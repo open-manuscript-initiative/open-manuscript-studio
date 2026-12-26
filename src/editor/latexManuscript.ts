@@ -1,4 +1,6 @@
-import { crossReferenceSource, readCrossReference, type CrossData, type CrossIndex, type ImportedLinks } from '../model/latexCrossReferences';
+import { visualWriter } from '../services/latexVisualLinks';
+import type { VisualLink } from '../model/crossReferences';
+import { crossReferenceSource, referencePattern, type CrossData, type CrossIndex, type ImportedLinks } from '../model/latexCrossReferences';
 import { destination, documentLinks, labelledBody, editableBody } from './latexLabels';
 import { bodyCitationSource, readBodyCitation } from '../model/latexCitations';
 import type { ImportedReferences } from './insertedReferences';
@@ -12,7 +14,7 @@ import { createNoteAnnotation } from '../model/notes';
 import { noteBodyPlainText } from '../model/noteRichText';
 import { fallbackFootnote, writeFootnote } from '../services/latexFootnotes';
 import { notePairs } from './latexNotePairs';
-import { newNoteBatch, readFootnote, type NoteBatch } from './latexFootnotes';
+import { newNoteBatch, readLink, readFootnote, type NoteBatch } from './latexFootnotes';
 import { isPublicPublicationNote } from '../model/publicationAnnotations';
 import { escapeLatexText, escapeLatexUrl, latexTextCommands as commands, latexCitationPreview, latexStrikeSupport } from '../services/latexEscaping';
 import { renderLatexMath } from '../model/equationRendering';
@@ -22,6 +24,7 @@ const header = String.raw`\documentclass[11pt,a4paper]{article}
 ${latexStrikeSupport}
 ${latexCitationPreview}
 \usepackage{hyperref}
+\IfFileExists{cleveref.sty}{\usepackage{cleveref}}{}
 \usepackage{iftex}
 \ifPDFTeX\usepackage[T1]{fontenc}\usepackage{lmodern}\fi
 \newcommand{\OMIkeep}[2]{#2}
@@ -70,7 +73,7 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnot
       const note = child.type.name === 'omiNote' && notes.get(child.attrs.noteId);
       const link = child.marks.find(m => m.type.name === 'omiLink');
       if (note && note.body) {
-        const value = writeFootnote(note, bibliography);
+        const value = writeFootnote(note, bibliography, links);
         visible = value?.linked ?? fallbackFootnote(note);
         if (value !== undefined && note.targetBlockId === node.attrs.omiBlockId && note.anchorId && note.anchorId === child.attrs.anchorId &&
             child.attrs.noteType === 'footnote' && !child.marks.length) external?.push(value);
@@ -107,6 +110,7 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     const kept = new Map<string, Node>();
     let body: string, locked = false;
     const visual = node.attrs.omiVisual;
+    const writer = visualWriter(visual?.latexLinks, node.attrs.omiBlockId, links);
     const level = levels[node.attrs.level - 1];
     let external: string | undefined, compiled: string | undefined;
     if (node.type.name === 'paragraph') {
@@ -130,19 +134,21 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     } else if (node.type.name === 'omiVisualBlock' && (visual?.kind === 'table' || visual?.kind === 'chart') &&
         Array.isArray(visual.cells) && visual.cells[0]?.length && visual.cells[0].length <= 50 &&
         visual.cells.every((row: string[]) => row.length === visual.cells[0].length && row.every(v => typeof v === 'string'))) {
-      const rows = visual.cells.map((row: string[]) => row.map(escapeLatexText).join(' & ') + ' \\\\');
+      const rows = visual.cells.map((row: string[], i: number) => row.map((v, j) => writer.write(v, i + ':' + j)).join(' & ') + ' \\\\');
       body = '\\begin{tabular}{' + 'l'.repeat(visual.cells[0].length) + '}\n' + rows.join('\n') + '\n\\end{tabular}';
-      if (visual.caption) body += '\n\\par ' + escapeLatexText(visual.caption);
+      if (visual.caption) body += '\n\\par ' + writer.write(visual.caption, 'caption');
       locked = !!visual.sourceCodeBlockId;
     } else if (node.type.name === 'omiVisualBlock' && visual?.kind === 'image' && typeof visual.alt === 'string') {
       const ext = visual.mediaType === 'image/svg+xml' ? '.pdf' : visual.mediaType === 'image/jpeg' ? '.jpg' : '.png';
       const file = 'omi-figure-' + (blocks.length + 1) + ext;
       body = '\\begin{figure}[htbp]\n\\centering\n\\IfFileExists{' + file + '}{\\includegraphics[width=\\linewidth]{' +
-        file + '}}{\\fbox{' + escapeLatexText(visual.alt) + '}}\n\\caption{' + escapeLatexText(visual.caption ?? '') + '}\n\\end{figure}';
+        file + '}}{\\fbox{' + escapeLatexText(visual.alt) + '}}\n\\caption{' + writer.write(visual.caption ?? '', 'caption') + '}\n\\end{figure}';
     } else {
       locked = true;
       body = '% OMI ' + node.type.name + ' ' + (visual?.kind ?? '') + ' [preserved]';
     }
+    // Keep stored originals reachable even if a visual anchor was removed.
+    if (!writer.complete()) locked = true;
     const target = !locked && !parsing && destination(node);
     const key = target && links.keys.get(target.id);
     const label = key && target ? { key, kind: target.kind } : undefined;
@@ -201,21 +207,16 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
             // source, but allow a replacement command and destination.
             const wrapper = '\\OMIkeep{' + used + '}{';
             const replacing = token?.[1].type.name === 'omiCrossReference' && text.startsWith(wrapper, offset);
-            const found = readCrossReference(text, offset + (replacing ? wrapper.length : 0), blockId, batch.links);
+            const found = readLink(text, offset + (replacing ? wrapper.length : 0), blockId, batch, replacing ? token[1].attrs : undefined);
             if (found) {
-              if (batch.crossReferences.length >= 2000) throw Error('reference limit');
               if (replacing) {
-                const prior = token[1].attrs;
-                if (!prior.crossReferenceId || !prior.anchorId || text[found.to] !== '}') throw Error('reference slot');
-                found.attrs.crossReferenceId = found.item.id = prior.crossReferenceId;
-                found.attrs.anchorId = found.item.anchorId = prior.anchorId;
+                if (text[found.to] !== '}') throw Error('reference slot');
                 found.to++;
                 used++;
               }
               const anchor = schema.nodes.omiCrossReference.createChecked(found.attrs);
-              if (anchor.attrs.crossReferenceId !== found.item.id || anchor.attrs.anchorId !== found.item.anchorId) throw Error('anchor');
-              batch.crossReferences.push(found.item);
-              batch.links.occurrences.set(found.item.id, found.item);
+              if (anchor.attrs.crossReferenceId !== found.items[0]!.id || anchor.attrs.anchorId !== found.items[0]!.anchorId ||
+                  (found.items.length > 1 && !anchor.attrs.omiLatexMembers)) throw Error('anchor');
               result.push(anchor);
               offset = found.to;
               continue;
@@ -241,7 +242,7 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
         if (pending && !marks.length && schema.nodes.omiNote && text.startsWith('\\footnote', offset)) {
           let arg;
           try {
-            arg = readFootnote(text, offset, pending.batch, value => {
+            arg = readFootnote(text, offset, pending.batch, pending.blockId, value => {
               const fragment = parseInline(value, schema, new Map(), block);
               if (!fragment.content.every(isNoteText)) throw new LatexError(block);
               return fragment.content.map(run => run.toJSON());
@@ -376,7 +377,30 @@ function plain(text: string, block: number) {
   return result;
 }
 
-function readStructure(source: string, schema: Schema, block: number, original?: Block) {
+export function visualReader(id: string, block: number, batch?: NoteBatch, previous?: VisualLink[]) {
+  const slots: VisualLink[] = [];
+  function read(text: string, field: string) {
+    const prior = previous?.filter(slot => slot.field === field) ?? [];
+    if (!referencePattern.test(text) && !prior.length) return plain(text, block);
+    const tokens = /\\(?:ref|eqref|autoref|nameref|[cC]ref)\b|\\./g;
+    let token, at = 0, result = '', count = 0;
+    while ((token = tokens.exec(text))) {
+      if (token[0].length === 2) continue;
+      const link = batch && readLink(text, token.index, id, batch, prior[count++]?.attrs);
+      if (!link) throw new LatexError(block);
+      result += plain(text.slice(at, token.index), block);
+      const label = '[' + link.attrs.label + ']';
+      slots.push({ field, from: result.length, text: label, attrs: link.attrs });
+      result += label;
+      tokens.lastIndex = at = link.to;
+    }
+    if (count < prior.length) throw new LatexError(block);
+    return result + plain(text.slice(at), block);
+  }
+  return { read, metadata: () => slots.length ? { latexLinks: slots } : {} };
+}
+
+function readStructure(source: string, schema: Schema, block: number, original?: Block, batch?: NoteBatch) {
   const node = original?.node;
   const id = node?.attrs.omiBlockId || crypto.randomUUID();
   const attrs = node?.attrs ?? { omiBlockId: id, omiAnchorId: id };
@@ -388,12 +412,13 @@ function readStructure(source: string, schema: Schema, block: number, original?:
     if (code.includes('\\end{verbatim}') || code.includes('\0')) throw new LatexError(block);
     return schema.nodes.codeBlock!.createChecked(attrs, code.length ? schema.text(code) : [], node?.marks);
   }
+  const reader = visualReader(id, block, batch, visual?.latexLinks);
   if (visual?.kind === 'image' && original) {
     const prefix = original.body.slice(0, original.body.indexOf('\n\\caption{')) + '\n\\caption{';
     const end = '}\n\\end{figure}';
     if (!source.startsWith(prefix) || !source.endsWith(end)) throw new LatexError(block);
-    const caption = plain(source.slice(prefix.length, -end.length), block);
-    return schema.nodes.omiVisualBlock!.createChecked({ ...attrs, omiVisual: { ...visual, caption } });
+    const caption = reader.read(source.slice(prefix.length, -end.length), 'caption');
+    return schema.nodes.omiVisualBlock!.createChecked({ ...attrs, omiVisual: { ...visual, caption, ...reader.metadata() } });
   }
   const columns = /^\\begin\{tabular\}\{([lrc]{1,50})\}$/.exec(begin ?? '')?.[1];
   if (columns && (!node || (visual?.kind === 'table' || visual?.kind === 'chart') &&
@@ -409,11 +434,11 @@ function readStructure(source: string, schema: Schema, block: number, original?:
         const value = visual?.cells[i][j];
         if (typeof value === 'string' && escapeLatexText(value) === field) return value;
         if (visual?.cellContent?.[i + ':' + j] || visual?.cellMerges?.length) throw new LatexError(block);
-        return plain(field, block);
+        return reader.read(field, i + ':' + j);
       });
     });
     return schema.nodes.omiVisualBlock!.createChecked({ ...attrs, omiBlockType: visual?.kind ?? 'table',
-      omiVisual: { kind: 'table', ...visual, cells, ...(caption && { caption: plain(caption.slice(5), block) }) } });
+      omiVisual: { kind: 'table', ...visual, cells, ...(caption && { caption: reader.read(caption.slice(5), 'caption') }), ...reader.metadata() } });
   }
   return readNested(source, schema, block, attrs, node);
 }
@@ -421,7 +446,7 @@ function readStructure(source: string, schema: Schema, block: number, original?:
 export function decodeLatex(source: string, schema: Schema, block: number, original?: Block, batch?: NoteBatch): Node {
   const node = original?.node;
   if (original?.locked) throw new LatexError(block);
-  if (source.startsWith('\\begin{')) return readStructure(source, schema, block, original);
+  if (source.startsWith('\\begin{')) return readStructure(source, schema, block, original, batch);
   const id = node?.attrs.omiBlockId || crypto.randomUUID();
   const attrs = { omiBlockId: id, omiAnchorId: id };
   if (source.startsWith('\\[') && source.endsWith('\\]')) {

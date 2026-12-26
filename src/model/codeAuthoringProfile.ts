@@ -34,7 +34,7 @@ export function invalidCodeAuthoringFields(state: Pick<OmiManuscriptState, 'sect
       if (data.kind === 'chart' && data.functionPlot !== undefined && !validPlotCells(data.functionPlot, data.cells)) issues.push('functionPlot');
     }
     // Existing serialized Tiptap JSON is an interim adapter, not an AST.
-    if (typeof block.content !== 'string' || !/omiSourceName|omiHideFromPublication|omiLatexMap|omiLatexAssets|omiInlineMath/.test(block.content)) continue;
+    if (typeof block.content !== 'string' || !/omiSourceName|omiHideFromPublication|omiLatexMap|omiLatexRecords|omiLatexAssets|omiInlineMath/.test(block.content)) continue;
     let root: unknown;
     try { root = JSON.parse(block.content); } catch { continue; } // legacy plain text
     const queue = [root];

@@ -41,6 +41,36 @@ import type {
 const CITATION_CHECKPOINT_DELAY_MS = 2500;
 let citationCheckpointTimer: ReturnType<typeof setTimeout> | null = null;
 
+export function canRemoveProjectRecord(manuscript: OmiManuscript, id: string) {
+  return !manuscript.citations.some(c => c.target === id) &&
+    !manuscript.annotations.some(note => note.noteCitations?.some(c => c.target === id) ||
+      (note.bodyContent?.includes('omiLatexTargets') && note.bodyContent.includes(JSON.stringify(id)))) &&
+    !manuscript.sourceAttributions?.some(a => a.targetBibliographicRecordId === id) &&
+    !manuscript.bibliographyAdditionalRecordIds?.includes(id);
+}
+
+// Call after replaying the proposed file change. That also checks literal
+// references in protected regions which have no editable citation anchor.
+export function stageRemoveProjectRecord(id: string): boolean {
+  const state = useStudioStore.getState();
+  const { manuscript } = state;
+  const records = manuscript.bibliographicRecords ?? [];
+  const previous = records.find(r => r.id === id);
+  if (!previous || !id.startsWith('bib-') || isExplicitAcceptanceMutationBlocked(manuscript.id) ||
+      !canRemoveProjectRecord(manuscript, id)) return false;
+  const timestamp = new Date().toISOString();
+  const bibliographicRecords = records.filter(record => record.id !== id);
+  const pendingChangeSet = stagePendingChanges(state.pendingChangeSet, {
+    baseRevisionId: manuscript.headRevisionId, summary: 'Removed an unused project bibliography record',
+    events: [{ operation: 'bibliographic.record.remove' as never, targetId: id,
+      path: '/bibliographicRecords/' + id, previousValue: previous }],
+    actorAgentId: resolveCurrentActorAgentId(manuscript), timestamp,
+  });
+  useStudioStore.setState({ manuscript: { ...manuscript, bibliographicRecords, updatedAt: timestamp }, pendingChangeSet });
+  scheduleCitationCheckpoint();
+  return true;
+}
+
 export function stageAddBibliographicRecord(
   record: OmiBibliographicRecord,
 ): boolean {
@@ -843,7 +873,7 @@ export function stageRemoveCitationCluster(clusterId: string): boolean {
  * citation occurrences attached to that marker while shared bibliographic
  * records remain reusable in the manuscript reference library.
  */
-export function reconcileCitationsAfterBlockEdit(inserted?: ImportedReferences): void {
+export function reconcileCitationsAfterBlockEdit(inserted?: ImportedReferences, restoring = false): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
@@ -946,7 +976,8 @@ export function reconcileCitationsAfterBlockEdit(inserted?: ImportedReferences):
       ...groups.flatMap(({ cluster, citations }) => [{
         operation: 'citation.cluster.create' as never, targetId: cluster.id, path: '/citationClusters/-', nextValue: cluster,
       }, ...citations.map(citation => ({
-        operation: 'citation.create' as never, targetId: citation.id, path: '/citations/-', nextValue: citation,
+        operation: restoring ? 'citation.restore' as const : 'citation.create' as never,
+        targetId: citation.id, path: '/citations/-', nextValue: citation,
       }))]),
       ...removed.map((citation) => ({
         operation: 'citation.remove' as const,

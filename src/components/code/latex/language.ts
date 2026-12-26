@@ -1,3 +1,5 @@
+import { maskTex } from '../../../model/latexMask';
+export { maskTex };
 import type { SymbolRequest, WebOptions } from '../checks/symbols';
 import { fits, withinBudget } from '../checks/project';
 import { hitLimit, type Location, type SearchReport } from '../../../model/projectSearch';
@@ -5,7 +7,7 @@ import { localPath, relativePath } from '../../../model/codeFiles';
 
 const commands = `documentclass usepackage RequirePackage input include includeonly begin end title author date maketitle
 tableofcontents part chapter section subsection subsubsection paragraph subparagraph appendix item emph textbf textit
-texttt textsc underline footnote url href label ref eqref pageref autoref cref cite citep citet parencite textcite
+texttt textsc underline footnote url href label ref eqref pageref autoref nameref cref Cref cite citep citet parencite textcite
 bibliography bibliographystyle addbibresource printbibliography bibitem includegraphics caption centering hline multicolumn
 newcommand renewcommand providecommand newenvironment renewenvironment def gdef DeclareMathOperator newtheorem
 DeclareRobustCommand NewDocumentCommand RenewDocumentCommand ProvideDocumentCommand DeclareDocumentCommand
@@ -18,18 +20,11 @@ figure table tabular tabularx longtable minipage verbatim equation equation* ali
 matrix pmatrix bmatrix array theorem proof tikzpicture axis thebibliography`.split(/\s+/);
 const packages = 'amsmath amssymb amsthm mathtools babel fontenc inputenc fontspec graphicx geometry hyperref xcolor microtype booktabs longtable tabularx cleveref biblatex natbib tikz pgfplots listings fancyhdr enumitem'.split(' ');
 const groups: Record<string, string> = {
-  ref: 'ref', eqref: 'ref', pageref: 'ref', cref: 'ref', autoref: 'ref',
+  ref: 'ref', eqref: 'ref', pageref: 'ref', cref: 'ref', Cref: 'ref', nameref: 'ref', autoref: 'ref',
   cite: 'cite', citep: 'cite', citet: 'cite', parencite: 'cite', textcite: 'cite',
   begin: 'env', end: 'env', input: 'tex', include: 'tex', usepackage: 'sty',
   documentclass: 'cls', bibliography: 'bib', addbibresource: 'bib',
 };
-
-export function maskTex(source: string) {
-  // Retain offsets in UTF-16. A doubled slash is a command, so the next
-  // percent still introduces a comment.
-  return source.replace(/\\begin\{(verbatim\*?|lstlisting|minted)\}[\s\S]*?(?:\\end\{\1\}|$)|\\verb\*?([^\sA-Za-z])[^\n]*?(?:\2|(?=\n|$))|\\[\\%{}]|%[^\n]*/g,
-    text => text.replace(/[^\n]/g, ' '));
-}
 
 export function latexIssues(source: string) {
   const stack: { name: string; from: number }[] = [];

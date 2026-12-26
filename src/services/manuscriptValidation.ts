@@ -143,7 +143,7 @@ function anchors(source: OmiManuscript): ValidationCheckOutput {
   for (const anchor of citationAnchors) {
     if (!citationMap.has(anchor.citationId)) findings.push({ code: 'invalid-citation-anchor', severity: 'error', path: '', targetId: anchor.targetBlockId });
   }
-  const xrefAnchors = collectCrossReferenceAnchors(flatSource.sections);
+  const xrefAnchors = collectCrossReferenceAnchors(flatSource.sections, source.annotations);
   const targets = collectCrossReferenceTargets(flatSource);
   (source.crossReferences ?? []).forEach((xref, index) => {
     const matches = xrefAnchors.filter((anchor) => anchor.crossReferenceId === xref.id);
