@@ -1,3 +1,4 @@
+import { linkNoteCitations, type NoteBibliography } from '../model/latexNoteBibliography';
 import { privateLatexSource } from '../../scripts/code-tools/privateArchive.mjs';
 import { Fragment, type Mark, type Node, type Schema } from '@tiptap/pm/model';
 import { closeHistory } from '@tiptap/pm/history';
@@ -6,14 +7,16 @@ import type { OmiAnnotation } from '../types/omi';
 import { createNoteAnnotation } from '../model/notes';
 import { noteBodyPlainText } from '../model/noteRichText';
 import { fallbackFootnote, writeFootnote } from '../services/latexFootnotes';
+import { notePairs } from './latexNotePairs';
 import { newNoteBatch, readFootnote, type NoteBatch } from './latexFootnotes';
 import { isPublicPublicationNote } from '../model/publicationAnnotations';
-import { escapeLatexText, escapeLatexUrl, latexTextCommands as commands, latexStrikeSupport } from '../services/latexEscaping';
+import { escapeLatexText, escapeLatexUrl, latexTextCommands as commands, latexCitationPreview, latexStrikeSupport } from '../services/latexEscaping';
 import { renderLatexMath } from '../model/equationRendering';
 
 const header = String.raw`\documentclass[11pt,a4paper]{article}
 \usepackage{amsmath,amssymb,graphicx}
 ${latexStrikeSupport}
+${latexCitationPreview}
 \usepackage{hyperref}
 \usepackage{iftex}
 \ifPDFTeX\usepackage[T1]{fontenc}\usepackage{lmodern}\fi
@@ -25,7 +28,7 @@ const levels = ['section', 'subsection', 'subsubsection', 'paragraph', 'subparag
 const escapes = new Map([...'\\#$%&_{}~^'].map(c => [escapeLatexText(c), c]));
 const limit = 2 * 1024 * 1024;
 type Block = { node: Node; pos: number; body: string; external?: string; compiled?: string; locked: boolean; kept: Map<string, Node> };
-export type Projection = { doc: Node; source: string; blocks: Block[]; notes: Map<string, OmiAnnotation> };
+export type Projection = { doc: Node; source: string; blocks: Block[]; bibliography?: NoteBibliography; notes: Map<string, OmiAnnotation> };
 export type Change = { pos: number; original?: Node; nodes: Node[] };
 export type Plan = { changes: Change[]; visual: boolean; notes?: OmiAnnotation[] };
 export class LatexError extends Error {
@@ -47,7 +50,7 @@ function markedText(child: Node) {
   return value;
 }
 
-function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnotation>, external?: { original: string; linked: string }[]) {
+function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnotation>, external?: { original: string; linked: string }[], bibliography?: NoteBibliography) {
   let text = '';
   node.forEach(child => {
     const start = text.length;
@@ -63,7 +66,7 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnot
       const note = child.type.name === 'omiNote' && notes.get(child.attrs.noteId);
       const link = child.marks.find(m => m.type.name === 'omiLink');
       if (note && note.body) {
-        const value = writeFootnote(note);
+        const value = writeFootnote(note, bibliography);
         visible = value?.linked ?? fallbackFootnote(note);
         if (value !== undefined && note.targetBlockId === node.attrs.omiBlockId && note.anchorId && note.anchorId === child.attrs.anchorId &&
             child.attrs.noteType === 'footnote' && !child.marks.length) external?.push(value);
@@ -82,7 +85,7 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnot
   return text;
 }
 
-export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = []): Projection {
+export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = [], bibliography?: NoteBibliography): Projection {
   const notes = new Map(annotations.filter(isPublicPublicationNote).map(note => [note.id, note]));
   const blocks: Block[] = [];
   let source = header;
@@ -94,7 +97,7 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     let external: string | undefined, compiled: string | undefined;
     if (node.type.name === 'paragraph') {
       const parts: { original: string; linked: string }[] = [];
-      body = inline(node, kept, notes, parts);
+      body = inline(node, kept, notes, parts, bibliography);
       // A single unsupported or private anchor blocks external writeback.
       if (kept.size && parts.length === node.childCount) {
         external = parts.map(part => part.original).join('');
@@ -130,7 +133,7 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     source += '% OMI:' + blocks.length + '\n' + body + '\n\n';
     if (source.length > limit || blocks.length > 10000) throw new LatexError(blocks.length);
   });
-  return { doc, source: source + footer, blocks, notes };
+  return { doc, source: source + footer, blocks, notes, bibliography };
 }
 
 // Parse a small reversible grammar. Never interpret TeX as HTML or run
@@ -182,7 +185,7 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
               return fragment.content.map(run => run.toJSON());
             });
           } catch { throw new LatexError(block); }
-          const rich = { type: 'doc', content: [{ type: 'paragraph', content: arg.content }] };
+          const rich = { type: 'doc', content: arg.paragraphs };
           const body = noteBodyPlainText(rich);
           if (!body) throw new LatexError(block);
           const id = 'note-' + crypto.randomUUID(), anchorId = 'note-anchor-' + crypto.randomUUID();
@@ -380,29 +383,51 @@ export function decodeLatex(source: string, schema: Schema, block: number, origi
     ...(head && { level, omiSectionId: section, omiAnchorId: section }) }, content, node?.marks);
 }
 
+// A blank line inside an argument belongs to the note, including inside
+// the second argument of a protected \OMIkeep in a linked manuscript.
+function paragraphRanges(source: string) {
+  const ranges = [];
+  let from = 0, depth = 0;
+  for (const match of source.matchAll(/\\.|[{}]|\n[ \t]*\n+/g)) {
+    if (match[0] === '{') depth++;
+    else if (match[0] === '}') depth--;
+    else if (match[0][0] === '\n' && !depth) {
+      ranges.push({ from, to: match.index });
+      from = match.index + match[0].length;
+    }
+  }
+  ranges.push({ from, to: source.length });
+  return ranges;
+}
+
 function splitBody(source: string) {
-  return source.split(/\n[ \t]*\n+/).map(item => item.trim()).filter(Boolean);
+  return paragraphRanges(source).map(({ from, to }) => source.slice(from, to).trim()).filter(Boolean);
 }
 
 export function planLatex(base: Projection, source: string): Plan {
   if (source.length > limit + footer.length || !source.startsWith(header) || !source.endsWith(footer)) throw new LatexError(0);
   const body = source.slice(header.length, -footer.length);
   if (source === base.source) return { changes: [], visual: false };
-  const markers = [];
+  const markers: RegExpExecArray[] = [];
   for (const match of body.matchAll(/^% OMI:(\d+)\n/gm)) {
     if (markers.push(match) > base.blocks.length) throw new LatexError(0);
   }
   if (markers.length !== base.blocks.length || markers[0]?.index !== 0) throw new LatexError(0);
+  const regions = markers.map((marker, i) => {
+    const from = marker.index + marker[0].length;
+    let to = markers[i + 1]?.index ?? body.length;
+    while (to > from && body[to - 1] === '\n') to--;
+    return { from, to };
+  });
+  const paired = notePairs(body, regions);
   const changes: Change[] = [];
   const batch = newNoteBatch();
   let count = base.blocks.length;
   for (const [i, block] of base.blocks.entries()) {
     const marker = markers[i]!;
     if (marker[1] !== String(i + 1)) throw new LatexError(i + 1);
-    let end = markers[i + 1]?.index ?? body.length;
-    const start = marker.index + marker[0].length;
-    while (end > start && body[end - 1] === '\n') end--;
-    const raw = body.slice(start, end);
+    const { from, to } = regions[i]!;
+    const raw = paired.get(from)?.raw.trim() ?? body.slice(from, to);
     if (raw === block.body) continue;
     if (raw.startsWith(block.body + '\n\n') && block.body.startsWith('\\begin{')) {
       const parts = splitBody(raw.slice(block.body.length));
@@ -417,7 +442,7 @@ export function planLatex(base: Projection, source: string): Plan {
       if (!replacement.eq(block.node)) changes.push({ pos: block.pos, original: block.node, nodes: [replacement] });
       continue;
     }
-    const parts = raw.split(/\n[ \t]*\n+/);
+    const parts = paragraphRanges(raw).map(range => raw.slice(range.from, range.to));
     count += parts.length - 1;
     if (count > 10000) throw new LatexError(i + 1);
     const first = parts.shift()!;
@@ -425,6 +450,7 @@ export function planLatex(base: Projection, source: string): Plan {
     for (const part of parts) if (part.trim()) nodes.push(decodeLatex(part.trim(), base.doc.type.schema, i + 1, undefined, batch));
     if (nodes.length > 1 || !nodes[0]!.eq(block.node)) changes.push({ pos: block.pos, original: block.node, nodes });
   }
+  linkNoteCitations(batch.notes, base.bibliography);
   return { changes, notes: batch.notes, visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
 }
 

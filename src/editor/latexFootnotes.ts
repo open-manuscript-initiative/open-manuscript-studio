@@ -1,3 +1,4 @@
+import { displayMath, inlineMath, latexCitation, noteMath, readLatexCitation } from '../model/latexNoteContent';
 import { group } from './latexMacros';
 import { isFootnoteNumber, nestedFootnote, maxFootnoteLevels } from '../model/footnoteNumbering';
 import type { NoteJsonNode } from '../model/noteRichText';
@@ -10,6 +11,7 @@ export type NoteBatch = ReturnType<typeof newNoteBatch>;
 // Reuse the manuscript's inline parser for text between children. A command
 // inside a mark or a malformed child rejects the whole paragraph.
 export function readFootnote(source: string, from: number, batch: NoteBatch, runs: (value: string) => NoteJsonNode[]) {
+  let index = 0;
   function read(text: string, offset: number, level: number) {
     if (level > maxFootnoteLevels || ++batch.count > maxNotes) throw Error('note limit');
     const start = /\\footnote\s*(?:\[\s*([0-9]{1,10})\s*\])?/y;
@@ -22,31 +24,65 @@ export function readFootnote(source: string, from: number, batch: NoteBatch, run
     const argument = group(text, start.lastIndex);
     const { value, to } = level === 1 && argument.value.includes('\\footnotemark[')
       ? readDeferred(text, argument) : argument;
-    if (!value.trim() || value.length > maxBody || /\n\s*\n/.test(value)) throw Error('body');
-    const content: NoteJsonNode[] = [];
+    if (!value.trim() || value.length > maxBody) throw Error('body');
+    const paragraphs: NoteJsonNode[] = [];
+    let content: NoteJsonNode[] = [];
     let cursor = 0;
     function append(until: number) {
       if (cursor < until) for (const run of runs(value.slice(cursor, until))) content.push(run);
     }
-    const token = /\\footnote(?![\p{L}@])|\\./gu;
+    function paragraph() {
+      if (!content.length || content.at(-1)?.type === 'hardBreak') throw Error('empty paragraph');
+      if (level > 1) content.push({ type: 'hardBreak' });
+      else {
+        paragraphs.push({ type: 'paragraph', content });
+        content = [];
+      }
+    }
+    const token = /\\(?:footnote|par|citep?|citet|textcite|parencite|autocite)(?![\p{L}@])|\\[([]|\${1,2}|\n[ \t]*\n+|\\./gu;
     let next;
     while ((next = token.exec(value))) {
-      if (next[0] !== '\\footnote') continue;
+      const command = next[0];
+      if (command.length === 2 && command[0] === '\\' && !['\\(', '\\['].includes(command)) continue;
       append(next.index);
-      const child = read(value, next.index, level + 1);
-      content.push({ type: nestedFootnote, attrs: { number: child.number ?? null }, content: child.content });
-      token.lastIndex = cursor = child.to;
+      if (command === '\\footnote') {
+        const child = read(value, next.index, level + 1);
+        content.push({ type: nestedFootnote, attrs: { number: child.number ?? null }, content: child.content });
+        token.lastIndex = child.to;
+      } else if (command === '\\par' || command[0] === '\n') {
+        paragraph();
+        while (/\s/.test(value[token.lastIndex] ?? '')) token.lastIndex++;
+      } else {
+        if (index >= 256) throw Error('inline limit');
+        if (command === '\\(' || command === '\\[' || command[0] === '$') {
+          const display = command === '\\[' || command === '$$';
+          const end = command === '\\(' ? '\\)' : command === '\\[' ? '\\]' : command;
+          const stop = value.indexOf(end, token.lastIndex);
+          if (stop < 0) throw Error('math');
+          const math = value.slice(token.lastIndex, stop).replace(/\n/g, ' ');
+          if (!noteMath(math, display)) throw Error('math');
+          content.push({ type: 'text', text: math, marks: [{ type: display ? displayMath : inlineMath, attrs: { index: index++ } }] });
+          token.lastIndex = stop + end.length;
+        } else {
+          const citation = readLatexCitation(value, next.index);
+          if (!citation) throw Error('citation');
+          content.push({ type: 'text', text: citation.text, marks: [{ type: latexCitation, attrs: { index: index++ } }] });
+          token.lastIndex = citation.to;
+        }
+      }
+      cursor = token.lastIndex;
     }
     append(value.length);
-    if (!content.length) throw Error('empty note');
-    return { number, label, content, to };
+    if (!content.length || content.at(-1)?.type === 'hardBreak') throw Error('empty note');
+    if (level === 1) paragraph();
+    return { number, label, content, paragraphs, to };
   }
   return read(source, from, 1);
 }
 
 // Invert only the adjacent, ordered pairs emitted by the publication writer.
 // Never evaluate counter expressions or guess which distant text a mark owns.
-function readDeferred(text: string, root: { value: string; to: number }) {
+export function readDeferred(text: string, root: { value: string; to: number }) {
   let to = root.to, automatic = 0, count = 1;
   function expand(value: string, level: number): string {
     if (level > maxFootnoteLevels || value.length > maxBody * 4) throw Error('note limit');

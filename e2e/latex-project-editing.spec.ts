@@ -147,6 +147,66 @@ test('LaTeX footnotes survive undo, redo, rich editing and updated source downlo
   }
 });
 
+test('LaTeX split notes retain two paragraphs, editable citation keys and inserted math in the updated file', async ({ page }) => {
+  const { dialog, manuscript, button, input, preview, apply } = await open(page);
+  const original = 'Body\\footnotemark[15].\r\n\r\nOther text.\r\n\r\n\\footnotetext[15]{Intro \\(x^2\\).\r\n\r\nSee \\cite[42]{work_a}.}\r\n';
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(preview.locator('.tex-notes')).toContainText('See [work_a, 42].');
+  await expect(preview.locator('.tex-notes math')).toHaveCount(1);
+  await apply.click();
+  const anchor = manuscript.locator('[data-omi-note]');
+  await expect(anchor).toHaveCount(1);
+  await anchor.click();
+  const editor = page.locator('.omi-note-rich-editor:visible').first();
+  await expect(editor.locator('p')).toHaveCount(2);
+  const key = editor.locator('[data-omi-note-tex="omiLatexCitation"]');
+  await expect(key).toHaveText('\\cite[42]{work_a}');
+  // Mark boundaries can be extra left-arrow stops in Chromium. Select
+  // the precise character as a user would with the mouse.
+  await editor.focus();
+  await key.evaluate(element => {
+    const text = element.firstChild!;
+    const start = text.textContent!.indexOf('work_a') + 'work_'.length;
+    document.getSelection()!.setBaseAndExtent(text, start, text, start + 1);
+  });
+  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe('a');
+  await page.keyboard.insertText('b');
+  await expect(key).toHaveText('\\cite[42]{work_b}');
+  // Check that Chromium has actually moved the caret out of the
+  // citation before starting a new paragraph.
+  await editor.press('Control+End');
+  await expect.poll(() => editor.evaluate(element => {
+    const selection = document.getSelection();
+    if (!selection?.anchorNode || !element.contains(selection.anchorNode)) return null;
+    const tail = document.createRange();
+    tail.selectNodeContents(element);
+    tail.setStart(selection.anchorNode, selection.anchorOffset);
+    return tail.toString();
+  })).toBe('');
+  await page.keyboard.press('Enter');
+  await expect(editor.locator('p')).toHaveText(['Intro x^2.', 'See \\cite[42]{work_b}.', '']);
+  await page.keyboard.insertText('Sum ');
+  await expect(editor.locator('p').last()).toHaveText('Sum');
+  const controls = page.locator('.omi-note-tex:visible').first();
+  await controls.locator('summary').click();
+  const insert = controls.getByRole('button', { name: 'Insert' });
+  await controls.locator('input').fill('\\[\\input{file}\\]');
+  await expect(insert).toBeDisabled();
+  await controls.locator('input').fill('\\[a+b\\]');
+  await insert.click();
+  await expect(editor.locator('[data-omi-note-tex="omiNoteDisplayMath"]')).toHaveText('a+b');
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('.tex-notes math')).toHaveCount(2);
+  await expect(dialog.locator('.tex-notes')).toContainText('See [work_b, 42].');
+  const download = page.waitForEvent('download');
+  page.once('dialog', confirm => confirm.accept());
+  await button('Updated .tex').click();
+  expect(await readFile(await (await download).path(), 'utf8')).toBe(
+    original.replace('work_a}.}', 'work_b}.\r\n\r\nSum \\[a+b\\]}'));
+});
+
 test('LaTeX fixed and nested footnotes can be renumbered and edited after undo and redo', async ({ page }) => {
   const { dialog, manuscript, button, input, preview, apply } = await open(page);
   const original = 'A\\footnote[42]{Outer\\footnote[7]{\\textit{Inner}} end} B\\footnote{Next}.\r\n';

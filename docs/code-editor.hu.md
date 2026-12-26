@@ -1281,7 +1281,31 @@ A példában az első jegyzet az 1-es számot kapja. A 42 kézzel megadott szám
 
 **PDF készítése.** A közvetlenül egymásba írt `\footnote` parancsoknál egyes LaTeX-dokumentumokban csak a belső szám látszik. A kapcsolt PDF-hez előbb alkalmazd a módosításokat, majd nyisd meg ismét a LaTeX-nézetet. A Stúdió a belső jeleket a helyükön hagyja, és a hozzájuk tartozó szövegeket a külső jegyzet után adja át a fordítónak. A különálló LaTeX-kiadványexport is ezt használja, ha a teljes jegyzetsor egyértelműen kapcsolt, támogatott lábjegyzetekből áll. Vegyes vagy hiányos jegyzetsornál figyelmeztetés mellett megmarad a jegyzetlista. Külső projekt frissítésekor az eredeti beágyazás és a projekt saját tördelési szabályai maradnak érvényben.
 
-**Korlátok.** A külső jegyzettel együtt legfeljebb nyolc szint, egy jegyzeten belül egy bekezdés és egyszerű kiemelések használhatók. Egy beolvasás legfeljebb 2000 jegyzetet kezel, a belsőket is beleszámítva. A külső jegyzet szövege a belső parancsokkal együtt legfeljebb 16 384 karakter lehet. A Stúdió visszaolvassa az általa írt, közvetlenül összetartozó `\footnotemark` és `\footnotetext` párokat. A távoli vagy nem egyértelmű párok, a számításból származó jelölők és az összetett jegyzettartalmak az eredeti forrásban maradhatnak. Hiányzó, privát vagy nem egyértelműen visszaírható jegyzet esetén a frissített fájl exportja megáll.
+#### Külön elhelyezett jel és szöveg
+
+Ha a jel és a szöveg másik bekezdésben vagy másik betöltött fájlban van, ugyanazt a számot add meg mindkettőnél. A számozott szövegek sorrendje eltérhet a jelekétől.
+
+```tex
+Az első kiadást\footnotemark[12] később átdolgozták.\footnotemark[15]
+
+\footnotetext[15]{A javított példányban két lapot cseréltek.}
+
+\footnotetext[12]{A példány leírását lásd \cite[42]{katalogus}.
+
+A két változat aránya \(a/b\).}
+```
+
+A `\footnotemark` és `\footnotetext{…}` szám nélkül is összetartozhat, ha közben nem lép tovább a lábjegyzetszámláló. Ha több szöveg verseng ugyanazért a jelért, a Stúdió nem választ közülük. A frissített forrásban mindkét parancs az eredeti helyén marad. A szám átírása a pár mindkét tagját módosítja. A kapcsolt kézirat saját nézetében a két részt egyetlen jegyzetként látod.
+
+#### Bekezdések, képletek és hivatkozások
+
+- A forrásban üres sorral vagy `\par` paranccsal kezdhetsz új bekezdést. A jegyzetszerkesztőben az Enter, belső jegyzetben a Shift+Enter hoz létre bekezdéshatárt.
+- Szövegközi képlethez `\(x^2\)` vagy `$x^2$`, külön sorhoz `\[x^2\]` vagy `$$x^2$$` használható. A szerkesztett jegyzet visszaírásakor a határolók és a bekezdéstörések egységesedhetnek.
+- A `\cite`, `\citep`, `\citet`, `\textcite`, `\parencite` és `\autocite` parancsokban több kulcsot és egyszerű elő- vagy utószöveget is megadhatsz, például `\parencite[Vö.][42–43]{egyik,masik}`.
+- Ha a kézirat bibliográfiájában a kulcs egyetlen, egyértelmű BibTeX-azonosító, a `\cite{kulcs}` és a `\cite[42]{kulcs}` a megfelelő rekordhoz kapcsolódik. Az így beszúrt hivatkozást a kézirat hivatkozásválasztójával is cserélheted. A többi támogatott alak kulcsai közvetlenül szerkeszthetők. A ZIP-ben lévő `.bib` fájl megmarad. A rekordokat külön lehet importálni a kézirat bibliográfiájába.
+- Új képlethez vagy hivatkozáshoz állítsd a kurzort a jegyzetbe, nyisd le a **LaTeX** mezőt, írd be a teljes `\(…\)`, `\[…\]` vagy `\cite{…}` alakot, majd válaszd a **Beszúrás** gombot. A kapcsolt PDF és a különálló kiadványexport a kulcsokat és a megadott oldalszámot jeleníti meg. A frissített külső projekt a saját bibliográfiai beállításait használja.
+
+**Korlátok.** A külső jegyzettel együtt legfeljebb nyolc szint, egy beolvasáskor összesen 2000 jegyzet kezelhető. Egy külső jegyzet legfeljebb 16 384 karaktert és 256 képletet vagy hivatkozást tartalmazhat a belső jegyzetekkel együtt. Az önálló jel és szöveg párosítása bekezdésekben működik. Ismételt azonos számok, számított jelölők, összetett makrók és nem támogatott képletek esetén az érintett rész az eredeti forrásban maradhat. Ha egy szerkesztett jegyzet helye már nem egyértelmű, hiányzik a hivatkozott rekord, vagy a jegyzet privát lett, a frissített export megáll. A tárolt eredeti ilyenkor is elérhető.
 
 ### Több fájlból álló LaTeX-kézirat
 

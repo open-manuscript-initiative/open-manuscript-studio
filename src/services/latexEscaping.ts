@@ -55,3 +55,12 @@ export function escapeLatexUrl(value: string): string {
   }
   return result;
 }
+
+// Generated articles have no bibliography processor. Show literal keys
+// instead of question marks while preserving the original citation commands
+// in the document body. Never inject this shim into a user's source project.
+export const latexCitationPreview = String.raw`\AtBeginDocument{%
+  \RenewDocumentCommand{\cite}{o o m}{%
+    [\IfValueT{#2}{#1\space}\texttt{\detokenize{#3}}\IfValueTF{#2}{, #2}{\IfValueT{#1}{, #1}}]}%
+  \let\citep\cite \let\citet\cite \let\parencite\cite \let\textcite\cite \let\autocite\cite
+}`;

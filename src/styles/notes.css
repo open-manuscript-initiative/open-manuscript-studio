@@ -263,3 +263,15 @@
   font-weight: 650;
 }
 .omi-note-rich-editor [data-omi-nested-footnote][data-number]::before { content: attr(data-number) ' '; }
+
+.omi-note-tex { margin-block: .4rem; font-size: .82rem; }
+.omi-note-tex summary { cursor: pointer; }
+.omi-note-tex > div { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .3rem; }
+.omi-note-tex input { min-width: 0; flex: 1 1 15rem; padding: .3rem; font-family: monospace; }
+.omi-note-rich-editor [data-omi-note-tex] {
+  background: rgb(70 119 165 / 12%);
+  font-family: monospace;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+}
+.omi-note-rich-editor [data-omi-note-tex="omiNoteDisplayMath"] { display: block; text-align: center; }

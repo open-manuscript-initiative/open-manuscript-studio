@@ -1,3 +1,4 @@
+import { noteBibliography } from '../model/latexNoteBibliography';
 import { publicationSemanticLossDiagnostics, semanticLossWarnings, type PublicationSemanticLoss } from '../model/publicationSemanticLoss';
 import { writeFootnote } from './latexFootnotes';
 import { collectNoteAnchors } from '../model/notes';
@@ -11,7 +12,7 @@ import { buildPublicationRenderingContext, type OmiRenderedSection } from '../mo
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import type { OmiManuscript } from '../types/omi';
 import { blockPlainText, exportFileStem, localizedPublicationLabel } from './exportTextUtils';
-import { escapeLatexText, escapeLatexUrl, latexStrikeSupport } from './latexEscaping';
+import { escapeLatexText, escapeLatexUrl, latexCitationPreview, latexStrikeSupport } from './latexEscaping';
 
 export interface LatexExportResult {
   text: string;
@@ -77,6 +78,7 @@ export function buildLatexExport(manuscript: OmiManuscript): LatexExportResult {
     '\\usepackage{graphicx}',
     '\\usepackage{amsmath}',
     latexStrikeSupport,
+    latexCitationPreview,
     '\\providecommand{\\uline}[1]{\\underline{#1}}',
     '\\usepackage{relsize}',
     `\\title{${title}}`,
@@ -123,11 +125,12 @@ function publicationFootnotes(manuscript: OmiManuscript, sections: OmiRenderedSe
   }
   visit(sections);
   if (rendered.size !== notes.size) return result;
+  const bibliography = noteBibliography(manuscript.bibliographicRecords);
   for (const anchor of anchors) {
     const note = notes.get(anchor.noteId);
     if (!note || result.has(note.id) || note.anchorId !== anchor.anchorId || anchor.kind !== 'footnote' ||
         note.targetBlockId !== anchor.blockId) return new Map<string, string>();
-    const value = writeFootnote(note);
+    const value = writeFootnote(note, bibliography);
     if (!value) return new Map<string, string>();
     result.set(note.id, value.linked);
   }

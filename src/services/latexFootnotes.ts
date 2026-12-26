@@ -1,3 +1,5 @@
+import { nativeCitationSource, type NoteBibliography } from '../model/latexNoteBibliography';
+import { citationLabel, latexCitation, inlineMath, displayMath, noteMath } from '../model/latexNoteContent';
 import { isFootnoteNumber, nestedFootnote, maxFootnoteLevels } from '../model/footnoteNumbering';
 import { noteBodyPlainText, parseNoteBodyContent, type NoteJsonNode } from '../model/noteRichText';
 import { getNoteCustomMark, getNoteKind } from '../model/notes';
@@ -16,27 +18,57 @@ function command(number: number | undefined, text: string) {
 // Keep the original nested syntax for source replay. In the linked article
 // TeX drops inserts inside an insert. Emit the marks in place and defer all
 // their texts until the outer footnote closes, in depth-first source order.
-export function writeFootnote(note: OmiAnnotation) {
+export function writeFootnote(note: OmiAnnotation, bibliography?: NoteBibliography) {
   const number = note.noteExplicitNumber;
-  if (note.noteCitations?.length || getNoteCustomMark(note) || getNoteKind(note) !== 'footnote' ||
-      (number !== undefined && !isFootnoteNumber(number)) || /[\r\n\0]/.test(note.body) || !note.body.trim()) return;
+  if (getNoteCustomMark(note) || getNoteKind(note) !== 'footnote' ||
+      (number !== undefined && !isFootnoteNumber(number)) || /[\r\0]/.test(note.body) || !note.body.trim()) return;
+  const pending = new Map((note.noteCitations ?? []).map(item => [item.id, item]));
+  if (pending.size !== (note.noteCitations?.length ?? 0)) return;
   const deferred: string[] = [];
-  let automatic = 0;
+  let automatic = 0, expressions = 0;
   function body(content: NoteJsonNode[], level: number) {
     if (level > maxFootnoteLevels || !Array.isArray(content) || !content.length) throw Error('body');
     let original = '', linked = '';
     for (const child of content) {
       if (child.type === 'text' && !child.content && typeof child.text === 'string' && !/[\r\n\0]/.test(child.text)) {
         let run = escapeLatexText(child.text);
-        const marks = new Set<string>();
-        for (const mark of child.marks ?? []) {
-          const name = mark.type && latexTextCommands.get(mark.type);
-          if (!name || marks.has(name) || Object.values(mark.attrs ?? {}).some(v => v != null)) throw Error('mark');
-          marks.add(name);
-          run = '\\' + name + '{' + run + '}';
+        const kind = child.marks?.[0]?.type;
+        if (kind === inlineMath || kind === displayMath || kind === latexCitation) {
+          if (child.marks?.length !== 1 || ++expressions > 256) throw Error('mark');
+          if (kind === latexCitation) {
+            if (!citationLabel(child.text)) throw Error('citation');
+            run = child.text;
+          } else {
+            if (!noteMath(child.text, kind === displayMath)) throw Error('math');
+            run = kind === displayMath ? '\\[' + child.text + '\\]' : '\\(' + child.text + '\\)';
+          }
+        } else {
+          const marks = new Set<string>();
+          for (const mark of child.marks ?? []) {
+            const name = mark.type && latexTextCommands.get(mark.type);
+            if (!name || marks.has(name) || Object.values(mark.attrs ?? {}).some(v => v != null)) throw Error('mark');
+            marks.add(name);
+            run = '\\' + name + '{' + run + '}';
+          }
         }
         original += run;
         linked += run;
+      } else if (child.type === 'omiCitation' && !child.content && !child.text && !child.marks?.length) {
+        const id = child.attrs?.citationId;
+        const cluster = child.attrs?.citationIds;
+        const citation = typeof id === 'string' && pending.get(id);
+        const run = citation && nativeCitationSource(citation, bibliography);
+        if (!citation || !run || ++expressions > 256 ||
+            (cluster != null && (!Array.isArray(cluster) || cluster.length !== 1 || cluster[0] !== id))) throw Error('citation');
+        pending.delete(citation.id);
+        original += run;
+        linked += run;
+      } else if (child.type === 'hardBreak' && level > 1 && !child.marks?.length && !child.content &&
+          !child.text && original && !original.endsWith('\n\n')) {
+        // A nested footnote is inline in ProseMirror. Its hard breaks
+        // represent paragraph boundaries inside the child, never the parent.
+        original += '\n\n';
+        linked += '\n\n';
       } else {
         const fixed = child.attrs?.number;
         if (child.type !== nestedFootnote || child.marks?.length || !child.content || child.text !== undefined ||
@@ -50,15 +82,22 @@ export function writeFootnote(note: OmiAnnotation) {
       }
       if (original.length > maxBody) throw Error('body limit');
     }
-    if (!original.trim()) throw Error('empty note');
+    if (!original.trim() || original.endsWith('\n\n')) throw Error('empty note');
     return { original, linked };
   }
   try {
     const rich = parseNoteBodyContent(note.bodyContent);
-    if (note.bodyContent && (!rich || rich.content?.length !== 1 || rich.content[0]?.type !== 'paragraph')) return;
-    const content = rich ? rich.content![0]!.content : [{ type: 'text', text: note.body }];
-    if (!content) return;
-    const result = body(content, 1);
+    if (note.bodyContent && !rich) return;
+    const paragraphs = rich ? rich.content : note.body.split(/\n+/).map(text => ({
+      type: 'paragraph', content: [{ type: 'text', text }],
+    }));
+    if (!paragraphs?.length || paragraphs.length > maxBody / 2) return;
+    const parts = paragraphs.map(paragraph => {
+      if (paragraph.type !== 'paragraph' || !paragraph.content?.length) throw Error('paragraph');
+      return body(paragraph.content, 1);
+    });
+    const result = { original: parts.map(part => part.original).join('\n\n'), linked: parts.map(part => part.linked).join('\n\n') };
+    if (pending.size || result.original.length > maxBody) return;
     if (rich && noteBodyPlainText(rich) !== note.body.trim()) return;
     return { original: command(number, result.original), linked: command(number, result.linked) + deferred.join('') +
       stepNotes(automatic) };

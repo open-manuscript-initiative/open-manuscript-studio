@@ -1,4 +1,6 @@
+import { linkNoteCitations } from '../model/latexNoteBibliography';
 import { readLatexMap, readLatexAttachments } from '../model/latexAuthoringProfile';
+import { notePairs, restorePairs } from './latexNotePairs';
 import { newNoteBatch } from './latexFootnotes';
 import { decodeDataUrl } from '../model/assets';
 import { escapeLatexText } from '../services/latexEscaping';
@@ -125,6 +127,19 @@ function rewriteDerived(ctx: ReturnType<typeof latexContext>, raw: string, expec
       answer = candidate;
     }
   }
+  // Delimiters, line breaks and \par may have changed together. Only
+  // regenerate literal notes when the raw text itself decodes identically
+  // without macro expansion, comment masking or label removal.
+  if (!answer && raw.includes('\\footnote') && body.includes('\\footnote')) {
+    const batch = newNoteBatch();
+    const node = decodeLatex(raw.trim().replace(/\r\n?/g, '\n'), schema, 1, undefined, batch);
+    const plain = projectLatex(schema.topNodeType.create(null, [node]), batch.notes).blocks[0]!;
+    if (plain.external === before) {
+      const candidate = raw.slice(0, raw.length - raw.trimStart().length) +
+        body.replace(/\n/g, raw.match(/\r\n?|\n/)?.[0] ?? '\n') + raw.slice(raw.trimEnd().length);
+      if (verify(candidate)) return candidate;
+    }
+  }
   if (!answer) throw new LatexError(0);
   return answer;
 }
@@ -201,6 +216,7 @@ function interpret(base: Projection, source: string, project?: Project) {
     ranges = [];
     issues.push({ line: 1, reason: e instanceof MacroLimit ? 'limit' : 'unknown' });
   }
+  const paired = notePairs(source, ranges, ctx.visible, ctx.opaque);
   const dirs = project?.assets?.length ? graphicDirs(ctx.visible.slice(0, ctx.from)) : [];
   let imageBudget = 32 * 1024 * 1024;
   const links: Binding[] = [];
@@ -214,8 +230,10 @@ function interpret(base: Projection, source: string, project?: Project) {
     const origin = project?.origin(from, to);
     try {
       if (project && !origin) throw Error('cross-file region');
-      const text = ctx.visible.slice(from, to);
-      const original = source.slice(from, to);
+      const pair = paired.get(from);
+      if (pair && !pair.raw.trim()) continue;
+      const text = pair ? ctx.maskComments(pair.raw) : ctx.visible.slice(from, to);
+      const original = pair?.raw ?? source.slice(from, to);
       const part = original.startsWith('\\begin{verbatim}') ? original : text;
       const measured = origin && project?.observations?.length ? measuredText(part, origin, project.observations) : undefined;
       const preview = measured ?? part;
@@ -252,7 +270,8 @@ function interpret(base: Projection, source: string, project?: Project) {
     return archive;
   });
   const appended = [...nodes, ...archives];
-  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...appended]), [...base.notes.values(), ...notes]);
+  linkNoteCitations(notes, base.bibliography);
+  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...appended]), [...base.notes.values(), ...notes], base.bibliography);
   const plan: Plan = { notes, changes: [{ pos: base.doc.content.size, nodes: appended }], visual: nodes.some(n => n.type.name === 'omiVisualBlock') };
   return { plan, protectedCount: issues.length, issues, stats: ctx.stats(), nodes, rendered: links.map(link => link.rendered) };
 }
@@ -335,7 +354,9 @@ function rewriteMeasured(ctx: ReturnType<typeof latexContext>, raw: string, orig
 function sourceChanges(base: Projection, index: number, map: SourceMap | ProjectMap, source: string,
   pdfNames = new Map<string, string>(), locate?: ReturnType<typeof assembleLatex>['origin']) {
   if (map.links.length > index || map.digest !== digest(source)) throw new LatexError(0);
-  const ctx = map.links.some(link => link?.derived || link?.measured) ? latexContext(source) : undefined;
+  const split = source.includes('\\footnotemark') && source.includes('\\footnotetext');
+  const ctx = split || map.links.some(link => link?.derived || link?.measured) ? latexContext(source) : undefined;
+  const paired: ReturnType<typeof notePairs> = split && ctx ? notePairs(source, regions(ctx), ctx.visible, ctx.opaque) : new Map();
   const defaultBreak = source.match(/\r\n?|\n/)?.[0] ?? '\n';
   const result: { from: number; to: number; updated: string; shifts?: ObservationShift }[] = [];
   let cursor = 0;
@@ -344,7 +365,7 @@ function sourceChanges(base: Projection, index: number, map: SourceMap | Project
     if (typeof link.id !== 'string' || !link.id || block.node.attrs.omiBlockId !== link.id ||
         block.locked || (block.kept.size && block.external === undefined) || !Number.isInteger(link.from) || !Number.isInteger(link.to) ||
         link.from < cursor || link.to <= link.from || link.to > source.length) throw new LatexError(i + 1);
-    const old = source.slice(link.from, link.to);
+    const old = paired.get(link.from)?.raw ?? source.slice(link.from, link.to);
     const linebreak = old.match(/\r\n?|\n/)?.[0] ?? defaultBreak;
     let updated = old, shifts: ObservationShift | undefined;
     const body = block.external ?? block.body;
@@ -371,6 +392,7 @@ function sourceChanges(base: Projection, index: number, map: SourceMap | Project
     result.push({ from: link.from, to: link.to, updated, shifts });
     cursor = link.to;
   }
+  try { restorePairs(source, paired, result); } catch { throw new LatexError(0); }
   return result;
 }
 
@@ -392,7 +414,7 @@ export function updateSource(base: Projection, index: number) {
   const source = base.blocks[index]!.node.textContent;
   const changes = sourceChanges(base, index, map, source);
   const updated = patch(source, changes);
-  const targets = base.blocks.slice(index - changes.length, index);
+  const targets = base.blocks.slice(index - map.links.length, index);
   if (updated !== source && (targets.some(block => block.kept.size) || source.includes('\\footnote'))) {
     const replay = importSource(projectLatex(base.doc.type.create()), updated);
     verifyReplay(replay, targets, map.links);
@@ -594,7 +616,7 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
       return { ...o, from };
     });
     const replay = importLatexProject(empty, output, map.main, { assets: current, observations: shifted, pdfPages });
-    verifyReplay(replay, base.blocks.slice(first - changes.length, first), map.links);
+    verifyReplay(replay, base.blocks.slice(first - map.links.length, first), map.links);
   }
   return { files: output, assets: current };
 }

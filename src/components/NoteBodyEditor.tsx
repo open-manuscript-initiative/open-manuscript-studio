@@ -4,6 +4,8 @@ import StarterKit from '@tiptap/starter-kit';
 
 import { stageUpdateNote } from '../app/noteActions';
 import { useStudioStore } from '../app/useStudioStore';
+import { LatexNoteMarks } from '../editor/extensions/LatexNoteMarks';
+import { citationLabel, inlineMath, displayMath, latexCitation, noteMath } from '../model/latexNoteContent';
 import { NestedFootnote } from '../editor/extensions/NestedFootnote';
 import { getNoteKind, buildNoteNumberMap } from '../model/notes';
 import { nestedFootnote, isFootnoteNumber, maxFootnoteLevels } from '../model/footnoteNumbering';
@@ -54,6 +56,7 @@ export function NoteBodyEditor({
     subsequentStyle: subsequentCitationStyle,
     previouslyCitedTargets: previousTargetsKey ? previousTargetsKey.split('\u0000') : [],
   }), [previousTargetsKey, subsequentCitationStyle]);
+  const [tex, setTex] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const noteIdRef = useRef(note.id);
   const insertionPosRef = useRef<number | null>(null);
@@ -72,6 +75,7 @@ export function NoteBodyEditor({
       ...OMI_CONTINUOUS_RICH_TEXT_EXTENSIONS.filter((extension) => extension.name !== 'omiBlockTypeMenu'),
       OmiCitationExtension,
       NestedFootnote,
+      ...LatexNoteMarks,
     ],
     content: initial,
     editorProps: {
@@ -117,6 +121,10 @@ export function NoteBodyEditor({
     if (!editor) return;
     // Both the footer and the note card edit the same annotation. Apply external
     // edits without writing them back or moving the current text selection.
+    // A render can lag behind a second keystroke. Never replay that
+    // intermediate body over the most recent local edit.
+    const latest = useStudioStore.getState().manuscript.annotations.find(item => item.id === note.id);
+    if (latest && (latest.bodyContent !== note.bodyContent || latest.body !== note.body)) return;
     const synchronized = editor.schema.nodeFromJSON(createNoteBodyDocument(
       note, records, citationStyle, manuscriptLocale, styleOptions,
     )).toJSON() as JSONContent;
@@ -162,6 +170,12 @@ export function NoteBodyEditor({
 
   if (!editor) return null;
 
+  const formula = /^\\\((.+)\\\)$/.exec(tex)?.[1];
+  const display = /^\\\[(.+)\\\]$/.exec(tex)?.[1];
+  const math = formula ?? display;
+  const kind = math && noteMath(math, !!display) ? (display ? displayMath : inlineMath) :
+    citationLabel(tex) ? latexCitation : undefined;
+  const insert = locale.startsWith('hu') ? 'Beszúrás' : locale.startsWith('de') ? 'Einfügen' : 'Insert';
   const copy = locale.startsWith('hu') ? ['Lábjegyzetszám', 'Belső jegyzet száma', 'Automatikus']
     : locale.startsWith('de') ? ['Fußnotennummer', 'Innere Fußnotennummer', 'Automatisch']
       : ['Footnote number', 'Nested footnote number', 'Automatic'];
@@ -183,6 +197,20 @@ export function NoteBodyEditor({
           }} />
       </label>}
       <EditorContent editor={editor} />
+      {canNumber && <details className="omi-note-tex">
+        <summary>LaTeX</summary>
+        <div>
+          <input value={tex} dir="ltr" aria-label="LaTeX" spellCheck={false} maxLength={8196}
+            placeholder={'\\(x^2\\)   \\[x^2\\]   \\cite[42]{key}'}
+            onChange={event => setTex(event.currentTarget.value)} />
+          <button type="button" disabled={!kind} onClick={() => {
+            if (!kind) return;
+            const index = editor.state.doc.content.size + 1;
+            if (editor.chain().focus().insertContent({ type: 'text', text: math ?? tex,
+              marks: [{ type: kind, attrs: { index } }] }).run()) setTex('');
+          }}>{insert}</button>
+        </div>
+      </details>}
       {pickerOpen ? (
         <CitationPicker
           onInsert={insertCitations}

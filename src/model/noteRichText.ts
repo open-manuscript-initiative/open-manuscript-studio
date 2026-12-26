@@ -1,3 +1,4 @@
+import { citationLabel, latexCitation } from './latexNoteContent';
 import { isFootnoteNumber, nestedFootnote } from './footnoteNumbering';
 import { renderNoteCitation, type OmiNoteCitation } from './noteCitations';
 import type {
@@ -133,7 +134,10 @@ export function noteCitationNode(
 }
 
 function textFromNode(node: NoteJsonNode): string {
-  if (typeof node.text === 'string') return node.text;
+  if (typeof node.text === 'string') {
+    if (node.marks?.[0]?.type === latexCitation) return citationLabel(node.text) ?? node.text;
+    return node.text;
+  }
   if (node.type === 'omiCitation') {
     const label = node.attrs?.label;
     return typeof label === 'string' ? label : '';
