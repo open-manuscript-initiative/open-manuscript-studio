@@ -3,6 +3,7 @@ import { noteBibliography, type NoteBibliography } from '../model/latexNoteBibli
 import { citationLabel } from '../model/latexNoteContent';
 import { normalizeExternalHref } from '../model/richText';
 import { sha256HexSync } from '../model/stateDigest';
+import { escapeLatexText } from '../services/latexEscaping';
 import { parseReferenceInterchange } from '../services/referenceInterchange';
 import type { OmiBibliographicRecord as Record } from '../types/omi';
 import type { LatexFile } from './latexFiles';
@@ -141,7 +142,9 @@ function value(record: Record, property: Property) {
 
 function literal(text: string) {
   if (text.length > 8192 || /[\\{}"\r\n\0^~]/.test(text)) throw Error('unsupported BibTeX value');
-  return text.replace(/[$%#&_]/g, '\\$&');
+  // Only accept plain values the BibTeX reader can recover exactly.
+  // Escape them in one pass so generated backslashes are never reprocessed.
+  return escapeLatexText(text);
 }
 
 // Never regenerate the whole database. Preserve ordering, comments, other

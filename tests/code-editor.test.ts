@@ -2130,6 +2130,34 @@ test('LaTeX BibLaTeX sources import native citations, link notes and write only 
   assert.throws(() => exportLatexProject(linked(), index, false), LatexError);
 });
 
+test('LaTeX BibTeX edits escape plain punctuation once and reject raw backslashes', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'main.tex', source: 'See \\cite{work}.\n\\bibliography{refs}\n' },
+    { name: 'refs.bib', source: '@book{work, title="Old", publisher={A \\& B}, note={\\emph{Original}}}\n' },
+  ];
+  const { plan } = importLatexProject(base, files, 'main.tex');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, plan)!.doc;
+  const { records, groups } = plan.references!;
+  const record = records[0]!;
+  const save = (original = false) => exportLatexProject(projectLatex(doc, [], noteBibliography(
+    records, 'apa-7', 'en', groups[0]!.citations)), doc.childCount - 1, original);
+  record.title = 'Ár $5 & 25% #1_A';
+  record.publisher = 'A && B';
+  const output = save();
+  assert.equal(output[1]!.source, files[1]!.source.replace('Old', 'Ár \\$5 \\& 25\\% \\#1\\_A').replace('A \\& B', 'A \\&\\& B'));
+  const restored = importLatexProject(base, output, 'main.tex').plan.references!.records[0]!;
+  assert.equal(restored.title, record.title);
+  assert.equal(restored.publisher, record.publisher);
+  for (const value of ['one\\two', 'end\\', 'A \\& B', '\\\\', '\\input file']) {
+    record.title = value;
+    assert.throws(() => save(), LatexError);
+    assert.deepEqual(save(true), files);
+  }
+});
+
 test('LaTeX BibTeX follows only literal local resources and protects duplicate keys, dynamic values and unknown citations', async () => {
   const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
   const { noteBibliography } = await import('../src/model/latexNoteBibliography.ts');
