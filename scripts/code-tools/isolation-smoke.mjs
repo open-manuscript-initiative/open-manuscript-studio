@@ -1,0 +1,101 @@
+// Trusted fixtures for the real Linux bridge. No HTTP listener or host mounts.
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { container, resolveImage } from './bridge.mjs';
+
+const imageId = await resolveImage(AbortSignal.timeout(5000));
+const shell = source => ({ action: 'run', language: 'shell', files: [{ name: 'check.sh', source }] });
+
+async function request(job, status) {
+  const ms = job.action === 'run' ? 30000 : 45000;
+  const result = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(ms), undefined, imageId);
+  assert.equal(result.status, status, result.output?.slice(0, 1000));
+  assert.equal(result.imageId, imageId);
+  return result;
+}
+
+test('kernel enforces the offline non-root sandbox and private tmpfs mounts', async () => {
+  const result = await request(shell(String.raw`set -eu
+trap 'echo failed at line $LINENO >&2' ERR
+test "$(id -u):$(id -g)" = 10001:10001
+for cap in CapEff CapPrm CapBnd; do
+  grep -Eq "^$cap:[[:space:]]+0+$" /proc/self/status
+done
+grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+test "$(ls /sys/class/net)" = lo
+test ! -e /var/run/docker.sock
+awk '$2 == "/" && $4 ~ /(^|,)ro(,|$)/ {ok=1} END {exit !ok}' /proc/mounts
+for dir in /work /tmp; do
+  awk -v dir="$dir" '$2 == dir && $3 == "tmpfs" && $4 ~ /nosuid/ && $4 ~ /nodev/ &&
+    (($4 ~ /noexec/) == (dir == "/tmp")) {ok=1} END {exit !ok}' /proc/mounts
+  stat -fc '%b %S' "$dir" | awk '$1*$2 == 134217728 {ok=1} END {exit !ok}'
+  touch "$dir/omi-smoke"
+done
+test "$(cat /sys/fs/cgroup/memory.max)" = 1073741824
+test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0
+test "$(cat /sys/fs/cgroup/pids.max)" = 128
+awk '$1 == 2*$2 {ok=1} END {exit !ok}' /sys/fs/cgroup/cpu.max
+echo isolated`), 'done');
+  assert.equal(result.output, 'isolated\n');
+  await request(shell('test ! -e /work/omi-smoke && test ! -e /tmp/omi-smoke'), 'done');
+});
+
+test('rejects invalid projects, private archives and unsupported LaTeX inputs', async () => {
+  const tex = { action: 'latex', engine: 'pdflatex', files: [
+    { name: 'main.tex', source: '\\documentclass{article}\\begin{document}OK\\end{document}' },
+  ] };
+  await request({ ...tex, engine: 'other' }, 'unsupported');
+  await request({ ...tex, figures: [{ name: '../figure.pdf', data: 'JVBERi0=' }] }, 'unsupported');
+  for (const [name, source] of [['../outside.tex', tex.files[0].source], ['renamed.tex', '% OMI-ARCHIVE/1\n' + tex.files[0].source],
+    ['large.tex', tex.files[0].source + ' '.repeat(262144)]]) {
+    const result = await request({ ...tex, files: [{ name, source }] }, 'failed');
+    assert.equal(result.output, 'Invalid project or unavailable tool');
+  }
+});
+
+test('64 KiB output is accepted and one extra byte is rejected', async () => {
+  const exact = await request(shell("printf '%065536d' 0"), 'done');
+  assert.equal(exact.output.length, 65536);
+  const large = await request(shell("printf '%065537d' 0"), 'overflow');
+  assert.equal(large.output.length, 65536);
+});
+
+test('cancelling a running job removes its exact container', async () => {
+  const stop = new AbortController();
+  let name, daemon;
+  function launch(program, args, options) {
+    if (args.includes('--name')) {
+      name = args[args.indexOf('--name') + 1];
+      daemon = args.slice(0, args.indexOf('run'));
+    }
+    return spawn(program, args, options);
+  }
+  const task = container(Buffer.from(JSON.stringify(shell('sleep 25'))),
+    AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]), launch, imageId);
+  async function listed(all) {
+    const args = [...daemon, 'ps', ...(all ? ['-a'] : []), '--filter', 'name=^/' + name + '$', '--format', '{{.Names}}'];
+    const { stdout } = await promisify(execFile)('docker', args, { timeout: 5000 });
+    return stdout.trim() === name;
+  }
+  try {
+    assert.match(name, /^omi-job-[a-f0-9]{32}$/);
+    for (let i = 0; i < 50 && !await listed(false); i++) await delay(100);
+    assert.ok(await listed(false), 'The job must be running before cancellation');
+    const { stdout } = await promisify(execFile)('docker', [...daemon, 'inspect', '--type=container', name], { timeout: 5000 });
+    const [info] = JSON.parse(stdout);
+    assert.equal(info.Image, imageId);
+    assert.equal(info.HostConfig.Privileged, false);
+    assert.equal(info.HostConfig.MemorySwap, 1073741824);
+    assert.equal(info.HostConfig.NetworkMode, 'none');
+    assert.equal(info.HostConfig.AutoRemove, true);
+    assert.ok(info.Mounts.every(m => m.Type === 'tmpfs' && ['/work', '/tmp'].includes(m.Destination)));
+  } finally {
+    stop.abort();
+  }
+  assert.deepEqual(await task, { status: 'timeout' });
+  for (let i = 0; i < 70 && await listed(true); i++) await delay(100);
+  assert.equal(await listed(true), false, 'Cancelled container was left behind');
+});

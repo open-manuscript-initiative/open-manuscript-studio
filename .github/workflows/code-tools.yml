@@ -1,0 +1,104 @@
+name: Studio local tools in Docker
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/code-tools.yml'
+      - 'scripts/code-tools/**'
+      - 'tests/code-tools.test.mjs'
+      - 'tests/latex-native.test.ts'
+      - 'tests/*ts-extension-loader.mjs'
+      - 'src/editor/latex*.ts'
+      - 'src/services/latex*.ts'
+      - 'src/services/svgImageEditing.ts'
+      - 'src/services/vectorDocumentEditing.ts'
+      - 'src/components/code/runtime/**'
+      - 'src/components/code/latex/**'
+      - 'tests/local-code-execution.test.ts'
+      - 'package.json'
+      - 'package-lock.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/code-tools.yml'
+      - 'scripts/code-tools/**'
+      - 'tests/code-tools.test.mjs'
+      - 'tests/latex-native.test.ts'
+      - 'tests/*ts-extension-loader.mjs'
+      - 'src/editor/latex*.ts'
+      - 'src/services/latex*.ts'
+      - 'src/services/svgImageEditing.ts'
+      - 'src/services/vectorDocumentEditing.ts'
+      - 'src/components/code/runtime/**'
+      - 'src/components/code/latex/**'
+      - 'tests/local-code-execution.test.ts'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-code-tools-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  container:
+    name: Linux tool image and isolated jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DOCKER_HOST: unix:///var/run/docker.sock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Check Docker and available space
+        run: |
+          docker version
+          docker info --format 'Cgroup version {{.CgroupVersion}}'
+          df -h /var/lib/docker "$GITHUB_WORKSPACE"
+
+      - name: Check broker, input and response contracts
+        run: node --test tests/code-tools.test.mjs
+
+      - name: Build the local image without publishing it
+        id: image
+        timeout-minutes: 55
+        run: |
+          docker build --progress=plain --tag omi-code-tools:1 scripts/code-tools
+          docker image inspect --format 'Image {{.Id}} ({{.Size}} bytes)' omi-code-tools:1
+
+      - name: Check live isolation, rejection, output limits and cancellation
+        timeout-minutes: 5
+        run: node --test scripts/code-tools/isolation-smoke.mjs
+
+      - name: Install locked dependencies for the PDF checks
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        id: deps
+        timeout-minutes: 8
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Check all three engines with both BibTeX and Biber
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        timeout-minutes: 6
+        run: node --test scripts/code-tools/bibliography-smoke.mjs
+
+      - name: Read stateful macro measurements from the final PDFs with edited figures
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          OMI_DOCKER_LATEX_TESTS: '1'
+        run: node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/latex-native.test.ts
+
+      - name: Run the complete multi-file, TeX, LSP and runtime smoke suite
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        timeout-minutes: 30
+        run: node scripts/code-tools/smoke.mjs

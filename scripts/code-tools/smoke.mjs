@@ -1,11 +1,21 @@
 // Run explicitly after building the image. Every sample uses the same Docker
 // launcher and time limits as the editor, without exposing an HTTP port.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { importExamples, extendedImports, exampleJob } from './importExamples.mjs';
 import { observationExamples, renameExamples, examples, semanticExamples, packageExamples, pinnedSources } from './project-lsp/examples.mjs';
 import { container, resolveImage } from './bridge.mjs';
 
 const imageId = await resolveImage(AbortSignal.timeout(5000));
+
+const engines = ['pdflatex', 'xelatex', 'lualatex'];
+const servers = JSON.parse(readFileSync(new URL('./servers.json', import.meta.url), 'utf8'));
+const probe = await container(Buffer.from('{"action":"probe"}'), AbortSignal.timeout(45000), undefined, imageId);
+assert.equal(probe.imageId, imageId);
+assert.deepEqual(probe.latex, engines);
+assert.equal(probe.latexMeasurements, true);
+assert.deepEqual(new Set(probe.servers), new Set(Object.keys(servers)));
+const lookedUp = new Set();
 
 async function check(language, pairs, action = 'run', position = 0, next) {
   const files = pairs.map(([name, source]) => ({ name, source }));
@@ -13,25 +23,30 @@ async function check(language, pairs, action = 'run', position = 0, next) {
   const result = await container(job, AbortSignal.timeout(['run', 'observe'].includes(action) ? 30000 : 45000), undefined, imageId);
   assert.equal(result.imageId, imageId);
   assert.equal(result.status, 'done', language + ' ' + action + ' ' + JSON.stringify(result).slice(0, 1024));
+  if (action === 'inspect' || action === 'complete') lookedUp.add(language);
   return result;
 }
 
-for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
+for (const engine of engines) {
   const measure = 'abc12345'.repeat(4);
   const job = { action: 'latex', engine, measure, files: [
     { name: 'main.tex', source: '\\documentclass{article}\\begin{document}\n\\input{part}\n\\end{document}' },
     { name: 'part.tex', source: 'OMI \\LaTeX{} test\\typeout{OMI' + measure + '-0[\\arabic{page}]OMI}' },
   ] };
   const rendered = await container(Buffer.from(JSON.stringify(job)), AbortSignal.timeout(45000), undefined, imageId);
+  assert.equal(rendered.imageId, imageId);
   assert.equal(rendered.status, 'done', engine + ' ' + rendered.output);
   assert.ok(Buffer.from(rendered.pdf, 'base64').subarray(0, 5).equals(Buffer.from('%PDF-')));
   assert.deepEqual(rendered.samples, [[0, '1']]);
   assert.ok(rendered.locations.some(([index]) => index === 1), engine);
+  console.log(engine, 'multi-file PDF, log sample and SyncTeX OK');
 }
 
 const texSource = '\\documentclass{article}\n\\begin{document}\n\\section{Result}\\label{sec:answer}\n\\ref{sec:answer}\n\\end{document}';
 const texInfo = await check('latex', [['main.tex', texSource]], 'inspect', texSource.lastIndexOf('answer') + 1);
 assert.ok(texInfo.definitions.some(item => item.index === 0 && item.position.line === 2));
+
+console.log('TexLab definition OK');
 
 const programs = {
   java: [['src/Main.java', 'package demo; public class Main { public static void main(String[] args) { System.out.println(Calc.value()); } }'],
@@ -106,6 +121,9 @@ for (const [language, [ext, source, library, name]] of Object.entries(examples))
   }
   console.log(language, 'project definition, references and completion OK');
 }
+
+assert.deepEqual(lookedUp, new Set(probe.servers), 'Every registered LSP mode needs a functional smoke case');
+console.log(lookedUp.size, 'language modes exercised');
 
 for (const [language, ext, source, lib, type, warning] of semanticExamples) {
   const files = [['main.' + ext, source], ['calc.' + ext, lib]];
