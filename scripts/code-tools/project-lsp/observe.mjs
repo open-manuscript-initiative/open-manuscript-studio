@@ -1,11 +1,11 @@
 // Loaded only by the explicit observation action in the disposable guest.
 // Locate a standalone statement, never evaluate a cursor expression twice.
 import { randomBytes } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { includeSql } from './includeSql.mjs';
 import { dirname } from 'node:path';
 import { runners } from '../runners.mjs';
-import { createParser } from './index.mjs';
 
 const identifier = /^[\p{L}_][\p{L}\p{M}\p{N}_]{0,95}$/u;
 const typeName = /^[\p{L}_][\p{L}\p{M}\p{N}_.\\:{}[\]@` ,?+!-]{0,95}$/u;
@@ -85,6 +85,7 @@ function projection(term) {
 async function locate(language, source, position) {
   if (!Number.isSafeInteger(position) || position < 0 || position > source.length ||
       /[\uDC00-\uDFFF]/.test(source.charAt(position))) return;
+  const { createParser } = await import('./index.mjs');
   const parser = await createParser(language);
   let tree;
   try {
@@ -100,6 +101,24 @@ async function locate(language, source, position) {
       }
     }
   } finally { tree?.delete(); parser.delete(); }
+}
+
+// Separate the two large WASM grammars from their native runtimes. Wait for
+// the parser to exit successfully and release its memory before starting the
+// interpreter. Only the original buffer goes over stdin, never the command line.
+if (import.meta.main) {
+  const { language, source, position } = JSON.parse(readFileSync(0, 'utf8'));
+  const target = await locate(language, source, position);
+  process.stdout.write(JSON.stringify(target ?? null));
+}
+
+async function locateTarget(language, source, position) {
+  if (language !== 'powershell' && language !== 'julia') return locate(language, source, position);
+  const output = execFileSync(process.execPath, [import.meta.filename], {
+    input: JSON.stringify({ language, source, position }), encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'ignore'], timeout: 10000, killSignal: 'SIGKILL', maxBuffer: 4096,
+  });
+  return JSON.parse(output);
 }
 
 // Preserve implicit function returns. Emit measurement metadata on stderr using
@@ -179,7 +198,9 @@ async function sqlRows(files, target, record) {
 
 export async function observe({ language, files, position, completion }, root, entry, command) {
   const source = files[0].source;
-  const target = await locate(language, source, position);
+  let target;
+  try { target = await locateTarget(language, source, position); }
+  catch { return { status: 'failed' }; }
   if (!target) return unsupported;
   const counts = new Map();
   let total = 0, truncated = false;

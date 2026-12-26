@@ -43,7 +43,4 @@ RUN node /opt/omi/project-lsp/compiler/build.mjs
 WORKDIR /work
 USER 10001:10001
 RUN dotnet --list-sdks && pwsh --version && javac -version && go version && gopls version && esbuild --version
-# The one-shot guest parses a single snapshot before running the interpreter.
-# Keep background optimization of the large Tree-sitter grammars out of the
-# 1 GiB job budget. These flags apply only to the guest, not to user programs.
-ENTRYPOINT ["node", "--no-wasm-tier-up", "--wasm-num-compilation-tasks=1", "/opt/omi/guest.mjs"]
+ENTRYPOINT ["node", "/opt/omi/guest.mjs"]
