@@ -2144,7 +2144,8 @@ Current \arabic{score}.
   const sites = latexSites(files, suggestedMacros(files));
   assert.deepEqual(sites.map(s => s.call), ['\\result', '\\initial', '\\arabic{score}', '\\arabic{score}']);
   const compiled = instrumentLatex(files, sites, 'a'.repeat(32));
-  assert.equal(compiled[0]!.source.split('\\typeout').length, 5);
+  assert.equal(compiled[0]!.source.split(' BMC EMC').length, 9);
+  assert.doesNotMatch(compiled[0]!.source, /\\typeout/);
   assert.equal(files[0]!.source, source);
   assert.throws(() => latexSites(files, ['directlua']));
   assert.throws(() => instrumentLatex(files, sites, 'bad'));
@@ -2268,4 +2269,125 @@ test('LaTeX projects admit checked SVG artwork, preserve opaque files and reject
   const changed = EditorState.create({ doc: imported }).tr.setNodeMarkup(image.pos, undefined,
     { ...image.node.attrs, omiVisual: { ...image.node.attrs.omiVisual, src: 'data:image/svg+xml;base64,' + btoa(svg.replace('red', 'blue')) } });
   assert.throws(() => exportLatexPackage(projectLatex(changed.doc), index, false), LatexError);
+});
+
+test('LaTeX tracks nested stateful commands without replaying counters or trusting log values', async () => {
+  const { suggestedMacros, latexSites, instrumentLatex, readMeasurements } = await import('../src/editor/latexObservation.ts');
+  const { renderedSamples } = await import('../src/services/latexRenderedText.ts');
+  const { latexPdf, tagged } = await import('./fixtures/latexPdf.ts');
+  const files = [{ name: 'defs.sty', source: String.raw`\newcommand{\nextitem}[1]{\stepcounter{item}\textbf{#1}}` },
+    { name: 'main.tex', source: String.raw`\newcommand{\showitem}[1]{\nextitem{#1}}
+\begin{document}
+\showitem {A}. \showitem{B}.
+\end{document}` }];
+  const sites = latexSites(files, suggestedMacros(files));
+  const nonce = 'c'.repeat(32);
+  assert.deepEqual(sites.map(s => s.call), ['\\showitem {A}', '\\showitem{B}']);
+  const complex = [{ name: 'main.tex', source: String.raw`\NewDocumentCommand{\inner}{s O{T} m}{\stepcounter{item}#3}
+\begin{document}
+\inner*[Y] {A} {unrelated}. \inner{B}. \inner unbraced.
+\end{document}` }];
+  assert.deepEqual(latexSites(complex, suggestedMacros(complex)).map(s => s.call), ['\\inner*[Y] {A}', '\\inner{B}']);
+  for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
+    const source = instrumentLatex(files, sites, nonce, engine)[1]!.source;
+    assert.equal(source.split('\\showitem').length, 4);
+    assert.ok(source.includes('/OMI' + nonce + 'S0 BMC EMC}\\showitem {A}'));
+    assert.doesNotMatch(source, /\\typeout/);
+  }
+  const signal = new AbortController().signal;
+  const samples = async (...pages: string[]) => readMeasurements(sites,
+    await renderedSamples(new Blob([latexPdf(...pages)]), nonce, sites.length, signal));
+  const other = tagged('d'.repeat(32), 'Ignored');
+  assert.deepEqual((await samples(other + '\n' + tagged(nonce, 'A 1'), tagged(nonce, 'B 2', 1))).map(s => s.value), ['A 1', 'B 2']);
+  assert.deepEqual(await samples(tagged(nonce, 'A 1'), tagged(nonce, 'A 3')), []);
+  assert.deepEqual(await samples(...tagged(nonce, 'A 1').split('\n')), []);
+  assert.deepEqual(await samples(tagged(nonce, '')), []);
+  await assert.rejects(samples(tagged(nonce, 'bogus', 6)));
+});
+
+test('LaTeX PDF pages, artwork edits and replacements round-trip independently while the source remains recoverable', async () => {
+  const { importLatexProject, exportLatexPackage, replaceLatexAsset, linkedPdfFigures } = await import('../src/editor/latexSource.ts');
+  const { latexAsset, assetBytes, changePdfReference } = await import('../src/editor/latexAssets.ts');
+  const { pdfEdits, vectorSheet } = await import('../src/services/latexPdfFigures.ts');
+  const { latexPdf } = await import('./fixtures/latexPdf.ts');
+  const { getDocument, OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const source = String.raw`\documentclass{article}
+\graphicspath{{art/}}
+\begin{document}
+\input{part}
+\end{document}`;
+  const part = String.raw`\begin{figure}[h]
+\centering
+\includegraphics[width=.4\linewidth, page = {2},angle=90]{plot}
+\caption{A}\label{fig:plot}
+\end{figure}
+
+\includegraphics{plot.pdf}`.replaceAll('\n', '\r\n');
+  const files = [{ name: 'paper/main.tex', source }, { name: 'paper/part.tex', source: part }];
+  const name = 'paper/art/plot.pdf';
+  const from = (s: string) => new TextEncoder().encode(s);
+  const asset = latexAsset(name, from(latexPdf('1 0 0 rg 10 5 80 40 re f', '0 0 1 rg 20 30 90 40 re f')));
+  const assets = [asset, latexAsset('paper/omi-figure-1.pdf', from(latexPdf('')))];
+  const picture = (color: string) => 'data:image/svg+xml;base64,' + btoa(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120"><path transform="matrix(1 0 0 1 4 5)" fill="' +
+    color + '" d="M 0 0 L 10 0 C 15 0 25 15 30 5 Z"/></svg>');
+  const pdfPages = [1, 2].map(page => ({ name, count: 2, page, width: 120, height: 90, src: picture(page === 1 ? '#ff0000' : '#0000ff') }));
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]);
+  const base = projectLatex(doc);
+  const review = importLatexProject(base, files, files[0]!.name, { assets, pdfPages });
+  assert.deepEqual(importLatexProject(base, files, files[0]!.name, { assets }).pdfRequests, [{ name, page: 2 }, { name, page: 1 }]);
+  assert.deepEqual(review.issues, []);
+  const imported = latexTransaction(EditorState.create({ doc }), base, review.plan)!.doc;
+  const index = imported.childCount - 1;
+  const state = EditorState.create({ doc: imported });
+  const linked = projectLatex(imported);
+  const links = linkedPdfFigures(linked, index);
+  assert.deepEqual(links.map(l => l.info.page), [2, 1]);
+  const manuscript = createTestManuscript();
+  manuscript.sections = projectContinuousManuscriptDocument(imported.toJSON(), []);
+  const snapshot = extractManuscriptState(manuscript);
+  const archive = await buildOmiContainer({ ...snapshot, ...createInitialVersioningEnvelope(snapshot,
+    { summary: 'PDF figures', timestamp: snapshot.updatedAt, completeness: 'complete' }) });
+  assert.ok(archive.validForExport, JSON.stringify(archive.diagnostics));
+  const parsed = await inspectOmiContainer(archive.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const restored = projectLatex(texSchema.nodeFromJSON(buildContinuousManuscriptDocument(parsed.manuscript!.sections)));
+  assert.deepEqual(exportLatexPackage(restored, index, false), { files, assets });
+  assert.deepEqual(exportLatexPackage(linked, index, false), { files, assets });
+  const select = replaceLatexAsset(state, linked, index, asset, pdfPages, { id: links[1]!.id, page: 2 });
+  const selected = projectLatex(select.doc);
+  assert.equal(exportLatexPackage(selected, index, false).files[1]!.source, part.replace('graphics{', 'graphics[page=2]{'));
+  assert.deepEqual(exportLatexPackage(selected, index, true), { files, assets });
+  const replacement = latexAsset(name, from(latexPdf('', '')));
+  assert.throws(() => replaceLatexAsset(state, linked, index, replacement, [pdfPages[0]!]));
+  const replaced = replaceLatexAsset(state, linked, index, replacement, pdfPages.map(p => ({ ...p, src: picture('#112233') })));
+  assert.deepEqual(exportLatexPackage(projectLatex(replaced.doc), index, false).assets, [replacement, assets[1]]);
+  assert.deepEqual(exportLatexPackage(projectLatex(replaced.doc), index, true), { files, assets });
+  const first = linked.blocks[1]!;
+  const setVisual = (changes: object) => projectLatex(state.tr.setNodeMarkup(first.pos, undefined,
+    { ...first.node.attrs, omiVisual: { ...first.node.attrs.omiVisual, ...changes } }).doc);
+  assert.equal(exportLatexPackage(setVisual({ caption: 'New' }), index, false).files[1]!.source, part.replace('{A}', '{New}'));
+  const edited = setVisual({ src: picture('#00ff00'), caption: 'New' });
+  assert.throws(() => exportLatexPackage(edited, index, false));
+  const edits = await pdfEdits(edited, index, () => false);
+  assert.equal(edits.size, 1);
+  const output = exportLatexPackage(edited, index, false, edits);
+  assert.equal(output.files[1]!.source, part.replace('{2}', '{1}').replace('{plot}', '{omi-figure-2.pdf}').replace('{A}', '{New}'));
+  assert.deepEqual(output.assets.slice(0, 2), assets);
+  const generated = output.assets[2]!;
+  assert.equal(generated.name, 'paper/omi-figure-2.pdf');
+  const task = getDocument({ data: assetBytes(generated) });
+  try {
+    const pdf = await task.promise;
+    assert.equal(pdf.numPages, 1);
+    const page = await pdf.getPage(1);
+    assert.deepEqual(page.view, [0, 0, 120, 90]);
+    const ops = await page.getOperatorList();
+    assert.ok(ops.fnArray.includes(OPS.constructPath));
+    assert.ok(!ops.fnArray.includes(OPS.paintImageXObject));
+  } finally { await task.destroy(); }
+  assert.throws(() => vectorSheet(from('<svg><script>alert()</script></svg>'), pdfPages[0]!));
+  for (const value of ['0', '2,page=1', '\\value{p}', '-1']) {
+    assert.throws(() => changePdfReference('\\includegraphics[page=' + value + ']{plot}', 2));
+  }
 });

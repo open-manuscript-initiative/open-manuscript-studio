@@ -32,8 +32,21 @@ function FontSample({ asset, lang }: { asset: LatexAsset; lang: string }) {
     <button type="button" onClick={() => void show()}>{copy.fontPreview}</button>;
 }
 
-export function AttachmentEditor({ assets, lang, disabled, replace }: {
-  assets: LatexAsset[]; lang: string; disabled: boolean; replace: (value: LatexAsset) => void;
+type PageChoice = { id: string; page: number };
+type PageLink = { id: string; name: string; ordinal: number; info: { count: number; page: number } };
+function PdfChoice({ link, lang, apply }: { link: PageLink; lang: string; apply: (choice: PageChoice) => void }) {
+  const copy = latexCopy(lang);
+  const [page, select] = useState(String(link.info.page));
+  return <span>
+    <label>{copy.pdfPage} · #{link.ordinal} <input type="number" min={1} max={link.info.count} value={page}
+      onChange={e => select(e.target.value)} /> / {link.info.count}</label>
+    <button type="button" disabled={!Number.isInteger(+page) || +page < 1 || +page > link.info.count}
+      onClick={() => { if (window.confirm(copy.pageWarning)) apply({ id: link.id, page: +page }); }}>{copy.usePage}</button>
+  </span>;
+}
+
+export function AttachmentEditor({ assets, lang, disabled, replace, links }: {
+  assets: LatexAsset[]; lang: string; disabled: boolean; replace: (value: LatexAsset, choice?: PageChoice) => void; links?: PageLink[];
 }) {
   const copy = latexCopy(lang);
   const [name, select] = useState('');
@@ -63,6 +76,8 @@ export function AttachmentEditor({ assets, lang, disabled, replace }: {
         const file = e.target.files?.[0]; e.target.value = ''; if (file) void change(file);
       }} />
     </label>
+    {selected && links?.filter(link => link.name === selected.name).map(link =>
+      <PdfChoice key={link.id} link={link} lang={lang} apply={choice => replace(selected, choice)} />)}
     {selected && /\.(?:ttf|otf|woff2?)$/i.test(selected.name) &&
       <FontSample key={selected.name + selected.digest} asset={selected} lang={lang} />}
     {error && <span role="alert">{copy.projectError}</span>}

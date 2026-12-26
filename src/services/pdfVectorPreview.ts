@@ -41,7 +41,7 @@ async function compare(canvas: HTMLCanvasElement, src: string) {
 // Each selection owns its decoder. Reopening at a new page drops both cached
 // image data and previously consumed font paths, even after a failed render.
 export async function previewPdfVectors(file: File, number: number, outlines: boolean, signal: AbortSignal,
-  onCount: (count: number) => void) {
+  onCount: (count: number) => void, allowRaster = false) {
   signal.throwIfAborted();
   if (file.size > 32 * 1024 * 1024) throw new PreviewFailure('size');
   const data = new Uint8Array(await file.arrayBuffer());
@@ -69,16 +69,30 @@ export async function previewPdfVectors(file: File, number: number, outlines: bo
     onCount(doc.numPages);
     const page = await doc.getPage(number);
     signal.throwIfAborted();
-    const result = await extractPdfVectors(page, outlines, signal).catch(() => { throw new PreviewFailure('complex'); });
+    const result = await extractPdfVectors(page, outlines, signal).catch(() => {
+      if (!allowRaster) throw new PreviewFailure('complex');
+      const { width, height } = page.getViewport({ scale: 96 / 72 });
+      return { width, height, svg: '', glyphs: 0, paths: 0, warnings: [] };
+    });
     signal.throwIfAborted();
-    const viewport = page.getViewport({ scale: (96 / 72) * 1024 / Math.max(result.width, result.height) });
+    const viewport = page.getViewport({ scale: (96 / 72) * (allowRaster ? 2048 : 1024) / Math.max(result.width, result.height) });
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
-    render = page.render({ canvas, viewport, annotationMode: pdfjs.AnnotationMode.DISABLE });
+    // Claim an alpha surface first. PDF.js otherwise requests an opaque
+    // context, which turns transparent page margins black.
+    if (allowRaster) canvas.getContext('2d', { alpha: true });
+    render = page.render({ canvas, viewport, ...(allowRaster && { background: 'rgba(0,0,0,0)' }), annotationMode: pdfjs.AnnotationMode.DISABLE });
     await render.promise;
     signal.throwIfAborted();
     const original = canvas.toDataURL('image/png');
+    if (allowRaster) {
+      const ctx = canvas.getContext('2d')!;
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalCompositeOperation = 'source-over';
+    }
     // Generated paths contain only ASCII commands, numeric data and safe IDs.
     const src = result.svg ? `data:image/svg+xml;base64,${btoa(result.svg)}` : '';
     const { differs, blank } = src ? await compare(canvas, src) : { differs: false, blank: false };

@@ -1,6 +1,7 @@
 import { decodeDataUrl } from '../model/assets';
 import { escapeLatexText } from '../services/latexEscaping';
-import { changeCaption, changedImage, checkAssets, figure, findAsset, graphicDirs, latexAsset, pictureType, type LatexAsset } from './latexAssets';
+import { pdfImage, pdfOption, changePdfReference, type PdfRequest, type PdfInfo, type PdfPage,
+  changeCaption, changedImage, checkAssets, figure, findAsset, graphicDirs, latexAsset, pictureType, type LatexAsset } from './latexAssets';
 import { measuredText, readMeasurements, type Measured } from './latexObservation';
 import { assembleLatex, type LatexFile, validateLatexFiles } from './latexFiles';
 import { latexContext, MacroLimit } from './latexMacros';
@@ -14,7 +15,7 @@ import { decodeLatex, LatexError, projectLatex, type Plan, type Projection } fro
 const limit = 2 * 1024 * 1024;
 const digest = (s: string) => sha256HexSync(new TextEncoder().encode(s));
 type Range = { from: number; to: number };
-type Binding = Range & { id: string; rendered: string; derived?: boolean; measured?: boolean; image?: string };
+type Binding = Range & { id: string; rendered: string; derived?: boolean; measured?: boolean; image?: string; pdf?: PdfInfo & { digest: string; initial: number } };
 type SourceMap = { version: 1; digest: string; links: Binding[] };
 type ProjectMap = { version: 2; main: string; assets?: string; observations?: Measured[]; files: { id: string; name: string; digest: string }[];
   digest: string; links: Binding[] };
@@ -39,7 +40,7 @@ function projectPart(ctx: ReturnType<typeof latexContext>, raw: string, schema: 
   }
   const block = projectLatex(schema.topNodeType.create(null, [node])).blocks[0]!;
   if (block.locked || !node.attrs.omiBlockId) throw Error('unsupported');
-  return { node, body: block.body, image: undefined, derived: !!options.metadata || part !== normalized || part.includes('$') || /^\\begin\{(?:quote|enumerate|itemize)\}/.test(part) };
+  return { node, body: block.body, image: undefined, pdf: undefined, derived: !!options.metadata || part !== normalized || part.includes('$') || /^\\begin\{(?:quote|enumerate|itemize)\}/.test(part) };
 }
 
 // Match plain literal spans, never command names, environment names, labels
@@ -124,15 +125,28 @@ export function importSource(base: Projection, source: string) {
   return interpret(base, source);
 }
 
-export type ProjectExtras = { assets?: LatexAsset[]; observations?: Measured[] };
-type Project = ReturnType<typeof assembleLatex> & ProjectExtras & { files: LatexFile[]; main: string };
+export type ProjectExtras = { pdfPages?: PdfPage[]; assets?: LatexAsset[]; observations?: Measured[] };
+type Project = ReturnType<typeof assembleLatex> & ProjectExtras & { pdfRequests: PdfRequest[]; files: LatexFile[]; main: string };
 
 function graphic(text: string, project: Project, dirs: string[], schema: Schema) {
   const match = figure(text);
   if (!match) return;
   const asset = findAsset(project.main, match.spec, project.assets ?? [], dirs);
-  const mediaType = asset && pictureType(asset);
-  if (!asset || !mediaType) throw Error('unavailable image');
+  if (!asset) throw Error('unavailable image');
+  let preview: ReturnType<typeof pdfImage> | undefined;
+  if (/\.pdf$/i.test(asset.name)) {
+    const { page } = pdfOption(match);
+    const ready = project.pdfPages?.find(p => p.name === asset.name && p.page === page);
+    if (!ready) {
+      if (project.pdfRequests.length < 32 && !project.pdfRequests.some(p => p.name === asset.name && p.page === page)) {
+        project.pdfRequests.push({ name: asset.name, page });
+      }
+      throw Error('pdf');
+    }
+    preview = pdfImage(ready);
+  }
+  const mediaType = preview?.mediaType ?? pictureType(asset);
+  if (!mediaType) throw Error('unavailable image');
   let caption = '';
   if (match.caption?.raw) {
     const node = decodeLatex(match.caption.raw, schema, 1);
@@ -142,20 +156,27 @@ function graphic(text: string, project: Project, dirs: string[], schema: Schema)
   const id = crypto.randomUUID();
   const fileName = asset.name.split('/').pop()!;
   const node = schema.nodes.omiVisualBlock!.createChecked({ omiBlockId: id, omiAnchorId: id, omiBlockType: 'image',
-    omiVisual: { kind: 'image', fileName, mediaType, alt: fileName, caption, src: 'data:' + mediaType + ';base64,' + asset.data } });
-  return { node, body: canonical(node), derived: true, image: asset.name };
+    omiVisual: { kind: 'image', fileName: preview?.fileName ?? fileName, mediaType, alt: fileName, caption,
+      src: preview?.src ?? 'data:' + mediaType + ';base64,' + asset.data } });
+  const pdf = preview && { ...preview.pdf, initial: preview.pdf.page };
+  return { node, body: canonical(node), derived: true, image: asset.name, pdf };
 }
 
 function canonical(node: Node) {
+  // Keep the existing binding fingerprint for SVG, independent of the
+  // temporary filename used in the live LaTeX view.
+  if (node.attrs.omiVisual?.mediaType === 'image/svg+xml') {
+    node = node.type.createChecked({ ...node.attrs, omiVisual: { ...node.attrs.omiVisual, mediaType: 'image/png' } });
+  }
   return projectLatex(node.type.schema.topNodeType.create(null, [node])).blocks[0]!.body;
 }
 export function importLatexProject(base: Projection, files: LatexFile[], main: string, extras: ProjectExtras = {}) {
   checkAssets(files, extras.assets ?? []);
-  const project = { files, main, ...extras, ...assembleLatex(files, main) };
+  const project = { files, main, ...extras, pdfRequests: [] as PdfRequest[], ...assembleLatex(files, main) };
   const result = interpret(base, project.source, project);
   const names = [...new Set([...project.paths.names, ...result.stats.names])].slice(0, 40);
   const stats = { ...result.stats, calls: result.stats.calls + project.paths.calls, names };
-  return { ...result, stats, dependencies: project.issues, used: project.used };
+  return { ...result, stats, pdfRequests: project.pdfRequests, dependencies: project.issues, used: project.used };
 }
 
 function interpret(base: Projection, source: string, project?: Project) {
@@ -185,11 +206,11 @@ function interpret(base: Projection, source: string, project?: Project) {
       const part = original.startsWith('\\begin{verbatim}') ? original : text;
       const measured = origin && project?.observations?.length ? measuredText(part, origin, project.observations) : undefined;
       const preview = measured ?? part;
-      const { node, body, image, derived } = projectPart(ctx, preview, schema, project, dirs);
+      const { node, body, image, pdf, derived } = projectPart(ctx, preview, schema, project, dirs);
       if (image && (imageBudget -= node.attrs.omiVisual.src.length) < 0) throw new MacroLimit();
       nodes.push(node);
       links.push({ from, to, id: node.attrs.omiBlockId, rendered: digest(body),
-        ...(image && { image }), ...(measured !== undefined && { measured: true }),
+        ...(image && { image }), ...(pdf && { pdf }), ...(measured !== undefined && { measured: true }),
         ...(derived || original !== text ? { derived: true } : {}) });
     } catch (e) {
       issues.push({ line: origin?.line ?? line, ...(origin && { name: origin.name }), reason: e instanceof MacroLimit ? 'limit' : 'unknown' });
@@ -238,7 +259,7 @@ export function projectMain(base: Projection, index: number) {
 
 // Detect deleted, reordered, split or newly inserted nodes and edits to the
 // original source independently. Never guess which ranges an edit belongs to.
-function sourceChanges(base: Projection, index: number, map: SourceMap | ProjectMap, source: string) {
+function sourceChanges(base: Projection, index: number, map: SourceMap | ProjectMap, source: string, pdfNames = new Map<string, string>()) {
   if (map.links.length > index || map.digest !== digest(source)) throw new LatexError(0);
   const ctx = map.links.some(link => link?.derived) ? latexContext(source) : undefined;
   const defaultBreak = source.match(/\r\n?|\n/)?.[0] ?? '\n';
@@ -262,6 +283,10 @@ function sourceChanges(base: Projection, index: number, map: SourceMap | Project
         ctx.advance(link.from);
         updated = rewriteDerived(ctx, old, link.rendered, block.body, base.doc.type.schema);
       } else updated = block.body.replace(/\n/g, linebreak);
+    }
+    if (link.pdf && (pdfNames.has(link.id) || link.pdf.initial !== link.pdf.page)) {
+      if (link.measured) throw new LatexError(i + 1);
+      updated = changePdfReference(updated, pdfNames.has(link.id) ? 1 : link.pdf.page, pdfNames.get(link.id));
     }
     result.push({ from: link.from, to: link.to, updated });
     cursor = link.to;
@@ -319,34 +344,58 @@ export function projectAttachments(base: Projection, index: number) {
   return result;
 }
 
+export function linkedPdfFigures(base: Projection, index: number) {
+  const map = sourceMap(base, index);
+  if (map.version !== 2) throw new LatexError(0);
+  return map.links.flatMap((link, i) => {
+    if (!link.pdf || !link.image) return [];
+    const block = base.blocks[index + 1 - map.files.length - map.links.length + i];
+    const visual = block?.node.attrs.omiVisual;
+    if (block?.node.attrs.omiBlockId !== link.id || visual?.kind !== 'image') throw new LatexError(i + 1);
+    return [{ name: link.image, id: link.id, info: link.pdf, visual, ordinal: i + 1 }];
+  });
+}
+
 // Keep replacements separate so the original ZIP still recovers the import.
 // Replace all uses of a shared picture in one undoable editor transaction.
-export function replaceLatexAsset(state: EditorState, base: Projection, index: number, asset: LatexAsset) {
+export function replaceLatexAsset(state: EditorState, base: Projection, index: number, asset: LatexAsset,
+  pages: PdfPage[] = [], selection?: { id: string; page: number }) {
   const map = sourceMap(base, index);
   if (state.doc !== base.doc || map.version !== 2) throw new LatexError(0);
   const stored = storedAssets(base, index, map);
-  const replacements = combined(stored.replacements, [asset]);
+  const replacements = selection ? stored.replacements : combined(stored.replacements, [asset]);
+  if (selection && !map.links.some(l => l.pdf && l.image === asset.name && l.id === selection.id)) throw new LatexError(0);
   checkAssets(map.files, combined(stored.original, replacements));
   const tr = closeHistory(state.tr);
   const archive = base.blocks[index]!;
   const payload = JSON.stringify({ original: stored.original, replacements });
-  tr.setNodeMarkup(archive.pos, undefined, { ...archive.node.attrs, omiLatexAssets: payload });
+  let imageBudget = 32 * 1024 * 1024;
   for (const [i, link] of map.links.entries()) {
-    if (link.image !== asset.name) continue;
+    if (link.image !== asset.name || (selection && selection.id !== link.id)) continue;
     const block = base.blocks[index + 1 - map.files.length - map.links.length + i];
     const visual = block?.node.attrs.omiVisual;
-    const mediaType = pictureType(asset);
+    const page = link.pdf && pages.find(p => p.name === asset.name && p.page === (selection?.page ?? link.pdf!.page));
+    const preview = page ? pdfImage(page) : undefined;
+    if (link.pdf) {
+      if (!preview || (imageBudget -= preview.src.length) < 0) throw new LatexError(0);
+      link.pdf = { ...preview.pdf, initial: link.pdf.initial };
+    }
+    const mediaType = preview?.mediaType ?? pictureType(asset);
     if (!block || block.node.attrs.omiBlockId !== link.id || visual?.kind !== 'image' || !mediaType) throw new LatexError(0);
-    const updated = { ...visual, mediaType, src: 'data:' + mediaType + ';base64,' + asset.data };
+    const updated = { ...visual, mediaType, fileName: preview?.fileName ?? visual.fileName, src: preview?.src ?? 'data:' + mediaType + ';base64,' + asset.data };
     delete updated.assetId;
     delete updated.imageEditing;
     tr.setNodeMarkup(block.pos, undefined, { ...block.node.attrs, omiVisual: updated });
   }
+  const metadata = JSON.stringify(map);
+  if (metadata.length > limit) throw new LatexError(0);
+  tr.setNodeMarkup(archive.pos, undefined, { ...archive.node.attrs, omiLatexMap: metadata, omiLatexAssets: payload });
   tr.doc.check();
   return tr;
 }
 
-export function exportLatexPackage(base: Projection, index: number, original: boolean) {
+export function exportLatexPackage(base: Projection, index: number, original: boolean,
+  edits = new Map<string, Uint8Array>()) {
   const map = sourceMap(base, index);
   if (map.version !== 2 || !Array.isArray(map.files) || !map.files.length || map.files.length > 128) throw new LatexError(0);
   const first = index + 1 - map.files.length;
@@ -363,19 +412,50 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
   const assets = combined(stored.original, stored.replacements);
   checkAssets(files, assets);
   const replaced = new Map<string, LatexAsset>();
+  const extra: LatexAsset[] = [];
+  const generated = new Map<string, string>();
+  const pdfNames = new Map<string, string>();
+  const pdfPages: PdfPage[] = [];
+  const names = new Set([...files, ...assets].map(a => a.name.normalize().toLowerCase()));
+  const dir = map.main.slice(0, map.main.lastIndexOf('/') + 1);
+  let next = 0;
   for (const [i, link] of map.links.entries()) {
     if (!link.image) continue;
     const asset = assets.find(a => a.name === link.image);
     const visual = base.blocks[first - map.links.length + i]?.node.attrs.omiVisual;
     if (!asset || visual?.kind !== 'image') throw new LatexError(i + 1);
+    if (link.pdf) {
+      const data = decodeDataUrl(visual.src);
+      if (!data || !/\.pdf$/i.test(asset.name) || data.mediaType !== visual.mediaType) throw new LatexError(i + 1);
+      const changed = sha256HexSync(data.bytes) !== link.pdf.digest;
+      let name = asset.name;
+      if (changed) {
+        const bytes = edits.get(link.id);
+        if (!bytes || new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-' ||
+            !new TextDecoder().decode(bytes.slice(-1024)).includes('%%EOF')) throw new LatexError(i + 1);
+        const key = asset.name + ':' + link.pdf.page + ':' + sha256HexSync(bytes);
+        let spec = generated.get(key);
+        if (!spec) {
+          do { spec = 'omi-figure-' + (++next) + '.pdf'; } while (names.has((dir + spec).normalize().toLowerCase()));
+          names.add((dir + spec).normalize().toLowerCase());
+          extra.push(latexAsset(dir + spec, bytes));
+          generated.set(key, spec);
+        }
+        name = dir + spec;
+        pdfNames.set(link.id, spec);
+      }
+      pdfPages.push({ ...link.pdf, name, src: visual.src, ...(changed && { page: 1, count: 1 }) });
+      continue;
+    }
     const changed = changedImage(asset, visual);
     const prior = replaced.get(asset.name);
     if (prior && prior.digest !== changed.digest) throw new LatexError(i + 1);
     replaced.set(asset.name, changed);
   }
-  const current = assets.map(a => replaced.get(a.name) ?? a);
+  const current = [...assets.map(a => replaced.get(a.name) ?? a), ...extra];
+  checkAssets(files, current);
   const project = assembleLatex(files, map.main);
-  const changes = sourceChanges(base, first, map, project.source);
+  const changes = sourceChanges(base, first, map, project.source, pdfNames);
   const perFile = new Map<string, Map<number, typeof changes[number]>>();
   for (const { from, to, updated } of changes) {
     const origin = project.origin(from, to);
@@ -406,9 +486,16 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
       }
       return { ...o, from };
     });
-    const replay = importLatexProject(empty, output, map.main, { assets: current, observations: shifted });
-    if (replay.nodes.length !== changes.length || replay.nodes.some((node, i) =>
-      canonical(node) !== canonical(base.blocks[first - changes.length + i]!.node))) {
+    const replay = importLatexProject(empty, output, map.main, { assets: current, observations: shifted, pdfPages });
+    if (replay.nodes.length !== changes.length || replay.nodes.some((node, i) => {
+      const target = base.blocks[first - changes.length + i]!.node;
+      if (map.links[i]?.pdf) {
+        const actual = node.attrs.omiVisual;
+        const expected = target.attrs.omiVisual;
+        return actual?.kind !== 'image' || actual.caption !== (expected.caption ?? '') || actual.src !== expected.src;
+      }
+      return canonical(node) !== canonical(target);
+    })) {
       throw new LatexError(0);
     }
   }
@@ -438,7 +525,7 @@ export async function resolveLatexImages(base: Projection, load: (id: string) =>
 
 // A portable, editable main.tex and its visible pictures. Do not copy
 // hidden listings, private project files, authoring history or annotations.
-export function manuscriptFiles(base: Projection) {
+export function manuscriptFiles(base: Projection, pdfs = new Map<number, Uint8Array>()) {
   const assets: LatexAsset[] = [];
   const parts = [base.source.slice(0, base.source.indexOf('\\begin{document}') + '\\begin{document}'.length)];
   for (const [i, block] of base.blocks.entries()) {
@@ -447,13 +534,14 @@ export function manuscriptFiles(base: Projection) {
       if (!block.locked) parts.push(block.body);
       continue;
     }
-    const ext = visual.mediaType === 'image/png' ? 'png' : visual.mediaType === 'image/jpeg' ? 'jpg' : '';
+    const pdf = visual.mediaType === 'image/svg+xml' ? pdfs.get(i) : undefined;
+    const ext = pdf ? 'pdf' : visual.mediaType === 'image/png' ? 'png' : visual.mediaType === 'image/jpeg' ? 'jpg' : '';
     if (!ext) throw new LatexError(i + 1);
     const name = 'figures/omi-' + (i + 1) + '.' + ext;
     const data = decodeDataUrl(visual.src);
     if (!data || data.mediaType !== visual.mediaType) throw new LatexError(i + 1);
-    const asset = latexAsset(name, data.bytes);
-    if (!pictureType(asset)) throw new LatexError(i + 1);
+    const asset = latexAsset(name, pdf ?? data.bytes);
+    if (pdf ? !asset.data.startsWith('JVBERi0') : !pictureType(asset)) throw new LatexError(i + 1);
     assets.push(asset);
     parts.push('\\begin{figure}[htbp]\n\\centering\n\\includegraphics[width=\\linewidth]{' + name +
       '}\n\\caption{' + escapeLatexText(visual.caption ?? '') + '}\n\\end{figure}');

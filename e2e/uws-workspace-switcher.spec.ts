@@ -413,9 +413,10 @@ test('LaTeX runtime import waits for consent, lists observations and round-trips
     }
     expect(job.measure).toMatch(/^[a-f0-9]{32}$/);
     expect(job.files).toHaveLength(1);
-    expect(job.files[0].source).toContain('\\typeout{OMI' + job.measure + '-0[\\result]OMI}');
+    expect(job.files[0].source).toContain('\\special{pdf:code /OMI' + job.measure + 'S0 BMC EMC}\\result\\special');
+    const { tagged, latexPdf } = await import('../tests/fixtures/latexPdf');
     expect(job.figures.map((f: { name: string }) => f.name)).toEqual(['figs/star.png', 'font.ttf']);
-    return route.fulfill({ headers, json: { imageId, status: 'done', output: '', pdf: btoa('%PDF-1.4\n%%EOF'), locations: [], samples: [[0, 'Passed']] } });
+    return route.fulfill({ headers, json: { imageId, status: 'done', output: '', pdf: btoa(latexPdf(tagged(job.measure, 'Passed'))), locations: [] } });
   });
   const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
   async function open() {
@@ -475,4 +476,123 @@ Status \result.
     expect(Buffer.from(await zip.data('figs/star.png')).equals(bytes)).toBe(true);
     expect([...await zip.data('font.ttf')]).toEqual([0, 1, 0, 0, original ? 1 : 7]);
   }
+});
+
+test('LaTeX imports PDF pages as native pictures, switches a single reference and preserves the multipage file', async ({ page }) => {
+  const { latexPdf } = await import('../tests/fixtures/latexPdf');
+  const { createStoreZip, textZipEntry } = await import('../src/services/simpleZip');
+  const { OdtZip } = await import('../src/services/odtZip');
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.locator('.omi-continuous-tiptap-editor').first().click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  async function open() {
+    await page.getByRole('button', { name: /^Workspace:/ }).click();
+    await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await open();
+  const source = String.raw`\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+\begin{figure}
+\includegraphics[page=2,width=.7\linewidth]{plots}
+\caption{Second}\label{fig:two}
+\end{figure}
+
+\includegraphics{plots.pdf}
+\end{document}`;
+  const pdf = latexPdf('1 0 0 rg 10 5 80 40 re f', '0 0 1 rg 20 30 90 40 re f');
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'figures.zip', mimeType: 'application/zip',
+    buffer: Buffer.from(createStoreZip([textZipEntry('main.tex', source), textZipEntry('plots.pdf', pdf)])) });
+  await expect(dialog.locator('figure img')).toHaveCount(2);
+  await expect(dialog.locator('aside')).toContainText('PDF page 2/2 · SVG');
+  await expect(dialog.locator('aside')).toContainText('PDF page 1/2 · SVG');
+  expect(await dialog.locator('figure img').first().getAttribute('src')).not.toBe(await dialog.locator('figure img').last().getAttribute('src'));
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(dialog).toBeHidden();
+  await open();
+  await dialog.getByRole('button', { name: 'Attachments', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Attachments' }).selectOption('plots.pdf');
+  const pages = dialog.getByRole('spinbutton', { name: /PDF page/ });
+  await expect(pages).toHaveCount(2);
+  await expect(pages.first()).toHaveValue('2');
+  await pages.first().fill('1');
+  page.once('dialog', d => d.accept());
+  await dialog.getByRole('button', { name: 'Use page' }).first().click();
+  await expect(pages).toHaveCount(0);
+  const portable = page.waitForEvent('download', { timeout: 10000 });
+  page.once('dialog', d => d.accept());
+  await dialog.getByRole('button', { name: 'Manuscript and pictures' }).click();
+  const saved = await (await import('node:fs/promises')).readFile(await (await portable).path());
+  const visible = new OdtZip(Uint8Array.from(saved).buffer);
+  const tex = await visible.text('main.tex');
+  const pictures = [...tex.matchAll(/\{(figures\/omi-\d+\.pdf)\}/g)].map(m => m[1]!);
+  expect(pictures).toHaveLength(2);
+  for (const name of pictures) {
+    const data = Buffer.from(await visible.data(name)).toString('latin1');
+    expect(data).toContain('/Count 1');
+    expect(data).toContain('1 0 0 rg');
+    expect(data).not.toContain('0 0 1 rg');
+  }
+  for (const original of [false, true]) {
+    const pending = page.waitForEvent('download', { timeout: 10000 });
+    await dialog.getByRole('button', { name: original ? 'Stored .zip' : 'Updated .zip' }).click();
+    const saved = await (await import('node:fs/promises')).readFile(await (await pending).path());
+    const zip = new OdtZip(Uint8Array.from(saved).buffer);
+    expect(await zip.text('main.tex')).toBe(original ? source : source.replace('page=2', 'page=1'));
+    expect(await zip.text('plots.pdf')).toBe(pdf);
+  }
+});
+
+test('LaTeX requires consent before exporting complex SVG as a PDF with transparency', async ({ page }) => {
+  const { createStoreZip, textZipEntry } = await import('../src/services/simpleZip');
+  const { OdtZip } = await import('../src/services/odtZip');
+  await installMockStudioApi(page, { workflowRole: 'researcher' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.locator('.omi-continuous-tiptap-editor').first().click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  async function open() {
+    await page.getByRole('button', { name: /^Workspace:/ }).click();
+    await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+    await expect(dialog).toBeVisible();
+  }
+  await open();
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><circle cx="30" cy="20" r="15" fill="red" opacity=".6"/></svg>';
+  const entries = [textZipEntry('main.tex', '\\begin{document}\n\\includesvg{plot}\n\\end{document}'), textZipEntry('plot.svg', svg)];
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'figures.zip', mimeType: 'application/zip',
+    buffer: Buffer.from(createStoreZip(entries)) });
+  await expect(dialog.locator('figure img')).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(dialog).toBeHidden();
+  await open();
+  let confirm = false;
+  const prompts: string[] = [];
+  page.on('dialog', async d => {
+    prompts.push(d.message());
+    if (confirm || !d.message().includes('300 dpi')) await d.accept();
+    else await d.dismiss();
+  });
+  const button = dialog.getByRole('button', { name: 'Manuscript and pictures' });
+  await button.click();
+  await expect.poll(() => prompts.length).toBe(2);
+  expect(prompts[1]).toContain('300 dpi');
+  confirm = true;
+  const pending = page.waitForEvent('download', { timeout: 10000 });
+  await button.click();
+  const saved = await (await import('node:fs/promises')).readFile(await (await pending).path());
+  const zip = new OdtZip(Uint8Array.from(saved).buffer);
+  const name = /\{(figures\/omi-\d+\.pdf)\}/.exec(await zip.text('main.tex'))![1]!;
+  const bytes = await zip.data(name);
+  expect(Buffer.from(bytes).toString('latin1')).toContain('/SMask 6 0 R');
+  const { getDocument, OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = getDocument({ data: Uint8Array.from(bytes) });
+  try {
+    const doc = await task.promise;
+    const sheet = await doc.getPage(1);
+    expect(sheet.view).toEqual([0, 0, 45, 30]);
+    expect((await sheet.getOperatorList()).fnArray).toContain(OPS.paintImageXObject);
+  } finally { await task.destroy(); }
 });

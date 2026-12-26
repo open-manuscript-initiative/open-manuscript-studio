@@ -9,6 +9,7 @@ const forbidden = /^(?:begin|end|def|gdef|edef|xdef|let|include|input|includegra
 
 export function suggestedMacros(files: LatexFile[]) {
   const names = new Set<string>();
+  const callers = new Map<string, Set<string>>();
   for (const { source } of files) {
     if (names.size >= 32) break;
     const { definitions, masked, opaque } = scanLatex(source);
@@ -19,12 +20,22 @@ export function suggestedMacros(files: LatexFile[]) {
       }
     }
     for (const def of definitions) {
-      if (/\\(?:if|the|arabic|roman|Roman|alph|Alph|value|number|csname|numexpr)/.test(def.macro.body)) names.add(def.name);
+      const body = def.macro.body;
+      if (/\\(?:if|the|arabic|roman|Roman|alph|Alph|value|number|csname|numexpr|(?:ref)?stepcounter|(?:set|addto)counter|global|advance|multiply|divide|[egx]def|immediate|write|label|ref\b|pageref|protected@edef|random)/.test(body)) names.add(def.name);
+      for (const use of body.matchAll(/\\([a-zA-Z@]+)/g)) {
+        const parents = callers.get(use[1]!) ?? new Set<string>();
+        parents.add(def.name);
+        callers.set(use[1]!, parents);
+      }
     }
     for (const match of masked.matchAll(/\\(?:[ex]def\s*\\([a-zA-Z@]+)|(the[a-zA-Z@]+|arabic|roman|Roman|alph|Alph|today)\b)/g)) {
       names.add(match[1] ?? match[2]!);
       if (names.size >= 32) break;
     }
+  }
+  // Set iteration visits newly added parents, including wrappers in other files.
+  for (const name of names) {
+    for (const parent of callers.get(name) ?? []) names.add(parent);
   }
   return [...names].filter(n => allowed.test(n) && !forbidden.test(n)).slice(0, 32);
 }
@@ -34,9 +45,18 @@ export function suggestedMacros(files: LatexFile[]) {
 export function latexSites(files: LatexFile[], names: string[]) {
   if (!names.length || names.length > 32 || names.some(n => !allowed.test(n) || forbidden.test(n))) throw Error('macro names');
   const sites: LatexSite[] = [];
-  for (const file of files) {
+  const scans = files.filter(f => /\.(?:tex|ltx|cls|sty|def)$/i.test(f.name)).map(file => ({ file, ...scanLatex(file.source) }));
+  // A marker between a command and a required argument would itself be
+  // consumed as the argument. Use declared signatures, even across files.
+  const signatures = new Map<string, string>();
+  for (const { definitions } of scans) {
+    for (const { name, macro } of definitions) {
+      const signature = macro.args.map(a => a.test === 'star' ? '*' : a.test || a.optional !== undefined ? '[' : '{').join('');
+      signatures.set(name, signatures.has(name) && signatures.get(name) !== signature ? '?' : signature);
+    }
+  }
+  for (const { file, masked, definitions, opaque, from, to } of scans) {
     if (!/\.(?:tex|ltx)$/i.test(file.name)) continue;
-    const { masked, definitions, opaque, from, to } = scanLatex(file.source);
     const tokens = /\\([\p{L}@]+|.)|[{}]/gu;
     tokens.lastIndex = from;
     let token, depth = 0, def = 0;
@@ -51,9 +71,23 @@ export function latexSites(files: LatexFile[], names: string[]) {
       if (/\\(?:[egx]?def|let|newif|newcommand|renewcommand|providecommand|ifx|noexpand|expandafter|the|meaning|string)\s*$/.test(prefix)) continue;
       let end = tokens.lastIndex;
       try {
-        for (let i = 0; i < 9 && (masked[end] === '{' || masked[end] === '['); i++) {
-          end = group(masked, end, masked[end]!).to;
+        const signature = signatures.get(token[1]);
+        if (signature === '?') continue;
+        if (signature === undefined && masked[end] === '*') end++;
+        for (let i = 0; i < (signature?.length ?? 9); i++) {
+          const kind = signature?.[i];
+          let next = end;
+          while (masked[next] === ' ' || masked[next] === '\t') next++;
+          if (kind === '*') {
+            if (masked[next] === '*') end = next + 1;
+          } else if (kind === '{') end = group(masked, next).to;
+          else if (masked[next] === '[') end = group(masked, next, '[').to;
+          else if (kind === undefined) {
+            if (masked[next] !== '{') break;
+            end = group(masked, next).to;
+          }
         }
+        if (signature === '' && masked.startsWith('{}', end)) end += 2;
       } catch { continue; }
       const call = file.source.slice(token.index, end);
       if (call.length > 256 || /[\r\n%#]/.test(call) || masked.slice(token.index, end) !== call) continue;
@@ -65,7 +99,12 @@ export function latexSites(files: LatexFile[], names: string[]) {
   return sites;
 }
 
-export function instrumentLatex(files: LatexFile[], sites: LatexSite[], nonce: string) {
+export function instrumentLatex(files: LatexFile[], sites: LatexSite[], nonce: string, engine = 'pdflatex') {
+  // Two independent zero-length marked spans stay balanced even on a page
+  // break. Never copy a call into a write, box, edef or extra TeX group.
+  const literal = engine === 'xelatex' ? '\\special{pdf:code ' :
+    engine === 'lualatex' ? '\\pdfextension literal direct {' : '\\pdfliteral direct {';
+  const mark = (side: string, i: number) => literal + '/OMI' + nonce + side + i + ' BMC EMC}';
   if (!/^[a-f0-9]{32}$/.test(nonce) || !sites.length || sites.length > 64) throw Error('sites');
   return files.map(({ name, source }) => {
     const pieces: string[] = [];
@@ -73,8 +112,10 @@ export function instrumentLatex(files: LatexFile[], sites: LatexSite[], nonce: s
     sites.forEach((site, i) => {
       if (site.name !== name) return;
       if (site.from < last || !source.startsWith(site.call, site.from)) throw Error('changed');
-      pieces.push(source.slice(last, site.from), '\\typeout{OMI' + nonce + '-' + i + '[' + site.call + ']OMI}');
-      last = site.from;
+      pieces.push(source.slice(last, site.from), mark('S', i), site.call, mark('E', i));
+      last = site.from + site.call.length;
+      // Preserve TeX's swallowing of spaces after a bare control word.
+      if (/^\\[\p{L}@]+$/u.test(site.call) && /\s/.test(source[last] ?? '')) pieces.push('\\relax');
     });
     return { name, source: pieces.join('') + source.slice(last) };
   });

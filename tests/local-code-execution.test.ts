@@ -1160,9 +1160,10 @@ test('LaTeX measurements require a current guest capability and only accept site
     assert.equal(job.action, 'latex');
     assert.match(job.measure, /^[a-f0-9]{32}$/);
     assert.deepEqual(job.figures, [{ name: 'dir/notes.txt', data: 'QQ==' }]);
-    assert.ok(job.files[0].source.includes('\\typeout{OMI' + job.measure));
-    return Response.json({ imageId: toolImage, status: 'done', pdf: btoa('%PDF-1.6\n%%EOF'), output: '', locations: [],
-      samples: [[requests - 1, 'OK']] });
+    assert.ok(job.files[0].source.includes('\\pdfliteral direct {/OMI' + job.measure));
+    const { tagged, latexPdf } = await import('./fixtures/latexPdf.ts');
+    return Response.json({ imageId: toolImage, status: 'done', pdf: btoa(latexPdf(tagged(job.measure, 'OK', requests - 1))),
+      output: '', locations: [], samples: [[0, 'untrusted log']] });
   });
   const pairing = await connectTools('a'.repeat(64), signal);
   const assets = [{ name: 'dir/notes.txt', data: 'QQ==' }];

@@ -12,9 +12,9 @@ import { isExplicitAcceptanceMutationBlocked } from '../../../editor/publication
 import { latexZip, readLatexFiles } from '../../../editor/latexFiles';
 import { LatexRuntime, AttachmentEditor } from './LatexResources';
 import type { Measured } from '../../../editor/latexObservation';
-import type { LatexAsset } from '../../../editor/latexAssets';
+import type { LatexAsset, PdfPage } from '../../../editor/latexAssets';
 import { getAssetPayload } from '../../../services/assetRepository';
-import { exportLatexPackage, manuscriptFiles, resolveLatexImages, importLatexProject, importSource, projectAttachments, projectMain, replaceLatexAsset, updateSource } from '../../../editor/latexSource';
+import { linkedPdfFigures, exportLatexPackage, manuscriptFiles, resolveLatexImages, importLatexProject, importSource, projectAttachments, projectMain, replaceLatexAsset, updateSource } from '../../../editor/latexSource';
 import { isLatexArchive, packLatex, unpackLatex } from '../../../services/latexArchive';
 import { MAX_OMI_IMPORT_BYTES } from '../../../model/omiContainerLimits';
 import { decodeDataUrl, sha256Hex } from '../../../model/assets';
@@ -125,7 +125,7 @@ function Block({ node }: { node: Node }) {
 }
 
 type Selection = Awaited<ReturnType<typeof readLatexFiles>>;
-type Incoming = { single?: Selection & { used: string[] }; observations?: Measured[]; value: string; data: ReturnType<typeof importSource>;
+type Incoming = { pdfPages?: PdfPage[]; single?: Selection & { used: string[] }; observations?: Measured[]; value: string; data: ReturnType<typeof importSource>;
   project?: Selection & Pick<ReturnType<typeof importLatexProject>, 'used' | 'dependencies'>; selected?: string; line?: number };
 function FilePreview({ value, line }: Pick<Incoming, 'value' | 'line'>) {
   const marker = useRef<HTMLElement>(null);
@@ -149,7 +149,8 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   const [source, update] = useState(base.source);
   const [incoming, review] = useState<Incoming>();
   const [busy, setBusy] = useState(false);
-  const [manager, manage] = useState<{ index: number; assets: LatexAsset[] }>();
+  const [manager, manage] = useState<{ index: number; assets: LatexAsset[]; links: ReturnType<typeof linkedPdfFigures> }>();
+  const rendering = useRef<AbortController | null>(null);
   const archives = useMemo(() => base.blocks.flatMap(({ node }, i) =>
     node.type.name === 'codeBlock' && node.attrs.omiLatexMap ? [{ i, main: projectMain(base, i) }] : []), [base]);
   const [error, showError] = useState('');
@@ -161,23 +162,35 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   const input = useRef<HTMLInputElement>(null);
   const modal = useRef<HTMLDialogElement>(null);
   const files = useMemo(() => [{ name: 'manuscript.tex', language: 'latex' as const, id: 'main', source }], [source]);
-  const latexImages = useMemo(() => {
-    if (!pairing || !pdf) return [];
-    const images: File[] = [];
-    let budget = 3 * 1024 * 1024;
-    for (const [i, block] of base.blocks.entries()) {
-      const image = block.node.attrs.omiVisual;
-      if (image?.kind !== 'image' || !['image/png', 'image/jpeg'].includes(image.mediaType) ||
-          typeof image.src !== 'string' || !image.src.startsWith('data:')) continue;
-      if (image.src.length > 4 * budget + 256 || images.length === 32) return [];
-      const data = decodeDataUrl(image.src);
-      if (!data || data.mediaType !== image.mediaType || data.bytes.length > budget) return [];
-      budget -= data.bytes.length;
-      const name = 'omi-figure-' + (i + 1) + (data.mediaType === 'image/jpeg' ? '.jpg' : '.png');
-      images.push(new File([Uint8Array.from(data.bytes)], name, { type: data.mediaType }));
+  const [latexImages, setLatexImages] = useState<File[]>([]);
+  useLayoutEffect(() => {
+    let expired = false;
+    setLatexImages([]);
+    if (!pairing || !pdf) return;
+    async function prepare() {
+      const resolved = await resolveLatexImages(base, id => getAssetPayload(editorId, id));
+      if (expired) return;
+      const { standalonePdfs } = await import('../../../services/latexPdfFigures');
+      // These are temporary preview pages. Inclusion still requires opt-in.
+      const pages = await standalonePdfs(resolved, () => true);
+      const images: File[] = [];
+      let budget = 3 * 1024 * 1024;
+      for (const [i, block] of resolved.blocks.entries()) {
+        const image = block.node.attrs.omiVisual;
+        if (image?.kind !== 'image') continue;
+        const page = pages.get(i);
+        const data = page ? { mediaType: 'application/pdf', bytes: page } :
+          ['image/png', 'image/jpeg'].includes(image.mediaType) && image.src?.startsWith('data:') && decodeDataUrl(image.src);
+        if (!data || (!page && data.mediaType !== image.mediaType)) continue;
+        if ((budget -= data.bytes.length) < 0 || images.length === 32) return;
+        const name = 'omi-figure-' + (i + 1) + (page ? '.pdf' : data.mediaType === 'image/jpeg' ? '.jpg' : '.png');
+        images.push(new File([Uint8Array.from(data.bytes)], name, { type: data.mediaType }));
+      }
+      if (!expired) setLatexImages(images);
     }
-    return images;
-  }, [base, pairing, pdf]);
+    void prepare().catch(() => { if (!expired) showError(copy.pictureError); });
+    return () => { expired = true; };
+  }, [base, pairing, pdf, editorId, copy]);
   const tools = useMemo(() => pairing && { files, pairing, lsp }, [pairing, files, lsp]);
   const paired = useRef(tools);
   useLayoutEffect(() => { paired.current = tools; }, [tools]);
@@ -200,7 +213,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     });
     view.current = cm;
     cm.focus();
-    return () => { view.current = null; cm.destroy(); dialog.close(); };
+    return () => { rendering.current?.abort(); view.current = null; cm.destroy(); dialog.close(); };
   }, [base, copy]);
   function discard() { return base.source === view.current?.state.doc.toString() || window.confirm(copy.discard); }
   function exit() { if (discard()) close(); }
@@ -255,41 +268,73 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     if (!session.current() || view.current?.state.doc.toString() !== base.source || !window.confirm(copy.figureWarning)) return;
     setBusy(true);
     try {
-      const output = manuscriptFiles(await resolveLatexImages(base, id => getAssetPayload(editorId, id)));
+      const resolved = await resolveLatexImages(base, id => getAssetPayload(editorId, id));
+      const { standalonePdfs } = await import('../../../services/latexPdfFigures');
+      const output = manuscriptFiles(resolved, await standalonePdfs(resolved, () => window.confirm(copy.bitmap)));
       if (!session.current() || view.current?.state.doc.toString() !== base.source) return showError(copy.stale);
       await saveExportBlob(latexZip(output.files, output.assets), 'manuscript.zip');
-    } catch { showError(copy.pictureError); }
+    } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) showError(copy.pictureError); }
     finally { setBusy(false); }
   }
   async function saveLinked(index: number, original: boolean) {
+    if (busy) return;
+    setBusy(true);
+    showError('');
     try {
       if (projectMain(base, index)) {
         const project = original ? base : await resolveLatexImages(base, id => getAssetPayload(editorId, id), index);
         if (!original && (!session.current() || view.current?.state.doc.toString() !== base.source)) return showError(copy.stale);
-        const output = exportLatexPackage(project, index, original);
+        const edits = !original && linkedPdfFigures(project, index).length
+          ? await (await import('../../../services/latexPdfFigures')).pdfEdits(project, index, () => window.confirm(copy.bitmap)) : undefined;
+        if (!view.current || (!original && (!session.current() || view.current.state.doc.toString() !== base.source))) return showError(copy.stale);
+        const output = exportLatexPackage(project, index, original, edits);
         await saveExportBlob(latexZip(output.files, output.assets), original ? 'original.zip' : 'updated.zip');
         return;
       }
       const value = original ? base.blocks[index]!.node.textContent : updateSource(base, index);
       await saveExportText(value, original ? 'original.tex' : 'updated.tex', 'text/x-tex');
-    } catch { showError(copy.conflict); }
+    } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) showError(copy.conflict); }
+    finally { setBusy(false); }
   }
-  function editAttachment(asset: LatexAsset) {
+  async function editAttachment(asset: LatexAsset, choice?: { id: string; page: number }) {
     if (!manager || !session.current() || source !== view.current?.state.doc.toString() || source !== base.source) return showError(copy.stale);
     if (!useFormattingStore.getState().target?.canEditVisualBlocks?.()) return showError(copy.unavailable);
     try {
-      editor.view.dispatch(replaceLatexAsset(editor.state, base, manager.index, asset));
+      setBusy(true);
+      const requests = choice ? [{ name: asset.name, page: choice.page }] :
+        [...new Set(manager.links.filter(l => l.name === asset.name).map(l => l.info.page))].map(page => ({ name: asset.name, page }));
+      const pages = await loadPages(requests, [asset]);
+      if (pages.length !== requests.length) return showError(copy.pdfError);
+      if (!session.current() || view.current?.state.doc.toString() !== base.source ||
+          !useFormattingStore.getState().target?.canEditVisualBlocks?.()) return showError(copy.stale);
+      editor.view.dispatch(replaceLatexAsset(editor.state, base, manager.index, asset, pages, choice));
       if (editor.state.doc === base.doc) return showError(copy.stale);
       reload();
     } catch { showError(copy.conflict); }
+    finally { setBusy(false); }
   }
-  function inspect(selection: Selection, main: string) {
+  async function loadPages(requests: { name: string; page: number }[], assets: LatexAsset[]) {
+    if (!requests.length) return [];
+    rendering.current?.abort();
+    const controller = new AbortController();
+    rendering.current = controller;
+    const { renderPdfPages } = await import('../../../services/latexPdfFigures');
+    return renderPdfPages(requests, assets, controller.signal);
+  }
+  async function inspect(selection: Selection, main: string) {
     showError('');
+    setBusy(true);
+    const doc = view.current?.state.doc;
     try {
-      const data = importLatexProject(base, selection.files, main, { assets: selection.assets });
+      let data = importLatexProject(base, selection.files, main, { assets: selection.assets });
+      const pdfPages = await loadPages(data.pdfRequests, selection.assets);
+      if (!session.current() || !view.current || view.current.state.doc !== doc) return showError(copy.stale);
+      if (pdfPages.length !== data.pdfRequests.length) showError(copy.pdfError);
+      if (pdfPages.length) data = importLatexProject(base, selection.files, main, { assets: selection.assets, pdfPages });
       const project = { ...selection, main, used: data.used, dependencies: data.dependencies };
-      review({ value: selection.files.find(f => f.name === main)!.source, data, project, selected: main });
+      review({ value: selection.files.find(f => f.name === main)!.source, data, pdfPages, project, selected: main });
     } catch { showError(copy.projectError); }
+    finally { setBusy(false); }
   }
   function displayFile(name: string, line?: number) {
     const file = incoming?.project?.files.find(f => f.name === name);
@@ -307,7 +352,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
         const input = await readLatexFiles(selection);
         if (view.current !== cm || cm.state.doc !== doc || !session.current()) return showError(copy.stale);
         showPdf(false);
-        inspect(input, input.main);
+        await inspect(input, input.main);
         return;
       }
       if (!/\.tex$/i.test(file.name)) throw Error();
@@ -351,7 +396,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     if (!incoming || !runtime || !session.current()) return showError(copy.stale);
     try {
       const data = !observations.length && incoming.single ? importSource(base, incoming.single.files[0]!.source) :
-        importLatexProject(base, runtime.files, runtime.main, { assets: runtime.assets, observations });
+        importLatexProject(base, runtime.files, runtime.main, { assets: runtime.assets, observations, pdfPages: incoming.pdfPages });
       review({ ...incoming, observations, data });
       showError('');
     } catch { showError(copy.projectError); }
@@ -374,7 +419,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     </header>
     <div className="tex-help">{incoming ? project ? copy.projectHint : copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>
     {project && <div className="tex-files tex-project">
-      <label>{copy.mainFile} <select value={project.main} onChange={e => inspect(project, e.target.value)}>
+      <label>{copy.mainFile} <select disabled={busy} value={project.main} onChange={e => void inspect(project, e.target.value)}>
         {project.files.filter(f => /\.tex$/i.test(f.name)).map(f => <option key={f.name}>{f.name}</option>)}
       </select></label>
       <label>{copy.source} <select value={incoming?.selected} onChange={e => displayFile(e.target.value)}>
@@ -386,13 +431,13 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     {!incoming && archives.length > 0 && <div className="tex-help tex-files">{archives.map(({ i, main }, j) => <span key={i}>
       {main ?? j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{main ? copy.originalZip : copy.original}</button>
       {main && <button type="button" disabled={!current || base.source !== source} onClick={() => {
-        try { manage(manager?.index === i ? undefined : { index: i, assets: projectAttachments(base, i) }); }
+        try { manage(manager?.index === i ? undefined : { index: i, assets: projectAttachments(base, i), links: linkedPdfFigures(base, i) }); }
         catch { showError(copy.conflict); }
       }}>{copy.assets}</button>}
       <button type="button" disabled={!current || base.source !== source} onClick={() => void saveLinked(i, false)}>{main ? copy.updatedZip : copy.updated}</button>
     </span>)}</div>}
     {!incoming && manager && <AttachmentEditor key={manager.index} assets={manager.assets} lang={lang}
-      replace={editAttachment} disabled={busy || !current || base.source !== source} />}
+      replace={editAttachment} links={manager.links} disabled={busy || !current || base.source !== source} />}
     {!current && <div role="alert">{copy.stale} <button type="button" onClick={() => { if (discard()) reload(); }}>{copy.reload}</button></div>}
     {(error || (!incoming && preview.error)) && <div role="alert">{error || preview.error}</div>}
     <div className="tex-panes">
@@ -414,13 +459,17 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
             <ul>{incoming.data.issues.slice(0, 100).map(({ name, line, reason }, i) =>
               <li key={i}>{name && <button type="button" onClick={() => displayFile(name, line)}>{name}</button>} {copy.line} {line} · {reason === 'limit' ? copy.limit : copy.unknown}</li>)}</ul>
           </details>}
+          {!!incoming.pdfPages?.length && <section className="tex-samples">
+            <p>{copy.pdfHint}</p>
+            <ul>{incoming.pdfPages.map(p => <li key={p.name + ':' + p.page}>{p.name} · {copy.pdfPage} {p.page}/{p.count} · {p.src.startsWith('data:image/svg') ? 'SVG' : 'PNG'}</li>)}</ul>
+          </section>}
           {project && <details><summary>{copy.assets} · {project.assets.length}</summary>
             <ul>{project.assets.map(a => <li key={a.name}>{a.name}</li>)}</ul>
             <AttachmentEditor key={project.main} assets={project.assets} lang={lang} disabled={busy || !current}
               replace={asset => {
                 const assets = new Map(project.assets.map(a => [a.name, a]));
                 assets.set(asset.name, asset);
-                inspect({ ...project, assets: [...assets.values()] }, project.main);
+                void inspect({ ...project, assets: [...assets.values()] }, project.main);
               }} />
           </details>}
           {runtime && <LatexRuntime key={runtime.main} input={runtime} lang={lang} disabled={!current || busy}
