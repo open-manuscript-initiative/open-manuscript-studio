@@ -2,6 +2,9 @@ import { Fragment, type Mark, type Node, type Schema } from '@tiptap/pm/model';
 import { closeHistory } from '@tiptap/pm/history';
 import type { EditorState } from '@tiptap/pm/state';
 import type { OmiAnnotation } from '../types/omi';
+import { createNoteAnnotation, getNoteCustomMark, getNoteKind } from '../model/notes';
+import { noteBodyPlainText, parseNoteBodyContent } from '../model/noteRichText';
+import { group } from './latexMacros';
 import { isPublicPublicationNote } from '../model/publicationAnnotations';
 import { escapeLatexText, escapeLatexUrl } from '../services/latexEscaping';
 import { renderLatexMath } from '../model/equationRendering';
@@ -22,33 +25,68 @@ const commands = new Map([['bold', 'textbf'], ['italic', 'textit'], ['omiUnderli
   ['omiSuperscript', 'textsuperscript'], ['omiSubscript', 'textsubscript'], ['omiSmallCaps', 'textsc'], ['strike', 'sout']]);
 const escapes = new Map([...'\\#$%&_{}~^'].map(c => [escapeLatexText(c), c]));
 const limit = 2 * 1024 * 1024;
-type Block = { node: Node; pos: number; body: string; locked: boolean; kept: Map<string, Node> };
-export type Projection = { doc: Node; source: string; blocks: Block[] };
+type Block = { node: Node; pos: number; body: string; external?: string; locked: boolean; kept: Map<string, Node> };
+export type Projection = { doc: Node; source: string; blocks: Block[]; notes: Map<string, OmiAnnotation> };
 export type Change = { pos: number; original?: Node; nodes: Node[] };
-export type Plan = { changes: Change[]; visual: boolean };
+export type Plan = { changes: Change[]; visual: boolean; notes?: OmiAnnotation[] };
 export class LatexError extends Error {
   block: number;
   constructor(block: number) { super('Unsupported or protected LaTeX'); this.block = block; }
 }
 
-function inline(node: Node, kept: Map<string, Node>, notes: Map<string, string>) {
+// Only a single rich paragraph of reversible text marks can be written
+// back as native TeX. Other notes keep the protected compatibility text.
+function noteText(note: OmiAnnotation, schema: Schema) {
+  if (note.noteCitations?.length || getNoteCustomMark(note) || getNoteKind(note) !== 'footnote' ||
+      /[\r\n\0]/.test(note.body)) return;
+  if (!note.bodyContent) return escapeLatexText(note.body);
+  const rich = parseNoteBodyContent(note.bodyContent);
+  const paragraph = rich?.content?.[0];
+  if (!rich || rich.content?.length !== 1 || paragraph?.type !== 'paragraph' ||
+      !Array.isArray(paragraph.content) || !paragraph.content.every(child => child.type === 'text')) return;
+  try {
+    if (noteBodyPlainText(rich) !== note.body.trim()) return;
+    const children = paragraph.content.map(child => schema.nodeFromJSON(child));
+    if (!children.every(isNoteText)) return;
+    return children.map(markedText).join('');
+  } catch { return; }
+}
+
+function simpleText(child: Node) {
+  return child.isText && child.marks.every(mark => commands.has(mark.type.name) && Object.values(mark.attrs).every(value => value == null));
+}
+
+function isNoteText(child: Node) {
+  return simpleText(child) && !/[\r\n\0]/.test(child.text!);
+}
+
+function markedText(child: Node) {
+  let value = escapeLatexText(child.text!);
+  for (const mark of child.marks) value = '\\' + commands.get(mark.type.name) + '{' + value + '}';
+  return value;
+}
+
+function inline(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnotation>, external?: string[]) {
   let text = '';
   node.forEach(child => {
+    const start = text.length;
     if (child.isText && child.marks.length === 1 && child.marks[0]!.type.name === 'omiInlineMath' &&
         !/[\r\n]|\\[()]|\\(?:begin|end)\{document\}/.test(child.text!) && !renderLatexMath(child.text!).error) {
       text += '\\(' + child.text + '\\)';
-    } else if (child.isText && child.marks.every(mark => commands.has(mark.type.name) && Object.values(mark.attrs).every(value => value == null))) {
-      let value = escapeLatexText(child.text!);
-      for (const mark of child.marks) value = '\\' + commands.get(mark.type.name) + '{' + value + '}';
-      text += value;
+    } else if (simpleText(child)) {
+      text += markedText(child);
     } else {
       // Preserve the actual inline node and its attributes, including linked
       // citations, review anchors and marks outside the reversible vocabulary.
       let visible = escapeLatexText(child.textContent);
       const note = child.type.name === 'omiNote' && notes.get(child.attrs.noteId);
       const link = child.marks.find(m => m.type.name === 'omiLink');
-      if (note) visible = '\\footnote{' + escapeLatexText(note) + '}';
-      else if (['omiCitation', 'omiCrossReference'].includes(child.type.name)) visible = escapeLatexText(String(child.attrs.label ?? ''));
+      if (note && note.body) {
+        const value = noteText(note, child.type.schema);
+        visible = '\\footnote{' + (value ?? escapeLatexText(note.body)) + '}';
+        if (value !== undefined && note.targetBlockId === node.attrs.omiBlockId && note.anchorId && note.anchorId === child.attrs.anchorId &&
+            child.attrs.noteType === 'footnote' && !child.marks.length) external?.push(visible);
+      } else if (['omiCitation', 'omiCrossReference'].includes(child.type.name)) visible = escapeLatexText(String(child.attrs.label ?? ''));
       else if (child.type.name === 'hardBreak') visible = child.attrs.omiBreakType === 'page' ? '\\newpage{}' : '\\newline{}';
       else if (link && /^https?:\/\/[^\s{}\\%#]+$/i.test(link.attrs.href)) {
         visible = '\\href{' + escapeLatexUrl(link.attrs.href) + '}{' + visible + '}';
@@ -56,13 +94,15 @@ function inline(node: Node, kept: Map<string, Node>, notes: Map<string, string>)
       const token = '\\OMIkeep{' + kept.size + '}{' + visible + '}';
       kept.set(token, child);
       text += token;
+      return;
     }
+    external?.push(text.slice(start));
   });
   return text;
 }
 
 export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = []): Projection {
-  const notes = new Map(annotations.filter(isPublicPublicationNote).map(note => [note.id, note.body]));
+  const notes = new Map(annotations.filter(isPublicPublicationNote).map(note => [note.id, note]));
   const blocks: Block[] = [];
   let source = header;
   doc.forEach((node, pos) => {
@@ -70,8 +110,13 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
     let body: string, locked = false;
     const visual = node.attrs.omiVisual;
     const level = levels[node.attrs.level - 1];
-    if (node.type.name === 'paragraph') body = inline(node, kept, notes);
-    else if (node.type.name === 'heading' && level) body = '\\' + level + '{' + inline(node, kept, notes) + '}';
+    let external: string | undefined;
+    if (node.type.name === 'paragraph') {
+      const parts: string[] = [];
+      body = inline(node, kept, notes, parts);
+      // A single unsupported or private anchor blocks external writeback.
+      if (kept.size && parts.length === node.childCount) external = parts.join('');
+    } else if (node.type.name === 'heading' && level) body = '\\' + level + '{' + inline(node, kept, notes) + '}';
     else if (node.type.name === 'omiVisualBlock' && visual?.kind === 'equation' && visual.notation === 'latex' &&
         !/^\s*% OMI:|\\end\{document\}/m.test(visual.source)) body = '\\[\n' + visual.source + '\n\\]';
     else if (node.type.name === 'codeBlock' && !node.attrs.omiHideFromPublication &&
@@ -97,16 +142,17 @@ export function projectLatex(doc: Node, annotations: readonly OmiAnnotation[] = 
       locked = true;
       body = '% OMI ' + node.type.name + ' ' + (visual?.kind ?? '') + ' [preserved]';
     }
-    blocks.push({ node, pos, body, locked, kept });
+    blocks.push({ node, pos, body, external, locked, kept });
     source += '% OMI:' + blocks.length + '\n' + body + '\n\n';
     if (source.length > limit || blocks.length > 10000) throw new LatexError(blocks.length);
   });
-  return { doc, source: source + footer, blocks };
+  return { doc, source: source + footer, blocks, notes };
 }
 
 // Parse a small reversible grammar. Never interpret TeX as HTML or run
 // expansion while converting it to manuscript content.
-function parseInline(text: string, schema: Schema, kept: Map<string, Node>, block: number) {
+function parseInline(text: string, schema: Schema, kept: Map<string, Node>, block: number,
+  pending?: { notes: OmiAnnotation[]; blockId: string }) {
   const tokens = [...kept.entries()];
   let offset = 0, used = 0, mathIndex = 0;
   function parse(marks: readonly Mark[]): Node[] {
@@ -143,6 +189,26 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
         if (token && !marks.length && text.startsWith(token[0], offset)) {
           result.push(token[1]); used++; offset += token[0].length; continue;
         }
+        if (pending && !marks.length && schema.nodes.omiNote && text.startsWith('\\footnote{', offset)) {
+          let arg;
+          try { arg = group(text, offset + 9); } catch { throw new LatexError(block); }
+          if (arg.value.length > 16384 || /\n\s*\n/.test(arg.value) || pending.notes.length >= 2000) throw new LatexError(block);
+          // No nested notes, protected tokens or executable content in a body.
+          const content = parseInline(arg.value, schema, new Map(), block);
+          if (!content.content.every(isNoteText)) throw new LatexError(block);
+          const rich = { type: 'doc', content: [{ type: 'paragraph', content: content.toJSON() }] };
+          const body = noteBodyPlainText(rich);
+          if (!body) throw new LatexError(block);
+          const id = 'note-' + crypto.randomUUID(), anchorId = 'note-anchor-' + crypto.randomUUID();
+          const note = createNoteAnnotation({ id, anchorId, body, targetBlockId: pending.blockId });
+          note.bodyContent = JSON.stringify(rich);
+          pending.notes.push(note);
+          const anchor = schema.nodes.omiNote.createChecked({ noteId: id, anchorId, noteType: 'footnote', label: String(pending.notes.length) });
+          if (anchor.attrs.noteId !== id || anchor.attrs.anchorId !== anchorId) throw new LatexError(block);
+          result.push(anchor);
+          offset = arg.to;
+          continue;
+        }
         if (text.startsWith('\\emph{', offset) && schema.marks.italic && !marks.some(m => m.type.name === 'italic')) {
           const next = schema.mark('italic').addToSet(marks);
           if (next.length !== marks.length + 1) throw new LatexError(block);
@@ -173,7 +239,7 @@ function parseInline(text: string, schema: Schema, kept: Map<string, Node>, bloc
 // Lists and quotations are native block trees. Preserve identifiers, styles
 // and list attributes by matching the original shape when editing a projection.
 const environments = new Map([['bulletList', 'itemize'], ['orderedList', 'enumerate'], ['blockquote', 'quote']]);
-function nestedSource(node: Node, kept: Map<string, Node>, notes: Map<string, string>, depth = 0): string | undefined {
+function nestedSource(node: Node, kept: Map<string, Node>, notes: Map<string, OmiAnnotation>, depth = 0): string | undefined {
   const name = environments.get(node.type.name);
   if (!name || depth > 16) return;
   const lines = ['\\begin{' + name + '}'];
@@ -300,7 +366,7 @@ function readStructure(source: string, schema: Schema, block: number, original?:
   return readNested(source, schema, block, attrs, node);
 }
 
-export function decodeLatex(source: string, schema: Schema, block: number, original?: Block): Node {
+export function decodeLatex(source: string, schema: Schema, block: number, original?: Block, notes?: OmiAnnotation[]): Node {
   const node = original?.node;
   if (original?.locked) throw new LatexError(block);
   if (source.startsWith('\\begin{')) return readStructure(source, schema, block, original);
@@ -319,7 +385,8 @@ export function decodeLatex(source: string, schema: Schema, block: number, origi
   const head = /^\\(section|subsection|subsubsection|paragraph|subparagraph)\{([\s\S]*)\}$/.exec(source);
   const type = head ? 'heading' : 'paragraph';
   if (node && node.type.name !== type) throw new LatexError(block);
-  const content = parseInline(head?.[2] ?? source, schema, original?.kept ?? new Map(), block);
+  const content = parseInline(head?.[2] ?? source, schema, original?.kept ?? new Map(), block,
+    !head && notes ? { notes, blockId: id } : undefined);
   const level = head ? levels.indexOf(head[1]!) + 1 : undefined;
   const section = head ? node?.attrs.omiSectionId ?? crypto.randomUUID() : null;
   return schema.nodes[type]!.createChecked({ ...(node?.attrs ?? { ...attrs, omiBlockType: type }),
@@ -340,6 +407,7 @@ export function planLatex(base: Projection, source: string): Plan {
   }
   if (markers.length !== base.blocks.length || markers[0]?.index !== 0) throw new LatexError(0);
   const changes: Change[] = [];
+  const notes: OmiAnnotation[] = [];
   let count = base.blocks.length;
   for (const [i, block] of base.blocks.entries()) {
     const marker = markers[i]!;
@@ -353,12 +421,12 @@ export function planLatex(base: Projection, source: string): Plan {
       const parts = splitBody(raw.slice(block.body.length));
       count += parts.length;
       if (count > 10000) throw new LatexError(i + 1);
-      const nodes = [block.node, ...parts.map(part => decodeLatex(part, base.doc.type.schema, i + 1))];
+      const nodes = [block.node, ...parts.map(part => decodeLatex(part, base.doc.type.schema, i + 1, undefined, notes))];
       changes.push({ pos: block.pos, original: block.node, nodes });
       continue;
     }
     if (block.body.startsWith('\\begin{') && raw.startsWith('\\begin{')) {
-      const replacement = decodeLatex(raw, base.doc.type.schema, i + 1, block);
+      const replacement = decodeLatex(raw, base.doc.type.schema, i + 1, block, notes);
       if (!replacement.eq(block.node)) changes.push({ pos: block.pos, original: block.node, nodes: [replacement] });
       continue;
     }
@@ -366,11 +434,11 @@ export function planLatex(base: Projection, source: string): Plan {
     count += parts.length - 1;
     if (count > 10000) throw new LatexError(i + 1);
     const first = parts.shift()!;
-    const nodes = [first === block.body ? block.node : decodeLatex(first, base.doc.type.schema, i + 1, block)];
-    for (const part of parts) if (part.trim()) nodes.push(decodeLatex(part.trim(), base.doc.type.schema, i + 1));
+    const nodes = [first === block.body ? block.node : decodeLatex(first, base.doc.type.schema, i + 1, block, notes)];
+    for (const part of parts) if (part.trim()) nodes.push(decodeLatex(part.trim(), base.doc.type.schema, i + 1, undefined, notes));
     if (nodes.length > 1 || !nodes[0]!.eq(block.node)) changes.push({ pos: block.pos, original: block.node, nodes });
   }
-  return { changes, visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
+  return { changes, notes, visual: changes.some(change => change.nodes.some(n => n.type.name === 'omiVisualBlock')) };
 }
 
 // External documents append to the current editor. Never replace the active
@@ -397,5 +465,6 @@ export function latexTransaction(state: EditorState, base: Projection, plan: Pla
     else tr.insert(change.pos, change.nodes);
   }
   tr.doc.check();
+  if (plan.notes?.length) tr.setMeta('omiInsertedNotes', plan.notes);
   return tr;
 }

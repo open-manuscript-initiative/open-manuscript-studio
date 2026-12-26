@@ -1,3 +1,4 @@
+import type { OmiAnnotation } from '../types/omi';
 import { decodeDataUrl } from '../model/assets';
 import { escapeLatexText } from '../services/latexEscaping';
 import { pdfImage, pdfOption, changePdfReference, type PdfRequest, type PdfInfo, type PdfPage,
@@ -23,7 +24,7 @@ type Issue = { line: number; reason: 'limit' | 'unknown'; name?: string };
 
 // Static interpretation leaves the original source in the hidden block.
 // Rewriting a derived value is allowed only if replay reproduces the edit.
-function projectPart(ctx: ReturnType<typeof latexContext>, raw: string, schema: Schema, project?: Project, dirs: string[] = []) {
+function projectPart(ctx: ReturnType<typeof latexContext>, raw: string, schema: Schema, project?: Project, dirs: string[] = [], notes: OmiAnnotation[] = []) {
   const part = raw.replace(/\r\n?/g, '\n');
   const verbatim = part.startsWith('\\begin{verbatim}');
   const expanded = verbatim ? part : ctx.expand(part);
@@ -34,13 +35,15 @@ function projectPart(ctx: ReturnType<typeof latexContext>, raw: string, schema: 
   const options: TableOptions = { decode: text => decodeLatex(text, schema, 1) };
   const normalized = semanticTex(expanded, options);
   if (!normalized || normalized.length > 512 * 1024) throw Error('unsupported');
-  let node = decodeLatex(normalized, schema, 1);
+  const start = notes.length;
+  let node = decodeLatex(normalized, schema, 1, undefined, notes);
   if (options.metadata) {
     node = node.type.createChecked({ ...node.attrs, omiVisual: { ...node.attrs.omiVisual, ...options.metadata } });
   }
-  const block = projectLatex(schema.topNodeType.create(null, [node])).blocks[0]!;
-  if (block.locked || !node.attrs.omiBlockId) throw Error('unsupported');
-  return { node, body: block.body, image: undefined, pdf: undefined, derived: !!options.metadata || part !== normalized || part.includes('$') || /^\\begin\{(?:quote|enumerate|itemize)\}/.test(part) };
+  const block = projectLatex(schema.topNodeType.create(null, [node]), notes.slice(start)).blocks[0]!;
+  if (block.locked || !node.attrs.omiBlockId || (block.kept.size && block.external === undefined)) throw Error('unsupported');
+  return { node, body: block.external ?? block.body, image: undefined, pdf: undefined, derived: !!options.metadata || (block.external !== undefined && part !== block.external) ||
+    part !== normalized || part.includes('$') || /^\\begin\{(?:quote|enumerate|itemize)\}/.test(part) };
 }
 
 // Match plain literal spans, never command names, environment names, labels
@@ -196,7 +199,9 @@ function interpret(base: Projection, source: string, project?: Project) {
   let imageBudget = 32 * 1024 * 1024;
   const links: Binding[] = [];
   const nodes: Node[] = [];
+  const notes: OmiAnnotation[] = [];
   for (const { from, to, line } of ranges) {
+    const noteStart = notes.length;
     ctx.advance(from);
     const origin = project?.origin(from, to);
     try {
@@ -206,13 +211,15 @@ function interpret(base: Projection, source: string, project?: Project) {
       const part = original.startsWith('\\begin{verbatim}') ? original : text;
       const measured = origin && project?.observations?.length ? measuredText(part, origin, project.observations) : undefined;
       const preview = measured ?? part;
-      const { node, body, image, pdf, derived } = projectPart(ctx, preview, schema, project, dirs);
+      const { node, body, image, pdf, derived } = projectPart(ctx, preview, schema, project, dirs, notes);
       if (image && (imageBudget -= node.attrs.omiVisual.src.length) < 0) throw new MacroLimit();
       nodes.push(node);
       links.push({ from, to, id: node.attrs.omiBlockId, rendered: digest(body),
         ...(image && { image }), ...(pdf && { pdf }), ...(measured !== undefined && { measured: true }),
         ...(derived || original !== text ? { derived: true } : {}) });
     } catch (e) {
+      // A failure later in the paragraph must not create orphan notes.
+      notes.length = noteStart;
       issues.push({ line: origin?.line ?? line, ...(origin && { name: origin.name }), reason: e instanceof MacroLimit ? 'limit' : 'unknown' });
     }
   }
@@ -235,9 +242,9 @@ function interpret(base: Projection, source: string, project?: Project) {
     return archive;
   });
   const appended = [...nodes, ...archives];
-  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...appended]));
-  const plan: Plan = { changes: [{ pos: base.doc.content.size, nodes: appended }], visual: nodes.some(n => n.type.name === 'omiVisualBlock') };
-  return { plan, protectedCount: issues.length, issues, stats: ctx.stats(), nodes };
+  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...appended]), [...base.notes.values(), ...notes]);
+  const plan: Plan = { notes, changes: [{ pos: base.doc.content.size, nodes: appended }], visual: nodes.some(n => n.type.name === 'omiVisualBlock') };
+  return { plan, protectedCount: issues.length, issues, stats: ctx.stats(), nodes, rendered: links.map(link => link.rendered) };
 }
 
 function sourceMap(base: Projection, index: number): SourceMap | ProjectMap {
@@ -325,26 +332,27 @@ function sourceChanges(base: Projection, index: number, map: SourceMap | Project
   for (const [i, link] of map.links.entries()) {
     const block = base.blocks[index - map.links.length + i]!;
     if (typeof link.id !== 'string' || !link.id || block.node.attrs.omiBlockId !== link.id ||
-        block.locked || block.kept.size || !Number.isInteger(link.from) || !Number.isInteger(link.to) ||
+        block.locked || (block.kept.size && block.external === undefined) || !Number.isInteger(link.from) || !Number.isInteger(link.to) ||
         link.from < cursor || link.to <= link.from || link.to > source.length) throw new LatexError(i + 1);
     const old = source.slice(link.from, link.to);
     const linebreak = old.match(/\r\n?|\n/)?.[0] ?? defaultBreak;
     let updated = old, shifts: ObservationShift | undefined;
-    if (digest(link.image ? canonical(block.node) : block.body) !== link.rendered) {
+    const body = block.external ?? block.body;
+    if (digest(link.image ? canonical(block.node) : body) !== link.rendered) {
       if (link.measured) {
         const origin = locate?.(link.from, link.to);
         if (!ctx || !origin || map.version !== 2 || !Array.isArray(map.observations) ||
             map.observations.length > 64 || block.node.type.name !== 'paragraph') throw new LatexError(i + 1);
         ctx.advance(link.from);
-        ({ updated, shifts } = rewriteMeasured(ctx, old, origin, map.observations, link.rendered, block.body, base.doc.type.schema));
+        ({ updated, shifts } = rewriteMeasured(ctx, old, origin, map.observations, link.rendered, body, base.doc.type.schema));
       } else if (link.image) {
         const image = block.node.attrs.omiVisual;
         if (image?.kind !== 'image') throw new LatexError(i + 1);
         updated = changeCaption(old, image.caption || '');
       } else if (link.derived && ctx) {
         ctx.advance(link.from);
-        updated = rewriteDerived(ctx, old, link.rendered, block.body, base.doc.type.schema);
-      } else updated = block.body.replace(/\n/g, linebreak);
+        updated = rewriteDerived(ctx, old, link.rendered, body, base.doc.type.schema);
+      } else updated = body.replace(/\n/g, linebreak);
     }
     if (link.pdf && (pdfNames.has(link.id) || link.pdf.initial !== link.pdf.page)) {
       if (link.measured) throw new LatexError(i + 1);
@@ -372,7 +380,31 @@ export function updateSource(base: Projection, index: number) {
   const map = sourceMap(base, index);
   if (map.version !== 1) throw new LatexError(0);
   const source = base.blocks[index]!.node.textContent;
-  return patch(source, sourceChanges(base, index, map, source));
+  const changes = sourceChanges(base, index, map, source);
+  const updated = patch(source, changes);
+  const targets = base.blocks.slice(index - changes.length, index);
+  if (updated !== source && (targets.some(block => block.kept.size) || source.includes('\\footnote'))) {
+    const replay = importSource(projectLatex(base.doc.type.create()), updated);
+    verifyReplay(replay, targets, map.links);
+  }
+  return updated;
+}
+
+// Replay assigns new IDs and labels. Compare the public, formatted text
+// at each anchor instead, including removals and repeated input files.
+function verifyReplay(replay: ReturnType<typeof importSource>, targets: Projection['blocks'], links: Binding[]) {
+  if (replay.nodes.length !== targets.length) throw new LatexError(0);
+  for (const [i, node] of replay.nodes.entries()) {
+    const block = targets[i]!;
+    if (links[i]?.pdf) {
+      const actual = node.attrs.omiVisual;
+      const expected = block.node.attrs.omiVisual;
+      if (actual?.kind !== 'image' || actual.caption !== (expected.caption ?? '') || actual.src !== expected.src) throw new LatexError(i + 1);
+    } else {
+      const body = links[i]?.image ? canonical(block.node) : block.external ?? block.body;
+      if (replay.rendered[i] !== digest(body)) throw new LatexError(i + 1);
+    }
+  }
 }
 
 export function exportLatexProject(base: Projection, index: number, original: boolean) {
@@ -550,17 +582,7 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
       return { ...o, from };
     });
     const replay = importLatexProject(empty, output, map.main, { assets: current, observations: shifted, pdfPages });
-    if (replay.nodes.length !== changes.length || replay.nodes.some((node, i) => {
-      const target = base.blocks[first - changes.length + i]!.node;
-      if (map.links[i]?.pdf) {
-        const actual = node.attrs.omiVisual;
-        const expected = target.attrs.omiVisual;
-        return actual?.kind !== 'image' || actual.caption !== (expected.caption ?? '') || actual.src !== expected.src;
-      }
-      return canonical(node) !== canonical(target);
-    })) {
-      throw new LatexError(0);
-    }
+    verifyReplay(replay, base.blocks.slice(first - changes.length, first), map.links);
   }
   return { files: output, assets: current };
 }

@@ -113,3 +113,35 @@ test('LaTeX completion uses the edited bibliography in another draft file', asyn
   await dialog.locator('.cm-completionLabel').filter({ hasText: /^NewHistory$/ }).click({ timeout: 15000 });
   await expect(cm).toHaveText('See \\cite{NewHistory}');
 });
+
+test('LaTeX footnotes survive undo, redo, rich editing and updated source download', async ({ page }) => {
+  const { dialog, manuscript, button, input, preview, apply } = await open(page);
+  const original = '% Original\r\nBody\\footnote{First \\textit{book}.} text.\r\n';
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(preview.locator('.tex-notes')).toContainText('First book.');
+  await expect(manuscript.locator('[data-omi-note]')).toHaveCount(0);
+  await apply.click();
+  const anchor = manuscript.locator('[data-omi-note]');
+  await expect(anchor).toHaveCount(1);
+  const id = await anchor.getAttribute('data-note-id');
+  await manuscript.press('Control+z');
+  await expect(anchor).toHaveCount(0);
+  await manuscript.press('Control+Shift+z');
+  await expect(anchor).toHaveAttribute('data-note-id', id!);
+  await anchor.click();
+  const body = page.locator('.omi-note-rich-editor:visible').first();
+  await expect(body).toHaveText('First book.');
+  await expect(body.locator('em')).toHaveText('book');
+  await body.press('Control+Home');
+  await page.keyboard.insertText('New & ');
+  await expect(body).toHaveText('New & First book.');
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('.tex-notes')).toContainText('New & First book.');
+  for (const [command, expected] of [['Updated .tex', original.replace('First', 'New \\& First')], ['Stored .tex', original]] as const) {
+    const download = page.waitForEvent('download');
+    await button(command).click();
+    expect(await readFile(await (await download).path(), 'utf8')).toBe(expected);
+  }
+});

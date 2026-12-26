@@ -140,3 +140,25 @@ test('LaTeX phone draft follows linked lines, keeps edits across views and cance
   await expect(dialog.locator('aside')).not.toContainText('Eredmények.');
   await expect(manuscript).toContainText('Kezdet');
 });
+
+test('LaTeX phone preview creates two native footnotes in the active paragraph', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 642 });
+  await installMockStudioApi(page, { workflowRole: 'researcher', authenticated: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const manuscript = page.locator('.omi-continuous-tiptap-editor').first();
+  await manuscript.click();
+  await page.keyboard.insertText('Original');
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  const dialog = page.getByRole('dialog', { name: 'LaTeX source' });
+  await dialog.locator('.cm-line').filter({ hasText: /^Original$/ }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('\\footnote{First} and text\\footnote{Second \\& last}.');
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(dialog.locator('aside .tex-notes > div')).toHaveText(['1 First', '2 Second & last']);
+  await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(manuscript.locator('[data-omi-note]')).toHaveText(['1', '2']);
+  await manuscript.locator('[data-omi-note]').last().click();
+  await expect(page.locator('.omi-note-rich-editor:visible').first()).toHaveText('Second & last');
+});

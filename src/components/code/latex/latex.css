@@ -34,6 +34,8 @@
 .omi-tex aside pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .omi-tex .tex-block { display: grid; grid-template-columns: 2rem minmax(0,1fr); gap: .8rem; align-items: start; padding: .7rem; background: white; font: 1.04rem/1.6 Georgia, serif; }
 .omi-tex .tex-block[data-change=true] { background: #e2f5ee; box-shadow: inset 3px 0 #28785b; }
+.omi-tex .tex-notes { margin: .35rem 0 .75rem; border-top: 1px solid #ddd6cf; padding-top: .3rem; font: .9rem/1.5 Georgia, serif; }
+.omi-tex .tex-notes sup { color: #782436; font-weight: bold; }
 .omi-tex .tex-block button { padding: .2rem; color: #782436; }
 .omi-tex .tex-block :is(h3,p) { margin: 0 0 .45rem; }
 .omi-tex .code-local pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: .7rem; background: white; }

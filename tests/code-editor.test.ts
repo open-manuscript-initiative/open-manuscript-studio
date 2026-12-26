@@ -1774,6 +1774,9 @@ test('LaTeX edits preserve data styles, source IDs, note anchors and image paylo
 });
 
 const texSchema = new Schema({ nodes: {
+  omiNote: { group: 'inline', inline: true, atom: true, attrs: {
+    noteId: { default: null }, anchorId: { default: null }, label: { default: '?' }, noteType: { default: 'footnote' },
+  } },
   ...schema.spec.nodes.toObject(),
   heading: { group: 'block', content: 'inline*', attrs: { ...attrs, level: { default: 1 } } },
   bulletList: { group: 'block', content: 'listItem+', attrs },
@@ -1784,6 +1787,89 @@ const texSchema = new Schema({ nodes: {
     ...schema.spec.nodes.get('codeBlock')!.attrs, omiLatexAssets: { default: null }, omiLatexMap: { default: null },
   } },
 }, marks: { italic: {}, bold: {}, omiSmallCaps: {}, omiInlineMath: { attrs: { index: { default: 0 } } } } });
+
+test('LaTeX footnotes attach rich text to independent anchors and write back without internal tokens', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]);
+  const base = projectLatex(doc);
+  const original = '% untouched\r\nBody\\footnote{First \\textit{book} \\& \\{A\\}.} text\\footnote{Second}.\r\n';
+  const review = importSource(base, original);
+  assert.equal(review.protectedCount, 0);
+  const notes = review.plan.notes!;
+  assert.deepEqual(notes.map(n => n.body), ['First book & {A}.', 'Second']);
+  assert.match(notes[0]!.bodyContent!, /"italic"/);
+  assert.notEqual(notes[0]!.id, notes[1]!.id);
+  const tr = latexTransaction(EditorState.create({ doc }), base, review.plan)!;
+  assert.equal(tr.getMeta('omiInsertedNotes'), notes);
+  const paragraph = tr.doc.child(1);
+  assert.equal(notes[0]!.targetBlockId, paragraph.attrs.omiBlockId);
+  assert.equal(notes[1]!.anchorId, paragraph.child(3).attrs.anchorId);
+  assert.equal(paragraph.child(1).attrs.noteId, notes[0]!.id);
+  assert.doesNotMatch(JSON.stringify(paragraph.toJSON()), /First|Second/);
+  const linked = projectLatex(tr.doc, notes);
+  assert.equal(updateSource(linked, 2), original);
+  assert.throws(() => planLatex(linked, linked.source.replace('First', 'Forged')), LatexError);
+  const edited = notes.map(n => ({ ...n, body: n.body.replace('book', 'paper'),
+    bodyContent: n.bodyContent!.replace('book', 'paper') }));
+  assert.equal(updateSource(projectLatex(tr.doc, edited), 2), original.replace('book', 'paper'));
+  const privateNotes = projectLatex(tr.doc, notes.map(n => ({ ...n, visibility: 'editor_only' })));
+  assert.doesNotMatch(privateNotes.source, /First|Second/);
+  for (const unsafe of [privateNotes, projectLatex(tr.doc), projectLatex(tr.doc, notes.map(n => ({ ...n, anchorId: 'wrong' }))),
+    projectLatex(tr.doc, notes.map(n => ({ ...n, noteKind: 'endnote' })))]) {
+    assert.throws(() => updateSource(unsafe, 2), LatexError);
+  }
+});
+
+test('LaTeX footnotes reject unsupported bodies and discard notes from partially parsed blocks', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const source = [
+    'A\\footnote{Lost}\\unknown{command}', 'B\\footnote{\\footnote{Nested}}', 'C\\footnote[42]{Special}',
+    'D\\footnotemark', 'E\\footnote{\\cite{record}}', 'F\\footnote{  }', 'G\\footnote{' + 'x'.repeat(16385) + '}',
+    'H\\footnote{Kept}',
+  ].join('\n\n');
+  const result = importSource(base, source);
+  assert.equal(result.protectedCount, 7);
+  assert.equal(result.nodes.length, 1);
+  assert.deepEqual(result.plan.notes?.map(n => n.body), ['Kept']);
+  assert.equal(result.nodes[0]!.lastChild!.attrs.label, '1');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!.doc;
+  assert.equal(updateSource(projectLatex(doc, result.plan.notes), 2), source);
+});
+
+test('LaTeX footnotes in project macros retain their source file and repeated inputs must agree', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [
+    { name: 'main.tex', source: '\\newcommand{\\fn}[1]{\\footnote{#1}}\n\\begin{document}\n\\input{a}\n\n\\input{a}\n\\end{document}' },
+    { name: 'a.tex', source: 'Body\\fn{Berlin}.\r\n' },
+  ];
+  const result = importLatexProject(base, files, 'main.tex');
+  const notes = result.plan.notes!;
+  assert.equal(notes.length, 2);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, result.plan)!.doc;
+  const index = doc.childCount - 1;
+  const edited = notes.map(n => ({ ...n, body: 'Buda', bodyContent: undefined }));
+  const restored = texSchema.nodeFromJSON(JSON.parse(JSON.stringify(doc)));
+  assert.deepEqual(exportLatexProject(projectLatex(restored, edited), index, true), files);
+  assert.deepEqual(exportLatexProject(projectLatex(restored, edited), index, false),
+    [files[0], { name: 'a.tex', source: 'Body\\fn{Buda}.\r\n' }]);
+  assert.throws(() => exportLatexProject(projectLatex(doc, [edited[0]!, notes[1]!]), index, false), LatexError);
+});
+
+test('LaTeX adds a new native footnote from the linked editor and exports it into the original paragraph', async () => {
+  const { importSource, updateSource } = await import('../src/editor/latexSource.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const imported = importSource(base, 'Source.');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, imported.plan)!.doc;
+  const linked = projectLatex(doc);
+  const text = 'Source\\footnote{Price \\#1 is 20\\%.}.';
+  const plan = planLatex(linked, linked.source.replace('Source.', text));
+  assert.equal(plan.notes?.[0]?.body, 'Price #1 is 20%.');
+  assert.equal(plan.notes?.[0]?.targetBlockId, doc.child(1).attrs.omiBlockId);
+  const changed = latexTransaction(EditorState.create({ doc }), linked, plan)!.doc;
+  assert.equal(updateSource(projectLatex(changed, plan.notes), 2), text);
+});
 
 async function readTexSample(source: string) {
   const { importSource, updateSource } = await import('../src/editor/latexSource.ts');

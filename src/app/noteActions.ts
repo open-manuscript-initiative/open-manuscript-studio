@@ -3,6 +3,7 @@ import { useStudioStore } from './useStudioStore';
 import { getExternalIdentifierValue } from '../model/identity';
 import {
   createNoteAnnotation,
+  collectNoteAnchors,
   applyTableNoteEdit,
   type TableNoteInsertion,
   getNoteKind,
@@ -254,7 +255,7 @@ export function stageRemoveNote(noteId: string): boolean {
  * was deleted, retargets surviving notes to their current block, and keeps
  * visible note numbers in document order.
  */
-export function reconcileNotesAfterBlockEdit(): void {
+export function reconcileNotesAfterBlockEdit(inserted: readonly OmiAnnotation[] = []): void {
   let changed = false;
 
   useStudioStore.setState((state) => {
@@ -262,10 +263,31 @@ export function reconcileNotesAfterBlockEdit(): void {
     // The store already holds immutable sections from the editor projection.
     // Reusing them avoids cloning the complete manuscript before checking
     // whether a note anchor actually changed.
-    const reconciled = reconcileNoteState(state.manuscript, {
+    const additions: OmiAnnotation[] = [];
+    if (inserted.length) {
+      const actor = resolveCurrentActorAgentId(state.manuscript);
+      const existing = new Set(state.manuscript.annotations.map(note => note.id));
+      const anchors = new Map(collectNoteAnchors(state.manuscript).map(anchor => [anchor.noteId, anchor]));
+      for (const note of inserted) {
+        const anchor = anchors.get(note.id);
+        if (!anchor || anchor.anchorId !== note.anchorId || existing.has(note.id)) continue;
+        existing.add(note.id);
+        additions.push({ ...note, targetBlockId: anchor.blockId, creatorAgentId: note.creatorAgentId ?? actor });
+      }
+    }
+    const manuscript = additions.length
+      ? { ...state.manuscript, annotations: [...state.manuscript.annotations, ...additions] }
+      : state.manuscript;
+    const reconciled = reconcileNoteState(manuscript, {
       removeOrphanAnnotations: true,
     });
     const semanticEvents = [
+      ...additions.map(annotation => ({
+        operation: 'annotation.create' as const,
+        targetId: annotation.id,
+        path: '/annotations/-',
+        nextValue: annotation,
+      })),
       ...reconciled.removedAnnotations.map((annotation) => ({
         operation: 'annotation.remove' as const,
         targetId: annotation.id,

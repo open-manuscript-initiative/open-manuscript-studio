@@ -1260,6 +1260,20 @@ Az előnézetben kinyitható a felismert definíciók és a kifejtett hívások 
 
 A beolvasás helyben történik, TeX futtatása és csomagok betöltése nélkül. A mélyen egymásba ágyazott, önmagukat hívó, külső fájlt vagy futtatást igénylő szerkezetek csak a tárolt forrásban maradhatnak. A végleges tördelést és számozást a teljes LaTeX-projekt PDF-jében ellenőrizd.
 
+### Lábjegyzetek a LaTeX-forrásban
+
+A bekezdésben a hivatkozás helyén írj `\footnote{…}` parancsot. Ez a saját kéziratod LaTeX-nézetében és külső `.tex` vagy ZIP megnyitásakor is működik.
+
+```tex
+A nyomtatvány 1653-ban jelent meg.\footnote{Lásd \textit{Régi könyvek}, 42. o.}
+```
+
+1. Az **Előnézet** a bekezdés alatt mutatja a jegyzet szövegét. A számozás itt ideiglenes. Alkalmazáskor a Stúdió a kézirat beállításai szerint számoz.
+2. Válaszd az **Alkalmazás a kéziratra** gombot. A kéziratban a jegyzetszámra kattintva módosíthatod a szöveget és a kiemeléseket. A LaTeX-nézetben a meglévő jegyzet `\OMIkeep` jelölője védi a kapcsolatot. Az új jegyzetek hozzáadásához helyben szerkeszthető kézirat szükséges.
+3. Külső forrás esetén nyisd meg újra a **LaTeX-forrás** nézetet. A **Frissített .tex** vagy **Frissített .zip** a módosított lábjegyzetet a megfelelő forrásfájlba írja. A tárolt eredeti külön letölthető, és a beolvasott jegyzetszövegeket továbbra is tartalmazza.
+
+Egy jegyzet egy bekezdésnyi szöveget tartalmazhat egyszerű formázással, például `\textbf{…}` vagy `\textit{…}` kiemeléssel. A külön számozott, egymásba ágyazott vagy `\footnotemark` és `\footnotetext` parancsokra bontott jegyzeteket tartalmazó részek a külső forrásban maradnak. Ha a jegyzet privát, hiányzik a hivatkozott jegyzet, vagy a szerkesztett tartalom nem írható vissza egyértelműen, a frissített fájl exportja megáll.
+
 ### Több fájlból álló LaTeX-kézirat
 
 1. A kéziratszerkesztőben nyisd meg a **LaTeX-forrás** nézetet. A **.tex vagy ZIP megnyitása** gombbal egyszerre jelöld ki az azonos mappában lévő forrásokat. Almappák esetén válassz egy ZIP-fájlt, hogy megmaradjanak a relatív útvonalak.

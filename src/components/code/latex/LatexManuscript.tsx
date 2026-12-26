@@ -6,6 +6,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { searchKeymap } from '@codemirror/search';
 import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import type { OmiAnnotation } from '../../../types/omi';
 import type { Node } from '@tiptap/pm/model';
 import { useStudioStore } from '../../../app/useStudioStore';
 import { useFormattingStore } from '../../../editor/useFormattingEditor';
@@ -47,6 +48,9 @@ function capture(id: string) {
     return next === annotations || (next.length === annotations.length && next.every((note, i) => {
       const previous = annotations[i]!;
       return note === previous || (note.id === previous.id && note.body === previous.body &&
+        note.bodyContent === previous.bodyContent && note.anchorId === previous.anchorId &&
+        note.noteCustomMark === previous.noteCustomMark && note.targetBlockId === previous.targetBlockId &&
+        note.noteKind === previous.noteKind && note.noteCitations?.length === previous.noteCitations?.length &&
         note.type === previous.type && note.renderingHint === previous.renderingHint && !!note.visibility === !!previous.visibility);
     }));
   }
@@ -74,7 +78,7 @@ function capture(id: string) {
   } catch { return; }
 }
 
-function Block({ node }: { node: Node }) {
+function Block({ node, notes }: { node: Node; notes?: ReadonlyMap<string, OmiAnnotation> }) {
   const visual = node.attrs.omiVisual;
   if (visual?.kind === 'equation' && visual.notation === 'latex') {
     const math = renderLatexMath(visual.source);
@@ -111,7 +115,14 @@ function Block({ node }: { node: Node }) {
       <li key={i}>{item.content.content.map((child, j) => <Block key={j} node={child} />)}</li>)}</List>;
   }
   if (node.type.name !== 'heading' && node.type.name !== 'paragraph') return <small>◆ {visual?.kind ?? node.type.name}</small>;
+  const references: { label: string; body: string }[] = [];
   const items = node.content.content.map((child, i) => {
+    if (child.type.name === 'omiNote') {
+      const note = notes?.get(child.attrs.noteId);
+      const label = child.attrs.label || '•';
+      if (note?.body) references.push({ label, body: note.body });
+      return <sup key={i}>{label}</sup>;
+    }
     const marks = child.marks.map(m => m.type.name);
     if (marks.includes('omiInlineMath')) {
       const math = renderLatexMath(child.textContent);
@@ -124,7 +135,9 @@ function Block({ node }: { node: Node }) {
       fontVariant: marks.includes('omiSmallCaps') ? 'small-caps' : undefined,
       fontFamily: marks.includes('code') ? 'monospace' : undefined }}>{child.textContent || child.attrs.label || '◆'}</span>;
   });
-  return node.type.name === 'heading' ? <h3>{items}</h3> : <p>{items}</p>;
+  return <>{node.type.name === 'heading' ? <h3>{items}</h3> : <p>{items}</p>}
+    {!!references.length && <div className="tex-notes">{references.map(({ label, body }, i) =>
+      <div key={i}><sup>{label}</sup> {body}</div>)}</div>}</>;
 }
 
 type Incoming = { initial: LatexInput; input: LatexInput; selected: string; editing: boolean; jump?: { line: number } };
@@ -249,6 +262,8 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
     try { return { plan: planLatex(base, source) }; }
     catch (e) { return { error: copy.invalid + (e instanceof LatexError && e.block ? ' · ' + e.block : '') }; }
   }, [base, source, copy]);
+  const notes = new Map(incoming ? [] : base.notes);
+  for (const note of (incoming ? checked?.data.plan : preview.plan)?.notes ?? []) notes.set(note.id, note);
   const changed = new Map(preview.plan?.changes.map(change => [change.pos, change.nodes]));
   const locked = base.blocks.filter(block => block.locked).length;
   useLayoutEffect(() => {
@@ -312,6 +327,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
   function apply() {
     const plan = incoming ? checked?.data.plan : preview.plan;
     if (!session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
+    if (plan.notes?.length && !useFormattingStore.getState().target?.canImportNotes?.()) return showError(copy.notesUnavailable);
     if (plan.visual && !useFormattingStore.getState().target?.canEditVisualBlocks?.()) return showError(copy.unavailable);
     try {
       const tr = latexTransaction(editor.state, base, plan);
@@ -625,7 +641,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
             <ul>{checked.observations.map((sample, i) => <li key={i}>{sample.name} · <code>{sample.call}</code> → {sample.value}</li>)}</ul>
             <p>{copy.snapshot}</p><button type="button" onClick={() => observe([])}>{copy.reset}</button>
           </section>}
-          {checked.data.nodes.map((node, i) => <Block key={i} node={node} />)}</> :
+          {checked.data.nodes.map((node, i) => <Block key={i} node={node} notes={notes} />)}</> :
           pdf ? <ToolchainPanel latexImages={latexImages} liveLatex tools={tools} navigation={null} lang={lang} files={files} pair={value => { pair(value); enableLsp(false); }} selected={new Set()}
           busy={!current} include={() => {}} remember={() => {}} enable={enableLsp}
           cursor={() => view.current?.state.selection.main.head ?? 0} go={(_, offset) => go(offset)} /> :
@@ -635,7 +651,7 @@ function Source({ session, id: editorId, lang, close, reload }: Props & { sessio
                 const from = source.indexOf('% OMI:' + (i + 1) + '\n');
                 if (from >= 0) go(source.indexOf('\n', from) + 1);
               }}>{i + 1}</button>
-              <div>{(changed.get(pos) ?? [node]).map((value, j) => <Block key={j} node={value} />)}</div>
+              <div>{(changed.get(pos) ?? [node]).map((value, j) => <Block key={j} node={value} notes={notes} />)}</div>
             </div>)}</>}
       </aside>
     </div>
