@@ -1,4 +1,4 @@
-import { validProjectPath, relativePath } from '../model/codeFiles';
+import { validProjectPath, relativePath, latexText } from '../model/codeFiles';
 import { sha256HexSync } from '../model/stateDigest';
 import { decodeDataUrl } from '../model/assets';
 import { inspectSvgImage } from '../services/svgImageEditing';
@@ -7,7 +7,7 @@ import { group } from './latexMacros';
 export type LatexAsset = { name: string; data: string; digest: string };
 export const maxAssets = 128;
 export const assetBudget = 12 * 1024 * 1024;
-export const latexText = /\.(?:tex|sty|cls|bib|def|ltx)$/i;
+export { latexText };
 
 export function safeName(name: string) {
   return typeof name === 'string' && validProjectPath(name) &&

@@ -3399,3 +3399,55 @@ test('LaTeX publication strips private metadata even if source visibility is exp
   }
   assert.equal(manuscript.sections[0]!.blocks[0]!.content,content);
 });
+
+test('Unified LaTeX sessions preserve physical newlines, file identity and draft isolation', async () => {
+  const { updateRaw, codeChanges, codeInput, latexWorkspace } = await import('../src/components/code/latex/workspace.ts');
+  const source = '% 📝\r\nBody\nTwo\rLast';
+  assert.equal(updateRaw(source, source, '% 📝\nEdited\nTwo\nLast'), '% 📝\r\nEdited\nTwo\rLast');
+  assert.equal(updateRaw(source, 'Another', '% 📝\nBody\nTwo\nLast'), source);
+  const a = { name: 'main.tex', id: 'm', language: 'latex' as const, source: '\\input{part}\n\\bibliography{refs}' };
+  const b = { ...a, name: 'part.tex', id: 'p', source };
+  const c = { ...a, name: 'refs.bib', id: 'b', source: '@book{x,title={Title}}' };
+  const unused = { ...a, name: 'notes.tex', id: 'u', source: 'Private' };
+  const opened = codeInput([b, a, unused, c, { ...a, name: 'analysis.py', id: 'z', language: 'python' }])!;
+  assert.deepEqual(opened.input.files.map(f => f.name), ['part.tex', 'main.tex', 'refs.bib']);
+  assert.equal(opened.input.main, 'main.tex');
+  assert.equal(opened.selected, 'part.tex');
+  assert.equal(codeInput([{ ...c, language: 'text' }, a, b])?.input.main, 'main.tex');
+  const changed = opened.input.files.map(f => f.name === b.name ? { ...f, source: 'Edited' } : f);
+  assert.deepEqual(codeChanges(opened.input.files, changed, opened.ids), [{ id: 'p', before: '% 📝\nBody\nTwo\nLast', after: 'Edited' }]);
+  assert.equal(codeChanges(opened.input.files, changed.reverse(), opened.ids), undefined);
+  assert.equal(codeInput([a, { ...a, name: 'MAIN.tex' }]), undefined);
+  assert.equal(codeInput([{ ...a, name: 'secret.omi.tex' }]), undefined);
+  assert.equal(codeInput([{ ...a, source: '% OMI-ARCHIVE/1\n' }]), undefined);
+  const doc = texSchema.node('doc', null, [texSchema.node('paragraph')]);
+  const session = latexWorkspace(doc, opened.input);
+  const part = session('tex/part.tex')!;
+  assert.equal(part.block!.textContent, '% 📝\nBody\nTwo\nLast');
+  assert.equal(part.workspace!.select('tex/refs.bib')!.block!.textContent, c.source);
+  assert.equal(part.workspace!.select('tex/notes.tex'), null);
+  assert.equal(part.apply({ kind: 'source', language: 'latex', text: 'Changed' }), false);
+  assert.equal(doc.textContent, '');
+});
+
+test('LaTeX project conversion keeps source IDs and unrelated code through one undoable change', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { archivedSources } = await import('../src/components/code/latex/workspace.ts');
+  const files = [{ name: 'main.tex', source: '\\input{part}\n' }, { name: 'part.tex', source: '\\section{Heading}\nBody.' }];
+  const ids = new Map(files.map((file, i) => [file.name, 'file-' + i]));
+  const doc = texSchema.node('doc', null, [...files.map(f => texSchema.node('codeBlock',
+    { omiBlockId: ids.get(f.name), omiSourceName: f.name, language: 'latex' }, texSchema.text(f.source))),
+    texSchema.node('codeBlock', { omiBlockId: 'other', language: 'python' }, texSchema.text('pass'))]);
+  const base = projectLatex(doc);
+  const { plan } = importLatexProject(base, files, 'main.tex', { sourceIds: ids });
+  const state = EditorState.create({ doc, plugins: [history()] });
+  const next = state.apply(latexTransaction(state, base, plan)!);
+  assert.equal(next.doc.firstChild!.textContent, 'pass');
+  assert.deepEqual([...archivedSources(next.doc)].sort(), ['file-0', 'file-1']);
+  assert.equal(next.doc.content.content.filter(node => node.type.name === 'codeBlock').length, 3);
+  assert.deepEqual(exportLatexProject(projectLatex(next.doc), next.doc.childCount - 1, false), files);
+  assert.ok(undo(next, tr => assert.ok(tr.doc.eq(doc))));
+  assert.throws(() => importLatexProject(base, files, 'main.tex', {
+    sourceIds: new Map([['main.tex', 'file-0'], ['part.tex', 'other']]),
+  }), LatexError);
+});

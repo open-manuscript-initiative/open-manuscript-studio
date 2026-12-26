@@ -1,18 +1,15 @@
 import { noteBibliography } from '../../../model/latexNoteBibliography';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Info, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
-import { EditorView, keymap, lineNumbers, highlightActiveLine } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { searchKeymap } from '@codemirror/search';
-import { bracketMatching, defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { CodeXml, Info, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
+import { EditorView } from '@codemirror/view';
+import type { CodeImport } from './workspace';
 import type { OmiAnnotation } from '../../../types/omi';
 import type { Node } from '@tiptap/pm/model';
 import { useStudioStore } from '../../../app/useStudioStore';
 import { useFormattingStore } from '../../../editor/useFormattingEditor';
 import { isExplicitAcceptanceMutationBlocked } from '../../../editor/publicationEditorActivity';
-import { latexZip, readLatexFiles } from '../../../editor/latexFiles';
+import { latexZip, readLatexFiles, type LatexFile } from '../../../editor/latexFiles';
 import { inspectLatexDraft, type LatexInput, type LatexReview } from '../../../editor/latexDraft';
 import { LatexLinks } from './LatexLinks';
 import { LatexFileEditor } from './LatexFileEditor';
@@ -37,8 +34,6 @@ import { ToolchainPanel } from '../ToolchainPanel';
 import type { Pairing } from '../runtime/toolchain';
 import { activeSharedResults } from '../beforePublication';
 import { sharedWritable } from '../sharedResults';
-import { syntax } from '../codeLanguages';
-import { completions } from '../checks/complete';
 import './latex.css';
 
 function capture(id: string) {
@@ -70,7 +65,7 @@ function capture(id: string) {
       (state.manuscript.citations === citations || JSON.stringify(state.manuscript.citations) === JSON.stringify(citations)) &&
       (state.manuscript.bibliographicRecords === bibliographicRecords ||
         JSON.stringify(state.manuscript.bibliographicRecords) === JSON.stringify(bibliographicRecords)) &&
-      sameNotes(state.manuscript.annotations) && state.manuscript.id === id && state.manuscript.documentStructure?.kind !== 'project' &&
+      sameNotes(state.manuscript.annotations) && state.manuscript.id === id &&
       !isExplicitAcceptanceMutationBlocked(id) && target?.editor === editor && !!target.canEditCode?.() &&
       shared === activeSharedResults(id) && (!shared || sharedWritable(shared));
   }
@@ -215,7 +210,10 @@ function FilePreview({ value, line }: { value: string; line?: number }) {
     {line < lines.length && '\n' + lines.slice(line).join('\n')}</pre>;
 }
 
-type Props = { id: string; lang: string; close: () => void };
+type Props = {
+  id: string; lang: string; close: () => void; applied?: () => void;
+  seed?: CodeImport; startExpanded?: boolean;
+};
 type Session = NonNullable<ReturnType<typeof capture>>;
 
 // A phone keyboard can shrink and pan the visual viewport without resizing
@@ -230,7 +228,7 @@ function sourceViewport() {
   };
 }
 
-function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
+function Source({ session, id: editorId, lang, close, applied, seed, startExpanded, reload, panel }: Props & {
   session: Session; reload: (index?: number) => void; panel?: number;
 }) {
   const { base, editor } = session;
@@ -239,7 +237,13 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
   const current = useSyncExternalStore(session.subscribe, session.current);
   const [source, update] = useState(base.source);
   const [linksIndex, showLinks] = useState(panel);
-  const [incoming, review] = useState<Incoming>();
+  const [incoming, review] = useState<Incoming | undefined>(() => seed && {
+    initial: seed.input, input: seed.input, selected: seed.selected, editing: true,
+  });
+  const [expanded, expandTools] = useState(!!startExpanded);
+  const [conflict, setConflict] = useState(false);
+  const linked = useMemo<LatexInput>(() => ({ main: 'manuscript.tex', single: true, assets: [],
+    files: [{ name: 'manuscript.tex', source: base.source }] }), [base]);
   const [result, setResult] = useState<LatexReview>();
   const [failed, fail] = useState<LatexInput>();
   const draft = incoming?.input;
@@ -286,7 +290,6 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
   const picking = compact && showSource && incoming?.editing;
   const showPreview = compact ? side : !sourceOnly;
   const showHint = incoming && !incoming.editing ? true : (help ?? (height >= 540 && !(compact && (fileMenu || incoming))));
-  const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const modal = useRef<HTMLDialogElement>(null);
@@ -321,8 +324,6 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
     return () => { expired = true; };
   }, [base, pairing, pdf, editorId, copy]);
   const tools = useMemo(() => pairing && { files, pairing, lsp }, [pairing, files, lsp]);
-  const paired = useRef(tools);
-  useLayoutEffect(() => { paired.current = tools; }, [tools]);
   const preview = useMemo(() => {
     try { return { plan: planLatex(base, source) }; }
     catch (e) { return { error: copy.invalid + (e instanceof LatexError && e.block ? ' · ' + e.block : '') }; }
@@ -336,18 +337,9 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
   useLayoutEffect(() => {
     const dialog = modal.current!;
     dialog.showModal();
-    const cm = new EditorView({
-      parent: parent.current!, doc: base.source,
-      extensions: [history(), lineNumbers(), highlightActiveLine(), bracketMatching(), closeBrackets(),
-        syntax('latex'), syntaxHighlighting(defaultHighlightStyle), EditorView.lineWrapping,
-        completions('latex', [], 'manuscript.tex', true, () => paired.current), EditorView.contentAttributes.of({ 'aria-label': copy.source }),
-        keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
-        EditorView.updateListener.of(u => { if (u.docChanged) { update(u.state.doc.toString()); showError(''); } })],
-    });
-    view.current = cm;
-    cm.focus();
-    return () => { rendering.current?.abort(); view.current = null; cm.destroy(); dialog.close(); };
-  }, [base, copy]);
+    if (!seed) view.current?.focus();
+    return () => { rendering.current?.abort(); dialog.close(); };
+  }, [seed]);
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
     function measure() {
@@ -383,7 +375,9 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
     showFiles(false);
     showPdf(tools);
   }
-  function discardFiles() { return !dirty || window.confirm(copy.discardFiles); }
+  function discardFiles() {
+    return !dirty || (seed && !conflict && draft?.assets === seed.input.assets) || window.confirm(copy.discardFiles);
+  }
   function discard() { return discardFiles() && (base.source === view.current?.state.doc.toString() || window.confirm(copy.discard)); }
   function exit() { if (discard()) close(); }
   function go(offset: number) {
@@ -393,7 +387,7 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
   }
   function apply() {
     const plan = incoming ? checked?.data.plan : preview.plan;
-    if (!session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
+    if (conflict || !session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
     if (plan.links && !useFormattingStore.getState().target?.canImportCrossReferences?.()) return showError(copy.linksUnavailable);
     if (plan.references && !useFormattingStore.getState().target?.canImportReferences?.()) return showError(copy.referencesUnavailable);
     if (plan.notes?.length && !useFormattingStore.getState().target?.canImportNotes?.()) return showError(copy.notesUnavailable);
@@ -403,7 +397,7 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
       if (!tr) return showError(copy.stale);
       editor.view.dispatch(tr);
       if (editor.state.doc === base.doc) return showError(copy.stale);
-      close(); editor.commands.focus();
+      (applied ?? close)(); editor.commands.focus();
     } catch { showError(copy.invalid); }
   }
   function linkDigest() {
@@ -502,13 +496,12 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
     showEditor();
     review({ ...incoming, selected: name, jump: line ? { line } : undefined });
   }
-  function editFile(name: string, value: string) {
+  function editFiles(files: LatexFile[]) {
+    if (!incoming?.editing) return;
+    if (seed && !seed.sync(files)) setConflict(true);
     showError('');
-    review(current => {
-      if (!current || !current.editing) return current;
-      const files = current.input.files.map(file => file.name === name ? { ...file, source: value } : file);
-      return { ...current, input: { ...current.input, files }, jump: undefined };
-    });
+    review(current => current?.initial === incoming.initial ?
+      { ...current, input: { ...current.input, files }, jump: undefined } : current);
   }
   async function saveImport() {
     if (!draft || busy) return;
@@ -575,7 +568,7 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
     if (!checked || !runtime || !session.current()) return showError(copy.stale);
     try {
       const data = !observations.length && runtime.single ? importSource(base, runtime.files[0]!.source) :
-        importLatexProject(base, runtime.files, runtime.main, { assets: runtime.assets, observations, pdfPages: checked.pdfPages });
+        importLatexProject(base, runtime.files, runtime.main, { assets: runtime.assets, sourceIds: runtime.sourceIds, observations, pdfPages: checked.pdfPages });
       setResult({ ...checked, observations, data });
       showError('');
     } catch { showError(copy.projectError); }
@@ -590,16 +583,28 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
   </div>;
   const helpButton = (!incoming || incoming.editing) && <button type="button" aria-label={copy.help} title={copy.help} aria-expanded={showHint}
     onClick={() => showHelp(!showHint)}><Info /></button>;
+  const codePane = {
+    open: current && !incoming && !busy ? () => input.current?.click() : undefined,
+    parent: base.doc, lang, height, expanded, collapse: () => expandTools(false),
+    pairing, pair, lsp, enable: enableLsp, saving: busy,
+  };
   return <dialog ref={modal} className="omi-tex" aria-label={copy.title} data-compact={compact}
     style={{ height, top }} onCancel={e => { e.preventDefault(); exit(); }}>
     <div className="tex-controls">
       <div className="tex-toolbar">
         <header>
           <strong>{copy.title}</strong>
+          <button type="button" className="tex-tool-toggle" aria-pressed={expanded}
+            aria-label={code.title} title={code.title} onClick={() => {
+              if (incoming && !incoming.editing) review({ ...incoming, editing: true });
+              expandTools(!expanded);
+              showEditor();
+            }}><CodeXml /><span>{code.title}</span></button>
           <input hidden ref={input} type="file" multiple onChange={e => {
             const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) void append(files);
           }} />
           {incoming ? <button type="button" disabled={!current || busy} aria-label={copy.cancel} onClick={() => {
+            if (seed) return exit();
             if (discardFiles()) { showError(''); review(undefined); showSide(false); }
           }}>{compact ? copy.cancelShort : copy.cancel}</button> : compact ?
             <button type="button" aria-expanded={fileMenu} onClick={() => showFiles(!fileMenu)}>{copy.files}</button> :
@@ -612,7 +617,7 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
               onClick={() => expandSource(!sourceOnly)}>{sourceOnly ? <PanelRightOpen /> : <PanelRightClose />}</button>
             {helpButton}
           </>}
-          <button type="button" className="apply" aria-label={copy.apply} disabled={!current || busy || (incoming ? !checked : !changed.size || !!preview.error)}
+          <button type="button" className="apply" aria-label={copy.apply} disabled={conflict || !current || busy || (incoming ? !checked : !changed.size || !!preview.error)}
             onClick={apply}>{compact ? copy.applyShort : copy.apply}</button>
           <button type="button" aria-label={code.close} onClick={exit}>{compact ? <X /> : code.close}</button>
         </header>
@@ -624,6 +629,7 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
         </div>}
       </div>
       {compact && fileMenu && fileActions}
+      {draft?.sourceIds && <div className="tex-help">{copy.convert}</div>}
       {showHint && <div className="tex-help">{incoming?.editing ? copy.draftHint : incoming ? project ? copy.projectHint : copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>}
       {incoming && <div className={picking ? 'tex-files tex-project tex-picking' : 'tex-files tex-project'}>
         {!incoming.editing && <button type="button" onClick={() => {
@@ -668,15 +674,19 @@ function Source({ session, id: editorId, lang, close, reload, panel }: Props & {
           replace={editAttachment} links={manager.links} disabled={busy || !current || base.source !== source} />}
       </div>
     </div>
+    {conflict && <div role="alert">{copy.stale}</div>}
     {!current && <div role="alert">{copy.stale} <button type="button" onClick={() => { if (discard()) reload(); }}>{copy.reload}</button></div>}
     {draft && failed === draft && <div role="alert">{copy.draftError}</div>}
     {checked?.missingPages && <div role="alert">{copy.pdfError}</div>}
     {(error || (!incoming && preview.error)) && <div role="alert">{error || preview.error}</div>}
     <div className="tex-panes" data-split={showSource && showPreview}>
-      <div ref={parent} hidden={!!incoming || !showSource} className="tex-code" />
+      <LatexFileEditor {...codePane} linkedView={view} name={linked.main} initial={linked} visible={!incoming && showSource}
+        select={() => {}} edit={files => { update(files[0]!.source); showError(''); }} save={() => void saveDraft()} />
       {incoming && (incoming.editing ?
-        <LatexFileEditor input={incoming.input} initial={incoming.initial} name={incoming.selected} jump={incoming.jump}
-          visible={showSource} height={height} lang={lang} edit={editFile} save={() => void saveImport()} saving={busy} /> :
+        <LatexFileEditor {...codePane} initial={incoming.initial} name={incoming.selected} jump={incoming.jump}
+          visible={showSource} edit={editFiles} select={name => {
+            if (name !== incoming.selected) displayFile(name);
+          }} save={() => void saveImport()} /> :
         showSource && <FilePreview key={incoming.selected} value={incoming.input.files.find(f => f.name === incoming.selected)!.source} line={incoming.jump?.line} />)}
       <aside hidden={!showPreview}>
         {incoming && !checked ? <p role="status">{failed === draft ? copy.previewError : copy.checking}</p> :

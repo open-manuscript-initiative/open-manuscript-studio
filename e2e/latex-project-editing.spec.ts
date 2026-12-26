@@ -433,3 +433,64 @@ test('Linked LaTeX keys update note and table targets and only the selected bibl
   }
   expect(errors).toEqual([]);
 });
+
+test('LaTeX code tools and manuscript share one editable document, history and preview', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const { dialog, button, preview, apply, manuscript } = await open(page);
+  const source = dialog.locator('.cm-content');
+  const first = await source.elementHandle();
+  const original = await source.innerText();
+  await button('Code editor').click();
+  await expect(dialog.locator('.code-options')).toBeVisible();
+  await button('Find and replace').click();
+  await expect(dialog.locator('.cm-search')).toBeVisible();
+  await dialog.locator('.cm-search input').first().press('Escape');
+  await source.press('Control+a');
+  await page.keyboard.insertText(original.replace('Original', 'Revised \\footnote{Shared note}'));
+  await expect(preview).toContainText('Shared note');
+  await button('Code editor').click();
+  await expect(dialog.locator('.code-options')).toBeHidden();
+  expect(await first!.evaluate(node => node.isConnected)).toBe(true);
+  await source.press('Control+z');
+  await expect(source).toContainText('Original');
+  await button('Code editor').click();
+  await source.press('Control+Shift+z');
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await expect(manuscript).toContainText('Revised');
+  expect(errors).toEqual([]);
+});
+
+test('A code editor draft and the LaTeX source round trip changes before explicit import', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const { button, manuscript } = await open(page);
+  await button('Close').click();
+  await manuscript.click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'Code editor' }).click();
+  const code = page.getByRole('dialog', { name: 'Code editor' });
+  await code.getByLabel('Language', { exact: true }).selectOption('latex');
+  const buffer = code.locator('.cm-content');
+  await buffer.click();
+  await page.keyboard.insertText('\\section{Origins}\\label{one}\nText.\\footnote{See \\nameref{one}.}');
+  await code.getByRole('button', { name: 'LaTeX source' }).click();
+  const tex = page.getByRole('dialog', { name: 'LaTeX source' });
+  const draft = tex.locator('.tex-draft .cm-content');
+  await expect(tex.locator('aside h3')).toHaveText('Origins');
+  await draft.press('Control+End');
+  await page.keyboard.insertText(' More.');
+  await button('Close').click();
+  await expect(buffer).toContainText('More.');
+  await expect(manuscript).not.toContainText('Origins');
+  await buffer.press('Control+End');
+  await page.keyboard.insertText(' Final.');
+  await code.getByRole('button', { name: 'LaTeX source' }).click();
+  await expect(draft).toContainText('More. Final.');
+  await button('Apply to manuscript').click();
+  await expect(manuscript).toContainText('Origins');
+  await expect(manuscript).toContainText('More. Final.');
+  await expect(code).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

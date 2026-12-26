@@ -55,7 +55,7 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
       }).catch(() => {});
     };
   }, [previewId]);
-  const canLink = useStudioStore(state => state.manuscript.documentStructure?.kind !== 'project') && active === 'manuscript';
+  const canLink = !!documentId && active === 'manuscript';
   const itemCount = workspaceIds.length + (canLink ? 3 : 2);
   const ActiveIcon = icons[workspaceRegistry[active].icon];
 
@@ -181,7 +181,7 @@ export function WorkspaceSwitcher({ active, available, onSelect, unavailableReas
           {canLink && <button type="button" role="menuitem" tabIndex={-1}
             ref={element => { itemRefs.current[workspaceIds.length + 2] = element; }}
             onKeyDown={event => handleItemKey(event, workspaceIds.length + 2)}
-            onClick={() => { closeMenu(true); openLatex(documentId); }}>
+            onClick={() => { closeMenu(true); if (!code.openLatexSource()) openLatex(documentId); }}>
             <FilePenLine size={17} aria-hidden="true" /><span>{latexCopy(locale).title}</span>
           </button>}
         </div>

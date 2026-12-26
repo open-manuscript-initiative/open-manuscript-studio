@@ -1,3 +1,4 @@
+import { isLatexSource } from '../../model/codeFiles';
 import type { SearchVisit } from '../../model/projectSearchNavigation';
 import type { LinkedPublication } from './linkedPublication';
 import { activeSharedResults, hasLocalResultsOwner, subscribeResultsOwner } from './beforePublication';
@@ -150,11 +151,17 @@ function captureTarget(append = false): CodeTarget {
 }
 
 export function useCodeEditor(locale: string) {
-  const [session, setSession] = useState<{ target: CodeTarget; checks?: CheckFocus }>();
+  const [session, setSession] = useState<{ target: CodeTarget; checks?: CheckFocus; latex?: boolean }>();
   const label = codeEditorCopy(locale).title;
   return {
     label,
     openCode: () => setSession({ target: captureTarget() }),
+    openLatexSource() {
+      const target = captureTarget();
+      if (!target?.workspace || !isLatexSource(target.block?.attrs.language, target.block?.attrs.omiSourceName)) return false;
+      setSession({ target, latex: true });
+      return true;
+    },
     checkProject: () => setSession({ target: captureTarget(), checks: { from: 0, to: 0, auto: true, typed: true, js: false } }),
     appendSource: () => {
       const target = captureTarget(true);
@@ -168,7 +175,7 @@ export function useCodeEditor(locale: string) {
     },
     dialog: session && (
       <Suspense fallback={<span role="status">{label}…</span>}>
-        <CodeEditor target={session.target} locale={locale} checksFocus={session.checks}
+        <CodeEditor target={session.target} locale={locale} checksFocus={session.checks} startLatex={session.latex}
           onNavigate={(target, checks) => setSession({ target, checks })} onClose={() => {
           setSession(undefined);
           requestAnimationFrame(() => session.target?.focus());

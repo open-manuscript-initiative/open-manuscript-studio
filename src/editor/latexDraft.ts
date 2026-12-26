@@ -5,7 +5,7 @@ import { importLatexProject, importSource } from './latexSource';
 import type { Projection } from './latexManuscript';
 import type { Measured } from './latexObservation';
 
-export type LatexInput = { files: LatexFile[]; main: string; assets: LatexAsset[]; single: boolean };
+export type LatexInput = { files: LatexFile[]; main: string; assets: LatexAsset[]; single: boolean; sourceIds?: ReadonlyMap<string, string> };
 export type LatexReview = {
   input: LatexInput;
   runtime: LatexInput & { used: string[] };
@@ -61,7 +61,7 @@ export async function inspectLatexDraft(base: Projection, input: LatexInput, sig
     validateLatexFiles([{ name: 'source.tex', source }]);
     return { input, runtime: { ...input, used: [main] }, data: importSource(base, source), dependencies: [], pdfPages: [] };
   }
-  let data = importLatexProject(base, files, main, { assets });
+  let data = importLatexProject(base, files, main, { assets, sourceIds: input.sourceIds });
   const requests = data.pdfRequests;
   let pdfPages: PdfPage[] = [];
   if (requests.length) {
@@ -69,7 +69,7 @@ export async function inspectLatexDraft(base: Projection, input: LatexInput, sig
       requests.every(({ name, page }, i) => previous.pdfPages[i]!.name === name && previous.pdfPages[i]!.page === page);
     pdfPages = cached ? previous.pdfPages : await loadPages(requests, assets, signal);
     signal.throwIfAborted();
-    if (pdfPages.length) data = importLatexProject(base, files, main, { assets, pdfPages });
+    if (pdfPages.length) data = importLatexProject(base, files, main, { assets, pdfPages, sourceIds: input.sourceIds });
   }
   return { input, data, runtime: { ...input, used: data.used }, dependencies: data.dependencies, pdfPages,
     missingPages: requests.length !== pdfPages.length };

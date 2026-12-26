@@ -3437,3 +3437,58 @@ test('LaTeX completes labels and opens their definition across project sources',
   await dialog.getByRole('region', { name: 'Go to definition' }).getByRole('button', { name: /part.tex/ }).click();
   await expect(dialog.getByLabel('File name')).toHaveValue('part.tex');
 });
+
+test('LaTeX source syncs both project panes, converts once and reopens the linked manuscript from Code editor', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await createProject(page, [['main.tex', '\\input{part}\n'], ['part.tex', '\\section{Origins}\\label{one}\nBody.']]);
+  const { dialog: code } = controls(page);
+  const tex = page.getByRole('dialog', { name: 'LaTeX source' });
+  await code.getByRole('button', { name: 'LaTeX source' }).click();
+  await expect(tex.locator('aside h3')).toHaveText('Origins');
+  const split = tex.getByRole('button', { name: 'Split editor', exact: true });
+  await split.click();
+  const part = tex.locator('.tex-draft .code-pane').last().locator('.cm-content');
+  await part.press('Control+End');
+  await page.keyboard.insertText(' See \\ref{one}.');
+  await expect(tex.locator('.tex-cross-references summary')).toContainText('1 / 1');
+  await tex.getByRole('button', { name: 'Close', exact: true }).click();
+  await code.locator('.code-tabs').getByRole('button', { name: 'part.tex', exact: true }).click();
+  await expect(code.locator('.cm-content')).toContainText('See \\ref{one}.');
+  await code.getByRole('button', { name: 'LaTeX source' }).click();
+  await expect(tex.locator('.tex-draft .cm-content')).toContainText('See \\ref{one}.');
+  await tex.getByRole('button', { name: 'Apply to manuscript' }).click();
+  await expect(tex).toHaveCount(0);
+  await expect(code).toHaveCount(0);
+  const toolbar = page.getByRole('group', { name: 'Project sources' });
+  await expect(toolbar.locator('option')).toHaveCount(2);
+  await toolbar.getByRole('button', { name: 'Edit source' }).click();
+  await expect(tex.getByRole('button', { name: 'Links and bibliography' })).toBeVisible();
+  await expect(tex.locator('.cm-content')).toContainText('Origins');
+  await expect(tex.locator('.code-options')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('LaTeX source opens from a bibliography tab and syncs edits without applying the manuscript', async ({ page }) => {
+  await createProject(page, [
+    ['main.tex', '\\begin{document}\nSee \\cite{work}.\n\\bibliography{refs}\n\\end{document}'],
+    ['refs.bib', '@book{work,author={Author},title={First title},year={2025}}'],
+  ]);
+  const { dialog: code } = controls(page);
+  await code.getByRole('button', { name: 'Close', exact: true }).click();
+  const toolbar = page.getByRole('group', { name: 'Project sources' });
+  await toolbar.locator('select').selectOption({ label: '2 · refs.bib' });
+  await toolbar.getByRole('button', { name: 'Edit source' }).click();
+  await code.getByRole('button', { name: 'LaTeX source' }).click();
+  const tex = page.getByRole('dialog', { name: 'LaTeX source' });
+  const draft = tex.locator('.tex-draft .cm-content');
+  await expect(draft).toContainText('First title');
+  await draft.press('Control+a');
+  await page.keyboard.insertText('@book{work,author={Author},title={New title},year={2025}}');
+  await tex.locator('.tex-bibliography summary').click();
+  await expect(tex.locator('.tex-bibliography')).toContainText('New title');
+  await tex.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(code.locator('.cm-content')).toContainText('New title');
+  await code.locator('.cm-content').press('Control+z');
+  await expect(code.locator('.cm-content')).toContainText('First title');
+});

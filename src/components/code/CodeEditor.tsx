@@ -35,9 +35,9 @@ import { SourceSearch, type Lookup } from './checks/SourceSearch';
 import { scripts, type ProjectFile } from './checks/project';
 import { runtimeHints, setRuntimeHint } from './checks/runtimeCompletion';
 import { completions } from './checks/complete';
-import { projectFileName, validProjectPath } from '../../model/codeFiles';
+import { isLatexSource, latexText, projectFileName, validProjectPath } from '../../model/codeFiles';
 import { projectTools } from '../../i18n/projectTools';
-import { type CSSProperties, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, type CSSProperties, useId, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { FunctionPlotEditor } from '../FunctionPlotEditor';
 import { plotCopy } from '../../i18n/functionPlot';
@@ -62,6 +62,12 @@ import { ResultLinks } from './ResultLinks';
 import { useLocalRun } from './useLocalRun';
 import { canRun } from './runtime/protocol';
 import './CodeEditor.css';
+import { useStudioStore } from '../../app/useStudioStore';
+import { latexCopy } from '../../i18n/latex';
+import { archivedSources, codeChanges, codeInput, textChange, type CodeImport, type LatexPane } from './latex/workspace';
+import type { SourceChange } from '../../model/projectSearch';
+
+const LatexManuscript = lazy(() => import('./latex/LatexManuscript'));
 
 function sourceFile(name: string, text = '', bom = false, eol = '\n') {
   return { name, doc: Text.of(text.split('\n')), bom, eol };
@@ -76,6 +82,8 @@ function initialSource(target: CodeTarget) {
 }
 
 interface Props {
+  latex?: LatexPane;
+  startLatex?: boolean;
   target: CodeTarget;
   locale: string;
   onClose: () => void;
@@ -94,9 +102,24 @@ const stable = () => true;
 const idle = () => () => {};
 
 export default function CodeEditor(props: Props) {
+  const target = props.target;
+  const [owner] = useState(() => useStudioStore.getState().manuscript.id);
+  if (!props.latex && (target?.block?.attrs.omiLatexMap ||
+      (target?.workspace && target.sourceId && archivedSources(target.workspace.doc).has(target.sourceId)))) {
+    return <Suspense fallback={null}><LatexManuscript id={owner} lang={props.locale} close={props.onClose}
+      startExpanded={!props.startLatex} /></Suspense>;
+  }
+  return <CodeSession {...props} />;
+}
+
+function CodeSession(props: Props) {
   const id = props.target?.sourceId;
-  const store = useRecoveryStore(!props.target ? 'standalone' : props.target.newSource ? 'new' :
+  const store = useRecoveryStore(props.latex ? (props.latex.linked ? 'latex.manuscript' : 'latex.files') : !props.target ? 'standalone' : props.target.newSource ? 'new' :
     props.target.project && id ? 'project' : 'block.' + (id ?? 'new'));
+  const embedded = !!props.latex;
+  useEffect(() => {
+    if (embedded) return () => { try { store?.save([]); } catch { /* Local storage can be disabled. */ } };
+  }, [embedded, store]);
   const [tabs, setTabs] = useState<Tabs>(() => ({ order: id ? [id] : [], parked: new Map() }));
   const [trail, setTrail] = useState(emptyTrail);
   const [automatic, setAutomatic] = useState(true);
@@ -114,11 +137,11 @@ export default function CodeEditor(props: Props) {
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
   return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
     textSize={textSize} setTextSize={setTextSize} preferences={preferences} showPreferences={showPreferences}
-    compact={compact} setCompact={setCompact} store={store} onClose={() => { store?.close(); props.onClose(); }}
-    pairing={pairing} pair={pair} testHistory={testHistory} bookmarks={bookmarks} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
+    compact={compact} setCompact={setCompact} store={store} onClose={() => { if (!embedded) store?.close(); props.onClose(); }}
+    pairing={props.latex ? props.latex.pairing : pairing} pair={props.latex?.pair ?? pair} testHistory={testHistory} bookmarks={bookmarks} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
+function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
   automatic, setAutomatic, textSize, setTextSize, preferences, showPreferences, compact, setCompact }:
   Props & {
     store: ReturnType<typeof useRecoveryStore>;
@@ -148,6 +171,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   const host = useRef<HTMLDivElement>(null);
   const side = useRef<EditorView | null>(null);
   const view = useRef<EditorView | null>(null);
+  const pane = useRef(latex);
   const [settings] = useState(() => new Compartment());
   const [initial] = useState(() => initialSource(target));
   const [file, setFile] = useState(restored?.file ?? initial.file);
@@ -155,7 +179,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   const [language, setLanguage] = useState(restored?.language ?? initial.language);
   const [indent, setIndent] = useState(restored?.indent ?? '  ');
   const [autoFormat, setAutoFormat] = useState(restored?.autoFormat ?? false);
-  const [wrap, setWrap] = useState(restored?.wrap ?? false);
+  const [wrap, setWrap] = useState(restored?.wrap ?? !!latex);
   const [cursor, setCursor] = useState({ line: 1, column: 1, count: 1 });
   const [doc, setDoc] = useState(restored?.doc ?? file.doc);
   const [saved, setSaved] = useState(restored?.saved ?? file.doc);
@@ -171,7 +195,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   const workspace = destination?.workspace;
   const sourceId = destination?.sourceId;
   const appendId = destination?.newSource?.id;
-  const openFiles = useMemo(() => workspace && projectFiles(workspace.doc).map(file => {
+  const openFiles = useMemo(() => workspace && projectFiles(workspace.doc).filter(f => !archivedSources(workspace.doc).has(f.id)).map(file => {
     const buffer = tabs.parked.get(file.id);
     return file.id !== sourceId && buffer?.draft ? buffer.unit : file;
   }), [workspace, tabs, sourceId]);
@@ -194,7 +218,11 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     [project, name, language, doc]);
   const markId = actionFiles[0]!.id;
   const [included, include] = useState(() => new Set<string>());
-  const [lsp, enableLsp] = useState(false);
+  const [localLsp, localEnable] = useState(false);
+  const lsp = latex?.lsp ?? localLsp;
+  const enableLsp = latex?.enable ?? localEnable;
+  const manuscriptId = useStudioStore(state => state.hasOpenDocument ? state.manuscript.id : null);
+  const [semantic, setSemantic] = useState<{ id: string; seed?: CodeImport }>();
   const external = useMemo<Toolchain | undefined>(() => {
     if (!pairing) return;
     const main = actionFiles[0]!;
@@ -255,8 +283,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
         const edits = plan.edits.filter(edit => edit.index === i);
         return edits.length ? [{ id, before: source, after: editedSource(source, edits) }] : [];
       });
-      if (destination?.apply({ kind: 'replaceSources', changes })) onClose();
-      else setError(copy.stale);
+      if (!replaceSources(changes)) setError(copy.stale);
       return;
     }
     editor.dispatch({ changes: plan.edits, annotations: isolateHistory.of('full'), scrollIntoView: true });
@@ -320,7 +347,8 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     } : undefined, !busy && !invalidPath && !otherDrafts, external, () => chooseTool('tools'));
 
   useLayoutEffect(() => {
-    const modal = dialog.current!;
+    const modal = dialog.current;
+    if (!modal) return;
     modal.showModal();
     return () => modal.close();
   }, []);
@@ -356,9 +384,19 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
       editor.scrollDOM.scrollLeft = tab.left;
     }
     view.current = editor;
-    editor.focus();
+    if (!pane.current) editor.focus();
     return () => { editor.destroy(); view.current = null; };
   }, [file, settings, restored, bufferId, setTrail]);
+
+  useLayoutEffect(() => {
+    pane.current = latex;
+    if (latex && view.current) latex.ready(view.current, switchTab);
+  });
+  useLayoutEffect(() => () => pane.current?.ready(null), []);
+  useLayoutEffect(() => {
+    pane.current?.changed(actionFiles);
+  }, [actionFiles]);
+  const editorLabel = latex?.label ?? copy.title;
 
   // Keep the receiver's type while typing after its assignment, but never
   // carry facts to a different file, pairing or selection of dependencies.
@@ -373,13 +411,13 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   useLayoutEffect(() => {
     view.current?.dispatch({ effects: settings.reconfigure([
       EditorState.phrases.of(lang === 'hu' || lang === 'de' ? searchPhrases[lang] : {}),
-      EditorView.contentAttributes.of({ 'aria-label': copy.title, 'data-empty-hint': copy.workspace.emptyHint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
+      EditorView.contentAttributes.of({ 'aria-label': editorLabel, 'data-empty-hint': copy.workspace.emptyHint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       language === 'text' ? [] : lintGutter(), syntax(language), suggests, indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
       bookmarkGutter(markId, bookmarks, development(lang).bookmarks),
       sourceId && canRun(language) && language !== 'sql' ? debugGutter(sourceId, debug, projectTools(lang).toggleStop) : [],
       wrap ? EditorView.lineWrapping : [],
     ]) });
-  }, [file, settings, language, indent, wrap, lang, copy.title, copy.workspace.emptyHint, suggests, sourceId, debug, bookmarks, markId]);
+  }, [file, settings, language, indent, wrap, lang, editorLabel, copy.workspace.emptyHint, suggests, sourceId, debug, bookmarks, markId]);
 
   useEffect(() => {
     if (!dirty && !updatedMetadata && !otherDrafts && !(sourceId && draft)) return;
@@ -436,7 +474,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     return parked;
   }
   function bufferFor(id: string): BufferState | undefined {
-    if (!workspace || !destination) return;
+    if (!workspace || !destination || archivedSources(workspace.doc).has(id)) return;
     const block = linkedSource(workspace.doc, id)?.node;
     const unit = projectFiles(workspace.doc).find(item => item.id === id);
     if (!block || !unit || !workspace.current()) return;
@@ -446,6 +484,79 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     const snapshot = EditorState.create({ doc: file.doc, extensions: [history()] }).toJSON({ history: historyField });
     return { target, unit, file, name: file.name, language: unit.language, saved: file.doc, doc: file.doc,
       draft: false, invalid: false, autoFormat: false, indent, wrap, snapshot, scroll: 0, left: 0 };
+  }
+  // Check all files against their expected versions before touching any.
+  // Active, split and parked tabs retain independent undo histories.
+  function writeTabs(changes: SourceChange[]) {
+    if (!view.current || busy || (workspace && !workspace.current()) ||
+        new Set(changes.map(item => item.id)).size !== changes.length) return false;
+    const parked = snapshotTabs();
+    const order = [...tabs.order];
+    const live: Array<{ editor: EditorView; changes: ReturnType<typeof textChange> }> = [];
+    for (const { id, before, after } of changes) {
+      const editor = id === markId ? view.current : id === tabs.secondary ? side.current : undefined;
+      if (editor) {
+        if (editor.state.doc.toString() !== before) return false;
+        live.push({ editor, changes: textChange(before, after) });
+        continue;
+      }
+      const tab = parked.get(id) ?? bufferFor(id);
+      if (!tab || tab.doc.toString() !== before) return false;
+      const state = EditorState.fromJSON(tab.snapshot, { extensions: [history()] }, { history: historyField });
+      if (!state.doc.eq(tab.doc)) return false;
+      const next = state.update({ changes: textChange(before, after),
+        annotations: isolateHistory.of('full') }).state;
+      const original = initialSource(tab.target);
+      parked.set(id, { ...tab, unit: { ...tab.unit, source: after }, doc: next.doc,
+        draft: !next.doc.eq(original.file.doc) || original.language !== tab.language || original.file.name !== tab.name,
+        snapshot: next.toJSON({ history: historyField }) });
+      if (!order.includes(id)) order.push(id);
+    }
+    if (changes.length > live.length) setTabs({ ...tabs, order, parked });
+    for (const { editor, changes } of live) editor.dispatch({ changes,
+      annotations: isolateHistory.of('full') });
+    return true;
+  }
+  const receive = useRef(writeTabs);
+  useLayoutEffect(() => { receive.current = writeTabs; });
+  function showLatex(id: string) {
+    if (busy || !current || latex) return;
+    setError('');
+    if (!isLatexSource(language, name) || (!doc.length && !project)) return setSemantic({ id });
+    const main = actionFiles[0]!;
+    // An unsaved new file has no block to convert. Keep its import
+    // independent of project siblings until it has a stable identity.
+    const candidates = workspace && !sourceId ? [main] : actionFiles;
+    const files = candidates.map(file => file === main && !latexText.test(file.name)
+      ? { ...file, name: 'source.tex' } : file);
+    const opened = codeInput(files);
+    if (!opened) return setError(latexCopy(lang).projectError);
+    if (workspace && sourceId) {
+      if (!workspace.current() || [...pending].some(id => ![...opened.ids.values()].includes(id))) {
+        return setError(copy.stale);
+      }
+      opened.input.single = false;
+      opened.input.sourceIds = opened.ids;
+    }
+    let previous = opened.input.files;
+    setSemantic({ id, seed: { ...opened, sync(files) {
+      const changes = codeChanges(previous, files, opened.ids);
+      if (!changes || !receive.current(changes)) return false;
+      previous = files;
+      return true;
+    } } });
+  }
+  const autoOpen = useRef(startLatex);
+  useEffect(() => {
+    if (!autoOpen.current || !manuscriptId) return;
+    autoOpen.current = false;
+    showLatex(manuscriptId);
+  });
+  function replaceSources(changes: SourceChange[]) {
+    if (latex) return writeTabs(changes);
+    if (!destination?.apply({ kind: 'replaceSources', changes })) return false;
+    onClose();
+    return true;
   }
   function split(id?: string) {
     if (busy || !workspace || !destination || id === sourceId) return;
@@ -458,7 +569,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     setTabs({ parked, order: id && !tabs.order.includes(id) ? [...tabs.order, id] : tabs.order, secondary: id });
   }
 
-  const originals = useMemo(() => workspace && sourceId ? projectFiles(workspace.doc) : [{
+  const originals = useMemo(() => workspace && sourceId ? projectFiles(workspace.doc).filter(f => !archivedSources(workspace.doc).has(f.id)) : [{
     id: sourceId ?? '', name: initial.file.name, language: initial.language, source: initial.file.doc.toString(),
   }], [initial, sourceId, workspace]);
   const drafts = useMemo(() => {
@@ -574,6 +685,10 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   }
   function closeTab(id: string) {
     if (busy || (changed.has(id) && !window.confirm(tools.discard))) return;
+    if (latex && id === sourceId && tabs.order.length === 1) {
+      if (draft && view.current) view.current.dispatch({ changes: { from: 0, to: doc.length, insert: initial.file.doc } });
+      return onClose();
+    }
     const order = tabs.order.filter(item => item !== id);
     if (id === sourceId) {
       if (!order.length) onClose();
@@ -644,7 +759,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
   }
 
   const canDiscard = () => !busy && ((!dirty && !updatedMetadata && !(searchEnabled && draft)) || window.confirm(copy.confirm));
-  const close = () => { if (!busy && (otherDrafts ? window.confirm(tools.confirm) : canDiscard())) onClose(); };
+  const close = () => { if (latex) return onClose(); if (!busy && (otherDrafts ? window.confirm(tools.confirm) : canDiscard())) onClose(); };
   const reset = (next: typeof file) => {
     include(new Set());
     enableLsp(false);
@@ -712,6 +827,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
 
   async function save() {
     if (busy) return;
+    if (latex) return latex.save();
     const saving = autoFormat && canFormat(language) ? await formatCurrent() : doc;
     if (!saving) return;
     setBusy(true);
@@ -906,8 +1022,9 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
     item.run();
   }
 
-  return createPortal(
-    <dialog className="omi-code-editor" ref={dialog} aria-label={copy.title}
+  const Surface = latex ? 'div' : 'dialog';
+  const content = <Surface className="omi-code-editor" ref={(el: HTMLElement | null) => { dialog.current = el instanceof HTMLDialogElement ? el : null; }}
+      aria-label={copy.title}
       data-compact={compact} style={{ '--code-size': textSize + 'px' } as CSSProperties}
       onCancel={event => { event.preventDefault(); close(); }}
       onFocusCapture={event => {
@@ -1034,6 +1151,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
         if (key === 's' || key === 'o') {
           event.preventDefault();
           if (key === 's') void save();
+          else if (!busy && latex) latex.open?.();
           else if (!busy) input.current?.click();
         }
       }}>
@@ -1048,7 +1166,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
           aria-expanded={!compact} onClick={() => setCompact(!compact)}>
           {compact ? <PanelTopOpen /> : <PanelTopClose />}
         </button>
-        <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>
+        {!latex && <button type="button" aria-label={copy.close} title={copy.close} onClick={close} disabled={busy}><X /></button>}
       </div>
       {palette && <CommandPalette palette={palette} lang={lang} close={closePalette} />}
       {searchEnabled && quick && <QuickNavigation lang={lang} initial={quick} files={project} open={jump}
@@ -1056,7 +1174,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
       {searchEnabled && <SourceTabs lang={lang} trail={trail} revisit={revisit} quick={() => { expand(false); showQuick('files'); }} files={project} active={sourceId} changed={changed}
         order={tabs.order} expanded={expanded} toggle={() => expand(!expanded)} busy={busy} open={switchTab} close={closeTab} />}
       <div className="code-tools code-file-actions">
-        <input ref={input} hidden type="file" onChange={event => {
+        {!latex && <><input ref={input} hidden type="file" onChange={event => {
           const selected = event.target.files?.[0];
           event.target.value = '';
           if (selected) void load(selected);
@@ -1082,7 +1200,9 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
           {codeLanguages.map(id => <option key={id} value={id}>{id === 'text' ? copy.text : languageNames[id]}{canRun(id) || compiledLanguages.includes(id) ? ' ▶︎' : ''}</option>)}
         </select>
         <button type="button" aria-label={copy.save} title={copy.save} disabled={busy}
-          onClick={() => void save()}><Save /><span>{copy.save}</span></button>
+          onClick={() => void save()}><Save /><span>{copy.save}</span></button></>}
+        {!latex && manuscriptId && <button type="button" disabled={busy || !current} onClick={() => showLatex(manuscriptId)}
+          title={latexCopy(lang).title} aria-label={latexCopy(lang).title}><PencilLine /><span>{latexCopy(lang).title}</span></button>}
         {execution.selector}
       </div>
       <div className="code-tools code-options" data-expanded={preferences}>
@@ -1242,8 +1362,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
             workspace={workspace} lookup={lookup} busy={busy} draft={draft || otherDrafts}
             close={() => { explore(undefined); view.current?.focus(); }}
             apply={changes => {
-              if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
-              else setError(copy.stale);
+              if (draft || otherDrafts || !replaceSources(changes)) setError(copy.stale);
             }} />}
           {searchEnabled && searchFiles && lookup && lookup.mode !== 'rename' && <SourceSearch key={revision}
             openIds={tabs.order} activeId={sourceId} files={searchFiles} lang={lang} steps={searchStep}
@@ -1251,8 +1370,7 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
             lookup={lookup} busy={busy} draft={draft || otherDrafts} close={() => { explore(undefined); view.current?.focus(); }}
             jump={({ index, from, to }, find) => jump(searchFiles[index]!.id, { from, to }, undefined, find)}
             apply={changes => {
-              if (!draft && !otherDrafts && destination.apply({ kind: 'replaceSources', changes })) onClose();
-              else setError(copy.stale);
+              if (draft || otherDrafts || !replaceSources(changes)) setError(copy.stale);
             }} />}
           <div className={secondary ? 'code-panes split' : 'code-panes'}>
             <section className="code-pane" aria-label={tools.firstPane}>
@@ -1282,15 +1400,27 @@ function EditorBuffer({ pairing, pair, target, store, bookmarks, testHistory, lo
           <button type="button" aria-label={copy.workspace.larger} title={copy.workspace.larger}
             disabled={textSize >= 28} onClick={() => setTextSize(textSize + 1)}><Plus /></button>
         </div>
-        {destination && destination.block?.attrs.language !== 'output' &&
+        {!latex && destination && destination.block?.attrs.language !== 'output' &&
           <label className="code-publication" title={copy.hideHint}>
             <input type="checkbox" checked={hideFromPublication} disabled={busy}
               onChange={event => changeVisibility(event.target.checked)} />
             {copy.hideCode}
           </label>}
-        {otherDrafts ? <button className="code-apply" type="button" disabled={busy}
+        {!latex && (otherDrafts ? <button className="code-apply" type="button" disabled={busy}
           onClick={applyTabs}>{tools.all} ({changed.size})</button> : destination && <button className="code-apply" type="button" disabled={!doc.length || busy || invalidPath}
-          onClick={apply}>{destination.block ? copy.update : copy.insert}</button>}
+          onClick={apply}>{destination.block ? copy.update : copy.insert}</button>)}
       </div>
-    </dialog>, document.body);
+    </Surface>;
+  if (latex) return content;
+  return createPortal(<>{content}
+    {semantic && semantic.id === manuscriptId && <Suspense fallback={null}>
+      <LatexManuscript id={semantic.id} lang={lang} seed={semantic.seed} startExpanded={!startLatex}
+        close={() => { setSemantic(undefined); view.current?.focus(); }}
+        applied={() => {
+          setSemantic(undefined);
+          if (semantic.seed || (!otherDrafts && !dirty && !updatedMetadata)) onClose();
+          else setDestination(destination?.recapture() ?? null);
+        }} />
+    </Suspense>}
+  </>, document.body);
 }

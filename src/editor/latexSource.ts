@@ -167,7 +167,7 @@ export function importSource(base: Projection, source: string) {
   return interpret(base, source);
 }
 
-export type ProjectExtras = { pdfPages?: PdfPage[]; assets?: LatexAsset[]; observations?: Measured[] };
+export type ProjectExtras = { sourceIds?: ReadonlyMap<string, string>; pdfPages?: PdfPage[]; assets?: LatexAsset[]; observations?: Measured[] };
 type Project = ReturnType<typeof assembleLatex> & ProjectExtras & { pdfRequests: PdfRequest[]; files: LatexFile[]; main: string };
 
 function graphic(text: string, project: Project, dirs: string[], schema: Schema, batch: ReturnType<typeof newNoteBatch>) {
@@ -242,7 +242,25 @@ function interpret(base: Projection, source: string, project?: Project, exclude?
   const links: Binding[] = [];
   const nodes: Node[] = [];
   const files = project?.files ?? [{ name: '', source }];
-  const refs = files.map(f => ({ name: f.name, id: crypto.randomUUID(), digest: digest(f.source) }));
+  const sourceIds = project?.sourceIds;
+  // Converting an existing project keeps its stable file identities. Only
+  // consume the exact code blocks in the captured document, once and in the
+  // same undo transaction as the semantic insertion.
+  const converted: Plan['changes'] = [];
+  if (sourceIds) {
+    const ids = new Set(sourceIds.values());
+    if (ids.size !== files.length || sourceIds.size !== files.length ||
+        files.some(file => !sourceIds.get(file.name))) throw new LatexError(0);
+    for (const { node, pos } of base.blocks) {
+      if (!ids.has(node.attrs.omiBlockId)) continue;
+      if (node.type.name !== 'codeBlock' || node.attrs.omiLatexMap || node.attrs.omiLatexAssets ||
+          !['latex', 'text'].includes(node.attrs.language)) throw new LatexError(0);
+      converted.push({ pos, original: node, nodes: [] });
+      ids.delete(node.attrs.omiBlockId);
+    }
+    if (ids.size) throw new LatexError(0);
+  }
+  const refs = files.map(f => ({ name: f.name, id: sourceIds?.get(f.name) ?? crypto.randomUUID(), digest: digest(f.source) }));
   const library = project?.bibliographies.size ? projectBibliography(files, project.bibliographies, refs, base.bibliography) : undefined;
   const labels = scanLabels(ctx, ranges, exclude);
   const batch = newNoteBatch(library?.bibliography ?? base.bibliography, labels.index);
@@ -312,9 +330,11 @@ function interpret(base: Projection, source: string, project?: Project, exclude?
   });
   const appended = [...nodes, ...archives];
   linkNoteCitations(notes, batch.bibliography);
-  projectLatex(schema.topNodeType.create(null, [...base.doc.content.content, ...appended]), [...base.notes.values(), ...notes], batch.bibliography, { crossReferences: [...(base.crossData.crossReferences ?? []), ...crossReferences],
+  const removed = new Set(converted.map(change => change.pos));
+  const retained = converted.length ? base.blocks.filter(block => !removed.has(block.pos)).map(block => block.node) : base.doc.content.content;
+  projectLatex(schema.topNodeType.create(null, [...retained, ...appended]), [...base.notes.values(), ...notes], batch.bibliography, { crossReferences: [...(base.crossData.crossReferences ?? []), ...crossReferences],
     namedAnchors: [...(base.crossData.namedAnchors ?? []), ...namedAnchors] });
-  const plan: Plan = { notes, changes: [{ pos: base.doc.content.size, nodes: appended }], visual: nodes.some(n => n.type.name === 'omiVisualBlock') };
+  const plan: Plan = { notes, changes: [...converted, { pos: base.doc.content.size, nodes: appended }], visual: nodes.some(n => n.type.name === 'omiVisualBlock') };
   if (namedAnchors.length || crossReferences.length) plan.links = { namedAnchors, crossReferences };
   const labelsReview = { linked: crossReferences.length, targets: namedAnchors.map(a => a.source!.originalName!), skipped: [...new Set([...labels.skipped, ...labels.index.unresolved])] };
   if (library?.records.length || batch.groups.length) plan.references = { records: library?.records ?? [], groups: batch.groups };
