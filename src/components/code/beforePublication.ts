@@ -1,3 +1,4 @@
+import { walkManuscriptStructure } from '../../model/manuscriptTreeTraversal';
 import type { DataVisual } from '../../model/refreshVisualData';
 import { useStudioStore } from '../../app/useStudioStore';
 import { stageContinuousDocumentChange } from '../../app/continuousDocumentActions';
@@ -51,7 +52,7 @@ export async function restoreSharedResult(id: string, data: DataVisual, index: n
 }
 
 let reviewing = false;
-export async function beforePublication(locale: string, restartAfterUpdate = false) {
+export async function beforePublication(locale: string, restartAfterUpdate = false, format?: string) {
   if (reviewing) return false;
   const { manuscript } = useStudioStore.getState();
   const initial = owner;
@@ -60,19 +61,37 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
     window.alert(publicationResultsCopy(locale).unconfirmed);
     return false;
   }
-  const results = checkResults(manuscript.sections, manuscript.documentStructure?.kind === 'project');
-  if (!results.some(item => item.status !== 'current')) return true;
-
-  const watch = shared && watchSharedResults(shared);
   const sameDocument = () => {
     const state = useStudioStore.getState();
     return state.hasOpenDocument && state.manuscript.id === manuscript.id && initial === owner;
   };
-  const valid = () => {
+  // An autosave can replace the section array without changing the manuscript.
+  const sameSections = () => {
     const { sections } = useStudioStore.getState().manuscript;
-    return sameDocument() && (!watch || watch.current()) &&
-      (sections === manuscript.sections || JSON.stringify(sections) === JSON.stringify(manuscript.sections));
+    return sections === manuscript.sections || JSON.stringify(sections) === JSON.stringify(manuscript.sections);
   };
+  // Keep the normal export path synchronous until a linked archive is found.
+  if (!format || ['pdf', 'html', 'jats', 'docx'].includes(format)) {
+    for (const entry of walkManuscriptStructure(manuscript.sections)) {
+      if (entry.kind !== 'block' || !entry.block.content?.includes('omiLatexMap')) continue;
+      reviewing = true;
+      try {
+        const { reviewLatexExport } = await import('./latex/LatexPreflight');
+        if (!await reviewLatexExport(manuscript.sections, locale, format)) return false;
+        if (!sameDocument() || (shared && sharedRefreshPending(shared)) || !sameSections()) return false;
+      } catch {
+        const { latexReviewCopy } = await import('../../i18n/latexReview');
+        window.alert(latexReviewCopy(locale).unverified);
+        return false;
+      } finally { reviewing = false; }
+      break;
+    }
+  }
+  const results = checkResults(manuscript.sections, manuscript.documentStructure?.kind === 'project');
+  if (!results.some(item => item.status !== 'current')) return true;
+
+  const watch = shared && watchSharedResults(shared);
+  const valid = () => sameDocument() && (!watch || watch.current()) && sameSections();
   const editable = () => sameDocument() && initial?.id === manuscript.id &&
     !isExplicitAcceptanceMutationBlocked(manuscript.id) && (!shared || sharedWritable(shared));
 

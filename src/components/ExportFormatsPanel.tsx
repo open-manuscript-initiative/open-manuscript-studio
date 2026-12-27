@@ -127,7 +127,7 @@ export function ExportFormatsPanel() {
 
   const run = async (id: Exclude<ExportId, 'custom'>): Promise<void> => {
     if (!isStudioExportAvailable(id, mobile)) return;
-    if (id !== 'omi' && !await beforePublication(locale)) return;
+    if (id !== 'omi' && !await beforePublication(locale, false, id)) return;
     const generation = ++exportGeneration.current;
     setError('');
     setNotice('');

@@ -466,7 +466,10 @@ export function decodeLatex(source: string, schema: Schema, block: number, origi
     !head && batch ? { batch, blockId: id } : undefined);
   const level = head ? levels.indexOf(head[1]!) + 1 : undefined;
   const section = head ? node?.attrs.omiSectionId ?? crypto.randomUUID() : null;
+  // The continuous editor projects unnumbered sections with an empty string.
+  // Match it on import so its first checkpoint won't invalidate a fresh draft.
   return schema.nodes[type]!.createChecked({ ...(node?.attrs ?? { ...attrs, omiBlockType: type }),
+    ...(head && !node && { omiSectionNumber: '' }),
     ...(head && { level, omiSectionId: section, omiAnchorId: section }) }, content, node?.marks);
 }
 

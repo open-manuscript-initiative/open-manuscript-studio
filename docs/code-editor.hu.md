@@ -1401,7 +1401,32 @@ A **Megőrzött LaTeX-rész** az előnézetben jelzi azokat a helyeket, amelyekh
 
 Alkalmazás után az `.omi` a privát forrásfájlokat is tárolja. A **Frissített .tex** vagy **Frissített .zip** az ellenőrzött kéziratjavításokat az eredeti forrás megfelelő helyére írja. A többi részben a saját környezetek, megjegyzések, sortörések és a nem értelmezett parancsok is megmaradnak. A ZIP-ben a fájlok tartalma és útvonala őrződik meg, a csomag tömörítése eltérhet. Ütközés esetén a tárolt eredetit külön is kimentheted.
 
-A **Teljes forrásmásolat szerkesztése** a javításokkal kiegészített fájlokat nyitja meg a kódszerkesztőben. Itt a megőrzött részeket is szerkesztheted. A másolatot a **.tex mentése** vagy a **ZIP mentése** gombbal mentsd el. A **Vissza a kézirathoz** bezárja a másolatot. Az eredeti kézirat és az eltett fájlok változatlanok maradnak.
+A **Teljes forrásmásolat szerkesztése** a kézirat beilleszthető javításaival együtt nyitja meg a kapcsolt fájlokat. A **.tex mentése** és a **ZIP mentése** külön példányt készít. A **Vissza a kézirathoz** mentés nélkül visszalép. Ha volt módosítás, a Stúdió megerősítést kér.
+
+#### A teljes forrás és a kézirat szinkronizálása
+
+1. Nyisd meg a teljes forrásmásolatot. Szerkeszd a megfelelő fájlt vagy a saját makród definícióját. Az előnézet minden módosítás után újraértékeli a projektet.
+2. Ellenőrizd a módosított, új és törölt blokkok számát. A csak a forrásban tárolt részletek javítása esetén mindhárom szám nulla is lehet.
+3. Válaszd a **Szinkronizálás a kézirattal** gombot és hagyd jóvá a cserét. A Stúdió a már kapcsolt blokkokat és a hozzájuk tartozó munkafájlokat egyetlen visszavonható lépésben frissíti. A **Tárolt .tex** és a **Tárolt .zip** továbbra is az első beolvasás fájljait adja vissza. A **Frissített .tex** és a **Frissített .zip** a legutóbbi szinkronizálás óta végzett kéziratjavításokat is tartalmazza.
+
+Az azonosítható bekezdések, címsorok, listák, kódblokkok, képletek és táblázatok javíthatók. Külön lépésben illeszthetsz be egy összefüggő blokkcsoportot, vagy törölhetsz hivatkozás nélküli bekezdéseket. Ha egy szerkeszthető rész ismeretlen szerkezetté válna, ellenőrizd a parancsokat. A Stúdió letiltja a bizonytalan megfeleltetést és az időközben változott kézirat felülírását. Mentsd külön a piszkozatot, majd nyisd meg ismét az aktuális kéziratot.
+
+A jegyzeteket és hivatkozásokat körülvevő szöveg átírható, ha a meglévő kapcsolatok egyértelműen megőrizhetők. Magukat a jegyzeteket és hivatkozásokat a kéziratszerkesztőben módosítsd. A címkéket, bibliográfiai adatokat és mellékleteket a saját kezelőfelületükön módosítsd. A megváltozott főfájl, a mért makróértékek és a hiányos függőségek külön ellenőrzést igényelnek. Ha az első forrás és a kapcsolatok együtt túllépnék a 2 MiB-os térképkorlátot, a szinkronizálás helyett külön mentsd a fájlokat.
+
+#### LaTeX-konverzió ellenőrzése
+
+A kézirat LaTeX-előnézetében nyisd le a **LaTeX-konverzió ellenőrzése** részt. A négy szám az érintett helyek számát mutatja a PDF-, HTML-, DOCX- és JATS-kimenetnél. Ellenőrizd a megadott fájlt és sort a teljes forrásmásolatban. A Stúdió a csak forrásként megmaradt törzsszöveget, a hiányzó fájlhivatkozásokat, a törölt vagy rejtett blokkokat és az ellenőrizhetetlen kapcsolatokat jelzi. A DOCX-kimenetben külön figyelmeztet a leíró szövegként átadott LaTeX-képletekre.
+
+Ha az export érintett, a figyelmeztető ablakban megszakíthatod vagy a felsorolt eltérések ismeretében folytathatod a műveletet. A privát forrás és az ellenőrzési lista nem kerül a kiadványba. Az ellenőrzés a kapcsolt törzsszöveg lefedettségét vizsgálja. A csomagok futás közbeni hatásait és a végleges tördelést külön ellenőrizd.
+
+#### Két PDF összehasonlítása
+
+1. A kapcsolt forrás mellett válaszd a **PDF-ek összehasonlítása** gombot. Betölthetsz két elkészült PDF-et a készülékedről. Az eredeti LaTeX PDF-jét add meg elsőként.
+2. Ha még nincs kész PDF, a **Tárolt eredeti fordítása** alatt kiválaszthatod a párosított helyi fordítót és a szükséges mellékleteket. Csak megbízható forrást fordíts. A kézirat címének megadása után az **Aktuális kézirat tördelése** külön jóváhagyás után a beállított PDF-feldolgozónak adja át a kézirat nyomtatási változatát. Az eredeti projekt és a teljes aktuális kézirat terjedelme eltérhet. A későbbi szerzői javítások és a kiadvány járulékos oldalai is látszanak az összevetésben.
+3. Két PDF rendelkezésre állásakor az összehasonlítás automatikusan elindul a készülékeden. A szövegvizsgálat az egész dokumentumban összesíti az előfordulásokat, beleértve a számokat, írásjeleket és műveleti jeleket. Az első húsz hiányzó és új elem látható. Azonos gyakoriság esetén a sorrendeltérést is jelzi.
+4. Az oldalakat sorszám szerint párosítja. Válassz oldalt az eltérő képpontok piros kiemeléséhez. Az Aa jel az adott oldalon kinyert szöveg eltérését mutatja. A különböző méretű és hiányzó oldalakat külön jelzi.
+
+A határ PDF-enként 32 MiB, 200 oldal és 250 000 szövegelem. A két dokumentum kinyert szövege együtt legfeljebb 4 millió karakter nagyságrendű lehet. Az oldalpárok közös méretarányban, legfeljebb 640 × 840 képponton készülnek. Kisebb színeltérések kimaradhatnak, egyetlen új sortól pedig több oldal is eltérhet. Szkennelt oldalaknál nincs szövegfelismerés. Az eredmény szerkesztői ellenőrzéshez ad támpontot.
 
 A veszteségmentesség a megőrzött, támogatott méretű UTF-8 forrásfájlokra vonatkozik. Az önálló kiadványexport a kéziratban ábrázolható elemekből épül fel. Egyedi csomagok, rajzok és összetett TeX-programok megjelenítéséhez a teljes projektet fordítsd le. Megosztás előtt ellenőrizd a privát megjegyzéseket és a fel nem használt fájlokat is.
 

@@ -25,8 +25,9 @@ const limit = 2 * 1024 * 1024;
 const digest = (s: string) => sha256HexSync(new TextEncoder().encode(s));
 type Range = { from: number; to: number };
 type Binding = Range & { id: string; rendered: string; derived?: boolean; measured?: boolean; image?: string; pdf?: PdfInfo & { digest: string; initial: number } };
-type SourceMap = { version: 1; digest: string; links: Binding[] };
-type ProjectMap = { version: 2; main: string; assets?: string; observations?: Measured[]; files: { id: string; name: string; digest: string }[];
+type OriginalFiles = { importedFiles?: (LatexFile & { digest: string })[] };
+export type SourceMap = OriginalFiles & { version: 1; digest: string; links: Binding[] };
+export type ProjectMap = OriginalFiles & { version: 2; main: string; assets?: string; observations?: Measured[]; files: { id: string; name: string; digest: string }[];
   digest: string; links: Binding[] };
 type Issue = { line: number; reason: 'limit' | 'unknown'; name?: string };
 
@@ -372,7 +373,7 @@ function interpret(base: Projection, source: string, project?: Project, exclude?
   return { plan, labelsReview, references, resolvedTargets, preserved, protectedCount: issues.length, issues, stats: ctx.stats(), nodes, rendered: links.map(link => link.rendered) };
 }
 
-function sourceMap(base: Projection, index: number): SourceMap | ProjectMap {
+export function sourceMap(base: Projection, index: number): SourceMap | ProjectMap {
   const archive = base.blocks[index]?.node;
   if (!archive || archive.type.name !== 'codeBlock' || archive.attrs.language !== 'latex' ||
     typeof archive.attrs.omiLatexMap !== 'string' || archive.attrs.omiLatexMap.length > limit ||
@@ -380,6 +381,26 @@ function sourceMap(base: Projection, index: number): SourceMap | ProjectMap {
   const map = readLatexMap(archive.attrs.omiLatexMap);
   if (!map || (map.version !== 1 && map.version !== 2)) throw new LatexError(0);
   return map as SourceMap | ProjectMap;
+}
+
+// A synchronized working source can differ from the first import. Keep
+// that first, immutable version inside the already private, bounded map.
+export function originalFiles(base: Projection, index: number, map = sourceMap(base, index)): LatexFile[] {
+  const files = map.version === 2 ? map.files : [{ id: base.blocks[index]!.node.attrs.omiBlockId, name: 'main.tex', digest: map.digest }];
+  const imported = map.importedFiles;
+  if (imported !== undefined && (!Array.isArray(imported) || imported.length !== files.length)) throw new LatexError(0);
+  const output = files.map(({ id, name, digest: expected }, i) => {
+    const node = base.blocks[index + 1 - files.length + i]?.node;
+    if (!node || node.attrs.omiBlockId !== id || node.type.name !== 'codeBlock' ||
+        node.attrs.omiHideFromPublication !== true || (map.version === 2 && node.attrs.omiSourceName !== name) ||
+        digest(node.textContent) !== expected) throw new LatexError(0);
+    if (!imported) return { name, source: node.textContent };
+    const prior = imported[i];
+    if (prior?.name !== name || typeof prior.source !== 'string' || digest(prior.source) !== prior.digest) throw new LatexError(0);
+    return { name, source: prior.source };
+  });
+  validateLatexFiles(output);
+  return output;
 }
 
 export function projectMain(base: Projection, index: number) {
@@ -605,7 +626,7 @@ export function exportLatexProject(base: Projection, index: number, original: bo
   return exportLatexPackage(base, index, original).files;
 }
 
-function storedAssets(base: Projection, index: number, map: ProjectMap) {
+export function storedAssets(base: Projection, index: number, map: ProjectMap) {
   const data = base.blocks[index]!.node.attrs.omiLatexAssets;
   if (!map.assets && !data) return { original: [] as LatexAsset[], replacements: [] as LatexAsset[] };
   if (typeof data !== 'string' || data.length > 34 * 1024 * 1024) throw new LatexError(0);
@@ -722,7 +743,7 @@ export function exportLatexPackage(base: Projection, index: number, original: bo
   });
   validateLatexFiles(files);
   const stored = storedAssets(base, index, map);
-  if (original) return { files, assets: stored.original };
+  if (original) return { files: originalFiles(base, index, map), assets: stored.original };
   const assets = combined(stored.original, stored.replacements);
   checkAssets(files, assets);
   const replaced = new Map<string, LatexAsset>();

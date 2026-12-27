@@ -126,3 +126,15 @@
 }
 .omi-tex .tex-retained summary { cursor: pointer; font-size: .86rem; }
 .omi-tex .tex-retained pre { max-height: 12rem; overflow: auto; white-space: pre-wrap; }
+
+.omi-tex.tex-preflight { width: min(590px, 94vw); max-height: 85dvh; overflow-wrap: anywhere; }
+.omi-tex.tex-preflight ol { overflow: auto; margin: 0 0 1rem; }
+.omi-tex.tex-preflight footer { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+
+.omi-tex .tex-compare { padding: .8rem; margin-block: .7rem; border: 1px solid #d5cdca; border-radius: 8px; overflow-wrap: anywhere; }
+.omi-tex .tex-compare label { display: block; margin-block: .5rem; }
+.omi-tex .tex-compare ol { padding: 0; max-height: 12rem; overflow: auto; list-style: none; }
+.omi-tex .tex-compare figure { margin: .5rem 0; }
+.omi-tex .tex-compare canvas { display: block; width: 100%; height: auto; border: 1px solid #d5cdca; }
+.omi-tex .tex-compare del { color: #962435; background: #ffeff0; }
+.omi-tex .tex-compare ins { color: #175331; background: #e0f6e8; }

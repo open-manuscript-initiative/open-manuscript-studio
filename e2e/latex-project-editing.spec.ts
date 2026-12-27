@@ -523,3 +523,160 @@ test('LaTeX runtime preview keeps opaque regions in order and reopens the full s
   await button('Back to manuscript').click();
   await expect(apply).toBeVisible();
 });
+
+test('LaTeX sync reviews omitted regions at publication and edits the existing manuscript once', async ({ page }) => {
+  test.setTimeout(90000);
+  const { dialog, button, input, cm, apply, manuscript } = await open(page);
+  const original = '\\section{Details}\n\nFirst.\n\n\\vendor{private}\n\nSecond.';
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(dialog.locator('aside')).toContainText('Second.');
+  await apply.click();
+  await expect(manuscript).toContainText('Second.');
+  const check = () => page.evaluate(async () => {
+    const { beforePublication } = await import('/src/components/code/beforePublication.ts');
+    return beforePublication('en', false, 'html');
+  });
+  const denied = check();
+  const gate = page.getByRole('dialog', { name: 'LaTeX conversion check' });
+  await expect(gate).toContainText('Only in the private source');
+  await expect(gate).not.toContainText('vendor');
+  await gate.getByRole('button', { name: 'Cancel' }).click();
+  expect(await denied).toBe(false);
+  const accepted = check();
+  await expect(gate).toBeVisible();
+  // An autosave may refresh the array without changing any section.
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { manuscript } = useStudioStore.getState();
+    useStudioStore.setState({ manuscript: { ...manuscript, sections: structuredClone(manuscript.sections) } });
+  });
+  await gate.getByRole('button', { name: 'Continue export' }).click();
+  expect(await accepted).toBe(true);
+  await manuscript.getByText('First.', { exact: true }).click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await dialog.getByText('LaTeX conversion check', { exact: true }).click();
+  await expect(dialog.locator('aside')).toContainText('DOCX · 1');
+  page.once('dialog', d => d.accept());
+  await button('Edit full source copy').click();
+  await expect(cm).toContainText('Second.');
+  await cm.press('Control+End');
+  await page.keyboard.insertText(' Revised.');
+  const sync = button('Sync to manuscript');
+  await expect(sync).toBeEnabled();
+  page.once('dialog', d => d.dismiss());
+  await sync.click();
+  await expect(manuscript).not.toContainText('Revised.');
+  page.once('dialog', d => d.accept());
+  await sync.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(manuscript.getByText('Second. Revised.', { exact: true })).toHaveCount(1);
+  await expect(manuscript.getByText('Details', { exact: true })).toHaveCount(1);
+  await expect(manuscript.getByText('First.', { exact: true })).toHaveCount(1);
+  await manuscript.getByText('First.', { exact: true }).click();
+  await page.keyboard.press('Control+z');
+  await expect(manuscript).not.toContainText('Revised.');
+
+  const stale = check();
+  await expect(gate).toBeVisible();
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { manuscript } = useStudioStore.getState();
+    const sections = structuredClone(manuscript.sections);
+    sections[0].title = 'Changed during review';
+    useStudioStore.setState({ manuscript: { ...manuscript, sections } });
+  });
+  await gate.getByRole('button', { name: 'Continue export' }).click();
+  expect(await stale).toBe(false);
+});
+
+test('LaTeX PDF comparison checks actual text, changed pixels, missing pages and discards obsolete results', async ({ page }) => {
+  test.setTimeout(90000);
+  const { latexPdf } = await import('../tests/fixtures/latexPdf');
+  const { dialog, button, input, apply, manuscript } = await open(page);
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from('Hello.') });
+  await expect(dialog.locator('aside')).toContainText('Hello.');
+  await apply.click();
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await button('Compare PDFs').click();
+  const panel = dialog.getByRole('region', { name: 'PDF comparison' });
+  const doc = (...lines: string[]) => ({ name: 'report.pdf', mimeType: 'application/pdf', buffer: Buffer.from(
+    latexPdf(...lines.map(text => 'BT /F1 10 Tf 10 50 Td (' + text + ') Tj ET\n0 0 0 rg 10 10 ' + text.length + ' 8 re f'))) });
+  await panel.getByLabel('Original LaTeX PDF').setInputFiles(doc('Old', 'Next', 'Final'));
+  const other = panel.getByLabel('Studio PDF');
+  await other.setInputFiles(doc('Changed', 'Second'));
+  const report = panel.getByRole('region', { name: 'Page differences' });
+  await expect(report).toContainText('Missing words · 3');
+  await expect(report.locator('ins')).toContainText('Changed Second');
+  await expect(report).toContainText('Missing page');
+  await expect(report.locator('canvas')).toHaveAttribute('aria-label', 'Page differences 1');
+  await report.getByRole('button', { name: /^2 · Changed pixels/ }).click();
+  await expect(report.locator('canvas')).toHaveAttribute('aria-label', 'Page differences 2');
+  await other.setInputFiles(doc('Old', 'Next', 'Final'));
+  await expect(report).toContainText('No difference detected');
+  await expect(report.locator('canvas')).toHaveCount(0);
+  await other.setInputFiles({ name: 'bad.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Not a PDF') });
+  await expect(panel.getByRole('alert')).toContainText('Comparison unavailable');
+  await expect(report).toHaveCount(0);
+});
+
+test('LaTeX PDF comparison requests the original and the public print rendition separately with consent', async ({ page }) => {
+  test.setTimeout(90000);
+  const { latexPdf } = await import('../tests/fixtures/latexPdf');
+  const { dialog, button, input, apply, manuscript } = await open(page);
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    useStudioStore.getState().setTitle('Print comparison');
+  });
+  const original = '% PRIVATE-COMMENT\nPrinted.';
+  const requests: string[] = [];
+  const pdf = latexPdf('BT /F1 10 Tf 10 50 Td (Printed) Tj ET');
+  await page.route('http://127.0.0.1:39761/v1', route => {
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const data = route.request().postDataJSON();
+    const imageId = 'sha256:' + 'b'.repeat(64);
+    requests.push(data.action);
+    if (data.action === 'probe') return route.fulfill({ headers, json: { version: 1, imageId, servers: [], compilers: [],
+      latex: ['pdflatex'], latexMeasurements: true } });
+    expect(data.files.map((file: {source: string}) => file.source)).toEqual([original]);
+    return route.fulfill({ headers, json: { imageId, status: 'done', output: '', pdf: btoa(pdf), locations: [] } });
+  });
+  await page.route('**/api/publication/render/pdf', route => {
+    const data = route.request().postDataJSON();
+    requests.push('render');
+    expect(data.html).toContain('Printed.');
+    expect(data.html).not.toContain('PRIVATE-COMMENT');
+    expect(data.html).not.toContain('omiLatexMap');
+    return route.fulfill({ contentType: 'application/pdf', body: pdf });
+  });
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(dialog.locator('aside')).toContainText('Printed.');
+  await apply.click();
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await button('Compare PDFs').click();
+  const panel = dialog.getByRole('region', { name: 'PDF comparison' });
+  await panel.getByText('Compile stored original', { exact: true }).click();
+  await panel.getByLabel('Pairing key').fill('b'.repeat(64));
+  await button('Connect').click();
+  await expect(button('Compile PDF')).toBeEnabled();
+  page.once('dialog', d => d.dismiss());
+  await button('Compile PDF').click();
+  expect(requests).toEqual(['probe']);
+  page.once('dialog', d => d.accept());
+  await button('Compile PDF').click();
+  await expect(panel.getByRole('button', { name: 'Save PDF', exact: true })).toBeVisible();
+  await page.evaluate(async () => (await import('/src/services/publicationProcessor.ts')).selectServerProcessor());
+  page.once('dialog', d => d.dismiss());
+  await button('Render current manuscript').click();
+  expect(requests).toEqual(['probe', 'latex']);
+  page.once('dialog', d => d.accept());
+  await button('Render current manuscript').click();
+  await expect(panel).toContainText('No difference detected');
+  expect(requests).toEqual(['probe', 'latex', 'render']);
+});
