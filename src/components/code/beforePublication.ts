@@ -61,6 +61,15 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
     window.alert(publicationResultsCopy(locale).unconfirmed);
     return false;
   }
+  const sameDocument = () => {
+    const state = useStudioStore.getState();
+    return state.hasOpenDocument && state.manuscript.id === manuscript.id && initial === owner;
+  };
+  // An autosave can replace the section array without changing the manuscript.
+  const sameSections = () => {
+    const { sections } = useStudioStore.getState().manuscript;
+    return sections === manuscript.sections || JSON.stringify(sections) === JSON.stringify(manuscript.sections);
+  };
   // Keep the normal export path synchronous until a linked archive is found.
   if (!format || ['pdf', 'html', 'jats', 'docx'].includes(format)) {
     for (const entry of walkManuscriptStructure(manuscript.sections)) {
@@ -69,10 +78,7 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
       try {
         const { reviewLatexExport } = await import('./latex/LatexPreflight');
         if (!await reviewLatexExport(manuscript.sections, locale, format)) return false;
-        const state = useStudioStore.getState();
-        if (!state.hasOpenDocument || state.manuscript.id !== manuscript.id ||
-            state.manuscript.sections !== manuscript.sections || initial !== owner ||
-            (shared && sharedRefreshPending(shared))) return false;
+        if (!sameDocument() || (shared && sharedRefreshPending(shared)) || !sameSections()) return false;
       } catch {
         const { latexReviewCopy } = await import('../../i18n/latexReview');
         window.alert(latexReviewCopy(locale).unverified);
@@ -85,15 +91,7 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
   if (!results.some(item => item.status !== 'current')) return true;
 
   const watch = shared && watchSharedResults(shared);
-  const sameDocument = () => {
-    const state = useStudioStore.getState();
-    return state.hasOpenDocument && state.manuscript.id === manuscript.id && initial === owner;
-  };
-  const valid = () => {
-    const { sections } = useStudioStore.getState().manuscript;
-    return sameDocument() && (!watch || watch.current()) &&
-      (sections === manuscript.sections || JSON.stringify(sections) === JSON.stringify(manuscript.sections));
-  };
+  const valid = () => sameDocument() && (!watch || watch.current()) && sameSections();
   const editable = () => sameDocument() && initial?.id === manuscript.id &&
     !isExplicitAcceptanceMutationBlocked(manuscript.id) && (!shared || sharedWritable(shared));
 

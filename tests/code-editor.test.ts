@@ -1786,7 +1786,7 @@ const texSchema = new Schema({ nodes: {
     noteId: { default: null }, anchorId: { default: null }, label: { default: '?' }, noteType: { default: 'footnote' },
   } },
   ...schema.spec.nodes.toObject(),
-  heading: { group: 'block', content: 'inline*', attrs: { ...attrs, level: { default: 1 } } },
+  heading: { group: 'block', content: 'inline*', attrs: { ...attrs, level: { default: 1 }, omiSectionNumber: { default: null } } },
   bulletList: { group: 'block', content: 'listItem+', attrs },
   orderedList: { group: 'block', content: 'listItem+', attrs },
   blockquote: { group: 'block', content: 'block+', attrs },
@@ -3443,6 +3443,7 @@ test('LaTeX project conversion keeps source IDs and unrelated code through one u
   const state = EditorState.create({ doc, plugins: [history()] });
   const next = state.apply(latexTransaction(state, base, plan)!);
   assert.equal(next.doc.firstChild!.textContent, 'pass');
+  assert.equal(next.doc.content.content.find(node => node.type.name === 'heading')?.attrs.omiSectionNumber, '');
   assert.deepEqual([...archivedSources(next.doc)].sort(), ['file-0', 'file-1']);
   assert.equal(next.doc.content.content.filter(node => node.type.name === 'codeBlock').length, 3);
   assert.deepEqual(exportLatexProject(projectLatex(next.doc), next.doc.childCount - 1, false), files);

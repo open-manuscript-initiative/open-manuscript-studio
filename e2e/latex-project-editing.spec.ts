@@ -525,8 +525,9 @@ test('LaTeX runtime preview keeps opaque regions in order and reopens the full s
 });
 
 test('LaTeX sync reviews omitted regions at publication and edits the existing manuscript once', async ({ page }) => {
+  test.setTimeout(90000);
   const { dialog, button, input, cm, apply, manuscript } = await open(page);
-  const original = 'First.\n\n\\vendor{private}\n\nSecond.';
+  const original = '\\section{Details}\n\nFirst.\n\n\\vendor{private}\n\nSecond.';
   await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
   await expect(dialog.locator('aside')).toContainText('Second.');
   await apply.click();
@@ -542,6 +543,13 @@ test('LaTeX sync reviews omitted regions at publication and edits the existing m
   await gate.getByRole('button', { name: 'Cancel' }).click();
   expect(await denied).toBe(false);
   const accepted = check();
+  await expect(gate).toBeVisible();
+  // An autosave may refresh the array without changing any section.
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { manuscript } = useStudioStore.getState();
+    useStudioStore.setState({ manuscript: { ...manuscript, sections: structuredClone(manuscript.sections) } });
+  });
   await gate.getByRole('button', { name: 'Continue export' }).click();
   expect(await accepted).toBe(true);
   await manuscript.getByText('First.', { exact: true }).click();
@@ -563,10 +571,23 @@ test('LaTeX sync reviews omitted regions at publication and edits the existing m
   await sync.click();
   await expect(dialog).toHaveCount(0);
   await expect(manuscript.getByText('Second. Revised.', { exact: true })).toHaveCount(1);
+  await expect(manuscript.getByText('Details', { exact: true })).toHaveCount(1);
   await expect(manuscript.getByText('First.', { exact: true })).toHaveCount(1);
   await manuscript.getByText('First.', { exact: true }).click();
   await page.keyboard.press('Control+z');
   await expect(manuscript).not.toContainText('Revised.');
+
+  const stale = check();
+  await expect(gate).toBeVisible();
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { manuscript } = useStudioStore.getState();
+    const sections = structuredClone(manuscript.sections);
+    sections[0].title = 'Changed during review';
+    useStudioStore.setState({ manuscript: { ...manuscript, sections } });
+  });
+  await gate.getByRole('button', { name: 'Continue export' }).click();
+  expect(await stale).toBe(false);
 });
 
 test('LaTeX PDF comparison checks actual text, changed pixels, missing pages and discards obsolete results', async ({ page }) => {
