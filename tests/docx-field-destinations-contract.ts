@@ -335,6 +335,11 @@ export function registerWordFieldDestinations(
         for (const [title, label] of [['Maps', 'Térkép'], ['Tables', 'Table']]) {
           const index = paragraphs.findIndex(p => p.textContent === title);
           assert.ok(index >= 0);
+          // Writer drops a field when there is no run between separator and end.
+          const result = paragraphs[index + 1]?.getElementsByTagName('w:t');
+          assert.equal(result?.length, 1);
+          assert.equal(result?.item(0)?.getAttribute('xml:space'), 'preserve');
+          assert.equal(result?.item(0)?.textContent, ' ');
           assert.equal(paragraphs[index + 1]?.getElementsByTagName('w:instrText').item(0)?.textContent?.trim(),
             'TOC \\h \\z \\c "' + label + '"');
         }

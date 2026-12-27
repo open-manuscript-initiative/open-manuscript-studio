@@ -47,7 +47,11 @@ export function wordCaptionLists(definitions: OmiGeneratedListDefinition[] | und
     const code = ['TOC', ...flags.map(flag => '\\' + flag), '\\c "' + label + '"'].join(' ');
     const field = '<w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>'
       + '<w:r><w:instrText xml:space="preserve"> ' + escape(code) + ' </w:instrText></w:r>'
-      + '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>';
+      + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+      // Writer discards complex caption lists without a result run. A preserved
+      // space keeps the list editable without retaining obsolete page numbers.
+      + '<w:r><w:t xml:space="preserve"> </w:t></w:r>'
+      + '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>';
     const key = source.afterBlockId ?? '';
     const group = pending.get(key) ?? [];
     group.push(field);
