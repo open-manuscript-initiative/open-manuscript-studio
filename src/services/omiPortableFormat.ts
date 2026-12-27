@@ -9,7 +9,7 @@ import { readSvgImageDataUrl } from './svgImageExport';
 import { invalidCodeAuthoringFields } from '../model/codeAuthoringProfile';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { WORD_TEXT_BOX_LINK_EXTENSION, normalizeWordTextBoxLink } from '../model/wordTextBoxLink';
-import { normalizeWordBookmarkRange } from '../model/namedAnchors';
+import { isWordBookmarkSpan, isWordNoteBookmark, normalizeWordBookmarkRange } from '../model/namedAnchors';
 import { normalizeWordCrossReferenceField } from '../model/wordCrossReference';
 import { normalizeWordSectionLayout } from '../model/wordSectionLayout';
 import { WORD_HYPHENATION_EXTENSION, validateWordHyphenation } from '../model/wordHyphenation';
@@ -503,6 +503,8 @@ function validateReferences(
 
   optionalArray(document.annotations, 'annotations').forEach((item, index) => {
     if (!isRecord(item)) invalid(`/annotations/${index} must be an object.`);
+    if (item.wordNoteBookmarks !== undefined && (item.type !== 'note' || !Array.isArray(item.wordNoteBookmarks)
+      || !item.wordNoteBookmarks.every(isWordNoteBookmark))) invalid(`/annotations/${index}/wordNoteBookmarks is invalid.`);
     if (item.noteExplicitNumber !== undefined && (!isFootnoteNumber(item.noteExplicitNumber) || item.noteCustomMark !== undefined)) {
       invalid(`/annotations/${index}/noteExplicitNumber must be a nonnegative integer without a custom mark.`);
     }
@@ -546,6 +548,13 @@ function validateReferences(
   optionalArray(document.namedAnchors,'namedAnchors').forEach((item,index)=>{
     if(!isRecord(item))invalid(`/namedAnchors/${index} must be an object.`);
     if(isRecord(item.source)&&item.source.wordRange!==undefined&&!normalizeWordBookmarkRange(item.source.wordRange))invalid(`/namedAnchors/${index}/source/wordRange is invalid.`);
+    if (isRecord(item.source) && item.source.wordSpan !== undefined) {
+      const span = item.source.wordSpan;
+      if (item.source.wordRange !== undefined || !isWordBookmarkSpan(span) || item.targetId === span.endTargetId) {
+        invalid(`/namedAnchors/${index}/source/wordSpan is invalid.`);
+      }
+      requireReference(span.endTargetId, indexes.all, `/namedAnchors/${index}/source/wordSpan/endTargetId`);
+    }
     requireNonEmptyString(item.name,`/namedAnchors/${index}/name`);
     requireNonEmptyString(item.exportName,`/namedAnchors/${index}/exportName`);
     if(item.targetKind!=='section'&&item.targetKind!=='block')invalid(`/namedAnchors/${index}/targetKind is invalid.`);

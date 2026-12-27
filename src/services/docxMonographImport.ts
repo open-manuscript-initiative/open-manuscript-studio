@@ -26,7 +26,7 @@ import { normalizeExternalHref, normalizeInlineLanguageTag } from '../model/rich
 import { withParentSectionId } from '../model/sectionStructure';
 import type { OmiAnnotation, OmiBlock, OmiImportProvenance, OmiSection, OmiProofingChange } from '../types/omi';
 import { hasWordIndexEntry, hasWordReference } from './docxIndexImport';
-import { createWordReferenceImport, parseParagraphInline, type DocxManuscriptImportPlan } from './docxManuscriptImport';
+import { inlineWordBookmarkBoundaries, createMonographTableReader, createWordReferenceImport, parseParagraphInline, type DocxManuscriptImportPlan } from './docxManuscriptImport';
 
 interface ZipEntry {
   name: string;
@@ -44,6 +44,7 @@ interface WordStyle {
 
 interface Relationship {
   target: string;
+  type?: string;
   targetMode?: string;
 }
 
@@ -70,6 +71,29 @@ export interface MonographImportOptions {
   onProgress?: (progress: MonographImportProgress) => void;
 }
 
+/** Match only outer table boundaries. Nested tables stay inside their
+ * parent cell. Paragraph indices must still count every original cell. */
+function monographTables(xml: string, paragraphs: readonly RegExpMatchArray[]) {
+  const tables = new Map<number, { start: number; end: number; next: number }>();
+  let depth = 0, start = 0, index = 0;
+  for (const tag of xml.matchAll(/<\/?w:tbl\b[^>]*>/gi)) {
+    if (tag[0].endsWith('/>')) continue;
+    if (!tag[0].startsWith('</')) {
+      if (depth++ === 0) start = tag.index;
+      continue;
+    }
+    if (!depth) continue;
+    depth--;
+    if (depth) continue;
+    const end = tag.index + tag[0].length;
+    while (index < paragraphs.length && paragraphs[index]!.index! < start) index++;
+    const first = index;
+    while (index < paragraphs.length && paragraphs[index]!.index! < end) index++;
+    if (index > first) tables.set(first, { start, end, next: index });
+  }
+  return tables;
+}
+
 export async function parseDocxMonograph(
   file: File,
   options: MonographImportOptions = {},
@@ -93,7 +117,7 @@ export async function parseDocxMonograph(
   const relationships = archive.has('word/_rels/document.xml.rels')
     ? parseRelationships(await archive.text('word/_rels/document.xml.rels'))
     : new Map<string, Relationship>();
-  const { footnotes, endnotes } = await readDocxNotes(archive);
+  const { footnotes, endnotes } = await readDocxNotes(archive, warnings);
   const core = archive.has('docProps/core.xml')
     ? parseCoreProperties(await archive.text('docProps/core.xml'))
     : {};
@@ -118,9 +142,6 @@ export async function parseDocxMonograph(
   }
   if (/<w:txbxContent\b/i.test(documentXml)) {
     warnings.push(makeWarning('text-boxes-flattened', 'Text-box content is flattened into the main text flow.'));
-  }
-  if (/<w:tbl\b/i.test(documentXml)) {
-    warnings.push(makeWarning('large-docx-tables-flattened', 'Tables are flattened to paragraph text in large-document mode.'));
   }
   if (/<m:oMath\b/i.test(documentXml)) {
     warnings.push(makeWarning('large-docx-equations-flattened', 'Word equations are flattened in large-document mode.'));
@@ -147,14 +168,39 @@ export async function parseDocxMonograph(
   // Nested w:p elements inside text boxes break the intentionally lightweight
   // paragraph matcher. Replace each text-box subtree with its visible text
   // first, so large-document mode preserves the content in reading order.
-  const flattenedDocumentXml = flattenWordTextBoxes(documentXml);
+  const flattenedDocumentXml = inlineWordBookmarkBoundaries(flattenWordTextBoxes(documentXml));
   const paragraphMatches = Array.from(flattenedDocumentXml.matchAll(/<w:p\b[^>]*?(?:\/>|>[\s\S]*?<\/w:p>)/gi));
   const wordCaptionPositions = new Map<string, string>();
   let wordTocAfterBlockId: string | undefined;
   const generated = generatedWordRows(flattenedDocumentXml, paragraphMatches);
   const totalParagraphs = paragraphMatches.length;
 
+  const tables = monographTables(flattenedDocumentXml, paragraphMatches);
+  const reader = tables.size ? await createMonographTableReader(archive, documentXml, relationships, provenance,
+    { footnotes, endnotes, annotations, noteIndexFields, warnings, stats }) : undefined;
+
   for (let index = 0; index < paragraphMatches.length; index += 1) {
+    const table = tables.get(index);
+    if (table && reader) {
+      const xml = flattenedDocumentXml.slice(table.start, table.end);
+      // The visual cell model cannot carry these block-level objects. Keep
+      // their existing editable import path and warn only for affected tables.
+      const needsFlow = commentImporter.hasActiveRanges ||
+        /<w:(?:drawing|pict|object|sdt|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|ins|del|moveFrom|moveTo|rPrChange)\b/i.test(xml)
+        || hasWordReference(xml) || paragraphMatches.slice(index, table.next).some(p => generated.has(p));
+      if (!needsFlow) {
+        const block = reader.read(xml, index);
+        if (block) {
+          ensureSection(sections).blocks.push(block);
+          frontMatter = false;
+          index = table.next - 1;
+          await maybeYield(index, totalParagraphs, options);
+          continue;
+        }
+      }
+      warnings.push(makeWarning('large-docx-tables-flattened',
+        'A table with unsupported cell content was imported as paragraphs to preserve its contents.'));
+    }
     const sourceParagraphXml = paragraphMatches[index]?.[0] ?? '';
     if (!sourceParagraphXml) continue;
     const hasRevision = /<w:(?:ins|del|rPrChange)\b/i.test(sourceParagraphXml);
@@ -174,7 +220,7 @@ export async function parseDocxMonograph(
     // split a single instruction over several runs. Keep ordinary text, notes
     // and XE-only paragraphs on the lightweight monograph path.
     const hasReference = hasWordReference(paragraphXml);
-    const bookmarkParagraph = hasReference || /<w:bookmarkStart\b/i.test(paragraphXml)
+    const bookmarkParagraph = hasReference || /<w:bookmark(?:Start|End)\b/i.test(paragraphXml)
       ? (paragraphXml === sourceParagraphXml ? reviewParagraph : undefined) ?? wordReviewParagraph(paragraphXml, documentXml)
       : undefined;
     const readInline = (blockId: string) => hasReference && bookmarkParagraph
@@ -217,7 +263,7 @@ export async function parseDocxMonograph(
         { id, title: plainText, blocks: [] },
         headingStack.at(-1)?.id,
       );
-      if (bookmarkParagraph) captureBookmarks(bookmarkParagraph, id, 'section');
+      if (bookmarkParagraph) captureBookmarks(bookmarkParagraph, id, 'section', section.title);
       if (hasPageBreak || reviewParagraph || hasReference) {
         // Match materializeSectionHeadingBlocks even when Word skips outline levels.
         // Keep the original Word level on the stack for comparing later siblings.
@@ -344,6 +390,7 @@ export async function parseDocxMonograph(
 
   return {
     fileName: file.name,
+    ...(reader?.locations.size ? { wordTableParagraphs: reader.locations } : {}),
     ...(wordIndexOnlyParagraphs.size ? { wordIndexOnlyParagraphs } : {}),
     ...(namedAnchors.length ? { namedAnchors } : {}),
     ...(crossReferences.length ? { crossReferences } : {}),
@@ -385,13 +432,14 @@ function parseInline(
     const hyperlink = token.startsWith('<w:hyperlink');
     const relationshipId = hyperlink ? attributeFromStartTag(token, 'r:id') : undefined;
     const href = relationshipId ? normalizeExternalHref(relationships.get(relationshipId)?.target) : undefined;
+    const linkMark = href ? { type: 'omiLink', attrs: { href } } : undefined;
     if (href) stats.links += 1;
 
     const runs = hyperlink ? Array.from(token.matchAll(/<w:r\b[\s\S]*?<\/w:r>/gi), (item) => item[0]) : [token];
     for (const run of runs) {
       if (/<w:instrText\b/i.test(run)) continue;
       const marks = runMarks(run);
-      if (href) marks.push({ type: 'omiLink', attrs: { href } });
+      if (linkMark) marks.push(linkMark);
       // A single Word run can interleave text, note references, tabs and breaks.
       // Preserve source order so comment text offsets address the visible text.
       for (const part of run.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<w:(footnoteReference|endnoteReference|tab|br|cr)\b[^>]*\/?\s*>/gi)) {
@@ -423,6 +471,7 @@ function parseInline(
           targetBlockId: blockId,
           body: noteBody?.body ?? '',
           ...(noteBody ? { bodyContent: noteBody.bodyContent } : {}),
+          ...(noteBody?.wordNoteBookmarks ? { wordNoteBookmarks: noteBody.wordNoteBookmarks } : {}),
           renderingHint: noteKind,
           createdAt: new Date().toISOString(),
           modifiedAt: new Date().toISOString(),
@@ -528,6 +577,7 @@ function parseRelationships(xml: string): Map<string, Relationship> {
     if (!id || !target) continue;
     result.set(id, {
       target: decodeXml(target),
+      type: /\bType="([^"]+)"/i.exec(attrs)?.[1],
       targetMode: /\bTargetMode="([^"]+)"/i.exec(attrs)?.[1],
     });
   }
@@ -628,6 +678,8 @@ function coalesceTextNodes(nodes: readonly TiptapNode[]): TiptapNode[] {
     const previous = output.at(-1);
     if (
       node.type === 'text' && previous?.type === 'text' &&
+      // Merge runs of one link, never adjacent hyperlinks to the same URL.
+      node.marks?.find(mark => mark.type === 'omiLink') === previous.marks?.find(mark => mark.type === 'omiLink') &&
       JSON.stringify(node.marks ?? []) === JSON.stringify(previous.marks ?? [])
     ) {
       previous.text = `${previous.text ?? ''}${node.text ?? ''}`;

@@ -16,7 +16,7 @@ import { buildDocxExport } from '../src/services/exportDocx.ts';
 import { DOMParser as XmlDomParser } from '@xmldom/xmldom';
 
 export function registerWordFieldDestinations(
-  makeDocx: (body: string) => File,
+  makeDocx: (body: string, extras?: { relationships?: string; footnotes?: string; entries?: Array<{ name: string; bytes: Uint8Array }> }) => File,
   readZipParts: (bytes: Uint8Array) => Map<string, Buffer>,
 ) {
   const text = (value: string) => '<w:r><w:t>' + value + '</w:t></w:r>';
@@ -75,20 +75,151 @@ export function registerWordFieldDestinations(
   }
 
   for (const [mode, mib] of [['regular', 0], ['large', 1], ['monograph', 4]] as const) {
-    if (mib < 4) {
-      for (const repeat of [false, true]) {
-        test(mode + ': Word XE belongs to its table cell' + (repeat ? ' even with matching body text' : ''), async () => {
-          const { document, reopened, warnings } = await roundtrip(table(marked) + (repeat ? paragraph(duplicate) : ''), mib);
-          assert.equal(reopened.indexEntries?.length, 1);
-          assert.ok(!warnings.some(w => w.includes('XE')));
-          assert.equal(document.getElementsByTagName('w:tbl').length, 1);
-          assert.deepEqual(fieldPositions(document), [{ container: 'w:tc', count: 6 }]);
-          const cells = Array.from(document.getElementsByTagName('w:tc'));
-          assert.equal(cells.length, 4);
-          assert.match(cells[2]!.textContent ?? '', /XE\s+"Record"/);
-        });
-      }
+    for (const repeat of [false, true]) {
+      test(mode + ': Word XE belongs to its table cell' + (repeat ? ' even with matching body text' : ''), async () => {
+        const { document, reopened, warnings } = await roundtrip(table(marked) + (repeat ? paragraph(duplicate) : ''), mib);
+        assert.equal(reopened.indexEntries?.length, 1);
+        assert.ok(!warnings.some(w => w.includes('XE')));
+        assert.equal(document.getElementsByTagName('w:tbl').length, 1);
+        assert.deepEqual(fieldPositions(document), [{ container: 'w:tc', count: 6 }]);
+        const cells = Array.from(document.getElementsByTagName('w:tc'));
+        assert.equal(cells.length, 4);
+        assert.match(cells[2]!.textContent ?? '', /XE\s+"Record"/);
+      });
     }
+    test(mode + ': a later rich cell paragraph and a body marker keep distinct destinations', async () => {
+      const styled = '<w:r><w:rPr><w:b/></w:rPr><w:t>Record</w:t></w:r>' + marker('Record') + text(' here');
+      const body = '<w:p/><w:tbl><w:tr>' + cell(duplicate)
+        + '<w:tc>' + paragraph(duplicate) + paragraph(styled) + '</w:tc></w:tr></w:tbl>'
+        + paragraph(duplicate) + paragraph(marked);
+      const { document, reopened } = await roundtrip(body, mib);
+      assert.deepEqual(fieldPositions(document), [{ container: 'w:tc', count: 6 }, { container: 'w:body', count: 6 }]);
+      assert.notEqual(reopened.indexEntries?.[0]?.targetBlockId, reopened.indexEntries?.[1]?.targetBlockId);
+      const p = document.getElementsByTagName('w:tc').item(1)!.getElementsByTagName('w:p').item(1)!;
+      assert.equal(p.getElementsByTagName('w:b').length, 1);
+      assert.match(p.textContent ?? '', /XE\s+"Record"/);
+    });
+
+    test(mode + ': a nested table after a spanned column owns its own XE', async () => {
+      const body = '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>' + paragraph(duplicate)
+        + '</w:tc><w:tc>' + paragraph(duplicate) + table(marked) + '<w:p/></w:tc></w:tr></w:tbl>';
+      const { document } = await roundtrip(body, mib);
+      const tables = document.getElementsByTagName('w:tbl');
+      assert.equal(tables.length, 2);
+      assert.deepEqual(fieldPositions(document), [{ container: 'w:tc', count: 6 }]);
+      assert.match(tables.item(1)!.textContent ?? '', /XE\s+"Record"/);
+    });
+
+    test(mode + ': body bookmarks retain distinct boundaries across a caption and heading', async () => {
+      const starts = ['_Toc100', '_Toc101'].map((name, i) => '<w:bookmarkStart w:id="' + i + '" w:name="' + name + '"/>').join('');
+      const ends = '<w:bookmarkEnd w:id="0"/><w:bookmarkEnd w:id="1"/>';
+      const { reopened, document, warnings } = await roundtrip(
+        paragraph(text('Before')) + starts + paragraph(text('Caption'))
+        + paragraph('<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>' + text('Chapter') + ends)
+        + paragraph('<w:hyperlink w:anchor="_Toc101">' + text('Visit') + '</w:hyperlink>'), mib);
+      assert.equal(reopened.namedAnchors?.length, 2);
+      assert.equal(reopened.crossReferences?.[0]?.targetId, reopened.namedAnchors?.[1]?.id);
+      assert.ok(!warnings.includes('word-bookmark-range-approximated'));
+      const emitted = Array.from(document.getElementsByTagName('w:bookmarkStart'));
+      assert.deepEqual(emitted.map(el => el.getAttribute('w:name')), ['_Toc100', '_Toc101']);
+      assert.equal(document.getElementsByTagName('w:hyperlink').item(0)?.getAttribute('w:anchor'), '_Toc101');
+      for (const start of emitted) {
+        const end = Array.from(document.getElementsByTagName('w:bookmarkEnd')).find(el => el.getAttribute('w:id') === start.getAttribute('w:id'));
+        assert.match(start.parentNode?.textContent ?? '', /Caption/);
+        assert.match(end?.parentNode?.textContent ?? '', /Chapter/);
+      }
+    });
+
+    test(mode + ': body siblings around a paragraph keep a native REF target', async () => {
+      const { document, reopened } = await roundtrip('<w:bookmarkStart w:id="3" w:name="Block"/>'
+        + paragraph(text('Block text')) + '<w:bookmarkEnd w:id="3"/>'
+        + paragraph('<w:fldSimple w:instr=" REF Block ">' + text('Block text') + '</w:fldSimple>'), mib);
+      assert.equal(reopened.crossReferences?.length, 1);
+      assert.equal(document.getElementsByTagName('w:bookmarkEnd').length, 1);
+    });
+
+    test(mode + ': retained note bookmarks share runs with XE and survive a second DOCX import', async () => {
+      const note = (kind: string, name: string) => '<w:' + kind + 's xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        + '<w:' + kind + ' w:id="1">' + paragraph('<w:r><w:' + kind + 'Ref/></w:r>' + text('First'))
+        + paragraph(text('A ') + '<w:bookmarkStart w:id="0" w:name="' + name + '"/>'
+          + text('Bo') + marker('Book') + text('ok') + '<w:bookmarkEnd w:id="0"/>' + text('!'))
+        + '</w:' + kind + '></w:' + kind + 's>';
+      const file = makeDocx(paragraph('<w:bookmarkStart w:id="0" w:name="Body"/>' + text('Main')
+        + '<w:bookmarkEnd w:id="0"/><w:r><w:footnoteReference w:id="1"/><w:endnoteReference w:id="1"/></w:r>'), {
+        footnotes: note('footnote', '_Hlk123'),
+        entries: [{ name: 'word/endnotes.xml', bytes: new TextEncoder().encode(note('endnote', 'NoteB')) }],
+      });
+      if (mib) Object.defineProperty(file, 'size', { value: mib * 1024 * 1024 });
+      let input = file;
+      for (let pass = 0; pass < 2; pass++) {
+        const plan = await parseDocxForStudio(input);
+        const ms = buildDocxImportManuscript(plan, { source: 'fixture.docx', importMode: 'editorial', importDetectedAuthors: false },
+          createBlankManuscript({ kind: 'study', locale: 'en', title: 'Notes' }));
+        const reopened = parseOmiJson(serializeOmiJson(ms));
+        const output = buildDocxExport(reopened);
+        const parts = readZipParts(output.bytes);
+        const ids = new Set<string>();
+        for (const [part, name] of [['footnotes', '_Hlk123'], ['endnotes', 'NoteB']] as const) {
+          const xml = parts.get('word/' + part + '.xml')!.toString('utf8');
+          const start = /<w:bookmarkStart w:id="(\d+)" w:name="(\w+)"\/>/.exec(xml);
+          assert.equal(start?.[2], name);
+          ids.add(start![1]!);
+          const range = xml.split(start![0])[1]!.split('<w:bookmarkEnd w:id="' + start![1] + '"/>');
+          assert.equal(range.length, 2);
+          assert.match(range[0]!, />Bo<.*?XE .*?>ok</s);
+          assert.doesNotMatch(range[0]!, />A |>!</);
+        }
+        assert.equal(ids.size, 2);
+        input = new File([new Uint8Array(output.bytes)], 'reopen.docx');
+      }
+    });
+    test(mode + ': two hyperlink elements sharing a URL stay distinct, runs within one link merge', async () => {
+      const link = (runs: string) => '<w:hyperlink r:id="same">' + runs + '</w:hyperlink>';
+      const file = makeDocx(paragraph(link(text('On') + text('e')) + link(text('Two'))), {
+        relationships: '<Relationship Id="same" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/" TargetMode="External"/>',
+      });
+      if (mib) Object.defineProperty(file, 'size', { value: mib * 1024 * 1024 });
+      const plan = await parseDocxForStudio(file);
+      const ms = buildDocxImportManuscript(plan, { source: 'fixture.docx', importMode: 'editorial', importDetectedAuthors: false },
+        createBlankManuscript({ kind: 'study', locale: 'en', title: 'Links' }));
+      const output = buildDocxExport(parseOmiJson(serializeOmiJson(ms)));
+      const xml = readZipParts(output.bytes).get('word/document.xml')!.toString('utf8');
+      const doc = new XmlDomParser().parseFromString(xml, 'application/xml');
+      assert.deepEqual(Array.from(doc.getElementsByTagName('w:hyperlink'), item => item.textContent), ['One', 'Two']);
+    });
+
+    test(mode + ': partial heading, end-of-paragraph start and start-of-heading end remain distinct', async () => {
+      const start = (id: number) => '<w:bookmarkStart w:id="' + id + '" w:name="_Toc' + id + '"/>';
+      const end = (id: number) => '<w:bookmarkEnd w:id="' + id + '"/>';
+      const heading = '<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>';
+      const { reopened, document } = await roundtrip(paragraph(text('Before') + start(1) + start(2))
+        + paragraph(text('Only')) + paragraph(heading + end(1) + start(3) + text('Chapter')
+          + marker('Chapter') + end(2) + end(3) + text(' suffix')), mib);
+      assert.equal(reopened.namedAnchors?.length, 3);
+      const values = new Map<string, string>();
+      const active = new Map<string, string>();
+      for (const element of Array.from(document.getElementsByTagName('*'))) {
+        const id = element.getAttribute('w:id') ?? '';
+        if (element.tagName === 'w:bookmarkStart') active.set(id, element.getAttribute('w:name')!);
+        if (element.tagName === 'w:bookmarkEnd') active.delete(id);
+        if (element.tagName === 'w:t') for (const name of active.values()) {
+          values.set(name, (values.get(name) ?? '') + element.textContent);
+        }
+      }
+      assert.equal(active.size, 0);
+      assert.equal(values.get('_Toc1'), 'Only');
+      // The intervening heading is auto-numbered by this synthetic manuscript.
+      assert.equal(values.get('_Toc2'), 'Only2. Chapter');
+      assert.equal(values.get('_Toc3'), 'Chapter');
+      const chapter = reopened.sections.find(section => section.title.includes('Chapter'))!;
+      chapter.title = 'Replacement';
+      const changed = buildDocxExport(reopened);
+      assert.ok(changed.warnings.some(warning => warning.includes('bookmark endpoint')));
+      const xml = readZipParts(changed.bytes).get('word/document.xml')!.toString('utf8');
+      assert.doesNotMatch(xml, /w:name="_Toc[23]"/);
+      assert.equal(xml.match(/w:bookmarkStart/g)?.length, xml.match(/w:bookmarkEnd/g)?.length);
+    });
+
     test(mode + ': Word XE in the body stays in the body', async () => {
       const { document } = await roundtrip(paragraph(marked), mib);
       assert.deepEqual(fieldPositions(document), [{ container: 'w:body', count: 6 }]);
@@ -137,27 +268,34 @@ export function registerWordFieldDestinations(
     });
   }
 
-  test('a later rich cell paragraph and a body marker keep distinct destinations', async () => {
-    const styled = '<w:r><w:rPr><w:b/></w:rPr><w:t>Record</w:t></w:r>' + marker('Record') + text(' here');
-    const body = '<w:p/><w:tbl><w:tr>' + cell(duplicate)
-      + '<w:tc>' + paragraph(duplicate) + paragraph(styled) + '</w:tc></w:tr></w:tbl>'
-      + paragraph(duplicate) + paragraph(marked);
-    const { document, reopened } = await roundtrip(body, 0);
-    assert.deepEqual(fieldPositions(document), [{ container: 'w:tc', count: 6 }, { container: 'w:body', count: 6 }]);
-    assert.notEqual(reopened.indexEntries?.[0]?.targetBlockId, reopened.indexEntries?.[1]?.targetBlockId);
-    const p = document.getElementsByTagName('w:tc').item(1)!.getElementsByTagName('w:p').item(1)!;
-    assert.equal(p.getElementsByTagName('w:b').length, 1);
-    assert.match(p.textContent ?? '', /XE\s+"Record"/);
+  test('a monograph keeps neighbouring tables when one contains unsupported block content', async () => {
+    const bookmarked = '<w:bookmarkStart w:id="9" w:name="Inner"/>' + text('Cell text') + '<w:bookmarkEnd w:id="9"/>';
+    const { document, warnings } = await roundtrip(table(duplicate) + table(bookmarked) + table(marked), 4);
+    assert.equal(document.getElementsByTagName('w:tbl').length, 2);
+    assert.equal(document.getElementsByTagName('w:bookmarkStart').item(0)?.getAttribute('w:name'), 'Inner');
+    assert.equal(warnings.filter(w => w === 'large-docx-tables-flattened').length, 1);
+    assert.deepEqual(fieldPositions(document), [{ container: 'w:tc', count: 6 }]);
   });
 
-  test('a nested table after a spanned column owns its own XE', async () => {
-    const body = '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>' + paragraph(duplicate)
-      + '</w:tc><w:tc>' + paragraph(duplicate) + table(marked) + '<w:p/></w:tc></w:tr></w:tbl>';
-    const { document } = await roundtrip(body, 1);
-    const tables = document.getElementsByTagName('w:tbl');
-    assert.equal(tables.length, 2);
-    assert.deepEqual(fieldPositions(document), [{ container: 'w:tc', count: 6 }]);
-    assert.match(tables.item(1)!.textContent ?? '', /XE\s+"Record"/);
+  test('unsupported note spans warn and edited note text never inherits a stale range', async () => {
+    const file = makeDocx(paragraph('<w:r><w:footnoteReference w:id="1"/></w:r>'), {
+      footnotes: '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        + '<w:footnote w:id="1">' + paragraph('<w:bookmarkStart w:id="1" w:name="Range"/>'
+          + text('First') + '<w:bookmarkEnd w:id="1"/><w:bookmarkStart w:id="2" w:name="Unclosed"/>')
+        + paragraph(text('Second')) + '</w:footnote></w:footnotes>',
+    });
+    const plan = await parseDocxForStudio(file);
+    assert.ok(plan.warnings.some(w => w.code === 'word-note-bookmark-unsupported'));
+    const ms = buildDocxImportManuscript(plan, { source: 'fixture.docx', importMode: 'editorial', importDetectedAuthors: false },
+      createBlankManuscript({ kind: 'study', locale: 'en', title: 'Edited note' }));
+    const note = ms.annotations.find(item => item.type === 'note')!;
+    assert.equal(note.wordNoteBookmarks?.length, 1);
+    note.bodyContent = note.bodyContent!.replace('First', 'Changed');
+    const changed = buildDocxExport(ms);
+    assert.ok(changed.warnings.some(w => w.includes('note bookmark no longer matches')));
+    const xml = readZipParts(changed.bytes).get('word/footnotes.xml')!.toString('utf8');
+    assert.match(xml, /Changed/);
+    assert.doesNotMatch(xml, /w:bookmark(?:Start|End)/);
   });
 
   test('monograph resolves split field instructions to bounded ranges, including the hyperlink switch', async () => {

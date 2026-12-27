@@ -17,6 +17,7 @@ export function normalizeWordBookmarkRange(value: unknown): WordBookmarkRange | 
       typeof range.start !== 'number' || typeof range.end !== 'number' ||
       !Number.isInteger(range.start) || !Number.isInteger(range.end) ||
       range.start < 0 || range.end <= range.start || range.end > range.text.length ||
+      /[\uD800-\uDBFF]/.test(range.text.charAt(range.start - 1) + range.text.charAt(range.end - 1)) ||
       Object.keys(range).some(key => !['text', 'start', 'end'].includes(key))) return undefined;
   return {text: range.text, start: range.start, end: range.end};
 }
@@ -24,10 +25,60 @@ export function simpleBookmarkParagraphText(content: string): string | undefined
   try {
     const root = JSON.parse(content);
     const paragraph = root.type === 'doc' && root.content?.length === 1 ? root.content[0] : undefined;
-    if (paragraph?.type !== 'paragraph' || !Array.isArray(paragraph.content) ||
-        !paragraph.content.every((node: {type?: unknown; text?: unknown}) => node.type === 'text' && typeof node.text === 'string')) return undefined;
-    return paragraph.content.map((node: {text: string}) => node.text).join('');
+    if (!['paragraph', 'heading'].includes(paragraph?.type) || !Array.isArray(paragraph.content)) return undefined;
+    let text = '';
+    for (const node of paragraph.content) {
+      if (node.type === 'text' && typeof node.text === 'string') text += node.text;
+      else if (node.type === 'omiNote') text += '\uFFFC';
+      else if (node.type === 'hardBreak') text += '\n';
+      else if (node.type === 'omiTab') text += '\t';
+      else return undefined;
+    }
+    return text;
   } catch { return undefined; }
+}
+
+export function isWordBookmarkName(name: unknown): name is string {
+  return typeof name === 'string' && /^[_A-Za-z][_A-Za-z0-9]{0,39}$/.test(name) && name !== '_GoBack';
+}
+
+/** A note-local range must stay in the same note, never the main story. */
+export interface WordNoteBookmark {
+  name: string;
+  paragraphIndex: number;
+  range: WordBookmarkRange;
+}
+
+export function isWordNoteBookmark(value: unknown): value is WordNoteBookmark {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  return isWordBookmarkName(item.name) && typeof item.paragraphIndex === 'number'
+    && Number.isSafeInteger(item.paragraphIndex) && item.paragraphIndex >= 0
+    && !!normalizeWordBookmarkRange(item.range)
+    && Object.keys(item).every(key => ['name', 'range', 'paragraphIndex'].includes(key));
+}
+
+/** Edges follow a whole paragraph. Interior positions must still match
+ * the text on which they were measured, including one unit per note. */
+export type WordBookmarkEdge = 'before' | 'after' | { text: string; offset: number };
+export interface WordBookmarkSpan {
+  endTargetId: string;
+  start: WordBookmarkEdge;
+  end: WordBookmarkEdge;
+}
+export function isWordBookmarkSpan(input: unknown): input is WordBookmarkSpan {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
+  const span = input as Record<string, unknown>;
+  function validEdge(edge: unknown) {
+    if (edge === 'before' || edge === 'after') return true;
+    if (!edge || typeof edge !== 'object' || Array.isArray(edge)) return false;
+    const { text, offset } = edge as Record<string, unknown>;
+    return typeof text === 'string' && text.length <= 16384 && typeof offset === 'number'
+      && Number.isInteger(offset) && offset > 0 && offset < text.length
+      && !/[\uD800-\uDBFF]/.test(text.charAt(offset - 1)) && Object.keys(edge).length === 2;
+  }
+  return typeof span.endTargetId === 'string' && !!span.endTargetId.trim()
+    && validEdge(span.start) && validEdge(span.end) && Object.keys(span).length === 3;
 }
 
 export interface OmiNamedAnchor {
@@ -42,6 +93,7 @@ export interface OmiNamedAnchor {
     format?: string;
     originalName?: string;
     wordRange?: WordBookmarkRange;
+    wordSpan?: WordBookmarkSpan;
   };
 }
 
@@ -212,6 +264,9 @@ function createStableId(prefix: string): string {
 }
 
 declare module '../types/omi' {
+  interface OmiAnnotation {
+    wordNoteBookmarks?: WordNoteBookmark[];
+  }
   interface OmiManuscriptState {
     /** Author-defined stable semantic destinations, analogous to Word bookmarks. */
     namedAnchors?: OmiNamedAnchor[];
