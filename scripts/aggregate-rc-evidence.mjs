@@ -113,10 +113,14 @@ export function assessRcEvidence({
 
   const results = [], failures = [];
   for (const spec of required) {
+    const record = {
+      workflow: spec.id, status: 'missing', artifacts: [],
+      jobsRequired: spec.jobs.length, jobsPassed: 0, archivesRequired: spec.artifacts.length,
+    };
+    results.push(record);
     const data = workflows?.[spec.id];
     if (!data || !Array.isArray(data.runs)) {
       failures.push(error('MISSING_WORKFLOW_EVIDENCE', spec.id, 'Workflow evidence was not supplied.'));
-      results.push({ workflow: spec.id, status: 'missing' });
       continue;
     }
     const matching = data.runs.filter(run =>
@@ -127,17 +131,15 @@ export function assessRcEvidence({
     const run = sortedRuns(matching)[0];
     if (!run) {
       failures.push(error('MISSING_EXACT_SHA_RUN', spec.id, 'No main-branch push/dispatch workflow run matches the reviewed SHA.'));
-      results.push({ workflow: spec.id, status: 'missing' });
       continue;
     }
 
-    const record = {
-      workflow: spec.id, status: 'fail',
+    Object.assign(record, {
+      status: 'fail',
       runId: run.id, runAttempt: run.run_attempt,
       sha: run.head_sha, event: run.event, createdAt: run.created_at,
-      url: run.html_url ?? null, artifacts: [],
-    };
-    results.push(record);
+      url: run.html_url ?? null,
+    });
     let bad = false;
     const fail = (code, detail) => {
       failures.push(error(code, spec.id, detail));
@@ -146,6 +148,9 @@ export function assessRcEvidence({
 
     if (!recentEnough(run, now, maxAgeDays)) {
       fail('STALE_RUN', 'Run predates the maximum evidence age or has an invalid/future timestamp.');
+    }
+    if (!Number.isSafeInteger(run.id) || run.id < 1) {
+      fail('INVALID_RUN_ID', 'The selected run must have a positive numeric ID.');
     }
     if (run.status !== 'completed' || run.conclusion !== 'success') {
       fail('INCOMPLETE_OR_FAILED_RUN', 'Newest matching workflow attempt is not completed successfully.');
@@ -163,6 +168,8 @@ export function assessRcEvidence({
       for (const wanted of spec.jobs) {
         if (!mandatoryJobFound(jobs, wanted)) {
           fail('MISSING_OR_SKIPPED_JOB', 'Mandatory job not successful: ' + String(wanted));
+        } else {
+          record.jobsPassed++;
         }
       }
     }
@@ -188,7 +195,10 @@ export function assessRcEvidence({
         const wrongAttempt = actualAttempt &&
           (!Number.isFinite(artifactTime) || !Number.isFinite(attemptStart) ||
            artifactTime < attemptStart - 2 * 60 * 1000);
-        if (item.expired === true || !DIGEST.test(item.digest || '') ||
+        if (!Number.isSafeInteger(item.id) || item.id < 1 || item.expired !== false ||
+            (item.workflow_run && (item.workflow_run.id !== run.id ||
+              item.workflow_run.head_sha !== sha || item.workflow_run.head_branch !== 'main')) ||
+            !DIGEST.test(item.digest || '') ||
             !Number.isSafeInteger(item.size_in_bytes) || item.size_in_bytes <= 0 ||
             wrongAttempt) {
           fail('INVALID_ARTIFACT', 'Archive must be current-attempt, non-expired, nonempty and SHA-256-addressed: ' + name);
@@ -208,7 +218,13 @@ export function assessRcEvidence({
     generatedAt: new Date(now).toISOString(),
     maxEvidenceAgeDays: maxAgeDays,
     status: failures.length === 0 ? 'ready-for-manual-review' : 'blocked',
-    counts: { required: required.length, passed: results.filter(item => item.status === 'pass').length },
+    counts: {
+      required: required.length, passed: results.filter(item => item.status === 'pass').length,
+      jobsRequired: results.reduce((sum, item) => sum + item.jobsRequired, 0),
+      jobsPassed: results.reduce((sum, item) => sum + item.jobsPassed, 0),
+      archivesRequired: results.reduce((sum, item) => sum + item.archivesRequired, 0),
+      archivesValid: results.reduce((sum, item) => sum + item.artifacts.length, 0),
+    },
     workflows: results, failures,
     supplemental: {
       pdfVectorFidelity: {
@@ -228,7 +244,8 @@ export function renderRcEvidence(report) {
   const rows = report.workflows.map(item =>
     '| `' + item.workflow + '` | ' + item.status + ' | ' +
     (item.runId ? '`' + item.runId + '` attempt ' + item.runAttempt : 'missing') + ' | ' +
-    item.artifacts.length + ' |');
+    item.jobsPassed + '/' + item.jobsRequired + ' | ' +
+    item.artifacts.length + '/' + item.archivesRequired + ' |');
   const problems = report.failures.map(item =>
     '- **' + item.code + '** (`' + item.workflow + '`): ' + item.detail.replaceAll('|', '\\|'));
   return [
@@ -238,9 +255,11 @@ export function renderRcEvidence(report) {
     '**Reviewed commit:** `' + report.reviewedSha + '`',
     '**Generated:** ' + report.generatedAt,
     '**Required workflows:** ' + report.counts.passed + '/' + report.counts.required,
+    '**Required jobs:** ' + report.counts.jobsPassed + '/' + report.counts.jobsRequired,
+    '**Valid archives:** ' + report.counts.archivesValid + '/' + report.counts.archivesRequired,
     '',
-    '| Workflow | Result | Run | Valid artifact archives |',
-    '|---|---|---|---:|',
+    '| Workflow | Result | Run | Jobs | Archives |',
+    '|---|---|---|---:|---:|',
     ...rows, '',
     ...(problems.length ? ['## Blocking evidence gaps', '', ...problems, ''] : []),
     '## Boundaries of this automated check',
@@ -248,7 +267,7 @@ export function renderRcEvidence(report) {
     '- PDF vector fidelity: **' + report.supplemental.pdfVectorFidelity.status + '**. ' +
       report.supplemental.pdfVectorFidelity.reason,
     '- Each listed archive digest is the GitHub Actions **archive** digest, not a per-installer signature.',
-    '- The PKP workflow pins the plugin commits. E02 verifies the archive digest, not the plugin identity recorded inside acceptance-source.json.',
+    '- This inventory checks archive metadata. The separate PKP report checks source and writeback records before draft preparation.',
     '- Host egress/PDF sandbox, reference hardware, signed installers and owner Go/No-Go must be accepted separately.',
     '- No private manuscripts, GitHub tokens or personal benchmark titles belong in evidence artifacts.',
     '',

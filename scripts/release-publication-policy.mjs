@@ -2,11 +2,20 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const guardedVersion = /^1\.0\.0(?:-rc\.\d+)?$/;
+
+export function requiresStrictReadiness({ version, eventName, ref, requested = false }) {
+  return ref === 'refs/heads/main' && (
+    (eventName === 'push' && guardedVersion.test(version)) ||
+    (eventName === 'workflow_dispatch' && (guardedVersion.test(version) || requested === true))
+  );
+}
+
 // This selects an attempt, never approves a release. The publication job
 // still verifies the reviewed SHA, owner receipt, E02 and strict blockers.
 export function shouldAttemptPublication({ version, eventName, ref, releaseTag = '', candidateOnly = false }) {
   if (candidateOnly || eventName === 'pull_request') return false;
-  if (/^1\.0\.0(?:-rc\.\d+)?$/.test(version)) {
+  if (guardedVersion.test(version)) {
     return eventName === 'workflow_dispatch' && ref === 'refs/heads/main'
       && releaseTag === `v${version}`;
   }

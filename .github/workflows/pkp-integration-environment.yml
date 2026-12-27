@@ -18,6 +18,10 @@ on:
     paths:
       - .github/workflows/pkp-integration-environment.yml
       - .github/workflows/rc-e02-evidence.yml
+      - .github/workflows/1.0-readiness.yml
+      - scripts/verify-pkp-acceptance.mjs
+      - scripts/release-publication-policy.mjs
+      - tests/verify-pkp-acceptance.test.mjs
       - .github/workflows/tauri-desktop.yml
       - scripts/prepare-release-assets.mjs
       - scripts/prepare-rc-acceptance.mjs
@@ -48,6 +52,10 @@ on:
     paths:
       - .github/workflows/pkp-integration-environment.yml
       - .github/workflows/rc-e02-evidence.yml
+      - .github/workflows/1.0-readiness.yml
+      - scripts/verify-pkp-acceptance.mjs
+      - scripts/release-publication-policy.mjs
+      - tests/verify-pkp-acceptance.test.mjs
       - .github/workflows/tauri-desktop.yml
       - scripts/prepare-release-assets.mjs
       - scripts/prepare-rc-acceptance.mjs
@@ -211,6 +219,11 @@ jobs:
 
       - name: Run Playwright workflow tests
         run: npm run pkp:test -- ${{ matrix.target.platform }}
+
+      - name: Cross-check Studio, plugin, acceptance and native writeback
+        env:
+          PLATFORM: ${{ matrix.target.platform }}
+        run: node scripts/verify-pkp-acceptance.mjs --target "$PLATFORM" "$PKP_VERSION"
 
       - name: Collect container diagnostics
         if: ${{ always() && !cancelled() }}

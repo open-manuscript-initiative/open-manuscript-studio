@@ -53,7 +53,7 @@ jobs:
           node-version: 24
 
       - name: Verify deterministic E02 fail-closed regression fixtures
-        run: node --test tests/rc-evidence-aggregator.test.mjs tests/rc-acceptance-preparation.test.mjs
+        run: node --test tests/rc-evidence-aggregator.test.mjs tests/rc-acceptance-preparation.test.mjs tests/verify-pkp-acceptance.test.mjs
 
       - name: Gather exact-SHA release workflow runs, jobs and digests
         env:
@@ -64,6 +64,25 @@ jobs:
             --sha "$REVIEWED_SHA" \
             --json benchmark-results/rc-e02/evidence.json \
             --markdown benchmark-results/rc-e02/evidence.md
+
+      - name: Select exact PKP archives from the successful attempt
+        id: pkp
+        run: node scripts/verify-pkp-acceptance.mjs --select benchmark-results/rc-e02/evidence.json
+
+      - name: Download the selected PKP evidence outside the report directory
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.pkp.outputs.artifact_ids }}
+          run-id: ${{ steps.pkp.outputs.run_id }}
+          path: ${{ runner.temp }}/rc-pkp
+          merge-multiple: false
+          digest-mismatch: error
+          github-token: ${{ github.token }}
+
+      - name: Check all eight PKP records before preparing any receipt
+        run: |
+          node scripts/verify-pkp-acceptance.mjs --matrix benchmark-results/rc-e02/evidence.json \
+            "$RUNNER_TEMP/rc-pkp" benchmark-results/rc-e02/pkp-acceptance.json
 
       - name: Select successful same-SHA native build from E02
         id: candidate

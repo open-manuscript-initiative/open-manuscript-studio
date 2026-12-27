@@ -3,10 +3,16 @@
 The 1.0 release uses committed scope, automated evidence, and explicit manual
 acceptance. The current source candidate is [1.0.0-rc.15](./1.0.0-rc.15.md)
 (LaTeX editing, code projects, research review and mechanics). Earlier candidates include [RC14](./1.0.0-rc.14.md), [RC13](./1.0.0-rc.13.md), [RC12](./1.0.0-rc.12.md), [RC11](./1.0.0-rc.11.md), [RC10](./1.0.0-rc.10.md), [RC9](./1.0.0-rc.9.md), [RC8](./1.0.0-rc.8.md), [RC7](./1.0.0-rc.7.md), [RC6](./1.0.0-rc.6.md), [RC5](./1.0.0-rc.5.md), [RC4](./1.0.0-rc.4.md) and [RC3](./1.0.0-rc.3.md).
-The current PKP policy is [ADR-033](../architecture/adr-033-pkp-support-and-release-evidence.md): OJS/OMP -4/-5/-6/-7 automated evidence and 15 manual gates, with OMP remaining Preview. Start with:
+The current PKP policy is [ADR-033](../architecture/adr-033-pkp-support-and-release-evidence.md): OJS/OMP -4/-5/-6/-7 automated evidence and 15 manual gates, with OMP remaining Preview. For a new candidate, follow the [E02 procedure](rc-e02-evidence.md) and
+[owner receipt instructions](rc-evidence.md). Strict checks run automatically
+on 1.0 RC and stable pushes to main. Wait for the successful main runs and
+dispatch E02 with the reviewed SHA. Keep all manual gates pending until
+the corresponding observations are recorded.
+
+## Scope and historical evidence
 
 - [`evidence/1.0.0-rc.1/e1200268ad549c0a40ace8724715cd2405e9d03c/`](./evidence/1.0.0-rc.1/e1200268ad549c0a40ace8724715cd2405e9d03c/) for the operator's 4 November Windows/Android/web/PKP observations and the partially completed receipt (**not final release approval; full gates remain pending**);
-- [`2026-11-04-rc1-final-acceptance.md`](./2026-11-04-rc1-final-acceptance.md) for automatic installer hashes/pending receipt preparation, Linux Preview scope, actual signature/update/recovery observations and final publication;
+- [`2026-11-04-rc1-final-acceptance.md`](./2026-11-04-rc1-final-acceptance.md) for historical platform test procedures only. Use the current 15-gate inventory above.
 - [`1.0.0-rc.1.md`](./1.0.0-rc.1.md) for staged RC package identities and publication behavior (**unreleased; acceptance still required**);
 - [`1.0-scope.md`](./1.0-scope.md) for Stable, Preview, and Experimental targets;
 - [`1.0-blocker-policy.md`](./1.0-blocker-policy.md) for non-negotiable gates;

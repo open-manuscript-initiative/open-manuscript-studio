@@ -17,8 +17,8 @@ the separate conformance and publication-release gates.
 
 ## Mandatory matrix
 
-All three OJS jobs must pass against the matching plugin from its protected `main`
-branch:
+All four OJS jobs must pass against the pinned integration plugin commit.
+The [release policy](../../scripts/pkp-release-policy.mjs) and workflow checkout must agree.
 
 | Platform | PKP image | Release tier | Route A consequence |
 | --- | --- | --- | --- |
