@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
-import { waitForStudioPage } from './windows-studio-page.mjs';
+import { reattachSeedBrowser, waitForStudioPage } from './windows-studio-page.mjs';
 import { researchUpgrade } from './research-upgrade.mjs';
 import { parseOmiJson } from '../src/services/omiPortableFormat.ts';
 
@@ -127,7 +127,7 @@ async function connect() {
       assert.ok(info.webSocketDebuggerUrl, 'CDP version response has no WebSocket endpoint');
       const browser = await chromium.connectOverCDP(endpoint, { timeout: 5000 });
       console.log(`${phase}: attached to installed WebView2 (${info.Browser ?? 'unknown runtime'})`);
-      return browser;
+      return { browser, socket: info.webSocketDebuggerUrl };
     } catch (error) {
       lastError = error;
     }
@@ -136,9 +136,10 @@ async function connect() {
   throw Error(`Installed WebView2 CDP endpoint unavailable in ${phase} on ${endpoint}`, { cause: lastError });
 }
 
-const browser = await connect();
+const connection = await connect();
 try {
-  const page = await waitForStudioPage(browser, origin);
+  const page = await waitForStudioPage(connection.browser, origin,
+    phase === 'seed' ? () => reattachSeedBrowser(connection, port, chromium) : undefined);
   const context = page.context();
 
   page.on('console', message => {
@@ -217,5 +218,5 @@ try {
   await researchUpgrade(page);
   console.log('Verified research projects, archive preferences and native version-upgrade phase:', phase);
 } finally {
-  await browser.close();
+  await connection.browser.close();
 }
