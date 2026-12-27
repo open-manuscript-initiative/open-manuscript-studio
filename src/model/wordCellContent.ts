@@ -12,7 +12,7 @@ export type WordCellControl = {
 };
 export type WordCellChart = {
   type: 'barChart' | 'lineChart' | 'pieChart' | 'areaChart' | 'scatterChart';
-  series: Array<{ name: string; labels: string[]; values: number[] }>;
+  series: Array<{ name: string; color?: string; labels: string[]; values: number[] }>;
 };
 export type CellObject =
   | { kind: 'picture'; src: string; alt: string; width: number; height: number }
@@ -25,7 +25,7 @@ export type CellFeature = { start: number; end: number } & (
   | { kind: 'control'; control: WordCellControl }
   | { kind: 'bookmark'; id: string }
   | { kind: 'link'; name: string }
-  | { kind: 'field'; code: string }
+  | { kind: 'field'; code: string; through?: { paragraphs: number; offset: number; text: string } }
   | { kind: 'review'; id: string }
 );
 export interface WordCellParagraph { originalPath?: string; text: string; features: CellFeature[] }
@@ -134,7 +134,14 @@ export function validWordCells(value: unknown): value is WordCells {
       switch (f.kind) {
         case 'bookmark': case 'review': if (!string(f.id)) return false; break;
         case 'link': if (!isWordBookmarkName(f.name)) return false; break;
-        case 'field': if (!cellFieldCode(f.code)) return false; break;
+        case 'field':
+          if (!cellFieldCode(f.code)) return false;
+          if (f.through !== undefined) {
+            const to = f.through;
+            if (!/^(TOC|INDEX)\b/i.test(f.code) || !string(to?.text) || !Number.isSafeInteger(to.paragraphs)
+                || to.paragraphs < 1 || !Number.isSafeInteger(to.offset) || to.offset < 0 || to.offset > to.text.length) return false;
+          }
+          break;
         case 'picture': if (!picture(f.src) || !string(f.alt)) return false; break;
         case 'embedding': if (!string(f.id) || (f.preview !== undefined && !picture(f.preview))) return false; break;
         case 'shape': if (!string(f.label) || !string(f.shape)) return false; break;

@@ -36,6 +36,7 @@ function chartData(bytes: Uint8Array): WordCellChart | undefined {
       .map(p => (first(p, 'v')?.textContent ?? '').slice(0, 512));
     return {
       name: (descendants(first(item, 'tx'), 'v')[0]?.textContent ?? '').slice(0, 256),
+      color: first(item, 'srgbClr')?.getAttribute('val') ?? undefined,
       labels: points(type === 'scatterChart' ? 'xVal' : 'cat'),
       values: points(type === 'scatterChart' ? 'yVal' : 'val').map(Number),
     };

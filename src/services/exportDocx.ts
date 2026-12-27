@@ -243,11 +243,11 @@ export function buildDocxExport(manuscript: OmiManuscript, options: WordCellOpti
             pending.set(path, bucket);
           }
           const wordCells = block.visual.wordCells;
-          const takeFields = (path: string) => {
+          const takeFields = (path: string, scheduleEnd?: ScheduleCellEnd) => {
             const entries = pending.get(path);
             pending.delete(path);
             const source = wordCells?.[path];
-            return source ? { ...fields, entries: entries ?? [], cell: (text: string) => cellWriter.events(source, text, block.id, source.originalPath ?? path) }
+            return source ? { ...fields, entries: entries ?? [], cell: (text: string) => cellWriter.events(source, text, block.id, source.originalPath ?? path, scheduleEnd) }
               : entries && { ...fields, entries };
           };
           body.push(wordTable(block.visual, warnings, numbering, sourceStyles,resolveNote,9026,documentLinks,takeFields));
@@ -707,9 +707,11 @@ function renderWordLists(content: string, numbering: WordListNumbering, resolveN
   return output.join('');
 }
 
-/** Native editable tables; the model intentionally stores plain rectangular cells. */
+type ScheduleCellEnd = (through: { paragraphs: number; offset: number; text: string }) => boolean;
+
+/** Native editable tables with paragraph-local Word ranges. */
 function wordTable(table: OmiTableBlockData, warnings: string[],numbering:WordListNumbering,sourceStyles:SourceWordStyleRegistry,resolveNote:(id:string)=>WordNoteReference|undefined,availableWidth=9026,links?:WordHyperlinkRegistry,
-  takeFields?:(path:string)=>WordIndexFields|undefined, prefix=''): string {
+  takeFields?:(path:string, scheduleEnd?: ScheduleCellEnd)=>WordIndexFields|undefined, prefix=''): string {
   const widths = tableColumnWidths(table.cells, table.columnWidths).map(percent=>Math.max(1,Math.round(percent*availableWidth/100)));
   const headerRows = tableHeaderRows(table.cells, table.headerRows);
   const layout = tableMergeLayout(table.cells,table.cellMerges,headerRows);
@@ -747,7 +749,31 @@ function wordTable(table: OmiTableBlockData, warnings: string[],numbering:WordLi
       const doc=continuing?undefined:tableCellDocument(table,r,c);
       const cellPath = prefix + r + ':' + c + '/';
       let paragraphIndex = 0, nestedIndex = 0;
-      const nextFields = () => continuing ? undefined : takeFields?.(cellPath + paragraphIndex++);
+      const ends = new Map<number, CellBoundary>();
+      const nextFields = (): WordIndexFields | undefined => {
+        if (continuing || !takeFields) return;
+        const index = paragraphIndex++;
+        const fields = takeFields(cellPath + index, through => {
+          // Confirm both ends before opening a field. In particular a missing
+          // final row must never turn the rest of the document into a cache.
+          if (!doc?.content || !Number.isSafeInteger(through.paragraphs) || through.paragraphs < 1
+              || !doc.content.every(p => p.type === 'paragraph')) return false;
+          const last = index + through.paragraphs;
+          const target = doc.content[last];
+          if (!target || ends.has(last)) return false;
+          const result = (target.content ?? []).flatMap(n => renderJsonNode(n, resolveNote))
+            .map(run => 'kind' in run ? '\uFFFC' : run.text).join('');
+          const offset = through.offset;
+          if (result !== through.text || !Number.isSafeInteger(offset) || offset < 0 || offset > result.length
+              || /[\uD800-\uDBFF]/.test(result.charAt(offset - 1))) return false;
+          ends.set(last, { offset, closing: true, xml: '<w:r><w:fldChar w:fldCharType="end"/></w:r>' });
+          return true;
+        });
+        const end = ends.get(index);
+        if (!end) return fields;
+        return { ...(fields ?? { entries: [], indexTypes: new Map<string, string>(), warnings }),
+          cell: (text: string) => [...(fields?.cell?.(text) ?? []), end] };
+      };
       const rich=doc?.content?.map(p=>{
         const nested=cellNestedTable(p);
         if(nested) return wordTable(nested,warnings,numbering,sourceStyles,resolveNote,Math.max(1,cellWidth),links,takeFields,cellPath + nestedIndex++ + '/');

@@ -50,13 +50,21 @@ function chartXml(chart: WordCellChart) {
     return '<c:' + tag + '><c:ptCount val="' + values.length + '"/>' + values.map((value, i) =>
       '<c:pt idx="' + i + '"><c:v>' + xml(String(value)) + '</c:v></c:pt>').join('') + '</c:' + tag + '>';
   };
+  // Some readers render an unthemed series as transparent. Provide
+  // explicit DrawingML fills and strokes even when no theme is present.
+  const palette = ['4263EB', '0B806B', 'BD6B00', 'A1356A', '7950B4', '00788B'];
+  const paint = (color: string) => '<a:solidFill><a:srgbClr val="' + color + '"/></a:solidFill>';
   let series = '';
   for (const [i, s] of chart.series.entries()) {
     if (!Array.isArray(s?.values) || !s.values.length || s.values.length > 4096 || !s.values.every(Number.isFinite)
         || !Array.isArray(s.labels) || s.labels.length > 4096 || !s.labels.every(label => typeof label === 'string')) return;
     const labels = s.labels.length ? s.labels : s.values.map((_, n) => String(n + 1));
     if (scatter && !labels.every(label => Number.isFinite(Number(label)))) return;
+    const color = typeof s.color === 'string' && /^[a-f0-9]{6}$/i.test(s.color) ? s.color : palette[i % palette.length];
+    const style = scatter || type === 'lineChart' ? '<a:ln w="25400">' + paint(color) + '</a:ln>' : paint(color);
     series += '<c:ser><c:idx val="' + i + '"/><c:order val="' + i + '"/><c:tx><c:v>' + xml(s.name) + '</c:v></c:tx>'
+      + '<c:spPr>' + style + '</c:spPr>'
+      + (pie ? s.values.map((_, n) => '<c:dPt><c:idx val="' + n + '"/><c:spPr>' + paint(palette[n % palette.length]) + '</c:spPr></c:dPt>').join('') : '')
       + (scatter ? '<c:xVal>' : '<c:cat>') + points(labels, scatter) + (scatter ? '</c:xVal><c:yVal>' : '</c:cat><c:val>')
       + points(s.values, true) + (scatter ? '</c:yVal>' : '</c:val>') + '</c:ser>';
   }
@@ -64,7 +72,7 @@ function chartXml(chart: WordCellChart) {
     + '<c:axPos val="' + (id === 1 ? 'b' : 'l') + '"/><c:crossAx val="' + (3 - id) + '"/></c:' + tag + '>';
   const settings = scatter ? '<c:scatterStyle val="lineMarker"/>' : pie ? '<c:varyColors val="1"/>'
     : type === 'barChart' ? '<c:barDir val="col"/><c:grouping val="clustered"/>' : '<c:grouping val="standard"/>';
-  return '<c:chartSpace xmlns:c="' + chartNs + '"><c:chart><c:plotArea><c:' + type + '>' + settings + series
+  return '<c:chartSpace xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="' + chartNs + '"><c:chart><c:plotArea><c:' + type + '>' + settings + series
     + (pie ? '' : '<c:axId val="1"/><c:axId val="2"/>') + '</c:' + type + '>'
     + (pie ? '' : axis(1, scatter ? 'valAx' : 'catAx') + axis(2, 'valAx')) + '</c:plotArea></c:chart></c:chartSpace>';
 }
@@ -166,7 +174,8 @@ export class WordCellWriter {
     return item.preview ? this.picture(item.preview, 'Embedded object', 160, 90) : undefined;
   }
 
-  events(source: WordCellParagraph, text: string, block: string, path: string) {
+  events(source: WordCellParagraph, text: string, block: string, path: string,
+    scheduleEnd?: (through: { paragraphs: number; offset: number; text: string }) => boolean) {
     const events: CellBoundary[] = [];
     const items = currentCellFeatures(source, text).sort((a, b) => a.start - b.start || b.end - a.end);
     if (items.length !== source.features?.length) this.warnings.push('Stale Word cell ranges were omitted after editing.');
@@ -213,6 +222,13 @@ export class WordCellWriter {
         case 'field': {
           let code = cellFieldCode(item.code);
           if (!code) break;
+          if (item.through) {
+            if (/^(TOC|INDEX)\b/i.test(code) && scheduleEnd?.(item.through)) {
+              push('<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> '
+                + xml(code) + ' </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>');
+            } else this.warnings.push('A generated list in a changed table cell retained its visible text.');
+            break;
+          }
           if (/^CITATION /i.test(code)) {
             for (const match of code.matchAll(/(?:^CITATION| \\m) "?([\p{L}\p{N}_.:-]+)/giu)) this.cited.add(match[1]);
           }

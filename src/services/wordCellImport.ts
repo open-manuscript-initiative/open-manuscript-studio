@@ -73,7 +73,14 @@ export async function prepareWordCells(table: Element, blockId: string, services
     }
   }
 
+  // Word normally stores generated lists as a complex field across several
+  // result paragraphs. Keep the end within its own cell, including nested tables.
+  let pendingList: { owner: string; paragraph: number; feature: Extract<CellFeature, {kind: 'field'}> } | undefined;
   function capture(p: Element, path: string) {
+    const owner = path.slice(0, path.lastIndexOf('/') + 1);
+    const paragraph = Number(path.slice(owner.length));
+    if (pendingList?.owner !== owner) pendingList = undefined;
+    const closedLists: Array<{ feature: Extract<CellFeature, {kind: 'field'}>; paragraphs: number; offset: number }> = [];
     const features: CellFeature[] = [];
     let text = '';
     const bookmarks = new Map<string, { name: string; start: number }>();
@@ -104,6 +111,10 @@ export async function prepareWordCells(table: Element, blockId: string, services
         if (action === 'end') {
           const done = stack.pop();
           if (done) field(done.code, done.start);
+          else if (pendingList) {
+            closedLists.push({ feature: pendingList.feature, paragraphs: paragraph - pendingList.paragraph, offset: text.length });
+            pendingList = undefined;
+          }
         }
         return;
       }
@@ -161,7 +172,14 @@ export async function prepareWordCells(table: Element, blockId: string, services
       if (id) features.push({ kind: 'bookmark', id, start: item.start, end: text.length });
       services.warn('word-bookmark-range-approximated');
     }
-    for (const pending of stack) if (/^\s*(?:TOC|INDEX)\b/i.test(pending.code)) field(pending.code, pending.start);
+    for (const closedList of closedLists) closedList.feature.through = { paragraphs: closedList.paragraphs, offset: closedList.offset, text };
+    for (const pending of stack) {
+      const code = cellFieldCode(pending.code);
+      if (!code || !pending.result || !/^(?:TOC|INDEX)\b/i.test(code)) continue;
+      const feature: Extract<CellFeature, {kind: 'field'}> = { kind: 'field', code, start: pending.start, end: text.length };
+      features.push(feature);
+      pendingList = { owner, paragraph, feature };
+    }
     const wrapper = controls.get(p);
     if (wrapper) features.push({ kind: 'control', control: wrapper, start: 0, end: text.length });
     for (const comment of services.comments.importParagraph(p, blockId, services.importedAt)) {

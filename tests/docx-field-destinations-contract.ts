@@ -358,7 +358,9 @@ export function registerWordFieldDestinations(
       assert.match(cellXml, /prst="ellipse"/);
       assert.match(cellXml, /c:chart/);
       assert.equal((doc.match(/<a:blip /g) ?? []).length, 1);
-      assert.match([...parts].find(([name]) => name.startsWith('word/charts/'))![1].toString(), /<c:v>42<\/c:v>/);
+      const chartPart = [...parts].find(([name]) => name.startsWith('word/charts/'))![1].toString();
+      assert.match(chartPart, /<c:v>42<\/c:v>/);
+      assert.match(chartPart, /<c:spPr><a:solidFill><a:srgbClr val="[0-9A-F]{6}"/);
       assert.ok(![...parts.keys()].some(name => name.includes('embeddings/')));
       assert.doesNotMatch(doc, /OLEObject/);
       const copy = readZipParts(buildDocxExport(reopened, { includeCellObjects: true }).bytes);
@@ -457,6 +459,24 @@ export function registerWordFieldDestinations(
     assert.equal(cell.getElementsByTagName('w:bookmarkStart').item(0)?.getAttribute('w:name'), 'Moved');
     assert.equal(cell.getElementsByTagName('w:hyperlink').item(0)?.getAttribute('w:anchor'), 'Moved');
   });
+
+  for (const mib of [0, 1, 4]) {
+    test('a generated Word list across cell paragraphs closes before the next cell (' + mib + ' MiB)', async () => {
+      const first = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> TOC \\c "Figure" </w:instrText></w:r>'
+        + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + text('First figure');
+      const last = text('Second figure') + '<w:r><w:fldChar w:fldCharType="end"/></w:r>' + text(' after');
+      const { cellXml, visual, reopened, doc } = await reopenedCell(makeDocx(table(first + '</w:p><w:p>' + last)), mib);
+      assert.match(cellXml, /w:fldCharType="begin".*TOC .*First figure.*<\/w:p><w:p>.*Second figure.*w:fldCharType="end".* after/);
+      assert.equal((doc.match(/ TOC /g) ?? []).length, 1);
+      const again = await parseDocxForStudio(new File([new Uint8Array(buildDocxExport(reopened).bytes)], 'again.docx'));
+      assert.equal(again.stats.tables, 1);
+      visual.cells[1]![0] = 'First figure';
+      delete visual.cellContent!['1:0'];
+      const stale = buildDocxExport(reopened);
+      assert.doesNotMatch(readZipParts(stale.bytes).get('word/document.xml')!.toString(), / TOC |Second figure/);
+      assert.ok(stale.warnings.some(w => w.includes('changed table cell')));
+    });
+  }
 
   test('a monograph retains bookmarks in their original cells without flattening any table', async () => {
     const bookmarked = '<w:bookmarkStart w:id="9" w:name="Inner"/>' + text('Cell text') + '<w:bookmarkEnd w:id="9"/>';
