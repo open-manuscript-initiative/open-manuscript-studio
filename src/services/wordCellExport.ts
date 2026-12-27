@@ -1,6 +1,6 @@
 import { isWordBookmarkName } from '../model/namedAnchors';
 import { currentCellFeatures, cellFieldCode, cellReference, type WordCellParagraph, type WordCellControl, type WordCellChart, type CellFeature } from '../model/wordCellContent';
-import type { OmiAnnotation } from '../types/omi';
+import type { OmiAnnotation, OmiBibliographicRecord } from '../types/omi';
 import { textZipEntry, type StoreZipEntry } from './simpleZip';
 import { embeddingFormat } from './wordCellMedia';
 import { nativeOmml } from './wordEquationExport';
@@ -72,6 +72,7 @@ function chartXml(chart: WordCellChart) {
 export class WordCellWriter {
   private readonly notes: Map<string, OmiAnnotation>;
   private readonly parts: StoreZipEntry[] = [];
+  private readonly cited = new Set<string>();
   private readonly comments: string[] = [];
   private readonly images: WordImageRegistry;
   private readonly bookmarks: Bookmarks;
@@ -99,7 +100,35 @@ export class WordCellWriter {
       + kind + '" Target="' + entry.name.slice(5) + '"/>';
     return id;
   }
-  finish() {
+  finish(records: OmiBibliographicRecord[]) {
+    // Rebuild only cited source records. Never copy arbitrary custom XML.
+    const sources: string[] = [];
+    for (const record of records) {
+      const tag = record.identifiers?.find(item => item.scheme === 'word-source-tag')?.value;
+      if (!tag || !this.cited.delete(tag)) continue;
+      const field = (name: string, value?: string) => value ? '<b:' + name + '>' + xml(value) + '</b:' + name + '>' : '';
+      const authors = (record.contributors ?? []).filter(author => author.role === 'author').map(author =>
+        '<b:Person>' + field('Last', author.familyName || author.literalName) + field('First', author.givenName) + '</b:Person>').join('');
+      const type = record.type === 'book' ? 'Book' : record.type === 'journal-article' ? 'JournalArticle'
+        : record.type === 'book-chapter' ? 'BookSection' : 'Misc';
+      sources.push('<b:Source>' + field('Tag', tag) + field('SourceType', type)
+        + (authors ? '<b:Author><b:Author><b:NameList>' + authors + '</b:NameList></b:Author></b:Author>' : '')
+        + field('Title', record.title) + field('Year', record.issued) + field('JournalName', record.containerTitle)
+        + field('Publisher', record.publisher) + field('City', record.place) + field('Volume', record.volume)
+        + field('Issue', record.issue) + field('Pages', record.pages)
+        + field('StandardNumber', record.identifiers.find(item => item.scheme === 'isbn')?.value) + '</b:Source>');
+    }
+    if (sources.length) {
+      const ns = 'http://schemas.openxmlformats.org/officeDocument/2006/bibliography';
+      const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+      this.parts.push(textZipEntry('customXml/item1.xml', '<b:Sources xmlns:b="' + ns + '">' + sources.join('') + '</b:Sources>'),
+        textZipEntry('customXml/itemProps1.xml', '<ds:datastoreItem xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"'
+          + ' ds:itemID="{61580FD7-56AC-4B44-8F8A-063E76A38364}"><ds:schemaRefs><ds:schemaRef ds:uri="' + ns + '"/></ds:schemaRefs></ds:datastoreItem>'),
+        textZipEntry('customXml/_rels/item1.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+          + '<Relationship Id="rId1" Type="' + rel + 'customXmlProps" Target="itemProps1.xml"/></Relationships>'));
+      this.types += '<Override PartName="/customXml/itemProps1.xml" ContentType="' + typePrefix + 'customXmlProperties+xml"/>';
+      this.rels += '<Relationship Id="rIdCellSources" Type="' + rel + 'customXml" Target="../customXml/item1.xml"/>';
+    }
     if (this.comments.length) this.part(textZipEntry('word/comments.xml', '<w:comments xmlns:w="' + w + '">'
       + this.comments.join('') + '</w:comments>'), 'comments', 'wordprocessingml.comments+xml');
     return { entries: this.parts, types: this.types, rels: this.rels };
@@ -184,6 +213,9 @@ export class WordCellWriter {
         case 'field': {
           let code = cellFieldCode(item.code);
           if (!code) break;
+          if (/^CITATION /i.test(code)) {
+            for (const match of code.matchAll(/(?:^CITATION| \\m) "?([\p{L}\p{N}_.:-]+)/giu)) this.cited.add(match[1]);
+          }
           const ref = cellReference(code);
           if (ref) code = ref.kind + ' ' + this.bookmarks.cellTarget(ref.name) + (ref.switches ?? '');
           wrap('<w:fldSimple w:instr=" ' + xml(code) + ' " w:dirty="true">', '</w:fldSimple>');

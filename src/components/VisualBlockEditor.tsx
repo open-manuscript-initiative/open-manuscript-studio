@@ -1,3 +1,5 @@
+import { WordCellPreview } from './WordCellPreview';
+import { changeCellChoice } from '../model/wordCellContent';
 import { EditorContent, useEditor, useEditorState, type JSONContent } from '@tiptap/react';
 import { generateHTML, Node as TiptapNode } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
@@ -628,6 +630,8 @@ function EditableGrid({
                         onFocus={() => { if (!previewOnly && !rangeEnd) setSelection({ row: rowIndex, column: columnIndex }); }}
                         onClick={(event) => { if (!previewOnly && !(event.target as HTMLElement).closest('[role="separator"]')) selectCell(rowIndex,columnIndex); }}
                       >
+                        {data.kind === 'table' && data.wordCells && <WordCellPreview cells={data.wordCells}
+                          address={rowIndex + ':' + columnIndex} text={cell} empty={copy.emptyChart} />}
                         {richHtml!==undefined ? <div className="omi-table-cell-text omi-table-rich-preview" dir={format.textDirection} data-text-rotation={format.textRotation} style={{...tableCellTextStyle(format.textRotation),textAlign:format.horizontalAlign??'start'}} dangerouslySetInnerHTML={{__html:richHtml}}/> : showText ? (
                           <span className="omi-table-cell-text" dir={format.textDirection} data-text-rotation={format.textRotation} style={{...tableCellTextStyle(format.textRotation),...(format.horizontalAlign?{textAlign:format.horizontalAlign,...(format.textRotation===0?{width:'100%'}:{})}:{})}}>{cell || '\u00a0'}</span>
                         ) : <textarea
@@ -841,6 +845,34 @@ function EditableGrid({
           {multi?<TableRangeTypographyPanel key={start.row+':'+start.column+':'+boundedEnd?.row+':'+boundedEnd?.column} table={data} start={start} end={boundedEnd??start} onChange={onChange}/>:null}
           {!multi?<details open>
             <summary>{copy.editCellText}</summary>
+            {selectedDoc?.content?.map((paragraph, pi) => {
+              const address = selectedRow + ':' + selectedColumn;
+              const path = address + '/' + pi;
+              const source = data.wordCells?.[path];
+              if (!source || paragraph.type !== 'paragraph' || paragraph.content?.some(n => n.type !== 'text')
+                  || (paragraph.content ?? []).map(n => n.text).join('') !== source.text) return null;
+              return source.features.map((item, i) => {
+                if (item.kind !== 'control') return null;
+                const change = (label: string) => {
+                  const changed = changeCellChoice(source, paragraph, i, label);
+                  if (!changed) return;
+                  const doc = { ...selectedDoc, content: selectedDoc.content?.map((n, k) => k === pi ? changed.paragraph : n) };
+                  const nextCells = updateTableCell(cells, selectedRow, selectedColumn, tableCellPlainText(doc));
+                  const content = { ...pruneTableCellContent(nextCells, data.cellContent), [address]: JSON.stringify(doc) };
+                  onChange(inherit({ ...data, cells: nextCells, cellContent: content, wordCells: { ...data.wordCells, [path]: changed.source } }));
+                };
+                const label = item.control.title || item.control.tag || copy.cell;
+                if (item.control.type === 'checkbox') return <label key={i}><input type="checkbox" checked={!!item.control.checked}
+                  onChange={event => change(event.target.checked ? '☒' : '☐')} /> {label}</label>;
+                if (!item.control.choices?.length) return null;
+                const current = source.text.slice(item.start, item.end);
+                const choices = item.control.choices.map(option => option.label || option.value);
+                return <label key={i}>{label} <select value={current} onChange={event => change(event.target.value)}>
+                  {!choices.includes(current) && <option value={current}>{current}</option>}
+                  {choices.map((value, k) => <option key={k} value={value}>{value}</option>)}
+                </select></label>;
+              });
+            })}
             <RichCellEditor depth={depth} blockId={blockId} key={selectedRow+':'+selectedColumn} doc={selectedDoc??plainTableCellDocument(cells[selectedRow]?.[selectedColumn]??'')} label={copy.editCellText} onChange={(doc,insertion,citation)=>{
               const nextCells=updateTableCell(cells,selectedRow,selectedColumn,tableCellPlainText(doc));
               const content=pruneTableCellContent(nextCells,data.cellContent);

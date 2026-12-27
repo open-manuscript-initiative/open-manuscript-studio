@@ -239,10 +239,11 @@ export async function parseDocxManuscript(
   const commentImporter = new WordCommentImporter(comments);
   const reviewChanges: OmiProofingChange[]=[];
   let retainedRevisionCount=0;
-  if (descendantsByLocalName(body, 'txbxContent').length > 0) {
+  const bodyOnly = outsideWordTables(drawings.xml);
+  if (/<w:txbxContent\b/i.test(bodyOnly)) {
     warnings.push(warning('text-boxes-flattened'));
   }
-  if (/<w:sdt\b/i.test(outsideWordTables(drawings.xml))) {
+  if (/<w:sdt\b/i.test(bodyOnly)) {
     warnings.push(warning('content-controls-flattened'));
   }
 
@@ -1630,10 +1631,11 @@ export async function createMonographTableReader(
     const table = parseXml(root + xml + '</w:document>').getElementsByTagName('w:tbl')[0];
     if (!table) throw new Error('Invalid Word table fragment.');
     const tableParagraphs = new Map<Element, TableParagraphTarget>();
+    const sourceParagraphs = Array.from(table.getElementsByTagName('w:p'));
     const block = await importWordTableBlock(table, numbering, relationships, {
       ...shared, tableParagraphs, bibliographyByTag, citations, citationClusters,
     }, styles, provenance, services);
-    Array.from(table.getElementsByTagName('w:p')).forEach((paragraph, index) => {
+    sourceParagraphs.forEach((paragraph, index) => {
       const target = tableParagraphs.get(paragraph);
       if (target) locations.set(first + index, target);
     });

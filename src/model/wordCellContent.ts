@@ -28,7 +28,7 @@ export type CellFeature = { start: number; end: number } & (
   | { kind: 'field'; code: string }
   | { kind: 'review'; id: string }
 );
-export interface WordCellParagraph { text: string; features: CellFeature[] }
+export interface WordCellParagraph { originalPath?: string; text: string; features: CellFeature[] }
 export type WordCells = Record<string, WordCellParagraph>;
 export type WordCellChange = 'ins' | 'del' | 'moveFrom' | 'moveTo' | 'rPrChange';
 
@@ -46,7 +46,7 @@ export function validCellPath(value: string) {
   return /^(?:\d{1,5}:\d{1,5}\/\d{1,5}\/){0,8}\d{1,5}:\d{1,5}\/\d{1,5}$/.test(value);
 }
 export function cellReference(value: string) {
-  const match = /^(REF|PAGEREF|NOTEREF)\s+"?([A-Za-z_][A-Za-z_0-9]{0,39})"?((?:\s+\\[hfpnrwt])*)$/i.exec(value);
+  const match = /^(REF|PAGEREF|NOTEREF)\s+"?([A-Za-z_][A-Za-z_0-9]{0,39})"?((?:\s+\\(?:[hfpnrwt]|[*] (?:MERGEFORMAT|CHARFORMAT)))*)$/i.exec(value);
   return match && isWordBookmarkName(match[2]) ? { kind: match[1]!.toUpperCase(), name: match[2], switches: match[3] } : undefined;
 }
 
@@ -85,4 +85,80 @@ export function currentCellFeatures(source: WordCellParagraph, text: string): Ce
     result.push({ ...feature, start, end });
   }
   return result;
+}
+
+/** Change a choice without destroying text styles or moving adjacent fields.
+ * Work on a copy. A stale selection or a non-text atom requires a fresh edit. */
+export function changeCellChoice(source: WordCellParagraph, paragraph: import('./noteRichText').NoteJsonNode,
+  index: number, label: string) {
+  const item = source.features[index];
+  if (item?.kind !== 'control' || paragraph.type !== 'paragraph' || !label || label.length > 256) return;
+  const control = item.control;
+  if (control.type === 'checkbox' ? !['☒', '☐'].includes(label)
+    : !control.choices?.some(choice => (choice.label || choice.value) === label)) return;
+  const nodes = paragraph.content ?? [];
+  if (nodes.some(n => n.type !== 'text') || nodes.map(n => n.text).join('') !== source.text) return;
+  const { start, end } = item;
+  const delta = label.length - (end - start);
+  const features: CellFeature[] = [];
+  for (const other of source.features) {
+    if (other === item) {
+      features.push({ ...item, end: end + delta, control: control.type === 'checkbox' ? { ...control, checked: label === '☒' } : control });
+    } else if (other.end <= start) features.push(other);
+    else if (other.start >= end) features.push({ ...other, start: other.start + delta, end: other.end + delta });
+    else if (other.start <= start && other.end >= end && (other.kind === 'bookmark' || other.kind === 'review' || other.kind === 'link'))
+      features.push({ ...other, end: other.end + delta });
+    else return;
+  }
+  let offset = 0, inserted = false;
+  const content = nodes.flatMap(node => {
+    const value = node.text ?? '', from = offset;
+    offset += value.length;
+    if (offset <= start || from >= end && (inserted || from > start)) return [node];
+    const text = value.slice(0, Math.max(0, start - from)) + (inserted ? '' : label) + value.slice(Math.max(0, end - from));
+    inserted = true;
+    return text ? [{ ...node, text }] : [];
+  });
+  if (!inserted) content.push({ type: 'text', text: label });
+  return { paragraph: { ...paragraph, content }, source: { ...source, text: source.text.slice(0, start) + label + source.text.slice(end), features } };
+}
+
+export function validWordCells(value: unknown): value is WordCells {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const string = (s: unknown): s is string => typeof s === 'string';
+  const picture = (s: unknown) => string(s) && s.length <= 24 * 1024 * 1024 && /^data:image\/(?:jpeg|png|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(s);
+  for (const [path, p] of Object.entries(value as WordCells)) {
+    if (!validCellPath(path) || !string(p?.text) || (p.originalPath !== undefined && (!string(p.originalPath) || !validCellPath(p.originalPath))) || !Array.isArray(p.features)
+        || p.features.length > 32768 || currentCellFeatures(p, p.text).length !== p.features.length) return false;
+    for (const f of p.features) {
+      switch (f.kind) {
+        case 'bookmark': case 'review': if (!string(f.id)) return false; break;
+        case 'link': if (!isWordBookmarkName(f.name)) return false; break;
+        case 'field': if (!cellFieldCode(f.code)) return false; break;
+        case 'picture': if (!picture(f.src) || !string(f.alt)) return false; break;
+        case 'embedding': if (!string(f.id) || (f.preview !== undefined && !picture(f.preview))) return false; break;
+        case 'shape': if (!string(f.label) || !string(f.shape)) return false; break;
+        case 'math': if (!string(f.omml) || f.omml.length > 131072) return false; break;
+        case 'chart': {
+          const chart = f.chart;
+          if (!['barChart', 'lineChart', 'scatterChart', 'pieChart', 'areaChart'].includes(chart?.type)
+            || !Array.isArray(chart.series) || !chart.series.length || chart.series.length > 64
+            || !chart.series.every(s => string(s?.name) && Array.isArray(s.labels) && s.labels.length <= 4096 && s.labels.every(string)
+              && Array.isArray(s.values) && s.values.length > 0 && s.values.length <= 4096 && s.values.every(Number.isFinite))) return false;
+          break;
+        }
+        case 'control': {
+          const c = f.control;
+          if (!['text','rich','date','dropDownList','comboBox','checkbox'].includes(c?.type)
+              || (c.title !== undefined && !string(c.title)) || (c.tag !== undefined && !string(c.tag))
+              || (c.checked !== undefined && typeof c.checked !== 'boolean')
+              || (c.choices !== undefined && (!Array.isArray(c.choices) || c.choices.length > 256
+                || !c.choices.every(choice => string(choice?.value) && string(choice.label))))) return false;
+          break;
+        }
+        default: return false;
+      }
+    }
+  }
+  return true;
 }

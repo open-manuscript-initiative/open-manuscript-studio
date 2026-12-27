@@ -1,3 +1,4 @@
+import { isWordBookmarkName } from '../model/namedAnchors';
 import { cellFieldCode, type CellFeature, type WordCells, type WordCellControl, type WordCellChange } from '../model/wordCellContent';
 import type { OmiAnnotation } from '../types/omi';
 import type { WordCommentImporter } from './docxReviewImport';
@@ -51,7 +52,7 @@ export async function prepareWordCells(table: Element, blockId: string, services
   // inline parser runs. Never append a second picture after the table.
   for (const el of descendants(table, '*').filter(e => ['drawing', 'pict', 'object', 'oMath'].includes(e.localName))) {
 
-    // xmldom supports parentNode even when parentElement is absent.
+    // Ignore artwork hidden inside removed runs or an outer drawing.
     const parent = el.parentNode as Element | null;
     if (!parent) continue;
     let owner: Element | null = parent;
@@ -83,6 +84,11 @@ export async function prepareWordCells(table: Element, blockId: string, services
         targetRange: { from: start, to: text.length }, ...extra });
     };
     const field = (code: string, start: number) => {
+      const local = /^\s*HYPERLINK\s+\\l\s+"?([A-Za-z_][A-Za-z_0-9]{0,39})"?\s*$/i.exec(code);
+      if (local && isWordBookmarkName(local[1])) {
+        features.push({ kind: 'link', name: local[1], start, end: text.length });
+        return;
+      }
       const safe = cellFieldCode(code);
       if (safe) features.push({ kind: 'field', code: safe, start, end: text.length });
       else if (/^\s*(?:REF|PAGEREF|NOTEREF|TOC|INDEX|CITATION|SEQ)\b/i.test(code)) services.warn('word-cell-field-text');
@@ -136,7 +142,7 @@ export async function prepareWordCells(table: Element, blockId: string, services
       const end = text.length;
       if (name === 'fldSimple') field(attr(el, 'instr'), start);
       if (name === 'sdt') features.push({ kind: 'control', control: control(el), start, end });
-      if (name === 'hyperlink' && attr(el, 'anchor')) features.push({ kind: 'link', name: attr(el, 'anchor'), start, end });
+      if (name === 'hyperlink' && isWordBookmarkName(attr(el, 'anchor'))) features.push({ kind: 'link', name: attr(el, 'anchor'), start, end });
       const change = name === 'r' ? child(child(el, 'rPr'), 'rPrChange') : undefined;
       if (removed || name === 'moveTo' || name === 'ins' || change) {
         const kind = (change ? 'rPrChange' : name) as WordCellChange;

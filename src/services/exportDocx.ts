@@ -68,7 +68,7 @@ export interface DocxExportResult {
  */
 export function buildDocxExport(manuscript: OmiManuscript, options: WordCellOptions & { svgFallbacks?: ReadonlyMap<string, Uint8Array> } = {}): DocxExportResult {
   const review = manuscript.annotations;
-  manuscript = publicPublicationManuscript(manuscript, { preserveHiddenText: true });
+  manuscript = publicPublicationManuscript(manuscript, { preserveHiddenText: true, preserveWordCells: true });
   const profile = resolvePublicationProfile(manuscript);
   const context = buildPublicationRenderingContext(manuscript, profile);
   const metadataConversion = officeMetadataConversion(manuscript, context);
@@ -247,7 +247,7 @@ export function buildDocxExport(manuscript: OmiManuscript, options: WordCellOpti
             const entries = pending.get(path);
             pending.delete(path);
             const source = wordCells?.[path];
-            return source ? { ...fields, entries: entries ?? [], cell: (text: string) => cellWriter.events(source, text, block.id, path) }
+            return source ? { ...fields, entries: entries ?? [], cell: (text: string) => cellWriter.events(source, text, block.id, source.originalPath ?? path) }
               : entries && { ...fields, entries };
           };
           body.push(wordTable(block.visual, warnings, numbering, sourceStyles,resolveNote,9026,documentLinks,takeFields));
@@ -363,7 +363,7 @@ ${characterStylesXml()}${sourceStyles.xml()}
   // Render note parts first so their own relationship registries are complete.
   const footnoteXml=footnotes.length?renderWordNotes('footnote',footnotes,continueFootnotes,footnoteLinks,indexTypes,warnings):undefined;
   const endnoteXml=endnotes.length?renderWordNotes('endnote',endnotes,true,endnoteLinks,indexTypes,warnings):undefined;
-  const cellParts = cellWriter.finish();
+  const cellParts = cellWriter.finish(manuscript.bibliographicRecords ?? []);
   const entries = [
     textZipEntry('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>${numbering.size ? '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' : ''}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${footnotes.length ? '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>' : ''}${endnotes.length ? '<Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>' : ''}${runningParts.contentTypes()}${images.contentTypes()}${cellParts.types}</Types>`),
     textZipEntry('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`),
@@ -573,7 +573,9 @@ class WordBookmarkRegistry {
           allowed.add(block.id);
           const text = simpleBookmarkParagraphText(block.content);
           if (text !== undefined) blockText.set(block.id, text);
-        } else if (block.visual.kind === 'table' && block.visual.wordCells) tables.set(block.id, block.visual.wordCells);
+        } else if (block.visual.kind === 'table' && block.visual.wordCells) {
+          tables.set(block.id, Object.fromEntries(Object.entries(block.visual.wordCells).map(([path, p]) => [p.originalPath ?? path, p])));
+        }
         visit(section.children);
       }
     };

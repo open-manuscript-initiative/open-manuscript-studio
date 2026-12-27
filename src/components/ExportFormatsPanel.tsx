@@ -80,6 +80,18 @@ export function ExportFormatsPanel() {
   const [pdfContentMode, setPdfContentMode] = useState<PdfContentMode>('publication');
   const [pdfMode, setPdfMode] = useState<PdfExportMode>('print');
   const [htmlPackaging, setHtmlPackaging] = useState<HtmlExportPackaging>('standalone');
+  const cellReview = useStudioStore(s => s.manuscript.annotations.some(a => a.wordCellPath && (a.type === 'comment' || a.wordCellChange)));
+  const cellObjects = useStudioStore(s => s.manuscript.annotations.some(a => !!a.wordCellAttachment));
+  const [cellCopy, setCellCopy] = useState<{ id?: string; includeCellReview?: boolean; includeCellObjects?: boolean }>({});
+  const manuscriptId = useStudioStore(s => s.manuscript.id);
+  const cellCopyText = locale.startsWith('hu')
+    ? ['Szerkesztői Word-példány', 'A táblázatcellák megjegyzései és változáskövetése, a törölt szöveggel együtt',
+      'Eredeti beágyazott Excel- és OLE-fájlok a cellákban', 'Ezek bizalmas adatokat tartalmazhatnak. Beágyazott fájlt csak megbízható forrásból nyiss meg.']
+    : locale.startsWith('de')
+      ? ['Word-Redaktionskopie', 'Kommentare und Änderungen in Tabellenzellen einschließlich gelöschter Texte',
+        'Eingebettete Excel- und OLE-Dateien aus Tabellenzellen', 'Diese Inhalte können vertraulich sein. Öffnen Sie eingebettete Dateien nur aus vertrauenswürdigen Quellen.']
+      : ['Editorial Word copy', 'Cell comments and tracked changes including deleted text',
+        'Original Excel and OLE attachments in cells', 'These may contain private data. Only open embedded files from trusted sources.'];
   const [validateEpub, setValidateEpub] = useState(false);
   const epubCheckCopy = locale.split('-')[0] === 'hu'
     ? { label: 'Helyi EPUBCheck-ellenőrzés exportálás előtt', passed: 'Helyi EPUBCheck 5.3.0: sikeres.', failed: 'A helyi EPUBCheck hibát vagy figyelmeztetést talált.', hint: 'Párosított munkaállomást, Java és EPUBCheck 5.3.0 telepítését igényli. Nem helyettesíti a publikálás független ellenőrzését.' }
@@ -128,6 +140,7 @@ export function ExportFormatsPanel() {
   const run = async (id: Exclude<ExportId, 'custom'>): Promise<void> => {
     if (!isStudioExportAvailable(id, mobile)) return;
     if (id !== 'omi' && !await beforePublication(locale, false, id, true)) return;
+    if (id === 'docx') setCellCopy({});
     const generation = ++exportGeneration.current;
     setError('');
     setNotice('');
@@ -199,7 +212,10 @@ export function ExportFormatsPanel() {
         return;
       }
       if (isDirectExportFormat(id)) {
-        const result = await buildRegisteredExport(id, manuscript);
+        const result = id === 'docx' && cellCopy.id === manuscript.id
+          ? await buildRegisteredExport(id, manuscript, { includeCellReview: cellReview && cellCopy.includeCellReview,
+              includeCellObjects: cellObjects && cellCopy.includeCellObjects })
+          : await buildRegisteredExport(id, manuscript);
         recordAdapterDiagnostics(result);
         if (id === 'epub' && validateEpub) {
           const receipt = await validateEpubLocally(result.blob);
@@ -312,7 +328,7 @@ export function ExportFormatsPanel() {
     <section className="studio-export-formats" aria-labelledby="studio-export-formats-title" aria-busy={busy !== null}>
       <div className="studio-settings-card-header"><div><h4 id="studio-export-formats-title">{copy.title}</h4><p>{copy.description}</p></div></div>
       <div className="studio-manuscript-fields">
-        <label><span>{copy.format}</span><select value={selectedId} disabled={busy !== null} onChange={(event) => { ++exportGeneration.current; setSelectedId(event.target.value as ExportId | ''); setError(''); setNotice(''); setWebDownload(null); }}>
+        <label><span>{copy.format}</span><select value={selectedId} disabled={busy !== null} onChange={(event) => { ++exportGeneration.current; setCellCopy({}); setSelectedId(event.target.value as ExportId | ''); setError(''); setNotice(''); setWebDownload(null); }}>
           <option value="">{copy.chooseFormat}</option>
           <optgroup label={copy.portable}>{visibleFormats.filter((format) => format.group === 'portable').map((format) => <option value={format.id} key={format.id}>{format.label} ({format.extension})</option>)}</optgroup>
           <optgroup label={copy.publication}>{visibleFormats.filter((format) => format.group === 'publication').map((format) => <option value={format.id} key={format.id}>{format.label} ({format.extension})</option>)}</optgroup>
@@ -322,6 +338,18 @@ export function ExportFormatsPanel() {
         {selectedId === 'html' ? <label><span>{copy.htmlPackaging}</span><select value={htmlPackaging} disabled={busy !== null} onChange={(event) => { ++exportGeneration.current; setHtmlPackaging(event.target.value as HtmlExportPackaging); setWebDownload(null); }}><option value="standalone">{copy.htmlStandalone}</option><option value="package">{copy.htmlPackage}</option></select></label> : null}
       </div>
       {selectedFormat ? <div className="studio-settings-hint"><strong>{selectedFormat.label}</strong><p>{selectedFormat.description}</p></div> : null}
+      {selectedId === 'docx' && (cellReview || cellObjects) && <fieldset className="studio-settings-hint">
+        <legend>{cellCopyText[0]}</legend>
+        {cellReview && <label><input type="checkbox" disabled={busy !== null}
+          checked={cellCopy.id === manuscriptId && !!cellCopy.includeCellReview}
+          onChange={event => setCellCopy({ ...(cellCopy.id === manuscriptId ? cellCopy : {}), id: manuscriptId, includeCellReview: event.target.checked })} />
+          {cellCopyText[1]}</label>}
+        {cellObjects && <label><input type="checkbox" disabled={busy !== null}
+          checked={cellCopy.id === manuscriptId && !!cellCopy.includeCellObjects}
+          onChange={event => setCellCopy({ ...(cellCopy.id === manuscriptId ? cellCopy : {}), id: manuscriptId, includeCellObjects: event.target.checked })} />
+          {cellCopyText[2]}</label>}
+        <p>{cellCopyText[3]}</p>
+      </fieldset>}
       {selectedId === 'epub' && <div className="studio-settings-hint">
         <label><input type="checkbox" checked={validateEpub} disabled={busy !== null}
           onChange={event => { ++exportGeneration.current; setValidateEpub(event.target.checked); setWebDownload(null); }} />

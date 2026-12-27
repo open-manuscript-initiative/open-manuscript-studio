@@ -573,7 +573,8 @@ export function reorderTableAxis(table:OmiTableBlockData,axis:TableReorderAxis,i
     ...(table.wordCells ? { wordCells: Object.fromEntries(Object.entries(table.wordCells).map(([path, value]) => {
       const [address, ...rest] = path.split('/');
       const [row, column] = address!.split(':').map(Number);
-      return [[rowAt(row!) + ':' + colAt(column!), ...rest].join('/'), value];
+      const key = [rowAt(row!) + ':' + colAt(column!), ...rest].join('/');
+      return [key, { ...value, originalPath: value.originalPath ?? path }];
     })) } : {}),
     ...(table.cellMerges?{cellMerges:merges}:{}),
     ...(axis==='row'&&table.rowHeights?{rowHeights:remapRows(table.rowHeights)}:{}),

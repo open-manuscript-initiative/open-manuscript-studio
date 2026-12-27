@@ -94,6 +94,9 @@ export async function prepareWordDrawings(
   // native SVG extension after local-resource and static-SVG admission, so a
   // Studio -> Word -> Studio round trip does not flatten editable artwork.
   for (const vector of elements(doc, SVG, 'svgBlip')) {
+    // Cell media is handled by the table reader. Keep its PNG fallback
+    // and avoid moving an anchored shape into a body-level text box.
+    if (ancestor(vector, W, ['tc'])) continue;
     const blip = ancestor(vector, A, ['blip']);
     const container = blip ? ancestor(blip, WP, ['inline', 'anchor']) : undefined;
     const relation = relationships.get(vector.getAttributeNS(R, 'embed') ?? '');
@@ -120,7 +123,7 @@ export async function prepareWordDrawings(
   const anchors = [
     ...elements(doc, WP, "anchor"),
     ...elements(doc, WP, "inline"),
-  ].filter((anchor) => elements(anchor, W, "txbxContent").length);
+  ].filter((anchor) => !ancestor(anchor, W, ["tc"]) && elements(anchor, W, "txbxContent").length);
   if (!anchors.length && !elements(doc, A, "srcRect").length)
     return { xml: serialize(doc), images, warnings };
 
@@ -160,7 +163,7 @@ export async function prepareWordDrawings(
   for (const blip of elements(doc, A, "blip")) {
     const container = ancestor(blip, WP, ["inline", "anchor"]);
     const paragraph = ancestor(blip, W, ["p"]);
-    if (!container || !paragraph || ancestor(blip, W, ["txbxContent"]))
+    if (!container || !paragraph || ancestor(blip, W, ["txbxContent", "tc"]))
       continue;
     const extent = child(container, WP, "extent");
     const width = number(extent, "cx") / EMU;
@@ -442,6 +445,7 @@ function normalizeVmlTextBoxes(doc: Document): Map<Element,WordTextBoxLink> {
       : 0;
   }
   for (const shape of elements(doc, V, "shape")) {
+    if (ancestor(shape, W, ["tc"])) continue;
     const textbox = elements(shape, V, "textbox")[0];
     const content = textbox && elements(textbox, W, "txbxContent")[0];
     if (!content || !shape.parentNode) continue;

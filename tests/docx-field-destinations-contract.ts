@@ -1,3 +1,6 @@
+import { reorderTableAxis } from '../src/model/tableLayout.ts';
+import { changeCellChoice, currentCellFeatures } from '../src/model/wordCellContent.ts';
+import { publicPublicationManuscript } from '../src/model/publicationAnnotations.ts';
 import { buildCaptionListEntries } from '../src/model/generatedLists.ts';
 import { buildDocxImportManuscript } from '../src/app/docxImportActions.ts';
 // Synthetic release checks. Keep Word field destinations across two OMI reopens.
@@ -360,11 +363,100 @@ export function registerWordFieldDestinations(
       assert.doesNotMatch(doc, /OLEObject/);
       const copy = readZipParts(buildDocxExport(reopened, { includeCellObjects: true }).bytes);
       assert.equal((copy.get('word/document.xml')!.toString().match(/<o:OLEObject /g) ?? []).length, 2);
+      const second = await parseDocxForStudio(new File([new Uint8Array(buildDocxExport(reopened, { includeCellObjects: true }).bytes)], 'again.docx'));
+      assert.equal(second.stats.tables, 1);
+      assert.equal(second.annotations.filter(a => a.wordCellAttachment).length, 2);
+      const tableBlock = second.sections.flatMap(s => s.blocks).find(b => b.visual?.kind === 'table')!.visual;
+      assert.ok(tableBlock?.kind === 'table');
+      assert.deepEqual(tableBlock.wordCells?.['1:0/0']?.features.map(f => f.kind), ['picture', 'shape', 'chart', 'embedding', 'embedding']);
       for (const [ext, payload] of [['.xlsx', workbook], ['.bin', ole]] as const) {
         assert.deepEqual([...copy].find(([name]) => name.endsWith(ext))?.[1], Buffer.from(payload));
       }
     });
   }
+
+  test('cell dropdown edits retain styles and move the adjacent SEQ without accepting an unknown choice', async () => {
+    const control = '<w:sdt><w:sdtPr><w:dropDownList><w:listItem w:displayText="A" w:value="1"/>'
+      + '<w:listItem w:displayText="Long" w:value="2"/></w:dropDownList></w:sdtPr><w:sdtContent>'
+      + '<w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r></w:sdtContent></w:sdt>';
+    const { visual, reopened } = await reopenedCell(makeDocx(table(control + simple('SEQ Fig', '4'))), 4);
+    const p = visual.wordCells!['1:0/0']!;
+    const doc = JSON.parse(visual.cellContent!['1:0']!);
+    assert.equal(changeCellChoice(p, doc.content[0], 0, 'Unknown'), undefined);
+    const updated = changeCellChoice(p, doc.content[0], 0, 'Long')!;
+    assert.equal(updated.source.text, 'Long4');
+    assert.equal(updated.source.features[1]?.start, 4);
+    assert.deepEqual(updated.paragraph.content[0]?.marks, doc.content[0].content[0].marks);
+    doc.content[0] = updated.paragraph;
+    visual.cellContent!['1:0'] = JSON.stringify(doc);
+    visual.cells[1]![0] = updated.source.text;
+    visual.wordCells!['1:0/0'] = updated.source;
+    const xml = readZipParts(buildDocxExport(reopened).bytes).get('word/document.xml')!.toString();
+    assert.match(xml, /<w:sdtContent>.*>Long<\/w:t>.*<\/w:sdt>.*SEQ Fig.*>4<\/w:t>/);
+  });
+
+  test('untrusted cell instructions, external objects and changed field results cannot overwrite text or fetch data', async () => {
+    const linked = '<w:r><w:object xmlns:o="urn:schemas-microsoft-com:office:office">'
+      + '<o:OLEObject Type="Link" ProgID="Package" r:id="outer"/></w:object></w:r>';
+    const { visual, reopened, doc, parts } = await reopenedCell(makeDocx(table(simple('SEQ Fig', '1') + linked), {
+      relationships: '<Relationship Id="outer" TargetMode="External" Target="https://example.invalid/object.bin" Type="oleObject"/>',
+    }), 4);
+    assert.doesNotMatch(doc + parts.get('word/_rels/document.xml.rels')!.toString(), /example.invalid|OLEObject/);
+    const p = visual.wordCells!['1:0/0']!;
+    assert.deepEqual(currentCellFeatures(p, '12 1'), []);
+    visual.cells[1]![0] = 'Changed';
+    const changed = buildDocxExport(reopened);
+    assert.match(readZipParts(changed.bytes).get('word/document.xml')!.toString(), /Changed/);
+    assert.doesNotMatch(readZipParts(changed.bytes).get('word/document.xml')!.toString(), /SEQ Fig/);
+    assert.ok(changed.warnings.some(w => w.includes('Stale Word cell')));
+    p.features.push({ kind: 'field', code: 'INCLUDETEXT "https://example.invalid/"', start: 0, end: 1 });
+    assert.throws(() => serializeOmiJson(reopened), /invalid Word cell data/);
+    assert.doesNotMatch(readZipParts(buildDocxExport(reopened).bytes).get('word/document.xml')!.toString(), /INCLUDETEXT/);
+    assert.ok(!JSON.stringify(publicPublicationManuscript(reopened).sections).includes('wordCells'));
+  });
+
+  test('Word form controls survive block-level wrapping, dates, check boxes and combo boxes', async () => {
+    const sdt = (props: string, value: string) => '<w:sdt><w:sdtPr>' + props + '</w:sdtPr><w:sdtContent>'
+      + value + '</w:sdtContent></w:sdt>';
+    const body = '<w:tbl><w:tr>' + cell(text('A')) + cell(text('B')) + '</w:tr><w:tr><w:tc>'
+      + sdt('<w:text/>', paragraph(text('Input')))
+      + paragraph(sdt('<w:date/>', text('2026-03-04')) + sdt('<w:comboBox><w:listItem w:displayText="Any" w:value="a"/></w:comboBox>', text('Any'))
+        + sdt('<w14:checkbox xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w14:checked w14:val="1"/></w14:checkbox>', text('☒')))
+      + '</w:tc>' + cell(text('B')) + '</w:tr></w:tbl>';
+    const { cellXml } = await reopenedCell(makeDocx(body), 4);
+    assert.equal((cellXml.match(/<w:sdt>/g) ?? []).length, 4);
+    for (const token of ['<w:date', '<w:text', '<w:comboBox', '<w14:checked w14:val="1"', '>Input<']) assert.ok(cellXml.includes(token), token);
+  });
+
+  test('a cell CITATION keeps the matching Word bibliography source without private extra data', async () => {
+    const source = '<b:Sources xmlns:b="http://schemas.openxmlformats.org/officeDocument/2006/bibliography"><b:Source>'
+      + '<b:Tag>Ref1</b:Tag><b:SourceType>Book</b:SourceType><b:Title>Collected papers</b:Title><b:Year>2025</b:Year>'
+      + '<b:Comments>private-text</b:Comments></b:Source></b:Sources>';
+    const { parts, reopened, output, cellXml } = await reopenedCell(makeDocx(table(simple('CITATION Ref1 \\l 1033', '(2025)')), {
+      entries: [{ name: 'customXml/item1.xml', bytes: bytes(source) }],
+    }), 4);
+    assert.equal(reopened.citations?.length, 1);
+    assert.match(cellXml, /CITATION Ref1/);
+    const saved = parts.get('customXml/item1.xml')!.toString();
+    assert.match(saved, /Collected papers/);
+    assert.doesNotMatch(saved, /private-text/);
+    const plan = await parseDocxForStudio(new File([new Uint8Array(output.bytes)], 'again.docx'));
+    assert.equal(plan.citations.length, 1);
+    assert.equal(plan.bibliographicRecords[0]?.title, 'Collected papers');
+  });
+
+  test('reordering a column keeps bookmarks and internal HYPERLINK fields in their destination cell', async () => {
+    const content = '<w:bookmarkStart w:id="4" w:name="Moved"/>' + text('Here') + '<w:bookmarkEnd w:id="4"/>'
+      + simple('HYPERLINK \\l &quot;Moved&quot;', 'link');
+    const { visual, reopened } = await reopenedCell(makeDocx(table(content)), 4);
+    const moved = reorderTableAxis(visual, 'column', 0, 1);
+    assert.ok(moved);
+    Object.assign(visual, moved.table);
+    const xml = readZipParts(buildDocxExport(reopened).bytes).get('word/document.xml')!.toString();
+    const cell = new XmlDomParser().parseFromString(xml, 'application/xml').getElementsByTagName('w:tc').item(3)!;
+    assert.equal(cell.getElementsByTagName('w:bookmarkStart').item(0)?.getAttribute('w:name'), 'Moved');
+    assert.equal(cell.getElementsByTagName('w:hyperlink').item(0)?.getAttribute('w:anchor'), 'Moved');
+  });
 
   test('a monograph retains bookmarks in their original cells without flattening any table', async () => {
     const bookmarked = '<w:bookmarkStart w:id="9" w:name="Inner"/>' + text('Cell text') + '<w:bookmarkEnd w:id="9"/>';
