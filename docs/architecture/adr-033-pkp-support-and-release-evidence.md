@@ -21,7 +21,7 @@ Making all OMP jobs optional would weaken the already declared cross-version reg
 
 Each of `ojs-3.5.0-4`, `ojs-3.5.0-5`, `ojs-3.5.0-6` and `ojs-3.5.0-7` requires separate acceptance. The receipt retains the existing v1 envelope and now requires exactly **15** manual gates. New drafts leave every gate pending, including the new one. OJS -7 needs the same exact-candidate source SHA, real observation timestamp and redacted HTTPS acceptance reference as the older Stable targets; record the external plugin SHA and exercised scopes in the referenced evidence. CI success does not fill in an owner attestation.
 
-Historical 13- and 15-gate drafts/receipts retain their original bytes, timestamps, subject and installer hashes. They remain evidence of the former scope and cannot authorize the expanded scope. Generate a fresh draft for the selected candidate and actual artifact bytes; do not append a fabricated PASS or transplant an old approval. No release tag, application version bump, production PKP upgrade or RC approval is made by this repair.
+Historical 13- and 14-gate drafts/receipts retain their original bytes, timestamps, subject and installer hashes. They remain evidence of the former scope and cannot authorize the expanded scope. Generate a fresh draft for the selected candidate and actual artifact bytes; do not append a fabricated PASS or transplant an old approval. No release tag, application version bump, production PKP upgrade or RC approval is made by this repair.
 
 ## Implementation and operational evidence
 

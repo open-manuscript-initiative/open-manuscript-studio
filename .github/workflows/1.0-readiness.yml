@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       strict_release:
-        description: 'Enforce RC-specific GitHub release-blocker gate (requires separate manual hardware/owner approval)'
+        description: 'Request strict checks on other main versions (automatic for 1.0 RC/stable, no publication)'
         required: false
         default: false
         type: boolean
@@ -41,6 +41,8 @@ jobs:
   evidence:
     name: Build release evidence
     needs: release-label
+    outputs:
+      strict: ${{ steps.mode.outputs.strict }}
     if: ${{ !cancelled() && (needs.release-label.result == 'success' || github.event_name == 'pull_request') }}
     runs-on: ubuntu-22.04
     env:
@@ -51,12 +53,38 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
+
+      - name: Check pristine input and select candidate checks
+        id: mode
+        env:
+          REQUEST_STRICT: ${{ inputs.strict_release || false }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          changes="$(git status --porcelain)"
+          [[ "$actual" == "$GITHUB_SHA" && -z "$changes" ]] || {
+            echo "::error::Expected a clean checkout of the event commit."
+            exit 1
+          }
+          node --input-type=module >> "$GITHUB_OUTPUT" <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { requiresStrictReadiness } from './scripts/release-publication-policy.mjs';
+          const strict = requiresStrictReadiness({
+            version: JSON.parse(readFileSync('package.json', 'utf8')).version,
+            eventName: process.env.GITHUB_EVENT_NAME,
+            ref: process.env.GITHUB_REF,
+            requested: process.env.REQUEST_STRICT === 'true',
+          });
+          console.log('strict=' + strict);
+          JS
 
       - name: Install frontend dependencies
         run: npm ci
@@ -162,7 +190,7 @@ jobs:
           npm run release:readiness --
           --strict-local
           --github
-          ${{ inputs.strict_release && '--strict-release' || '' }}
+          ${{ steps.mode.outputs.strict == 'true' && '--strict-release' || '' }}
           --json benchmark-results/readiness.json
           --markdown benchmark-results/readiness.md
           > /dev/null
@@ -170,12 +198,14 @@ jobs:
       - name: Show issue gate and release mode
         if: always() && hashFiles('benchmark-results/readiness.json') != ''
         run: |
-          jq -r '"Local checks: \(.local.passed) · GitHub evidence: \(.github.available) · GitHub gate: \(.github.passed // false) · Strict candidate: \(.strictRelease.passed // "not certified")", "Missing labels: \((.github.missingLabels // []) | join(", "))", "Blocking issues: \((.github.blockers // []) | map(.number | tostring) | join(", "))"' benchmark-results/readiness.json >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"Local checks: \(.local.passed) · GitHub evidence: \(.github.available) · GitHub gate: \(.github.passed // false) · Strict candidate: \(if .strictRelease then .strictRelease.passed else "not requested" end)", "Missing labels: \((.github.missingLabels // []) | join(", "))", "Blocking issues: \((.github.blockers // []) | map(.number | tostring) | join(", "))"' benchmark-results/readiness.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record source and SHA-256 manifest
         shell: bash
         run: |
-          node -e "require('node:fs').writeFileSync('benchmark-results/source.json', JSON.stringify({repository: process.env.GITHUB_REPOSITORY, commit: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID}, null, 2) + '\n')"
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '{repository:$repo,commit:$sha,runId:$run,attempt:$attempt,cleanCheckout:true}' > benchmark-results/source.json
           find benchmark-results -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 \
             | sort -z \
             | xargs -0 sha256sum \
@@ -193,7 +223,7 @@ jobs:
 
   strict-candidate:
     name: Strict candidate readiness
-    if: github.event_name == 'workflow_dispatch' && inputs.strict_release && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.evidence.outputs.strict == 'true'
     needs: evidence
     runs-on: ubuntu-latest
     steps:
@@ -202,5 +232,21 @@ jobs:
           name: omi-1.0-readiness-${{ github.run_attempt }}
       - name: Verify the candidate report
         run: |
-          jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' source.json
-          jq -e '.local.passed == true and .github.available == true and .github.passed == true and .strictRelease.passed == true' readiness.json
+          set -euo pipefail
+          for file in source.json readiness.json release-hardening.json publication-release.json frontend.cdx.json server.cdx.json; do
+            test -s "$file"
+            awk -v file="$file" '$2 == file {n++} END {exit n != 1}' SHA256SUMS.txt
+          done
+          sha256sum --strict --check SHA256SUMS.txt
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '.repository == $repo and .commit == $sha and .runId == $run and
+             .attempt == $attempt and .cleanCheckout == true' source.json
+          jq -e --arg sha "$GITHUB_SHA" \
+            '.source.commit == $sha and .source.branch == "main" and
+             .local.passed == true and .github.available == true and .github.passed == true and
+             .strictRelease.passed == true and .strictRelease.manualSignoffRequired == true' readiness.json
+          jq -e --arg sha "$GITHUB_SHA" \
+            '.commit == $sha and .security == true and .accessibility == true and
+             .recovery == true and .update == true' release-hardening.json
+          jq -e '.passed == true' publication-release.json

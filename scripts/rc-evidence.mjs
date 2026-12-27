@@ -1,6 +1,6 @@
 import { collectRcWorkflowEvidence, assessRcEvidence, REQUIRED_WORKFLOWS } from './aggregate-rc-evidence.mjs';
-import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { RELEASE_ASSETS, hashReleaseAssets } from './prepare-release-assets.mjs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PKP_MANUAL_GATES } from './pkp-release-policy.mjs';
@@ -48,8 +48,9 @@ export function validateRcEvidence(evidence, expectedSha, artifactDigests) {
     throw new Error('RC_WORKFLOW_EVIDENCE_INCOMPLETE');
   }
   const declared = evidence.artifacts;
-  const names = Object.keys(artifactDigests).sort();
-  if (!declared || names.length < 5 || JSON.stringify(Object.keys(declared).sort()) !== JSON.stringify(names) ||
+  const names = RELEASE_ASSETS.map(row => row[2]).sort();
+  if (!declared || !artifactDigests || JSON.stringify(Object.keys(artifactDigests).sort()) !== JSON.stringify(names) ||
+    JSON.stringify(Object.keys(declared).sort()) !== JSON.stringify(names) ||
     names.some(name => !hash.test(declared[name]) || declared[name] !== artifactDigests[name])) throw new Error('RC_ARTIFACT_DIGEST_MISMATCH');
 }
 
@@ -76,11 +77,7 @@ export async function verifyBuild(runId, expectedSha) {
   validateBuildRun(await api(`actions/runs/${runId}`), await jobsFor(runId), expectedSha, process.env.GITHUB_REPOSITORY);
 }
 export async function verifyRcEvidence(evidence, expectedSha, artifactDirectory) {
-  const digests = {};
-  for (const name of await readdir(artifactDirectory)) {
-    if (name === 'SHA256SUMS.txt') continue;
-    digests[name] = createHash('sha256').update(await readFile(resolve(artifactDirectory, name))).digest('hex');
-  }
+  const digests = await hashReleaseAssets(artifactDirectory);
   validateRcEvidence(evidence, expectedSha, digests);
   await verifyBuild(evidence.buildRunId, expectedSha);
   const current = process.env.GITHUB_RUN_ID;

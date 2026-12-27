@@ -4,6 +4,12 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/workflows/1.0-readiness.yml'
+      - 'scripts/release-publication-policy.mjs'
+      - 'scripts/release-readiness.mjs'
+      - 'scripts/verify-pkp-acceptance.mjs'
+      - 'tests/release-readiness.test.mjs'
+      - 'tests/verify-pkp-acceptance.test.mjs'
       - 'scripts/aggregate-rc-evidence.mjs'
       - 'scripts/pkp-release-policy.mjs'
       - 'scripts/rc-evidence.mjs'
@@ -19,6 +25,12 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/1.0-readiness.yml'
+      - 'scripts/release-publication-policy.mjs'
+      - 'scripts/release-readiness.mjs'
+      - 'scripts/verify-pkp-acceptance.mjs'
+      - 'tests/release-readiness.test.mjs'
+      - 'tests/verify-pkp-acceptance.test.mjs'
       - 'scripts/aggregate-rc-evidence.mjs'
       - 'scripts/pkp-release-policy.mjs'
       - 'scripts/rc-evidence.mjs'
@@ -45,4 +57,6 @@ jobs:
         with:
           node-version: 24
       - name: Verify strict run/job/artifact contract
-        run: node --test tests/rc-evidence-aggregator.test.mjs tests/rc-evidence.test.mjs tests/rc-acceptance-preparation.test.mjs
+        run: >-
+          node --test tests/rc-evidence-aggregator.test.mjs tests/release-readiness.test.mjs
+          tests/rc-acceptance-preparation.test.mjs tests/verify-pkp-acceptance.test.mjs

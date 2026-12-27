@@ -2,12 +2,43 @@ import './rc-evidence.test.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { requiresStrictReadiness, shouldAttemptPublication } from '../scripts/release-publication-policy.mjs';
 
 import {
   evaluateLocalReadiness,
   summarizeGitHubIssues,
   evaluateStrictRcGate,
 } from '../scripts/release-readiness.mjs';
+
+test('main 1.0 RC and stable use strict readiness automatically without publishing', () => {
+  for (const version of ['1.0.0-rc.15', '1.0.0-rc.16', '1.0.0']) {
+    for (const eventName of ['push', 'workflow_dispatch']) {
+      const event = { version, eventName, ref: 'refs/heads/main' };
+      assert.equal(requiresStrictReadiness(event), true);
+      assert.equal(shouldAttemptPublication(event), false);
+      for (const ref of ['refs/heads/another', 'refs/tags/v1.0.0', 'refs/pull/42/merge']) {
+        assert.equal(requiresStrictReadiness({ ...event, ref, requested: true }), false);
+      }
+      assert.equal(requiresStrictReadiness({ ...event, eventName: 'pull_request', requested: true }), false);
+    }
+  }
+  const beta = { version: '0.3.0-beta.13', eventName: 'workflow_dispatch', ref: 'refs/heads/main' };
+  assert.equal(requiresStrictReadiness(beta), false);
+  assert.equal(requiresStrictReadiness({ ...beta, requested: true }), true);
+  assert.equal(requiresStrictReadiness({ ...beta, eventName: 'push' }), false);
+});
+
+test('one readiness decision drives both strict invocation and the matching attempt verification', () => {
+  const source = readFileSync('.github/workflows/1.0-readiness.yml', 'utf8');
+  assert.match(source, /strict: \$\{\{ steps\.mode\.outputs\.strict \}\}/);
+  assert.match(source, /steps\.mode\.outputs\.strict == 'true' && '--strict-release'/);
+  assert.match(source, /if: github\.ref == 'refs\/heads\/main' && needs\.evidence\.outputs\.strict == 'true'/);
+  assert.ok(source.indexOf('const strict = requiresStrictReadiness(') < source.indexOf('run: npm ci'));
+  for (const step of ['sha256sum --strict --check SHA256SUMS.txt', '.source.commit == $sha',
+    '.runId == $run', '.attempt == $attempt', '.strictRelease.manualSignoffRequired == true']) {
+    assert.ok(source.includes(step), step);
+  }
+});
 
 test('the committed Route A release-readiness files pass local structural gates', async () => {
   const result = await evaluateLocalReadiness();

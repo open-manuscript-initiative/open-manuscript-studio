@@ -60,7 +60,11 @@
     "e2e/release-accessibility.mobile.spec.ts",
     "e2e/release-recovery.spec.ts",
     "e2e/support/accessibilityAssertions.ts",
-    "scripts/pkp-release-policy.mjs"
+    "scripts/pkp-release-policy.mjs",
+    "scripts/verify-pkp-acceptance.mjs",
+    "scripts/release-publication-policy.mjs",
+    "tests/verify-pkp-acceptance.test.mjs",
+    ".github/workflows/rc-e02-evidence.yml"
   ],
   "workflowMarkers": {
     ".github/workflows/ci.yml": [
@@ -79,6 +83,7 @@
       "github/codeql-action"
     ],
     ".github/workflows/pkp-integration-environment.yml": [
+      "scripts/verify-pkp-acceptance.mjs --target",
       "matrix.target",
       "3_5_0-4",
       "3_5_0-5",
@@ -95,7 +100,15 @@
       "Verify Windows MSI install round trip",
       "Verify Android install package contract"
     ],
+    ".github/workflows/rc-e02-evidence.yml": [
+      "scripts/verify-pkp-acceptance.mjs --select",
+      "scripts/verify-pkp-acceptance.mjs --matrix",
+      "pkp-acceptance.json"
+    ],
     ".github/workflows/1.0-readiness.yml": [
+      "requiresStrictReadiness(",
+      "needs.evidence.outputs.strict",
+      "sha256sum --strict --check SHA256SUMS.txt",
       "release:readiness",
       "benchmark:docx",
       "cyclonedx",

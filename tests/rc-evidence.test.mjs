@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { RELEASE_ASSETS } from '../scripts/prepare-release-assets.mjs';
 import { RC_MANUAL_GATES, RC_WORKFLOWS, validateRcEvidence, validateBuildRun } from '../scripts/rc-evidence.mjs';
 const sha = 'a'.repeat(40);
-const artifacts = Object.fromEntries(['web-proof', 'windows-msi', 'windows-exe', 'linux-deb', 'android-apk'].map(name => [name, 'b'.repeat(64)]));
+const artifacts = Object.fromEntries(RELEASE_ASSETS.map(([, , name]) => [name, 'b'.repeat(64)]));
 const receipt = () => ({ format: 'omi-studio-rc-evidence', version: '1', sourceSha: sha, buildRunId: 123,
   owner: 'synthetic-owner', reviewedAt: '2026-11-01T12:00:00Z', artifacts: { ...artifacts },
   workflows: RC_WORKFLOWS.map((path, index) => ({ path, runId: 1000 + index })),
@@ -15,11 +16,21 @@ test('candidate evidence requires every manual gate, exact subject and actual ar
     x => { x.gates.pop(); },
     x => { x.gates[0].status = 'not-tested'; },
     x => { x.gates[0].sourceSha = 'c'.repeat(40); },
-    x => { x.artifacts['windows-msi'] = 'd'.repeat(64); },
+    x => { x.artifacts[RELEASE_ASSETS[0][2]] = 'd'.repeat(64); },
     x => { x.workflows.pop(); },
     x => { x.gates[0].evidenceRef = ''; },
     x => { x.gates[0] = x.gates[1]; },
   ]) { const x = receipt(); mutate(x); assert.throws(() => validateRcEvidence(x, sha, artifacts)); }
+});
+test('even matching declared and staged hashes must cover the exact seven installers', () => {
+  assert.equal(Object.keys(artifacts).length, 7);
+  for (const name of Object.keys(artifacts)) {
+    const r = receipt();
+    delete r.artifacts[name];
+    assert.throws(() => validateRcEvidence(r, sha, r.artifacts), /DIGEST_MISMATCH/);
+    r.artifacts['unrelated.bin'] = 'b'.repeat(64);
+    assert.throws(() => validateRcEvidence(r, sha, r.artifacts), /DIGEST_MISMATCH/);
+  }
 });
 test('OJS -7 requires its own exact-candidate observation; historical 14-gate receipts cannot approve the expanded scope', () => {
   const current = receipt();
@@ -112,6 +123,6 @@ test('publication reuses E02, omits only its own run, and binds newest candidate
   skipped = false; newerRed = true;
   await assert.rejects(verifyRcEvidence(e, sha, directory), /RC_E02_EVIDENCE_BLOCKED.*INCOMPLETE_OR_FAILED_RUN/);
   newerRed = false;
-  await writeFile(join(directory, 'android-apk'), 'different rebuilt bytes');
+  await writeFile(join(directory, RELEASE_ASSETS[0][2]), 'different rebuilt bytes');
   await assert.rejects(verifyRcEvidence(e, sha, directory), /DIGEST_MISMATCH/);
 });

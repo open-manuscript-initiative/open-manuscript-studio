@@ -63,6 +63,10 @@ test('complete same-SHA workflows yield only readiness for a later manual review
   assert.equal(report.status, 'ready-for-manual-review');
   assert.equal(report.counts.required, 7);
   assert.equal(report.counts.passed, 7);
+  assert.equal(report.counts.jobsRequired, 44);
+  assert.equal(report.counts.jobsPassed, 44);
+  assert.equal(report.counts.archivesRequired, 15);
+  assert.equal(report.counts.archivesValid, 15);
   assert.equal(report.supplemental.pdfVectorFidelity.required, false);
   assert.equal(report.supplemental.pdfVectorFidelity.status, 'unverified');
   assert.match(renderRcEvidence(report), /PDF vector fidelity: [*]{2}unverified[*]{2}.*PDF\/X/);
@@ -112,6 +116,41 @@ test('missing a required workflow or valid main SHA fails closed', () => {
   const branch = complete();
   branch['ci.yml'].runs[0].head_branch = 'feature/other';
   assert.ok(failureCodes(assess(branch)).includes('MISSING_EXACT_SHA_RUN'));
+});
+
+test('a missing PKP run and skipped strict check still produce a usable blocking report', () => {
+  const workflows = complete();
+  workflows['1.0-readiness.yml'].jobs[1].conclusion = 'skipped';
+  const skipped = assess(workflows);
+  assert.equal(skipped.counts.jobsPassed, 43);
+  assert.match(renderRcEvidence(skipped), /43\/44/);
+  workflows['pkp-integration-environment.yml'].runs = [];
+  const blocked = assess(workflows);
+  assert.equal(blocked.status, 'blocked');
+  const markdown = renderRcEvidence(blocked);
+  assert.ok(markdown.includes('`pkp-integration-environment.yml` | missing | missing | 0/9 | 0/8'));
+  assert.match(markdown, /MISSING_EXACT_SHA_RUN/);
+  assert.match(markdown, /Strict candidate readiness/);
+  assert.match(markdown, /34\/44/);
+  assert.match(markdown, /7\/15/);
+  delete workflows['pkp-integration-environment.yml'];
+  assert.match(renderRcEvidence(assess(workflows)), /MISSING_WORKFLOW_EVIDENCE/);
+});
+
+test('invalid IDs, missing expiry flags and foreign archive metadata cannot certify a candidate', () => {
+  for (const change of [
+    { id: 0 }, { expired: undefined },
+    { workflow_run: { id: 1002, head_sha: OLD_SHA, head_branch: 'main' } },
+    { workflow_run: { id: 1002, head_sha: SHA, head_branch: 'other' } },
+    { workflow_run: { id: 999, head_sha: SHA, head_branch: 'main' } },
+  ]) {
+    const workflows = complete();
+    Object.assign(workflows['1.0-readiness.yml'].artifacts[0], change);
+    assert.ok(failureCodes(assess(workflows)).includes('INVALID_ARTIFACT'));
+  }
+  const workflows = complete();
+  workflows['ci.yml'].runs[0].id = -1;
+  assert.ok(failureCodes(assess(workflows)).includes('INVALID_RUN_ID'));
 });
 
 test('newer red or cancelled same-SHA run cannot be hidden by older green attempt', () => {
