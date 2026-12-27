@@ -1,3 +1,4 @@
+import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { readPlot } from '../model/functionPlot';
 import { indent } from './indentPublicationMarkup';
 import { tableMergeLayout, tableHeaderRows, tableCellDocument, cellNestedTable } from '../model/tableLayout';
@@ -80,6 +81,7 @@ interface RenderState {
   context: OmiPublicationRenderingContext;
   diagnostics: JatsDiagnostic[];
   targetMap: Map<string, OmiCrossReferenceTarget>;
+  musicScoreIds: Set<string>;
   crossReferenceMap: Map<string, OmiCrossReference>;
   citationMap: Map<string, OmiCitation>;
   recordMap: Map<string, OmiBibliographicRecord>;
@@ -124,10 +126,20 @@ export function renderJatsArticle(
   const targetMap = new Map(
     collectCrossReferenceTargets({
       sections: manuscript.sections,
+      namedAnchors: manuscript.namedAnchors,
       crossReferenceNumbering: profile.rules.objects.numbering,
     }).map((target) => [target.id, target]),
   );
+  // Music scores share the figure target kind, but their XML ids have
+  // a distinct prefix. Resolve forward links without scanning per reference.
+  const musicScoreIds = new Set<string>();
+  if (manuscript.crossReferences?.length) {
+    for (const item of walkManuscriptStructure(manuscript.sections)) {
+      if (item.kind === 'block' && item.block.visual?.kind === 'music-score') musicScoreIds.add(item.block.id);
+    }
+  }
   const state: RenderState = {
+    musicScoreIds,
     manuscript,
     context,
     diagnostics,
@@ -743,7 +755,8 @@ function renderCrossReferenceMarker(node: JsonNode, state: RenderState): string 
   }
 
   const label = formatCrossReferenceLabel(reference, target, state.context.locale);
-  return `<xref ref-type="${xrefType(target.kind)}" rid="${xmlIdForTarget(target)}">${escapeXml(label)}</xref>`;
+  const { type, rid } = jatsDestination(target, state);
+  return `<xref ref-type="${type}" rid="${rid}">${escapeXml(label)}</xref>`;
 }
 
 function renderNoteMarker(node: JsonNode, state: RenderState): string {
@@ -1111,18 +1124,18 @@ function objectLabel(target: OmiCrossReferenceTarget, state: RenderState): strin
   );
 }
 
-function xrefType(kind: OmiCrossReferenceTarget['kind']): string {
-  if (kind === 'section') return 'sec';
-  if (kind === 'table') return 'table';
-  if (kind === 'equation') return 'disp-formula';
-  return 'fig';
-}
-
-function xmlIdForTarget(target: OmiCrossReferenceTarget): string {
-  if (target.kind === 'section') return xmlId('sec', target.id);
-  if (target.kind === 'table') return xmlId('tbl', target.id);
-  if (target.kind === 'equation') return xmlId('eq', target.id);
-  return xmlId('fig', target.id);
+/** Point at the element that is actually emitted. A bookmark is an alias,
+ * not a second XML id or a figure in its own right. */
+function jatsDestination(target: OmiCrossReferenceTarget, state: RenderState) {
+  const bookmark = target.kind === 'bookmark';
+  const id = target.destinationId ?? target.id;
+  const kind = bookmark ? state.targetMap.get(id)?.kind : target.kind;
+  if (kind === 'section') return { type: 'sec', rid: xmlId('sec', id) };
+  if (kind === 'table') return { type: 'table', rid: xmlId('tbl', id) };
+  if (kind === 'equation') return { type: 'disp-formula', rid: xmlId('eq', id) };
+  if (bookmark && !kind) return { type: 'other', rid: xmlId('block', id) };
+  const music = state.musicScoreIds.has(id);
+  return { type: 'fig', rid: xmlId(music ? 'music' : 'fig', id) };
 }
 
 function collectNoteLabels(manuscript: OmiManuscript, includeLocalNotes: boolean): Map<string, string> {

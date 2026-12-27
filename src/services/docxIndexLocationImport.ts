@@ -12,6 +12,7 @@ interface ZipEntry {
 }
 
 export interface WordIndexMarkerLocation {
+  cell?: { blockId: string; path: string };
   entryOrdinal: number;
   paragraphOrdinal: number;
   paragraphText: string;
@@ -31,33 +32,41 @@ export async function attachWordIndexLocations(
   file: File,
   plan: DocxManuscriptImportPlan,
 ): Promise<DocxManuscriptImportPlan> {
+  const cells = plan.wordTableParagraphs;
+  delete plan.wordTableParagraphs;
   if (!plan.indexEntries?.length) return plan;
 
   const archive = new DocxZipArchive(await file.arrayBuffer());
   if (!archive.has('word/document.xml')) return plan;
 
-  const locations = extractWordIndexMarkerLocations(await archive.text('word/document.xml'));
+  const locations = extractWordIndexMarkerLocations(await archive.text('word/document.xml'), cells);
   plan.indexEntries = bindWordIndexEntriesToBlocks(plan.indexEntries, locations, plan.sections);
   return plan;
 }
 
-export function extractWordIndexMarkerLocations(xml: string): WordIndexMarkerLocation[] {
-  const paragraphs = xml.match(/<w:p\b(?![^>]*\/>)[^>]*>[\s\S]*?<\/w:p>/gi) ?? [];
+export function extractWordIndexMarkerLocations(
+  xml: string,
+  cells?: DocxManuscriptImportPlan['wordTableParagraphs'],
+): WordIndexMarkerLocation[] {
+  // Empty paragraphs count towards the DOM ordinal too.
+  const paragraphs = xml.match(/<w:p\b[^>]*?(?:\/>|>[\s\S]*?<\/w:p>)/gi) ?? [];
   const result: WordIndexMarkerLocation[] = [];
   const occurrences = new Map<string, number>();
   let entryOrdinal = 0;
 
   paragraphs.forEach((paragraph, paragraphOrdinal) => {
     const { fields, text } = collectWordFields(paragraph, true);
+    const cell = cells?.get(paragraphOrdinal);
     const key = normalizeMatchingText(text);
     const occurrence = occurrences.get(key) ?? 0;
-    occurrences.set(key, occurrence + 1);
+    if (!cell) occurrences.set(key, occurrence + 1);
     for (const { instruction, offset } of fields) {
       // Ignore the same malformed XE fields as the inventory, or the next
       // well-formed occurrence would inherit the wrong position.
       const field = instruction.trim();
       if (!/^XE\b/i.test(field) || !parseXeInstruction(field)) continue;
-      result.push({ entryOrdinal: entryOrdinal++, paragraphOrdinal, paragraphText: text, offset, ...(occurrence ? { occurrence } : {}) });
+      result.push({ entryOrdinal: entryOrdinal++, paragraphOrdinal, paragraphText: text, offset,
+        ...(cell ? { cell } : occurrence ? { occurrence } : {}) });
     }
   });
 
@@ -89,6 +98,16 @@ export function bindWordIndexEntriesToBlocks(
     if (entry.targetBlockId || entry.source?.format !== 'docx-xe') return { ...entry };
     const location = locationByEntry.get(entryOrdinal);
     if (!location) return { ...entry };
+
+    if (location.cell) {
+      const marker = wordIndexMarker(location.paragraphText, location.offset ?? 0);
+      return {
+        ...entry,
+        targetBlockId: location.cell.blockId,
+        anchorId: entry.anchorId ?? crypto.randomUUID(),
+        source: { ...entry.source, wordMarker: { ...marker, tableParagraph: location.cell.path } },
+      };
+    }
 
     let target = paragraphTargets.get(location.paragraphOrdinal);
     if (!target) {

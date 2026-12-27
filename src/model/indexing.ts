@@ -22,6 +22,9 @@ export interface OmiIndexTextRange {
 /** A Word XE field is a point, independent of how its term is spelled.
  * Count UTF-16 code units, with one unit per tab, break and note reference. */
 export interface WordIndexMarker {
+  /** Within targetBlockId, zero-based row:column/paragraph. A nested table
+   * adds a row:column/tableOrdinal/ prefix for each enclosing cell. */
+  tableParagraph?: string;
   offset: number;
   before: string;
   after: string;

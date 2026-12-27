@@ -118,7 +118,10 @@ interface TiptapNode {
 
 interface PendingWordReference {id:string;anchorId:string;blockId:string;name:string;field:WordCrossReferenceField;}
 
+interface TableParagraphTarget { blockId: string; path: string }
+
 interface InlineContext {
+  tableParagraphs?: Map<Element, TableParagraphTarget>;
   wordReferences?:PendingWordReference[];
   blockId: string;
   footnotes: Map<string, ImportedNoteBody>;
@@ -139,6 +142,8 @@ interface FieldState {
 }
 
 export interface DocxManuscriptImportPlan {
+  /** Import-only lookup, consumed before handing the plan to the editor. */
+  wordTableParagraphs?: Map<number, TableParagraphTarget>;
   proofing?: OmiProofingState;
   namedAnchors?:OmiNamedAnchor[];
   crossReferences?:OmiCrossReference[];
@@ -233,32 +238,8 @@ export async function parseDocxManuscript(
   }
 
   const sections: OmiSection[] = [];
-  const namedAnchors:OmiNamedAnchor[]=[];
-  const bookmarkNames=new Map<string,{anchor:OmiNamedAnchor;whole:boolean}>();
-  const wordReferences:PendingWordReference[]=[];
-  const captureBookmarks=(p:Element,targetId:string,targetKind:'section'|'block',content?:string)=>{
-    const children=Array.from(p.children);
-    for(const start of children.filter(el=>el.localName==='bookmarkStart')){
-      const name=attributeByLocalName(start,'name'),id=attributeByLocalName(start,'id');
-      if(!name||!id||!/^[_A-Za-z][_A-Za-z0-9]{0,39}$/.test(name)||name==='_GoBack')continue;
-      const key=name.toLowerCase();
-      if(bookmarkNames.has(key)){warnings.push(warning('duplicate-word-bookmark'));continue;}
-      const end=children.findIndex(el=>el.localName==='bookmarkEnd'&&attributeByLocalName(el,'id')===id),begin=children.indexOf(start);
-      const meaningful=(el:Element)=>!['pPr','bookmarkStart','bookmarkEnd','proofErr'].includes(el.localName);
-      const whole=end>begin&&!children.slice(0,begin).some(meaningful)&&!children.slice(end+1).some(meaningful);
-      // Support bounded ranges in ordinary text-only paragraphs. Do not turn
-      // unsupported fields, drawings or multi-paragraph bookmarks into REF targets.
-      const textOf=(items:Element[])=>items.filter(meaningful).map(el=>paragraphPlainText(el)).join('');
-      const simple=children.filter(meaningful).every(el=>el.localName==='r'&&Array.from(el.children).every(node=>['rPr','t'].includes(node.localName)));
-      const fullText=textOf(children);
-      const range=!whole&&end>begin&&targetKind==='block'&&content&&simple&&simpleBookmarkParagraphText(content)===fullText
-        ?normalizeWordBookmarkRange({text:fullText,start:textOf(children.slice(0,begin)).length,end:textOf(children.slice(0,end)).length})
-        :undefined;
-      if(!whole&&!range)warnings.push(warning('word-bookmark-range-approximated'));
-      const anchor=createNamedAnchor({name,targetId,targetKind,source:{format:'docx',originalName:name,...(range?{wordRange:range}:{})}});
-      namedAnchors.push(anchor);bookmarkNames.set(key,{anchor,whole:whole||Boolean(range)});
-    }
-  };
+  const tableParagraphs = new Map<Element, TableParagraphTarget>();
+  const { namedAnchors, wordReferences, captureBookmarks, resolveReferences } = createWordReferenceImport(warnings);
   const annotations: OmiAnnotation[] = [];
   const noteIndexFields: WordNoteIndexField[] = [];
   const citations: OmiCitation[] = [];
@@ -367,7 +348,7 @@ export async function parseDocxManuscript(
       const blockId=crypto.randomUUID();
       // Bibliographic fields in cells retain their cached text until citation
       // cluster traversal supports visual content; note anchors use the real registry.
-      const context:InlineContext={blockId,footnotes,endnotes,bibliographyByTag:new Map(),annotations,noteIndexFields,citations,citationClusters,warnings,stats};
+      const context:InlineContext={blockId,tableParagraphs,footnotes,endnotes,bibliographyByTag:new Map(),annotations,noteIndexFields,citations,citationClusters,warnings,stats};
       const table = parseWordTable(child,numbering,relationships,context,styles);
       if (table.cells.length) {
         section.blocks.push(
@@ -677,27 +658,16 @@ export async function parseDocxManuscript(
     warnings.push(warning('title-from-filename'));
   }
 
-  // Forward references resolve only after every physical paragraph has been read.
-  const crossReferences:OmiCrossReference[]=[];
-  const pending=new Map(wordReferences.map(item=>[item.id,item]));
-  for(const section of sections)for(const block of section.blocks){
-    if(block.visual||!block.content.includes('omiCrossReference'))continue;
-    const visit=(node:TiptapNode):TiptapNode=>{
-      const id=node.type==='omiCrossReference'&&typeof node.attrs?.crossReferenceId==='string'?node.attrs.crossReferenceId:undefined;
-      const ref=id?pending.get(id):undefined;
-      if(ref){
-        const target=bookmarkNames.get(ref.name.toLowerCase());
-        if(!target||(ref.field.kind==='REF'&&!target.whole)){
-          warnings.push(warning('word-cross-reference-flattened'));
-          return {type:'text',text:ref.field.cachedLabel||ref.name};
-        }
-        crossReferences.push({...createCrossReference({id:ref.id,anchorId:ref.anchorId,sourceBlockId:block.id,targetId:target.anchor.id,targetKind:'bookmark',displayStyle:'title'}),wordField:ref.field});
-        return node;
-      }
-      return node.content?{...node,content:node.content.map(visit)}:node;
-    };
-    block.content=JSON.stringify(visit(JSON.parse(block.content) as TiptapNode));
+  // Use the physical paragraph order, never cell text. A cell can have the
+  // same wording as a later body paragraph or another cell.
+  const wordTableParagraphs = new Map<number, TableParagraphTarget>();
+  if (tableParagraphs.size) {
+    Array.from(document.getElementsByTagName('w:p')).forEach((paragraph, ordinal) => {
+      const target = tableParagraphs.get(paragraph);
+      if (target) wordTableParagraphs.set(ordinal, target);
+    });
   }
+  const crossReferences = resolveReferences(sections);
   const authors = mergeDetectedAuthors(...authorGroups);
   if (authors.length > 0) warnings.push(warning('authors-from-docx-metadata'));
   if (archive.names().some((name) => /^word\/(header|footer)\d+\.xml$/i.test(name))) {
@@ -730,6 +700,7 @@ export async function parseDocxManuscript(
     authors,
     sections,
     annotations,
+    ...(wordTableParagraphs.size ? { wordTableParagraphs } : {}),
     ...(noteIndexFields.length ? { noteIndexFields } : {}),
     bibliographicRecords,
     citations,
@@ -811,7 +782,78 @@ function removeSourceStar(note:ImportedNoteBody):ImportedNoteBody{
   return {...note,body:noteBodyPlainText(document),bodyContent:JSON.stringify(document)};
 }
 
-function parseParagraphInline(
+/** Both importers defer reference resolution until forward destinations exist.
+ * Only the paragraph containing a field or bookmark needs to be a DOM node. */
+export function createWordReferenceImport(warnings: DocxImportWarning[]) {
+  const namedAnchors: OmiNamedAnchor[] = [];
+  const bookmarkNames = new Map<string, { anchor: OmiNamedAnchor; supportsRef: boolean }>();
+  const wordReferences: PendingWordReference[] = [];
+
+  function captureBookmarks(p: Element, targetId: string, targetKind: 'section' | 'block', content?: string) {
+    const children = Array.from(p.children);
+    const meaningful = (el: Element) => !['pPr', 'bookmarkStart', 'bookmarkEnd', 'proofErr'].includes(el.localName);
+    const textOf = (items: Element[]) => items.filter(meaningful).map(el => paragraphPlainText(el)).join('');
+    for (const start of children.filter(el => el.localName === 'bookmarkStart')) {
+      const name = attributeByLocalName(start, 'name');
+      const id = attributeByLocalName(start, 'id');
+      if (!name || !id || !/^[_A-Za-z][_A-Za-z0-9]{0,39}$/.test(name) || name === '_GoBack') continue;
+      const key = name.toLowerCase();
+      if (bookmarkNames.has(key)) {
+        warnings.push(warning('duplicate-word-bookmark'));
+        continue;
+      }
+      const begin = children.indexOf(start);
+      const end = children.findIndex(el => el.localName === 'bookmarkEnd' && attributeByLocalName(el, 'id') === id);
+      const whole = end > begin && !children.slice(0, begin).some(meaningful) && !children.slice(end + 1).some(meaningful);
+      // Support bounded ranges in ordinary text-only paragraphs. Do not turn
+      // unsupported fields, drawings or multi-paragraph bookmarks into REF targets.
+      const simple = !whole && end > begin && targetKind === 'block' && content && children.filter(meaningful)
+        .every(el => el.localName === 'r' && Array.from(el.children).every(node => ['rPr', 't'].includes(node.localName)));
+      const fullText = simple ? textOf(children) : undefined;
+      const range = fullText !== undefined && content && simpleBookmarkParagraphText(content) === fullText
+        ? normalizeWordBookmarkRange({
+            text: fullText, start: textOf(children.slice(0, begin)).length, end: textOf(children.slice(0, end)).length,
+          })
+        : undefined;
+      if (!whole && !range) warnings.push(warning('word-bookmark-range-approximated'));
+      const anchor = createNamedAnchor({
+        name, targetId, targetKind, source: { format: 'docx', originalName: name, ...(range ? { wordRange: range } : {}) },
+      });
+      namedAnchors.push(anchor);
+      bookmarkNames.set(key, { anchor, supportsRef: whole || Boolean(range) });
+    }
+  }
+
+  function resolveReferences(sections: OmiSection[]): OmiCrossReference[] {
+    const crossReferences: OmiCrossReference[] = [];
+    if (!wordReferences.length) return crossReferences;
+    const pending = new Map(wordReferences.map(item => [item.id, item]));
+    for (const section of sections) for (const block of section.blocks) {
+      if (block.visual || !block.content.includes('omiCrossReference')) continue;
+      const visit = (node: TiptapNode): TiptapNode => {
+        const id = node.type === 'omiCrossReference' ? node.attrs?.crossReferenceId : undefined;
+        const ref = typeof id === 'string' ? pending.get(id) : undefined;
+        if (!ref) return node.content ? { ...node, content: node.content.map(visit) } : node;
+        const target = bookmarkNames.get(ref.name.toLowerCase());
+        if (!target || (ref.field.kind === 'REF' && !target.supportsRef)) {
+          warnings.push(warning('word-cross-reference-flattened'));
+          return { type: 'text', text: ref.field.cachedLabel || ref.name };
+        }
+        const reference = createCrossReference({
+          id: ref.id, anchorId: ref.anchorId, sourceBlockId: block.id,
+          targetId: target.anchor.id, targetKind: 'bookmark', displayStyle: 'title',
+        });
+        crossReferences.push({ ...reference, wordField: ref.field });
+        return node;
+      };
+      block.content = JSON.stringify(visit(JSON.parse(block.content) as TiptapNode));
+    }
+    return crossReferences;
+  }
+  return { namedAnchors, wordReferences, captureBookmarks, resolveReferences };
+}
+
+export function parseParagraphInline(
   paragraph: Element,
   relationships: Map<string, Relationship>,
   context: InlineContext,
@@ -1473,7 +1515,7 @@ function resolveParagraphHeadingLevel(
   );
 }
 
-function parseWordTable(table: Element,numbering:WordNumbering,relationships:Map<string,Relationship>,context:InlineContext,styles:Map<string,WordStyle>,depth=0,budget={cells:10000}): {
+function parseWordTable(table: Element,numbering:WordNumbering,relationships:Map<string,Relationship>,context:InlineContext,styles:Map<string,WordStyle>,depth=0,budget={cells:10000},prefix=''): {
   cells: string[][];
   headerRows: number;
   mergedCells: boolean;
@@ -1564,7 +1606,9 @@ function parseWordTable(table: Element,numbering:WordNumbering,relationships:Map
       // Keep direct cell blocks in source order, including nested tables.
       const cellParagraphs=directChildrenByLocalName(cell,'p');
       const nested=directChildrenByLocalName(cell,'tbl').length>0;
-      const parsedParagraphs=cellParagraphs.map(p=>{
+      const cellPath = prefix + rowIndex + ':' + columnIndex + '/';
+      const parsedParagraphs=cellParagraphs.map((p, index)=>{
+        context.tableParagraphs?.set(p, { blockId: context.blockId, path: cellPath + index });
         const pp=directChildrenByLocalName(p,'pPr')[0];
         const attrs=pp?normalizeCellParagraphAttrs({
           ...readWordParagraphFormatting((property,attribute)=>{
@@ -1581,11 +1625,11 @@ function parseWordTable(table: Element,numbering:WordNumbering,relationships:Map
       const nodes:TiptapNode[]=[];
       let listItems:ParsedListParagraph[]=[];
       const flush=()=>{if(listItems.length){nodes.push(...buildListNodes(listItems));listItems=[];}};
-      let paragraphIndex=0;
+      let paragraphIndex=0, nestedIndex=0;
       for(const source of Array.from(cell.children)){
         if(source.localName==='tbl'){
           flush();
-          const child=parseWordTable(source,numbering,relationships,context,styles,depth+1,budget);
+          const child=parseWordTable(source,numbering,relationships,context,styles,depth+1,budget,cellPath + nestedIndex++ + '/');
           const nestedTable:OmiTableBlockData={kind:'table',cells:child.cells,headerRows:child.headerRows,cellFormats:child.cellFormats,cellContent:child.cellContent,cellMerges:child.cellMerges,rowSplitDefault:'allow',rowSplitOverrides:child.rowSplitOverrides,rowHeights:child.rowHeights};
           if(child.mergedCells) mergedCells=true;
           if(child.cells.length) nodes.push({type:'omiCellTable',attrs:{table:nestedTable}});

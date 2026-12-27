@@ -24,7 +24,8 @@ import { createImageBlock, createTextBoxBlock } from '../model/visualBlocks';
 import { normalizeExternalHref, normalizeInlineLanguageTag } from '../model/richText';
 import { withParentSectionId } from '../model/sectionStructure';
 import type { OmiAnnotation, OmiBlock, OmiImportProvenance, OmiSection, OmiProofingChange } from '../types/omi';
-import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
+import { collectWordFields } from './docxIndexImport';
+import { createWordReferenceImport, parseParagraphInline, type DocxManuscriptImportPlan } from './docxManuscriptImport';
 
 interface ZipEntry {
   name: string;
@@ -130,6 +131,7 @@ export async function parseDocxMonograph(
   const sections: OmiSection[] = [];
   const annotations: OmiAnnotation[] = [];
   const noteIndexFields: WordNoteIndexField[] = [];
+  const { namedAnchors, wordReferences, captureBookmarks, resolveReferences } = createWordReferenceImport(warnings);
   const headingStack: Array<{ id: string; level: number }> = [];
   const authorGroups: DocxDetectedAuthor[][] = [];
   if (core.creator) authorGroups.push(parseDetectedAuthors(core.creator, 'core-properties'));
@@ -154,8 +156,8 @@ export async function parseDocxMonograph(
     if (!sourceParagraphXml) continue;
     const hasRevision = /<w:(?:ins|del|rPrChange)\b/i.test(sourceParagraphXml);
     const paragraphXml = acceptedWordParagraphXml(sourceParagraphXml);
-    // Only review-bearing paragraphs need a DOM. Never allocate the complete
-    // book DOM just to resolve a handful of comment or revision anchors.
+    // Resolve comments and revisions against the original Word markup.
+    // Bookmarks and field runs use the accepted paragraph below.
     const reviewParagraph = hasRevision || commentImporter.hasActiveRanges || /<w:comment(?:RangeStart|RangeEnd|Reference)\b/i.test(sourceParagraphXml)
       ? wordReviewParagraph(sourceParagraphXml, documentXml) : undefined;
 
@@ -164,6 +166,20 @@ export async function parseDocxMonograph(
       await maybeYield(index, totalParagraphs, options);
       continue;
     }
+    // Exclude generated TOC/index caches before inspecting fields. Word can
+    // split a single instruction over several runs. Keep ordinary text, notes
+    // and XE-only paragraphs on the lightweight monograph path.
+    const hasReference = /<w:(?:fldSimple|instrText)\b/i.test(paragraphXml)
+      && collectWordFields(paragraphXml).fields.some(({ instruction }) => /^\s*(?:REF|PAGEREF|NOTEREF)\b/i.test(instruction));
+    const bookmarkParagraph = hasReference || /<w:bookmarkStart\b/i.test(paragraphXml)
+      ? (paragraphXml === sourceParagraphXml ? reviewParagraph : undefined) ?? wordReviewParagraph(paragraphXml, documentXml)
+      : undefined;
+    const readInline = (blockId: string) => hasReference && bookmarkParagraph
+      ? parseParagraphInline(bookmarkParagraph, relationships, {
+          blockId, footnotes, endnotes, annotations, noteIndexFields, warnings, stats, wordReferences,
+          bibliographyByTag: new Map(), citations: [], citationClusters: [],
+        })
+      : parseInline(paragraphXml, blockId, footnotes, endnotes, annotations, relationships, stats, noteIndexFields);
     const styleId = firstAttribute(paragraphXml, 'w:pStyle', 'w:val');
     const style = styleId ? styles.get(styleId) : undefined;
     const plainText = extractVisibleText(paragraphXml).trim();
@@ -183,7 +199,7 @@ export async function parseDocxMonograph(
         titleSource !== 'filename' &&
         isDuplicateDocumentTitleHeading(plainText, title)
         && !hasPageBreak
-        && !reviewParagraph
+        && !reviewParagraph && !bookmarkParagraph
       ) {
         frontMatter = false;
         await maybeYield(index, totalParagraphs, options);
@@ -198,12 +214,13 @@ export async function parseDocxMonograph(
         { id, title: plainText, blocks: [] },
         headingStack.at(-1)?.id,
       );
-      if (hasPageBreak || reviewParagraph) {
+      if (bookmarkParagraph) captureBookmarks(bookmarkParagraph, id, 'section');
+      if (hasPageBreak || reviewParagraph || hasReference) {
         // Match materializeSectionHeadingBlocks even when Word skips outline levels.
         // Keep the original Word level on the stack for comparing later siblings.
         const level = Math.min(6, headingStack.length + 1);
         const heading = createSectionHeadingBlock(plainText, level);
-        const content = parseInline(paragraphXml, heading.id, footnotes, endnotes, annotations, relationships, stats, noteIndexFields);
+        const content = readInline(heading.id);
         if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
         section.blocks.push(heading);
@@ -216,7 +233,7 @@ export async function parseDocxMonograph(
       continue;
     }
 
-    if (frontMatter && plainText && !hasPageBreak && !hasNoteReference && !reviewParagraph) {
+    if (frontMatter && plainText && !hasPageBreak && !hasNoteReference && !reviewParagraph && !bookmarkParagraph) {
       if (isTitleStyle(styleId, style?.name)) {
         if (!title) {
           title = plainText;
@@ -245,20 +262,11 @@ export async function parseDocxMonograph(
 
     const visuals = await extractImages(paragraphXml, archive, relationships, provenance, stats, drawings.images);
     const blockId = crypto.randomUUID();
-    const inline = parseInline(
-      paragraphXml,
-      blockId,
-      footnotes,
-      endnotes,
-      annotations,
-      relationships,
-      stats,
-      noteIndexFields,
-    );
+    const inline = readInline(blockId);
     if (generated.tocStart && paragraphMatches[index + 1] === generated.tocStart && inline.at(-1)?.attrs?.omiBreakType === 'page') {
       wordTocAfterBlockId = blockId;
     }
-    const hasInlineContent = hasMeaningfulInlineContent(inline);
+    const hasInlineContent = hasMeaningfulInlineContent(inline) || Boolean(bookmarkParagraph);
     if (!hasInlineContent && !hasRevision && !reviewParagraph && visuals.length === 0) {
       await maybeYield(index, totalParagraphs, options);
       continue;
@@ -274,6 +282,7 @@ export async function parseDocxMonograph(
           content: [{ type: 'paragraph', content: inline }],
         }),
       });
+      if (bookmarkParagraph) captureBookmarks(bookmarkParagraph, blockId, 'block', section.blocks.at(-1)!.content);
       if (reviewParagraph) {
         reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, blockId, importedAt));
         const current = section.blocks.at(-1)!.content;
@@ -308,6 +317,7 @@ export async function parseDocxMonograph(
     warnings.push(makeWarning('authors-from-docx-metadata', 'Author names were recovered from Word metadata or styles.'));
   }
 
+  const crossReferences = resolveReferences(sections);
   stats.sections = sections.length;
   stats.notes = annotations.length;
   annotations.push(...reviewAnnotations);
@@ -324,6 +334,8 @@ export async function parseDocxMonograph(
 
   return {
     fileName: file.name,
+    ...(namedAnchors.length ? { namedAnchors } : {}),
+    ...(crossReferences.length ? { crossReferences } : {}),
     ...(wordTocAfterBlockId ? { wordTocAfterBlockId } : {}),
     ...(reviewChanges.length ? { proofing: { trackChanges: false, changes: reviewChanges } } : {}),
     title,

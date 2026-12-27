@@ -213,11 +213,27 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
       for (const block of section.blocks) {
         if (sharedHeading && block === first) continue;
         const fields = fieldsFor(block.id);
-        const indexFields = block.visual ? renderWordIndexEntryFields(fields.entries, indexTypes) : '';
+        const indexFields = block.visual ? renderWordIndexEntryFields(
+          fields.entries.filter(entry => entry.source?.wordMarker?.tableParagraph === undefined), indexTypes,
+        ) : '';
         if (block.visual?.kind === 'table' && block.visual.cells.length && block.visual.cells.some(row=>row.length)) {
           if (indexFields) body.push(paragraph('', undefined, indexFields));
           if (block.visual.caption?.trim()) body.push(paragraph(block.visual.caption));
-          body.push(wordTable(block.visual, warnings, numbering, sourceStyles,resolveNote,9026,documentLinks));
+          const pending = new Map<string, OmiIndexEntry[]>();
+          for (const entry of fields.entries) {
+            const path = entry.source?.wordMarker?.tableParagraph;
+            if (path === undefined) continue;
+            const bucket = pending.get(path) ?? [];
+            bucket.push(entry);
+            pending.set(path, bucket);
+          }
+          const takeFields = (path: string) => {
+            const entries = pending.get(path);
+            pending.delete(path);
+            return entries && { ...fields, entries };
+          };
+          body.push(wordTable(block.visual, warnings, numbering, sourceStyles,resolveNote,9026,documentLinks,takeFields));
+          if (pending.size) warnings.push('A Word XE table destination no longer exists. Check the index anchors before publication.');
           continue;
         }
         if(block.visual?.kind==='equation'&&block.visual.notation==='omml'){
@@ -554,7 +570,7 @@ class WordListNumbering {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + abstracts + nums + '</w:numbering>';
   }
 }
-function renderWordLists(content: string, numbering: WordListNumbering, resolveNote: (id:string)=>WordNoteReference|undefined, fields: WordIndexFields | undefined, sourceStyles: SourceWordStyleRegistry,resolveCrossReference?:ResolveWordCrossReference,links?:WordHyperlinkRegistry): string | undefined {
+function renderWordLists(content: string, numbering: WordListNumbering, resolveNote: (id:string)=>WordNoteReference|undefined, fields: WordIndexFields | undefined, sourceStyles: SourceWordStyleRegistry,resolveCrossReference?:ResolveWordCrossReference,links?:WordHyperlinkRegistry,nextCellFields?:()=>WordIndexFields|undefined): string | undefined {
   let root: NoteJsonNode;
   try { root = JSON.parse(content) as NoteJsonNode; } catch { return undefined; }
   const list = (node: NoteJsonNode) => node.type === 'orderedList' || node.type === 'bulletList';
@@ -570,7 +586,7 @@ function renderWordLists(content: string, numbering: WordListNumbering, resolveN
     const properties = (styleId ? '<w:pStyle w:val="'+styleId+'"/>' : '') + numPr + paragraphFormattingWordXml(node.attrs);
     const inline = renderParagraphRuns(runs, run => 'kind' in run
       ? wordNoteReference(run.kind, run.id, run.customMark)
-      : wordRun(run, sourceStyles, sourceParagraph, links), output.length ? undefined : fields);
+      : wordRun(run, sourceStyles, sourceParagraph, links), nextCellFields ? nextCellFields() : output.length ? undefined : fields);
     output.push('<w:p>' + (properties ? '<w:pPr>'+properties+'</w:pPr>' : '') + inline + '</w:p>');
   };
   const renderList = (node: NoteJsonNode, depth: number, parent?: NumberingGroup) => {
@@ -596,7 +612,8 @@ function renderWordLists(content: string, numbering: WordListNumbering, resolveN
 }
 
 /** Native editable tables; the model intentionally stores plain rectangular cells. */
-function wordTable(table: OmiTableBlockData, warnings: string[],numbering:WordListNumbering,sourceStyles:SourceWordStyleRegistry,resolveNote:(id:string)=>WordNoteReference|undefined,availableWidth=9026,links?:WordHyperlinkRegistry): string {
+function wordTable(table: OmiTableBlockData, warnings: string[],numbering:WordListNumbering,sourceStyles:SourceWordStyleRegistry,resolveNote:(id:string)=>WordNoteReference|undefined,availableWidth=9026,links?:WordHyperlinkRegistry,
+  takeFields?:(path:string)=>WordIndexFields|undefined, prefix=''): string {
   const widths = tableColumnWidths(table.cells, table.columnWidths).map(percent=>Math.max(1,Math.round(percent*availableWidth/100)));
   const headerRows = tableHeaderRows(table.cells, table.headerRows);
   const layout = tableMergeLayout(table.cells,table.cellMerges,headerRows);
@@ -632,16 +649,21 @@ function wordTable(table: OmiTableBlockData, warnings: string[],numbering:WordLi
         + (rotation ? '<w:textDirection w:val="'+rotation+'"/>' : '')
         + (format.verticalAlign?'<w:vAlign w:val="'+(format.verticalAlign==='middle'?'center':format.verticalAlign)+'"/>':'');
       const doc=continuing?undefined:tableCellDocument(table,r,c);
+      const cellPath = prefix + r + ':' + c + '/';
+      let paragraphIndex = 0, nestedIndex = 0;
+      const nextFields = () => continuing ? undefined : takeFields?.(cellPath + paragraphIndex++);
       const rich=doc?.content?.map(p=>{
         const nested=cellNestedTable(p);
-        if(nested) return wordTable(nested,warnings,numbering,sourceStyles,resolveNote,Math.max(1,cellWidth),links);
-        if(p.type==='orderedList'||p.type==='bulletList') return renderWordLists(JSON.stringify({type:'doc',content:[cellDocumentWithDefaults(p,format.horizontalAlign)]}),numbering,resolveNote,undefined,sourceStyles,undefined,links)??'';
-        const runs=(p.content??[]).map(n=>renderJsonNode(n,resolveNote).map(run=>'kind' in run?wordNoteReference(run.kind,run.id,run.customMark):wordRun(run,undefined,{},links)).join('')).join('');
+        if(nested) return wordTable(nested,warnings,numbering,sourceStyles,resolveNote,Math.max(1,cellWidth),links,takeFields,cellPath + nestedIndex++ + '/');
+        if(p.type==='orderedList'||p.type==='bulletList') return renderWordLists(JSON.stringify({type:'doc',content:[cellDocumentWithDefaults(p,format.horizontalAlign)]}),numbering,resolveNote,undefined,sourceStyles,undefined,links,nextFields)??'';
+        const runs=renderParagraphRuns((p.content??[]).flatMap(n=>renderJsonNode(n,resolveNote)),
+          run=>'kind' in run?wordNoteReference(run.kind,run.id,run.customMark):wordRun(run,undefined,{},links), nextFields());
         const properties=paragraphFormattingWordXml(effectiveCellParagraphAttrs(p.attrs,format.horizontalAlign));
         return '<w:p>'+(properties?'<w:pPr>'+properties+'</w:pPr>':'')+runs+'</w:p>';
       }).join('');
       const content = rich ?? (row[c] ?? '').split(/\r\n?|\n/).map(line=>{
-        const runs = line.split('\t').map(part=>wordStyledText(part)).join('<w:r><w:tab/></w:r>');
+        const runs = renderParagraphRuns([{text:line,semantics:[]}],
+          run => 'kind' in run ? '' : run.text.split('\t').map(part=>wordStyledText(part)).join('<w:r><w:tab/></w:r>'), nextFields());
         const pPr=format.horizontalAlign?'<w:pPr><w:jc w:val="'+(format.horizontalAlign==='justify'?'both':format.horizontalAlign)+'"/></w:pPr>':'';
         return '<w:p>'+pPr+runs+'</w:p>';
       }).join('');
