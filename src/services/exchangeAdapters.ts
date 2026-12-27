@@ -1,3 +1,4 @@
+import type { WordCellOptions } from './wordCellExport';
 import { readOjsIssueOrigin } from '../model/ojsIssueOrigin';
 import { OJS_ARTICLE_METADATA } from '../model/issueStudyCitationMetadata';
 import { mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
@@ -11,7 +12,7 @@ export interface DirectExportArtifact {
   fileName: string;
   warnings?: readonly string[];
 }
-type DirectBuilder = (manuscript: OmiManuscript) => Promise<DirectExportArtifact>;
+type DirectBuilder = (manuscript: OmiManuscript, cells?: WordCellOptions) => Promise<DirectExportArtifact>;
 
 // The executable inventory is closed and application-owned. Lazy imports
 // avoid eagerly loading every renderer into an import-only/mobile path.
@@ -21,11 +22,13 @@ const builders = {
     const { serializeOmiJson, omiJsonFileName } = await import('./exportOmi');
     return { blob: new Blob([serializeOmiJson(manuscript)], { type: 'application/vnd.openmanuscript+json;charset=utf-8' }), fileName: omiJsonFileName(manuscript) };
   },
-  docx: async manuscript => {
+  docx: async (manuscript, cells?: WordCellOptions) => {
     const [{ buildDocxExport }, { prepareSvgImageFallbacks }] = await Promise.all([
       import('./exportDocx'), import('./svgImageExport'),
     ]);
-    return buildDocxExport(manuscript, { svgFallbacks: await prepareSvgImageFallbacks(manuscript) });
+    const result = buildDocxExport(manuscript, { ...cells, svgFallbacks: await prepareSvgImageFallbacks(manuscript) });
+    return cells?.includeCellReview || cells?.includeCellObjects
+      ? { ...result, fileName: result.fileName.replace(/\.docx$/i, '-editorial.docx') } : result;
   },
   odt: async manuscript => (await import('./exportOdt')).buildOdtExport(manuscript),
   idml: async manuscript => {
@@ -57,7 +60,7 @@ const builders = {
   },
 } satisfies Record<DirectExportFormat, DirectBuilder>;
 
-export async function buildRegisteredExport(format: DirectExportFormat, manuscript: OmiManuscript): Promise<DirectExportArtifact> {
+export async function buildRegisteredExport(format: DirectExportFormat, manuscript: OmiManuscript, cells?: WordCellOptions): Promise<DirectExportArtifact> {
   const descriptor = resolveStudioExchangeAdapter('export', format);
   if (descriptor.invocation !== 'direct-export' || !Object.hasOwn(builders, format)) throw new Error('MAPPING_UNAVAILABLE');
   // The synchronous Office/EPUB renderers consume inline images. An OMI
@@ -69,6 +72,7 @@ export async function buildRegisteredExport(format: DirectExportFormat, manuscri
       allowMissingUneditedAssets: format === 'omi-json',
     });
   }
+  if (format === 'docx' && cells) return builders.docx(manuscript, cells);
   return builders[format](manuscript);
 }
 

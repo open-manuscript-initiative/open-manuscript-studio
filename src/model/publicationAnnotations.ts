@@ -16,7 +16,7 @@ export function isPublicPublicationNote(annotation: OmiAnnotation): boolean {
  * manuscript: this view deliberately omits private annotation bodies and anchors.
  * Unresolved anchors remain for the renderer's existing diagnostics.
  */
-export function publicPublicationManuscript(manuscript: OmiManuscript, options: { preserveHiddenText?: boolean } = {}): OmiManuscript {
+export function publicPublicationManuscript(manuscript: OmiManuscript, options: { preserveHiddenText?: boolean; preserveWordCells?: boolean } = {}): OmiManuscript {
   const extensions = publicManuscriptExtensions(manuscript.extensions);
   const privateIds = new Set(manuscript.annotations
     .filter((annotation) => !isPublicPublicationNote(annotation))
@@ -98,6 +98,12 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
       delete table.sourceCodeInputs;
       delete table.sourceCodeRun;
       delete table.resultHistory;
+    }
+    // Cell snapshots can include previous text. Only the Word renderer
+    // needs them to match ranges against the current editable projection.
+    if (table?.kind === 'table' && table.wordCells && !options.preserveWordCells) {
+      table = { ...table };
+      delete table.wordCells;
     }
     if(table?.kind==='table'&&table.cellContent&&(!options.preserveHiddenText||privateIds.size||Object.values(table.cellContent).some(value => /omiLatexMap|omiLatexRecords|omiLatexAssets|OMI-ARCHIVE|OMI-PACKAGE/.test(value)))) return {...block,content,visual:projectTable(table)};
     if(table?.kind==='image'&&table.imageEditing) {

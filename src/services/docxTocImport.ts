@@ -1,3 +1,4 @@
+import { outsideWordTables } from './wordTableRegions';
 import type { OmiTableOfContents } from '../model/tableOfContents';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 
@@ -31,7 +32,7 @@ export async function preflightWordTableOfContents(
     return { tableOfContents: null, renderedLines: new Set() };
   }
 
-  const xml = await archive.text('word/document.xml');
+  const xml = outsideWordTables(await archive.text('word/document.xml'));
   return {
     tableOfContents: extractWordTableOfContentsFromXml(xml),
     renderedLines: extractRenderedWordTocLines(xml),

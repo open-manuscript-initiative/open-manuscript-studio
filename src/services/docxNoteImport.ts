@@ -1,9 +1,10 @@
+import { isWordBookmarkName, normalizeWordBookmarkRange, type WordNoteBookmark } from '../model/namedAnchors';
 import { wordIndexMarker, type WordIndexMarker } from '../model/indexing';
 import { wordBreakNode } from './docxBreaks';
 import { readWordParagraphFormatting, readWordParagraphDecoration } from '../model/directParagraphFormatting';
 import { wordDirectFormatting, mergeWordDirectFormatting } from './docxDirectFormatting';
 import { DOMParser, type Element } from '@xmldom/xmldom';
-import { parseWordHyperlinkInstruction, wordCharacterStyleSemantics } from '../model/docxImport';
+import { type DocxImportWarning, parseWordHyperlinkInstruction, wordCharacterStyleSemantics } from '../model/docxImport';
 import { noteBodyPlainText, type NoteJsonNode } from '../model/noteRichText';
 import { normalizeExternalHref, normalizeInlineLanguageTag } from '../model/richText';
 
@@ -20,6 +21,7 @@ export interface WordNoteIndexField extends NoteIndexMarker {
 }
 
 export interface ImportedNoteBody {
+  wordNoteBookmarks?: WordNoteBookmark[];
   indexMarkers?: NoteIndexMarker[];
   body: string;
   bodyContent: string;
@@ -33,7 +35,7 @@ interface WordNoteArchive {
 type Mark = NonNullable<NoteJsonNode['marks']>[number];
 
 /** Shared by the full and large-document importers: never flatten note runs. */
-export async function readDocxNotes(archive: WordNoteArchive): Promise<{
+export async function readDocxNotes(archive: WordNoteArchive, warnings?: DocxImportWarning[]): Promise<{
   footnotes: Map<string, ImportedNoteBody>;
   endnotes: Map<string, ImportedNoteBody>;
 }> {
@@ -79,12 +81,16 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
       }
     }
 
+    let incompleteBookmark = false;
     for (const note of descendants(parseXml(await archive.text(part)), kind)) {
       const id = attr(note, 'id');
       if (!id || Number(id) < 1) continue;
       const indexMarkers: NoteIndexMarker[] = [];
+      const bookmarks: WordNoteBookmark[] = [];
       const content = descendants(note, 'p').map((paragraph, paragraphIndex): NoteJsonNode => {
         let text = '';
+        const starts = new Map<string, { name: string; start: number }>();
+        const ranges: Array<{ name: string; start: number; end: number }> = [];
         const positions: Array<{ instruction: string; fieldForm: NoteIndexMarker['fieldForm']; offset: number }> = [];
         const captureIndex = (instruction: string, fieldForm: NoteIndexMarker['fieldForm'], offset: number) => {
           if (/^\s*XE\b/i.test(instruction)) positions.push({ instruction, fieldForm, offset });
@@ -97,6 +103,20 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
           // Keep cached field results, not instructions, deleted revisions or
           // Word's automatic note-number run (footnoteRef/endnoteRef).
           if (['del', 'moveFrom', 'rPr', 'pPr', 'footnoteRef', 'endnoteRef'].includes(element.localName ?? '')) return;
+          if (element.localName === 'bookmarkStart') {
+            const id = attr(element, 'id'), name = attr(element, 'name');
+            if (id && isWordBookmarkName(name)) starts.set(id, { name, start: text.length });
+            return;
+          }
+          if (element.localName === 'bookmarkEnd') {
+            const id = attr(element, 'id');
+            const start = id && starts.get(id);
+            if (id && start) {
+              ranges.push({ ...start, end: text.length });
+              starts.delete(id);
+            }
+            return;
+          }
           if (element.localName === 'fldChar') {
             const kind = attr(element, 'fldCharType');
             if (kind === 'begin') fields.push({ instruction: '', result: false, offset: text.length });
@@ -139,6 +159,12 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
           for (const item of elements(element)) visit(item, marks);
         };
         for (const item of elements(paragraph)) visit(item, base);
+        if (starts.size) incompleteBookmark = true;
+        for (const { name, start, end } of ranges) {
+          const range = normalizeWordBookmarkRange({ text, start, end });
+          if (range) bookmarks.push({ name, paragraphIndex, range });
+          else incompleteBookmark = true;
+        }
         for (const { instruction, fieldForm, offset } of positions) {
           indexMarkers.push({ instruction, fieldForm, paragraphIndex, wordMarker: wordIndexMarker(text, offset) });
         }
@@ -151,8 +177,13 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
         return { type: 'paragraph', ...(Object.keys(attrs).length?{attrs}:{}), content: inline };
       });
       const document: NoteJsonNode = { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] };
-      result.set(id, { ...(indexMarkers.length ? { indexMarkers } : {}), body: noteBodyPlainText(document), bodyContent: JSON.stringify(document) });
+      result.set(id, { ...(bookmarks.length ? { wordNoteBookmarks: bookmarks } : {}),
+        ...(indexMarkers.length ? { indexMarkers } : {}), body: noteBodyPlainText(document), bodyContent: JSON.stringify(document) });
     }
+    if (incompleteBookmark) warnings?.push({
+      code: 'word-note-bookmark-unsupported', sourcePart: part, severity: 'warning',
+      message: 'A note bookmark could not be preserved. Select a non-empty range within a single note paragraph.',
+    });
     return result;
   }
 

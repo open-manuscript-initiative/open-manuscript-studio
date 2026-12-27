@@ -1,3 +1,4 @@
+import { validWordCells, validCellPath } from '../model/wordCellContent';
 import { isFootnoteNumber } from '../model/footnoteNumbering';
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
 import validateImageAuthoringTone from '../schemas/generated/imageAuthoringTone.js';
@@ -9,7 +10,7 @@ import { readSvgImageDataUrl } from './svgImageExport';
 import { invalidCodeAuthoringFields } from '../model/codeAuthoringProfile';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { WORD_TEXT_BOX_LINK_EXTENSION, normalizeWordTextBoxLink } from '../model/wordTextBoxLink';
-import { normalizeWordBookmarkRange } from '../model/namedAnchors';
+import { isWordBookmarkSpan, isWordNoteBookmark, normalizeWordBookmarkRange } from '../model/namedAnchors';
 import { normalizeWordCrossReferenceField } from '../model/wordCrossReference';
 import { normalizeWordSectionLayout } from '../model/wordSectionLayout';
 import { WORD_HYPHENATION_EXTENSION, validateWordHyphenation } from '../model/wordHyphenation';
@@ -460,6 +461,8 @@ function validateBlock(
   addAddressable(value, path, indexes.all);
   addAddressable(value, path, indexes.blocks);
   const visual = isRecord(value.visual) ? value.visual : undefined;
+  if (visual?.kind === 'table' && visual.wordCells !== undefined && !validWordCells(visual.wordCells))
+    invalid(path + '/visual contains invalid Word cell data.');
   if (visual?.kind === 'image' && visual.wordPicture !== undefined && !normalizeWordPictureLayout(visual.wordPicture)) invalid(`${path}/visual has invalid Word picture geometry.`);
   const boxes = visual?.kind === 'text-box' ? [visual.textBox] : Array.isArray(visual?.textBoxes) ? visual.textBoxes : [];
   for (const box of boxes) {
@@ -503,6 +506,21 @@ function validateReferences(
 
   optionalArray(document.annotations, 'annotations').forEach((item, index) => {
     if (!isRecord(item)) invalid(`/annotations/${index} must be an object.`);
+    if (item.wordCellPath !== undefined && (typeof item.wordCellPath !== 'string' || !validCellPath(item.wordCellPath)))
+      invalid('Invalid Word cell annotation path.');
+    if (item.wordCellChange !== undefined || item.wordCellAttachment !== undefined) {
+      if (!item.wordCellPath || item.type !== 'editorial' || item.visibility !== 'editor_only' || item.renderingHint !== 'hidden')
+        invalid('Word revision and attachment data must be private.');
+      const attachment = item.wordCellAttachment;
+      if (attachment !== undefined && (!isRecord(attachment) || !['bin', 'xlsx'].includes(String(attachment.format))
+          || typeof attachment.data !== 'string' || attachment.data.length > 24 * 1024 * 1024
+          || !/^[A-Za-z0-9+/]+={0,2}$/.test(attachment.data))) invalid('Invalid Word cell attachment.');
+      const change = item.wordCellChange;
+      if (change !== undefined && (!isRecord(change) || !['ins','del','moveFrom','moveTo','rPrChange'].includes(String(change.kind))))
+        invalid('Invalid Word cell change.');
+    }
+    if (item.wordNoteBookmarks !== undefined && (item.type !== 'note' || !Array.isArray(item.wordNoteBookmarks)
+      || !item.wordNoteBookmarks.every(isWordNoteBookmark))) invalid(`/annotations/${index}/wordNoteBookmarks is invalid.`);
     if (item.noteExplicitNumber !== undefined && (!isFootnoteNumber(item.noteExplicitNumber) || item.noteCustomMark !== undefined)) {
       invalid(`/annotations/${index}/noteExplicitNumber must be a nonnegative integer without a custom mark.`);
     }
@@ -545,7 +563,16 @@ function validateReferences(
 
   optionalArray(document.namedAnchors,'namedAnchors').forEach((item,index)=>{
     if(!isRecord(item))invalid(`/namedAnchors/${index} must be an object.`);
+    if (isRecord(item.source) && item.source.wordCellPath !== undefined
+        && (typeof item.source.wordCellPath !== 'string' || !validCellPath(item.source.wordCellPath))) invalid('Invalid Word cell bookmark path.');
     if(isRecord(item.source)&&item.source.wordRange!==undefined&&!normalizeWordBookmarkRange(item.source.wordRange))invalid(`/namedAnchors/${index}/source/wordRange is invalid.`);
+    if (isRecord(item.source) && item.source.wordSpan !== undefined) {
+      const span = item.source.wordSpan;
+      if (item.source.wordRange !== undefined || !isWordBookmarkSpan(span) || item.targetId === span.endTargetId) {
+        invalid(`/namedAnchors/${index}/source/wordSpan is invalid.`);
+      }
+      requireReference(span.endTargetId, indexes.all, `/namedAnchors/${index}/source/wordSpan/endTargetId`);
+    }
     requireNonEmptyString(item.name,`/namedAnchors/${index}/name`);
     requireNonEmptyString(item.exportName,`/namedAnchors/${index}/exportName`);
     if(item.targetKind!=='section'&&item.targetKind!=='block')invalid(`/namedAnchors/${index}/targetKind is invalid.`);
