@@ -11,6 +11,7 @@ import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { readZipParts, registerMasterFormattingContract } from './docx-master-formatting-contract.ts';
+import { registerWordFieldDestinations } from './docx-field-destinations-contract.ts';
 import { registerAdvancedFormattingContracts } from './docx-advanced-formatting-contract.ts';
 import { registerParagraphNumberingExportContracts } from './paragraph-numbering-export-contract.ts';
 
@@ -756,6 +757,7 @@ test('inline enrichment retains formatted manual breaks, tabs and external hyper
 });
 
 registerMasterFormattingContract();
+registerWordFieldDestinations(makeDocx, readZipParts);
 registerAdvancedFormattingContracts();
 
 registerParagraphNumberingExportContracts();
