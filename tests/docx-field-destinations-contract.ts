@@ -351,6 +351,28 @@ export function registerWordFieldDestinations(
       }
     });
 
+    test(mode + ': a heading TOC between page breaks survives alongside a caption list', async () => {
+      const page = '<w:r><w:br w:type="page"/></w:r>';
+      const body = paragraph(text('Preface') + page)
+        + paragraph(complex(' TOC \\o "1-3" \\h ', text('Old contents 52'))) + paragraph(page)
+        + paragraph(text('Illustrations')) + list('Figure') + paragraph(text('Figure ') + sequence('Figure'));
+      let ms = await loadCaptionSample(makeDocx(body), mib);
+      for (let cycle = 0; cycle < 2; cycle++) {
+        const output = buildDocxExport(ms);
+        const xml = docXml(output.bytes);
+        assert.doesNotMatch(xml, /Old contents 52|Old page 87/);
+        assert.deepEqual(xml.match(/Preface|<w:br w:type="page"\/>| TOC |Illustrations/g),
+          ['Preface', '<w:br w:type="page"/>', ' TOC ', '<w:br w:type="page"/>', 'Illustrations', ' TOC ']);
+        const doc = new XmlDomParser().parseFromString(xml, 'application/xml');
+        const toc = Array.from(doc.getElementsByTagName('w:fldSimple')).find(f => f.getAttribute('w:instr')?.trim().startsWith('TOC '));
+        assert.ok(toc);
+        assert.equal(toc.getAttribute('w:dirty'), 'true');
+        assert.equal(toc.getElementsByTagName('w:t').item(0)?.getAttribute('xml:space'), 'preserve');
+        assert.equal(toc.textContent, ' ');
+        if (!cycle) ms = await loadCaptionSample(new File([new Uint8Array(output.bytes)], 'toc.docx'), mib);
+      }
+    });
+
     test(mode + ': split SEQ codes, styled results, simple lists and adjacent XE markers coexist', async () => {
       const split = sequence('Figure').replace(fieldCode(' SEQ Figure \\* ARABIC '),
         fieldCode(' SE') + fieldCode('Q Figure \\* ARABIC ')).replace(text('1'),
