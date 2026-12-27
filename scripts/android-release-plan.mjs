@@ -5,13 +5,22 @@ import { isNewerStudioVersion } from '../src/services/studioVersion.ts';
 
 const androidPath = 'src-tauri/tauri.android.conf.json';
 const skip = { build: false, track: '' };
+const artifacts = { build: true, track: '' };
 
-export function androidReleasePlan({ eventName, event, repository, sha, readVersion, priorConclusion }) {
+function playUpload(track, reviewMode) {
+  if (!['internal', 'alpha', 'beta'].includes(track)) throw new Error('Choose a Play testing track.');
+  if (!['automatic', 'play_console'].includes(reviewMode)) {
+    throw new Error('Choose a Play review mode explicitly: automatic or play_console.');
+  }
+  return { build: true, track, reviewMode };
+}
+
+export function androidReleasePlan({ eventName, event, repository, sha, readVersion, priorConclusion,
+  internalReview = '' }) {
   if (eventName === 'workflow_dispatch') {
-    const { publish_to_play, play_track } = event.inputs ?? {};
-    if (publish_to_play !== 'true' && publish_to_play !== true) return { build: true, track: '' };
-    if (!['internal', 'alpha', 'beta'].includes(play_track)) throw new Error('Choose a Play testing track.');
-    return { build: true, track: play_track };
+    const { publish_to_play, play_track, play_review } = event.inputs ?? {};
+    if (publish_to_play !== 'true' && publish_to_play !== true) return artifacts;
+    return playUpload(play_track, play_review);
   }
 
   const run = event.workflow_run;
@@ -31,7 +40,15 @@ export function androidReleasePlan({ eventName, event, repository, sha, readVers
   for (let attempt = 1; attempt < run.run_attempt; attempt++) {
     if (priorConclusion(run.id, attempt) === 'success') return skip;
   }
-  return { build: true, track: 'internal' };
+  // An unconfigured build must neither submit pending changes nor force deferral.
+  if (!internalReview || internalReview === 'artifacts_only') return artifacts;
+  if (internalReview === 'play_console') return playUpload('internal', 'play_console');
+  const approval = /^automatic:([0-9a-f]{40})$/.exec(internalReview);
+  if (!approval) {
+    throw new Error('ANDROID_INTERNAL_PLAY_REVIEW must be artifacts_only, play_console or automatic:<full commit SHA>.');
+  }
+  // Approval for a previous build cannot authorize another source revision.
+  return approval[1] === sha ? playUpload('internal', 'automatic') : artifacts;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -39,6 +56,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     GITHUB_SHA: sha, GITHUB_OUTPUT } = process.env;
   const plan = androidReleasePlan({
     eventName, event: JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8')), repository, sha,
+    internalReview: process.env.ANDROID_INTERNAL_PLAY_REVIEW,
     readVersion(ref) {
       const read = path => JSON.parse(execFileSync('git', ['show', ref + ':' + path], { encoding: 'utf8' }));
       const { version, bundle } = read(androidPath);
@@ -50,6 +68,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       return execFileSync('gh', ['api', endpoint, '--jq', '.conclusion'], { encoding: 'utf8' }).trim();
     },
   });
-  console.log(!plan.build ? 'No new Android release.' : 'Android target: ' + (plan.track || 'artifacts only'));
-  appendFileSync(GITHUB_OUTPUT, 'build=' + plan.build + '\ntrack=' + plan.track + '\n');
+  const target = plan.track ? `${plan.track} (review: ${plan.reviewMode})` : 'artifacts only, no Play upload';
+  const message = plan.build ? 'Android target: ' + target : 'No new Android release.';
+  console.log(message);
+  if (plan.build && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + '\n');
+  appendFileSync(GITHUB_OUTPUT, `build=${plan.build}\ntrack=${plan.track}\nreview_mode=${plan.reviewMode ?? ''}\n`);
 }

@@ -22,13 +22,14 @@ on:
           - alpha
           - beta
       play_review:
-        description: Submit changes for review in Play Console or automatically if Google permits it
+        description: For uploads, explicitly choose automatic (may submit pending changes) or play_console (defer if permitted)
         required: true
         type: choice
-        default: play_console
+        default: choose_if_uploading
         options:
-          - play_console
+          - choose_if_uploading
           - automatic
+          - play_console
 
 permissions:
   contents: read
@@ -57,6 +58,7 @@ jobs:
     outputs:
       build: ${{ steps.plan.outputs.build }}
       track: ${{ steps.plan.outputs.track }}
+      review_mode: ${{ steps.plan.outputs.review_mode }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,6 +79,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          ANDROID_INTERNAL_PLAY_REVIEW: ${{ vars.ANDROID_INTERNAL_PLAY_REVIEW }}
         run: node scripts/android-release-plan.mjs
 
   build:
@@ -370,7 +373,9 @@ jobs:
 
       - name: Upload AAB to Google Play
         id: play_upload
-        if: needs.select.outputs.track != ''
+        if: >-
+          needs.select.outputs.track != '' &&
+          (needs.select.outputs.review_mode == 'automatic' || needs.select.outputs.review_mode == 'play_console')
         uses: r0adkll/upload-google-play@v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
@@ -378,9 +383,8 @@ jobs:
           releaseFiles: artifacts/play/*.aab
           tracks: ${{ needs.select.outputs.track }}
           status: completed
-          # A track release and a review request are separate operations.
-          # Automatic version builds have no dispatch inputs and defer review.
-          changesNotSentForReview: ${{ inputs.play_review != 'automatic' }}
+          # Only an explicitly approved automatic submission may disable deferral.
+          changesNotSentForReview: ${{ needs.select.outputs.review_mode != 'automatic' }}
 
       - name: Report Google Play handoff
         if: ${{ !cancelled() && (steps.play_upload.outcome == 'success' || steps.play_upload.outcome == 'failure') }}
@@ -390,14 +394,15 @@ jobs:
           TRACK: ${{ needs.select.outputs.track }}
           VERSION_CODE: ${{ steps.android_version.outputs.version_code }}
           ARTIFACT_URL: ${{ steps.signed_artifacts.outputs.artifact-url }}
-          REVIEW_MODE: ${{ inputs.play_review }}
+          REVIEW_MODE: ${{ needs.select.outputs.review_mode }}
         run: |
           set -euo pipefail
           {
             printf '### Google Play · %s · versionCode %s\n\n' "$TRACK" "$VERSION_CODE"
             printf '[Signed AAB and APK](%s)\n\n' "$ARTIFACT_URL"
+            printf 'Review mode: `%s`\n\n' "$REVIEW_MODE"
             if [[ "$UPLOAD_OUTCOME" == failure ]]; then
-              echo 'Play did not confirm the release. Check the track and version code in Play Console before starting a fresh Android Release run.'
+              echo 'Play did not confirm the release. Check the track, version code and pending changes in Play Console before a fresh run. Never switch review modes without approval.'
             elif [[ "$REVIEW_MODE" == automatic ]]; then
               echo 'Play accepted the edit with automatic review submission requested. Check availability on the selected track.'
             else
