@@ -92,6 +92,7 @@ export interface OmiNamedAnchor {
   source?: {
     format?: string;
     originalName?: string;
+    wordCellPath?: string;
     wordRange?: WordBookmarkRange;
     wordSpan?: WordBookmarkSpan;
   };

@@ -268,12 +268,113 @@ export function registerWordFieldDestinations(
     });
   }
 
-  test('a monograph keeps neighbouring tables when one contains unsupported block content', async () => {
+  const simple = (code: string, value: string) => '<w:fldSimple w:instr="' + code + '">' + text(value) + '</w:fldSimple>';
+  const bytes = (value: string) => new TextEncoder().encode(value);
+  const localRel = (id: string, kind: string, target: string) => '<Relationship Id="' + id
+    + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/' + kind + '" Target="' + target + '"/>';
+  const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+  const reopenedCell = async (file: File, mib: number) => {
+    if (mib) Object.defineProperty(file, 'size', { value: mib * 1024 * 1024 });
+    const plan = await parseDocxForStudio(file);
+    const manuscript = buildDocxImportManuscript(plan, { source: 'fixture.docx', importMode: 'editorial', importDetectedAuthors: false },
+      createBlankManuscript({ kind: 'study', locale: 'en', title: 'Cell features' }));
+    const reopened = parseOmiJson(serializeOmiJson(parseOmiJson(serializeOmiJson(manuscript))));
+    const visual = reopened.sections.flatMap(section => section.blocks).find(block => block.visual?.kind === 'table')?.visual;
+    assert.ok(visual?.kind === 'table');
+    const output = buildDocxExport(reopened);
+    const parts = readZipParts(output.bytes);
+    const doc = parts.get('word/document.xml')!.toString();
+    const parsed = new XmlDomParser({ onError: () => { throw new Error('Malformed Word output'); } }).parseFromString(doc, 'application/xml');
+    assert.equal(parsed.getElementsByTagName('w:tbl').length, 1);
+    return { visual, reopened, parts, doc, output, plan, cellXml: parsed.getElementsByTagName('w:tc').item(2)!.toString() };
+  };
+
+  for (const [mode, mib] of [['regular', 0], ['large', 1], ['monograph', 4]] as const) {
+    test(mode + ': editable cell controls, links, reference fields, generated fields, citations and native math', async () => {
+      const field = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> SE</w:instrText></w:r>'
+        + '<w:r><w:instrText>Q Fig \\* ARABIC </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        + text('7') + '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+      const content = '<w:bookmarkStart w:id="4" w:name="CellTarget"/>' + text('A') + '<w:bookmarkEnd w:id="4"/>'
+        + '<w:hyperlink w:anchor="CellTarget">' + text('go') + '</w:hyperlink>'
+        + simple('REF CellTarget \\h', 'A') + simple('PAGEREF CellTarget', '3') + simple('NOTEREF CellTarget', '2')
+        + field + marker('Record') + simple('CITATION Ref1 \\l 1033', '(2025)')
+        + simple('TOC \\o &quot;1-3&quot; \\h', 'Contents') + simple('TOC \\c &quot;Fig&quot;', 'Figures') + simple('INDEX \\c &quot;2&quot;', 'Index')
+        + '<w:sdt><w:sdtPr><w:alias w:val="List"/><w:dropDownList><w:listItem w:displayText="First" w:value="1"/>'
+        + '<w:listItem w:displayText="Second" w:value="2"/></w:dropDownList></w:sdtPr><w:sdtContent>' + text('First') + '</w:sdtContent></w:sdt>'
+        + '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x+y</m:t></m:r></m:oMath>';
+      const { cellXml, doc, reopened } = await reopenedCell(makeDocx(table(content) + paragraph(simple('REF CellTarget', 'A'))), mib);
+      assert.equal(reopened.namedAnchors?.find(a => a.name === 'CellTarget')?.source?.wordCellPath, '1:0/0');
+      for (const name of ['w:bookmarkStart', 'w:hyperlink', 'REF CellTarget', 'PAGEREF CellTarget', 'NOTEREF CellTarget',
+        'SEQ Fig', 'CITATION Ref1', 'INDEX ', 'w:dropDownList', 'w:displayText="Second"', 'm:oMath', 'XE ']) {
+        assert.ok(cellXml.includes(name), 'Missing ' + name + ' in ' + cellXml);
+      }
+      assert.equal((doc.match(/ TOC /g) ?? []).length, 2);
+      assert.equal((doc.match(/ REF CellTarget/g) ?? []).length, 2);
+      assert.equal((doc.match(/x\+y/g) ?? []).length, 1);
+    });
+
+    test(mode + ': comments and tracked edits are private and can be restored in an editorial DOCX', async () => {
+      const content = '<w:commentRangeStart w:id="4"/>' + text('annotated') + '<w:commentRangeEnd w:id="4"/>'
+        + '<w:r><w:commentReference w:id="4"/></w:r><w:del w:id="1"><w:r><w:delText>secret-delete</w:delText></w:r></w:del>'
+        + '<w:ins w:id="2">' + text('inserted') + '</w:ins><w:moveFrom w:id="3">' + text('old-move') + '</w:moveFrom>'
+        + '<w:moveTo w:id="4">' + text('new-move') + '</w:moveTo><w:r><w:rPr><w:b/>'
+        + '<w:rPrChange w:id="5"><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>styled</w:t></w:r>';
+      const { reopened, doc, parts } = await reopenedCell(makeDocx(table(content), {
+        entries: [{ name: 'word/comments.xml', bytes: bytes('<w:comments xmlns:w="' + word + '"><w:comment w:id="4" w:author="Private Name">'
+          + paragraph(text('private-comment')) + '</w:comment></w:comments>') }],
+      }), mib);
+      assert.doesNotMatch(doc, /secret-delete|old-move|private-comment|Private Name|commentReference|rPrChange/);
+      assert.ok(doc.includes('inserted') && doc.includes('new-move') && doc.includes('styled'));
+      assert.ok(!parts.has('word/comments.xml'));
+      const editorial = readZipParts(buildDocxExport(reopened, { includeCellReview: true }).bytes);
+      assert.match(editorial.get('word/comments.xml')!.toString(), /private-comment/);
+      const xml = editorial.get('word/document.xml')!.toString();
+      for (const token of ['commentRangeStart', 'commentReference', 'secret-delete', 'old-move', '<w:ins ', '<w:moveTo ', '<w:rPrChange '])
+        assert.ok(xml.includes(token), 'Missing ' + token);
+      assert.doesNotMatch(xml, /Private Name/);
+    });
+
+    test(mode + ': local raster, shape, chart and inert embedded packages remain inside the table', async () => {
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+      const embedded = (id: string) => '<w:r><w:object xmlns:o="urn:schemas-microsoft-com:office:office">'
+        + '<o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" r:id="' + id + '"/></w:object></w:r>';
+      const content = '<w:r><w:drawing><wp:inline><wp:docPr id="1" name="Figure"/><a:blip r:embed="pic"/></wp:inline></w:drawing></w:r>'
+        + '<w:r><w:drawing><a:prstGeom prst="ellipse"/></w:drawing></w:r>'
+        + '<w:r><w:drawing><c:chart xmlns:c="' + c + '" r:id="chart"/></w:drawing></w:r>' + embedded('excel') + embedded('ole');
+      const workbook = Uint8Array.of(80, 75, 3, 4, 17, 18), ole = Uint8Array.of(208,207,17,224,161,177,26,225,17);
+      const { parts, cellXml, reopened, doc } = await reopenedCell(makeDocx(table(content), {
+        relationships: localRel('pic','image','media/sample.png') + localRel('chart','chart','charts/chart.xml')
+          + localRel('excel','package','embeddings/one.xlsx') + localRel('ole','oleObject','embeddings/two.bin'),
+        entries: [{ name: 'word/media/sample.png', bytes: png }, { name: 'word/embeddings/one.xlsx', bytes: workbook },
+          { name: 'word/embeddings/two.bin', bytes: ole }, { name: 'word/charts/chart.xml',
+            bytes: bytes('<c:chartSpace xmlns:c="' + c + '"><c:chart><c:plotArea><c:barChart><c:ser><c:tx><c:v>A</c:v></c:tx>'
+              + '<c:val><c:numLit><c:pt idx="0"><c:v>42</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>') }],
+      }), mib);
+      assert.match(cellXml, /a:blip/);
+      assert.match(cellXml, /prst="ellipse"/);
+      assert.match(cellXml, /c:chart/);
+      assert.equal((doc.match(/<a:blip /g) ?? []).length, 1);
+      assert.match([...parts].find(([name]) => name.startsWith('word/charts/'))![1].toString(), /<c:v>42<\/c:v>/);
+      assert.ok(![...parts.keys()].some(name => name.includes('embeddings/')));
+      assert.doesNotMatch(doc, /OLEObject/);
+      const copy = readZipParts(buildDocxExport(reopened, { includeCellObjects: true }).bytes);
+      assert.equal((copy.get('word/document.xml')!.toString().match(/<o:OLEObject /g) ?? []).length, 2);
+      for (const [ext, payload] of [['.xlsx', workbook], ['.bin', ole]] as const) {
+        assert.deepEqual([...copy].find(([name]) => name.endsWith(ext))?.[1], Buffer.from(payload));
+      }
+    });
+  }
+
+  test('a monograph retains bookmarks in their original cells without flattening any table', async () => {
     const bookmarked = '<w:bookmarkStart w:id="9" w:name="Inner"/>' + text('Cell text') + '<w:bookmarkEnd w:id="9"/>';
     const { document, warnings } = await roundtrip(table(duplicate) + table(bookmarked) + table(marked), 4);
-    assert.equal(document.getElementsByTagName('w:tbl').length, 2);
-    assert.equal(document.getElementsByTagName('w:bookmarkStart').item(0)?.getAttribute('w:name'), 'Inner');
-    assert.equal(warnings.filter(w => w === 'large-docx-tables-flattened').length, 1);
+    const tables = document.getElementsByTagName('w:tbl');
+    assert.equal(tables.length, 3);
+    const inner = tables.item(1)!.getElementsByTagName('w:tc').item(2)!;
+    assert.equal(inner.getElementsByTagName('w:bookmarkStart').item(0)?.getAttribute('w:name'), 'Inner');
+    assert.equal(inner.getElementsByTagName('w:bookmarkEnd').length, 1);
+    assert.equal(warnings.filter(w => w === 'large-docx-tables-flattened').length, 0);
     assert.deepEqual(fieldPositions(document), [{ container: 'w:tc', count: 6 }]);
   });
 

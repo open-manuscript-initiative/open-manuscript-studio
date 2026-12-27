@@ -570,6 +570,11 @@ export function reorderTableAxis(table:OmiTableBlockData,axis:TableReorderAxis,i
     ...(table.publicationCellStyles?{publicationCellStyles:remapCells(prunePublicationCellStyles(table.cells,table.publicationCellStyles))}:{}),
     ...(table.publicationCellOverrides?{publicationCellOverrides:remapCells(prunePublicationCellOverrides(table.cells,table.publicationCellOverrides))}:{}),
     ...(table.cellContent?{cellContent:remapCells(table.cellContent)}:{}),
+    ...(table.wordCells ? { wordCells: Object.fromEntries(Object.entries(table.wordCells).map(([path, value]) => {
+      const [address, ...rest] = path.split('/');
+      const [row, column] = address!.split(':').map(Number);
+      return [[rowAt(row!) + ':' + colAt(column!), ...rest].join('/'), value];
+    })) } : {}),
     ...(table.cellMerges?{cellMerges:merges}:{}),
     ...(axis==='row'&&table.rowHeights?{rowHeights:remapRows(table.rowHeights)}:{}),
     ...(axis==='row'&&table.rowSplitOverrides?{rowSplitOverrides:remapRows(table.rowSplitOverrides)}:{}),

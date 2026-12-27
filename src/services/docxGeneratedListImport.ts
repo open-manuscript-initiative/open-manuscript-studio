@@ -1,3 +1,4 @@
+import { outsideWordTables } from './wordTableRegions';
 import type { OmiGeneratedListDefinition, OmiGeneratedListKind } from '../model/generatedLists';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 
@@ -24,7 +25,7 @@ interface FieldState {
 export async function preflightWordGeneratedLists(file: File): Promise<WordGeneratedListPreflight> {
   const archive = new DocxZipArchive(await file.arrayBuffer());
   if (!archive.has('word/document.xml')) return emptyPreflight();
-  return extractWordGeneratedListsFromXml(await archive.text('word/document.xml'));
+  return extractWordGeneratedListsFromXml(outsideWordTables(await archive.text('word/document.xml')));
 }
 
 /**

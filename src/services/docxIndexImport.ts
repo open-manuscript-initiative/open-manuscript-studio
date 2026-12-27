@@ -1,3 +1,4 @@
+import { outsideWordTables } from './wordTableRegions';
 import { type OmiIndexDefinition, type OmiGeneratedIndex, type OmiIndexEntry } from '../model/indexing';
 import type { WordNoteIndexField } from './docxNoteImport';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
@@ -33,7 +34,13 @@ export async function extractWordIndexData(file: File, noteFields: readonly Word
   }
 
   const xml = await archive.text('word/document.xml');
-  const { fields: instructions } = collectWordFields(xml);
+  // Keep all XE entries in source order. Cell INDEX fields have a local
+  // position and must not also generate a second index at document end.
+  const { fields: allFields } = collectWordFields(xml);
+  const instructions = /<w:tbl\b/i.test(xml)
+    ? [...allFields.filter(f => !/^\s*INDEX\b/i.test(f.instruction)),
+        ...collectWordFields(outsideWordTables(xml)).fields.filter(f => /^\s*INDEX\b/i.test(f.instruction))]
+    : allFields;
   const entries: OmiIndexEntry[] = [];
   const generatedIndexes: OmiGeneratedIndex[] = [];
 

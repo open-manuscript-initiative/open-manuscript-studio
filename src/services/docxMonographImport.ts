@@ -1,3 +1,5 @@
+import { cellMediaReader } from './wordCellMedia';
+import { outsideWordTables, wordTableRegions } from './wordTableRegions';
 import { importWordSequences, recordCaptionPosition } from './wordCaptionFields';
 import { wordBreakNode, wordHeadingLabel } from './docxBreaks';
 import { generatedWordRows } from './docxGeneratedRows';
@@ -75,17 +77,8 @@ export interface MonographImportOptions {
  * parent cell. Paragraph indices must still count every original cell. */
 function monographTables(xml: string, paragraphs: readonly RegExpMatchArray[]) {
   const tables = new Map<number, { start: number; end: number; next: number }>();
-  let depth = 0, start = 0, index = 0;
-  for (const tag of xml.matchAll(/<\/?w:tbl\b[^>]*>/gi)) {
-    if (tag[0].endsWith('/>')) continue;
-    if (!tag[0].startsWith('</')) {
-      if (depth++ === 0) start = tag.index;
-      continue;
-    }
-    if (!depth) continue;
-    depth--;
-    if (depth) continue;
-    const end = tag.index + tag[0].length;
+  let index = 0;
+  for (const { start, end } of wordTableRegions(xml)) {
     while (index < paragraphs.length && paragraphs[index]!.index! < start) index++;
     const first = index;
     while (index < paragraphs.length && paragraphs[index]!.index! < end) index++;
@@ -137,16 +130,17 @@ export async function parseDocxMonograph(
   const reviewChanges: OmiProofingChange[] = [];
   let retainedRevisionCount = 0;
 
-  if (/<w:sdt\b/i.test(documentXml)) {
+  const bodyOnly = outsideWordTables(documentXml);
+  if (/<w:sdt\b/i.test(bodyOnly)) {
     warnings.push(makeWarning('content-controls-flattened', 'Word content-control metadata is flattened while its manuscript content is preserved.'));
   }
-  if (/<w:txbxContent\b/i.test(documentXml)) {
+  if (/<w:txbxContent\b/i.test(bodyOnly)) {
     warnings.push(makeWarning('text-boxes-flattened', 'Text-box content is flattened into the main text flow.'));
   }
-  if (/<m:oMath\b/i.test(documentXml)) {
+  if (/<m:oMath\b/i.test(bodyOnly)) {
     warnings.push(makeWarning('large-docx-equations-flattened', 'Word equations are flattened in large-document mode.'));
   }
-  if (/\bCITATION\b/i.test(documentXml)) {
+  if (/\bCITATION\b/i.test(bodyOnly)) {
     warnings.push(makeWarning('large-docx-citations-flattened', 'Word citation fields are imported as visible text in large-document mode.'));
   }
 
@@ -154,7 +148,7 @@ export async function parseDocxMonograph(
   const wordIndexOnlyParagraphs = new Map<number, string>();
   const annotations: OmiAnnotation[] = [];
   const noteIndexFields: WordNoteIndexField[] = [];
-  const { namedAnchors, wordReferences, captureBookmarks, resolveReferences } = createWordReferenceImport(warnings);
+  const { namedAnchors, wordReferences, captureBookmarks, resolveReferences, registerCellBookmark } = createWordReferenceImport(warnings);
   const headingStack: Array<{ id: string; level: number }> = [];
   const authorGroups: DocxDetectedAuthor[][] = [];
   if (core.creator) authorGroups.push(parseDetectedAuthors(core.creator, 'core-properties'));
@@ -176,30 +170,27 @@ export async function parseDocxMonograph(
   const totalParagraphs = paragraphMatches.length;
 
   const tables = monographTables(flattenedDocumentXml, paragraphMatches);
+  const warn = (code: string) => warnings.push(makeWarning(code, code));
   const reader = tables.size ? await createMonographTableReader(archive, documentXml, relationships, provenance,
-    { footnotes, endnotes, annotations, noteIndexFields, warnings, stats }) : undefined;
+    { footnotes, endnotes, annotations, noteIndexFields, warnings, stats }, {
+      media: cellMediaReader(archive, relationships, drawings.images, warn), comments: commentImporter,
+      privateNotes: reviewAnnotations, bookmark: registerCellBookmark, importedAt, warn,
+    }) : undefined;
 
   for (let index = 0; index < paragraphMatches.length; index += 1) {
     const table = tables.get(index);
     if (table && reader) {
       const xml = flattenedDocumentXml.slice(table.start, table.end);
-      // The visual cell model cannot carry these block-level objects. Keep
-      // their existing editable import path and warn only for affected tables.
-      const needsFlow = commentImporter.hasActiveRanges ||
-        /<w:(?:drawing|pict|object|sdt|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|commentReference|ins|del|moveFrom|moveTo|rPrChange)\b/i.test(xml)
-        || hasWordReference(xml) || paragraphMatches.slice(index, table.next).some(p => generated.has(p));
-      if (!needsFlow) {
-        const block = reader.read(xml, index);
-        if (block) {
-          ensureSection(sections).blocks.push(block);
-          frontMatter = false;
-          index = table.next - 1;
-          await maybeYield(index, totalParagraphs, options);
-          continue;
-        }
+      const block = await reader.read(xml, index);
+      if (block) {
+        ensureSection(sections).blocks.push(block);
+        frontMatter = false;
+        index = table.next - 1;
+        await maybeYield(index, totalParagraphs, options);
+        continue;
       }
       warnings.push(makeWarning('large-docx-tables-flattened',
-        'A table with unsupported cell content was imported as paragraphs to preserve its contents.'));
+        'A table without a valid row structure was imported as paragraphs.'));
     }
     const sourceParagraphXml = paragraphMatches[index]?.[0] ?? '';
     if (!sourceParagraphXml) continue;
@@ -383,7 +374,7 @@ export async function parseDocxMonograph(
   if (commentImporter.approximatedRanges) warnings.push(makeWarning('word-comment-range-approximated',
     'A Word comment spans paragraphs or has no selection; it is attached to its first text fragment or paragraph anchor.'));
   const revisionCount = Array.from(documentXml.matchAll(/<w:(?:ins|del|rPrChange|moveFrom|moveTo)\b/gi)).length;
-  if (revisionCount > retainedRevisionCount) warnings.push(makeWarning('tracked-deletions',
+  if (revisionCount > retainedRevisionCount + reviewAnnotations.filter(item => item.wordCellChange).length) warnings.push(makeWarning('tracked-deletions',
     'Some tracked changes cannot be restored as editable block snapshots; accepted text is retained.'));
   stats.warnings = warnings.length;
   options.onProgress?.({ processedParagraphs: totalParagraphs, totalParagraphs });
@@ -406,9 +397,9 @@ export async function parseDocxMonograph(
     sections,
     annotations,
     ...(noteIndexFields.length ? { noteIndexFields } : {}),
-    bibliographicRecords: [],
-    citations: [],
-    citationClusters: [],
+    bibliographicRecords: reader?.bibliographicRecords ?? [],
+    citations: reader?.citations ?? [],
+    citationClusters: reader?.citationClusters ?? [],
     stats,
     warnings,
   };
@@ -751,6 +742,9 @@ class DocxZipArchive {
   async text(name: string): Promise<string> {
     return new TextDecoder().decode(await this.bytes(name));
   }
+
+  names() { return Array.from(this.entries.keys()); }
+  size(name: string) { return this.entries.get(name)?.uncompressedSize; }
 
   async bytes(name: string): Promise<Uint8Array> {
     const entry = this.entries.get(name);

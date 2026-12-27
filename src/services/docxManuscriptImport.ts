@@ -1,3 +1,6 @@
+import { cellMediaReader } from './wordCellMedia';
+import { prepareWordCells, type TableServices } from './wordCellImport';
+import { outsideWordTables } from './wordTableRegions';
 import { importWordSequences, recordCaptionPosition } from './wordCaptionFields';
 import { wordBreakNode, wordHeadingLabel } from './docxBreaks';
 import { hasWordIndexEntry, hasWordReference } from './docxIndexImport';
@@ -124,6 +127,7 @@ interface TableParagraphTarget { blockId: string; path: string }
 
 interface InlineContext {
   tableParagraphs?: Map<Element, TableParagraphTarget>;
+  cellFeatures?: Awaited<ReturnType<typeof prepareWordCells>>;
   wordReferences?:PendingWordReference[];
   blockId: string;
   footnotes: Map<string, ImportedNoteBody>;
@@ -238,14 +242,19 @@ export async function parseDocxManuscript(
   if (descendantsByLocalName(body, 'txbxContent').length > 0) {
     warnings.push(warning('text-boxes-flattened'));
   }
-  if (descendantsByLocalName(body, 'sdt').length > 0) {
+  if (/<w:sdt\b/i.test(outsideWordTables(drawings.xml))) {
     warnings.push(warning('content-controls-flattened'));
   }
 
   const sections: OmiSection[] = [];
   const tableParagraphs = new Map<Element, TableParagraphTarget>();
   const indexOnlyParagraphs = new Map<Element, string>();
-  const { namedAnchors, wordReferences, captureBookmarks, resolveReferences } = createWordReferenceImport(warnings);
+  const { namedAnchors, wordReferences, captureBookmarks, resolveReferences, registerCellBookmark } = createWordReferenceImport(warnings);
+  const warn = (code: string) => warnings.push(warning(code));
+  const tableServices: TableServices = {
+    media: cellMediaReader(archive, relationships, drawings.images, warn), comments: commentImporter,
+    privateNotes: reviewAnnotations, importedAt, bookmark: registerCellBookmark, warn,
+  };
   const annotations: OmiAnnotation[] = [];
   const noteIndexFields: WordNoteIndexField[] = [];
   const citations: OmiCitation[] = [];
@@ -352,9 +361,10 @@ export async function parseDocxManuscript(
 
     if (child.localName === 'tbl') {
       const section = ensureSection(sections);
-      const block = importWordTableBlock(child, numbering, relationships, {
+      const block = await importWordTableBlock(child, numbering, relationships, {
         tableParagraphs, footnotes, endnotes, annotations, noteIndexFields, warnings, stats,
-      }, styles, provenance);
+        bibliographyByTag, citations, citationClusters,
+      }, styles, provenance, tableServices);
       if (block) section.blocks.push(block);
       frontMatter = false;
       index += 1;
@@ -684,7 +694,7 @@ export async function parseDocxManuscript(
   if(comments.size>commentImporter.seen.size || (descendantsByLocalName(body,'commentReference').length>0&&!reviewAnnotations.length)) warnings.push(warning('comments-not-imported'));
   if (commentImporter.approximatedRanges) warnings.push(warning('word-comment-range-approximated'));
   const revisionCount=['ins','del','rPrChange','moveFrom','moveTo'].reduce((sum,name)=>sum+descendantsByLocalName(body,name).length,0);
-  if(revisionCount>retainedRevisionCount)warnings.push(warning('tracked-deletions'));
+  if(revisionCount>retainedRevisionCount + reviewAnnotations.filter(item => item.wordCellChange).length)warnings.push(warning('tracked-deletions'));
   stats.citations = citations.length;
   stats.references = bibliographicRecords.length;
   if(sectionRestart&&sections.length>Math.max(1,nativeSections.length))warnings.push(warning('note-numbering-logical-section-approximation'));
@@ -898,7 +908,19 @@ export function createWordReferenceImport(warnings: DocxImportWarning[]) {
     }
     return crossReferences;
   }
-  return { namedAnchors, wordReferences, captureBookmarks, resolveReferences };
+  function registerCellBookmark(name: string, targetId: string, wordCellPath: string) {
+    if (!isWordBookmarkName(name)) return;
+    if (bookmarkNames.has(name.toLowerCase())) {
+      warnings.push(warning('duplicate-word-bookmark'));
+      return;
+    }
+    const anchor = createNamedAnchor({ name, targetId, targetKind: 'block',
+      source: { format: 'docx', originalName: name, wordCellPath } });
+    namedAnchors.push(anchor);
+    bookmarkNames.set(name.toLowerCase(), { anchor, supportsRef: true });
+    return anchor.id;
+  }
+  return { namedAnchors, wordReferences, captureBookmarks, resolveReferences, registerCellBookmark };
 }
 
 export function parseParagraphInline(
@@ -1225,7 +1247,7 @@ function renderField(field: FieldState, context: InlineContext): TiptapNode[] {
     context.wordReferences.push({id,anchorId,blockId:context.blockId,...reference});
     return [{type:'omiCrossReference',attrs:{crossReferenceId:id,anchorId,label:reference.field.cachedLabel||reference.name,unresolved:false}}];
   }
-  if (/\b(?:REF|PAGEREF|NOTEREF)\b/i.test(field.instruction)) {
+  if (!context.cellFeatures && /\b(?:REF|PAGEREF|NOTEREF)\b/i.test(field.instruction)) {
     context.warnings.push(warning('word-cross-reference-flattened'));
   }
 
@@ -1565,53 +1587,59 @@ function resolveParagraphHeadingLevel(
 }
 
 type TableImportContext = Pick<InlineContext,
-  'tableParagraphs' | 'footnotes' | 'endnotes' | 'annotations' | 'noteIndexFields' | 'warnings' | 'stats'>;
+  'citations' | 'citationClusters' | 'bibliographyByTag' | 'tableParagraphs' | 'footnotes' | 'endnotes' | 'annotations' | 'noteIndexFields' | 'warnings' | 'stats'>;
 
-function importWordTableBlock(
+async function importWordTableBlock(
   element: Element, numbering: WordNumbering, relationships: Map<string, Relationship>,
-  context: TableImportContext, styles: Map<string, WordStyle>, provenance: OmiImportProvenance,
+  context: TableImportContext, styles: Map<string, WordStyle>, provenance: OmiImportProvenance, services: TableServices,
 ) {
   // Allocate one UUID for the table and all of its cell and note targets.
-  // Cell citations keep their cached text until visual traversal supports them.
   const blockId = crypto.randomUUID();
+  const cellFeatures = await prepareWordCells(element, blockId, services);
   const table = parseWordTable(element, numbering, relationships, {
-    ...context, blockId, bibliographyByTag: new Map(), citations: [], citationClusters: [],
+    ...context, blockId, cellFeatures,
   }, styles);
   if (!table.cells.length) return undefined;
   context.stats.tables += 1;
   if (table.mergedCells) context.warnings.push(warning('merged-table-cells'));
-  return createTableBlock(table.cells, {
+  const block = createTableBlock(table.cells, {
     headerRows: table.headerRows, cellFormats: table.cellFormats, cellContent: table.cellContent,
     cellMerges: table.cellMerges, rowSplitDefault: 'allow', rowSplitOverrides: table.rowSplitOverrides,
     rowHeights: table.rowHeights, provenance,
   }, blockId);
+  if (block.visual?.kind === 'table' && Object.keys(cellFeatures.cells).length) block.visual.wordCells = cellFeatures.cells;
+  return block;
 }
 
 /** Parse only one outer table at a time. Never hold the book's entire DOM or
  * retain cell elements after converting their locations to source ordinals. */
 export async function createMonographTableReader(
-  archive: Pick<DocxZipArchive, 'has' | 'text'>, documentXml: string,
+  archive: Pick<DocxZipArchive, 'has' | 'text' | 'names'>, documentXml: string,
   relationships: Map<string, Relationship>, provenance: OmiImportProvenance,
-  shared: TableImportContext,
+  shared: Omit<TableImportContext, 'bibliographyByTag' | 'citations' | 'citationClusters'>, services: TableServices,
 ) {
   const styles = await readStyles(archive);
   const numbering = await readNumbering(archive);
+  const bibliographicRecords = await readWordBibliography(archive, services.importedAt);
+  const bibliographyByTag = new Map(bibliographicRecords.map(record => [getWordSourceTag(record), record]));
+  const citations: OmiCitation[] = [], citationClusters: OmiCitationCluster[] = [];
+  shared.stats.references = bibliographicRecords.length;
   const root = /<w:document\b[^>]*>/.exec(documentXml)?.[0] ?? '';
   const locations = new Map<number, TableParagraphTarget>();
-  function read(xml: string, first: number) {
+  async function read(xml: string, first: number) {
     const table = parseXml(root + xml + '</w:document>').getElementsByTagName('w:tbl')[0];
     if (!table) throw new Error('Invalid Word table fragment.');
     const tableParagraphs = new Map<Element, TableParagraphTarget>();
-    const block = importWordTableBlock(table, numbering, relationships, {
-      ...shared, tableParagraphs,
-    }, styles, provenance);
+    const block = await importWordTableBlock(table, numbering, relationships, {
+      ...shared, tableParagraphs, bibliographyByTag, citations, citationClusters,
+    }, styles, provenance, services);
     Array.from(table.getElementsByTagName('w:p')).forEach((paragraph, index) => {
       const target = tableParagraphs.get(paragraph);
       if (target) locations.set(first + index, target);
     });
     return block;
   }
-  return { read, locations };
+  return { read, locations, bibliographicRecords, citations, citationClusters };
 }
 
 function parseWordTable(table: Element,numbering:WordNumbering,relationships:Map<string,Relationship>,context:InlineContext,styles:Map<string,WordStyle>,depth=0,budget={cells:10000},prefix=''): {
@@ -1706,7 +1734,9 @@ function parseWordTable(table: Element,numbering:WordNumbering,relationships:Map
       const cellParagraphs=directChildrenByLocalName(cell,'p');
       const nested=directChildrenByLocalName(cell,'tbl').length>0;
       const cellPath = prefix + rowIndex + ':' + columnIndex + '/';
+      let hasFeatures = false;
       const parsedParagraphs=cellParagraphs.map((p, index)=>{
+        if (context.cellFeatures?.capture(p, cellPath + index)) hasFeatures = true;
         context.tableParagraphs?.set(p, { blockId: context.blockId, path: cellPath + index });
         const pp=directChildrenByLocalName(p,'pPr')[0];
         const attrs=pp?normalizeCellParagraphAttrs({
@@ -1743,9 +1773,9 @@ function parseWordTable(table: Element,numbering:WordNumbering,relationships:Map
       }
       flush();
       const doc={type:'doc',content:nodes};
-      const rich=nodes.length>0&&nodes.some(p=>p.type!=='paragraph'||p.attrs||p.content?.some(n=>n.marks?.length||n.type!=='text')||nodes.length>1);
+      const rich=hasFeatures || nodes.length>0&&nodes.some(p=>p.type!=='paragraph'||p.attrs||p.content?.some(n=>n.marks?.length||n.type!=='text')||nodes.length>1);
       const parsed=rich?parseTableCellContent(JSON.stringify(doc)):undefined;
-      if((nested||cellParagraphs.some(paragraphHasNoteReference))&&!parsed) throw new Error('Structured table content could not be represented safely.');
+      if((hasFeatures||nested||cellParagraphs.some(paragraphHasNoteReference))&&!parsed) throw new Error('Structured table content could not be represented safely.');
       const text=parsed?tableCellPlainText(parsed):descendantsByLocalName(cell,'p').map(paragraph=>paragraphPlainText(paragraph).trim()).filter(Boolean).join('\n');
       if(parsed) cellContent[`${rowIndex}:${columnIndex}`]=JSON.stringify(parsed);
       const vertical=prop('vMerge');
@@ -1830,7 +1860,7 @@ function parseCoreProperties(xmlText: string): {
 }
 
 async function readWordBibliography(
-  archive: DocxZipArchive,
+  archive: Pick<DocxZipArchive, 'names' | 'text'>,
   timestamp: string,
 ): Promise<OmiBibliographicRecord[]> {
   const records: OmiBibliographicRecord[] = [];
@@ -2137,6 +2167,8 @@ class DocxZipArchive {
   async text(name: string): Promise<string> {
     return new TextDecoder().decode(await this.bytes(name));
   }
+
+  size(name: string) { return this.entries.get(name)?.uncompressedSize; }
 
   async bytes(name: string): Promise<Uint8Array> {
     const entry = this.entries.get(name);
