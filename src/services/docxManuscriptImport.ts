@@ -352,11 +352,9 @@ export async function parseDocxManuscript(
 
     if (child.localName === 'tbl') {
       const section = ensureSection(sections);
-      const blockId=crypto.randomUUID();
-      // Bibliographic fields in cells retain their cached text until citation
-      // cluster traversal supports visual content; note anchors use the real registry.
-      const context:InlineContext={blockId,tableParagraphs,footnotes,endnotes,bibliographyByTag:new Map(),annotations,noteIndexFields,citations,citationClusters,warnings,stats};
-      const block = importWordTableBlock(child, numbering, relationships, context, styles, provenance);
+      const block = importWordTableBlock(child, numbering, relationships, {
+        tableParagraphs, footnotes, endnotes, annotations, noteIndexFields, warnings, stats,
+      }, styles, provenance);
       if (block) section.blocks.push(block);
       frontMatter = false;
       index += 1;
@@ -1566,11 +1564,19 @@ function resolveParagraphHeadingLevel(
   );
 }
 
+type TableImportContext = Pick<InlineContext,
+  'tableParagraphs' | 'footnotes' | 'endnotes' | 'annotations' | 'noteIndexFields' | 'warnings' | 'stats'>;
+
 function importWordTableBlock(
   element: Element, numbering: WordNumbering, relationships: Map<string, Relationship>,
-  context: InlineContext, styles: Map<string, WordStyle>, provenance: OmiImportProvenance,
+  context: TableImportContext, styles: Map<string, WordStyle>, provenance: OmiImportProvenance,
 ) {
-  const table = parseWordTable(element, numbering, relationships, context, styles);
+  // Allocate one UUID for the table and all of its cell and note targets.
+  // Cell citations keep their cached text until visual traversal supports them.
+  const blockId = crypto.randomUUID();
+  const table = parseWordTable(element, numbering, relationships, {
+    ...context, blockId, bibliographyByTag: new Map(), citations: [], citationClusters: [],
+  }, styles);
   if (!table.cells.length) return undefined;
   context.stats.tables += 1;
   if (table.mergedCells) context.warnings.push(warning('merged-table-cells'));
@@ -1578,7 +1584,7 @@ function importWordTableBlock(
     headerRows: table.headerRows, cellFormats: table.cellFormats, cellContent: table.cellContent,
     cellMerges: table.cellMerges, rowSplitDefault: 'allow', rowSplitOverrides: table.rowSplitOverrides,
     rowHeights: table.rowHeights, provenance,
-  }, context.blockId);
+  }, blockId);
 }
 
 /** Parse only one outer table at a time. Never hold the book's entire DOM or
@@ -1586,7 +1592,7 @@ function importWordTableBlock(
 export async function createMonographTableReader(
   archive: Pick<DocxZipArchive, 'has' | 'text'>, documentXml: string,
   relationships: Map<string, Relationship>, provenance: OmiImportProvenance,
-  shared: Pick<InlineContext, 'footnotes' | 'endnotes' | 'annotations' | 'noteIndexFields' | 'warnings' | 'stats'>,
+  shared: TableImportContext,
 ) {
   const styles = await readStyles(archive);
   const numbering = await readNumbering(archive);
@@ -1597,8 +1603,7 @@ export async function createMonographTableReader(
     if (!table) throw new Error('Invalid Word table fragment.');
     const tableParagraphs = new Map<Element, TableParagraphTarget>();
     const block = importWordTableBlock(table, numbering, relationships, {
-      ...shared, blockId: crypto.randomUUID(), tableParagraphs,
-      bibliographyByTag: new Map(), citations: [], citationClusters: [],
+      ...shared, tableParagraphs,
     }, styles, provenance);
     Array.from(table.getElementsByTagName('w:p')).forEach((paragraph, index) => {
       const target = tableParagraphs.get(paragraph);
