@@ -4,9 +4,9 @@ The Validation view includes experimental OMI-SPEC-350 capability disclosures an
 
 **Open Manuscript Studio** is the open-source reference implementation of the **Open Manuscript Initiative (OMI)**: a structured, multilingual scholarly authoring environment for writing, reviewing, exchanging and preparing manuscripts for publication without locking the manuscript to one application, operating system or publishing platform.
 
-> **Current status:** `1.0.0-rc.15`. Public distribution requires exact-build acceptance and owner approval.
+> **Preparing [1.0.0](docs/release/1.0.0.md)**. Public distribution requires acceptance of the final main commit and the release owner's approval.
 >
-> RC15 connects LaTeX editing with the manuscript and code workspace. It adds multi-file projects, local execution, review of linked research results and a mechanics module. See the [RC15 release notes](docs/release/1.0.0-rc.15.md) for package versions and testing instructions.
+> Since [RC15](docs/release/1.0.0-rc.15.md), Studio preserves more Word bookmarks, index entries, caption lists and structured table cells across DOCX and OMI. See the [1.0 support scope](docs/release/1.0-scope.md) for Stable, Preview and Experimental targets.
 
 - Web Studio: https://studio.openmanuscript.org
 - Project website and specifications: https://openmanuscript.org
@@ -21,12 +21,12 @@ Studio uses one shared React/TypeScript application core and one OMI manuscript 
 | Platform | Current state | Native delivery |
 |---|---|---|
 | Web | Operational | Hosted Studio |
-| Windows x64 | Operational | Setup EXE and MSI |
-| Linux x64 | Preview; inherited GLib advisory [#271](https://github.com/open-manuscript-initiative/open-manuscript-studio/issues/271) | AppImage and DEB |
-| macOS Apple Silicon | Automated native build | DMG; signing/notarization hardening remains |
-| macOS Intel | Automated native build | DMG; signing/notarization hardening remains |
-| Android | Operational public beta | Universal APK; Documents/SAF file workflow |
-| iOS / iPadOS | Validated native build target | iPhone/iPad simulator build passes; TestFlight/App Store signing and physical-device validation remain |
+| Windows 11 x64 | Operational | Microsoft Store MSIX, direct Setup EXE and MSI |
+| Ubuntu 22.04/24.04 x64 | Preview | AppImage and DEB |
+| macOS Apple Silicon | Preview | DMG, signing and notarization pending |
+| macOS Intel | Preview | DMG, signing and notarization pending |
+| Android 10+ | Operational | Google Play and universal APK, Documents/SAF file workflow |
+| iOS / iPadOS | Experimental | Simulator build, pending signing and physical-device validation |
 
 The iOS/iPadOS target is no longer only architectural planning: Tauri/Xcode project generation and Apple Silicon iPhone/iPad simulator compilation are validated in CI. Public Apple distribution still requires the real Apple Developer Team ID, signing certificate, provisioning profile, production Universal Link association and TestFlight/device validation.
 

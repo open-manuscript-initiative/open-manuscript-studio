@@ -11,14 +11,14 @@ const repository = 'synthetic/studio';
 const sha = 'a'.repeat(40);
 const approved = { internalReview: 'automatic:' + sha };
 const artifacts = { build: true, track: '' };
-function playPlan(run = {}, current = { version: '1.0.0-rc.15', code: 7000 }, overrides = {}) {
+function playPlan(run = {}, current = { version: '1.0.0', code: 7500 }, overrides = {}) {
   return androidReleasePlan({
     eventName: 'workflow_run', repository, sha, ...approved,
     event: { workflow_run: {
       id: 32, event: 'push', head_repository: { full_name: repository }, path: '.github/workflows/ci.yml',
       head_branch: 'main', head_sha: sha, conclusion: 'success', run_attempt: 1, ...run,
     } },
-    readVersion: ref => ref === 'HEAD^1' ? { version: '1.0.0-rc.14', code: 6500 } : current,
+    readVersion: ref => ref === 'HEAD^1' ? { version: '1.0.0-rc.15', code: 7000 } : current,
     ...overrides,
   });
 }
@@ -31,10 +31,17 @@ test('only a new, CI-tested Android version goes to internal Play testing', () =
     { head_repository: { full_name: 'fork/studio' } }, { head_sha: 'b'.repeat(40) },
     { path: '.github/workflows/other.yml' }, { conclusion: 'failure' }, { conclusion: 'cancelled' },
   ]) assert.deepEqual(playPlan(change), skipped);
-  for (const version of ['1.0.0-rc.14', '1.0.0-rc.14+metadata', '1.0.0-rc.13', '1.0.0-rc.12', '1.0.0-rc.9']) {
-    assert.deepEqual(playPlan({}, { version, code: 7000 }), skipped);
+  for (const version of ['1.0.0-rc.15', '1.0.0-rc.15+metadata', '1.0.0-rc.14', '1.0.0-rc.13', '1.0.0-rc.12', '1.0.0-rc.9']) {
+    assert.deepEqual(playPlan({}, { version, code: 7500 }), skipped);
   }
-  assert.throws(() => playPlan({}, { version: '1.0.0-rc.15', code: 6500 }), /versionCode/);
+  assert.throws(() => playPlan({}, { version: '1.0.0', code: 7000 }), /versionCode/);
+});
+
+test('stable Android builds cannot be republished by changing only the code or reverting to an RC', () => {
+  for (const version of ['1.0.0', '1.0.0+metadata', '1.0.0-rc.15', '1.0.0-rc.16']) {
+    const readVersion = ref => ref === 'HEAD^1' ? { version: '1.0.0', code: 7500 } : { version, code: 8000 };
+    assert.deepEqual(playPlan({}, undefined, { readVersion }), { build: false, track: '' });
+  }
 });
 
 test('CI recovery releases once and later successful CI replays do not publish again', () => {
