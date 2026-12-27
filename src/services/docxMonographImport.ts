@@ -1,3 +1,4 @@
+import { importWordSequences, recordCaptionPosition } from './wordCaptionFields';
 import { wordBreakNode, wordHeadingLabel } from './docxBreaks';
 import { generatedWordRows } from './docxGeneratedRows';
 import {
@@ -148,6 +149,7 @@ export async function parseDocxMonograph(
   // first, so large-document mode preserves the content in reading order.
   const flattenedDocumentXml = flattenWordTextBoxes(documentXml);
   const paragraphMatches = Array.from(flattenedDocumentXml.matchAll(/<w:p\b[^>]*?(?:\/>|>[\s\S]*?<\/w:p>)/gi));
+  const wordCaptionPositions = new Map<string, string>();
   let wordTocAfterBlockId: string | undefined;
   const generated = generatedWordRows(flattenedDocumentXml, paragraphMatches);
   const totalParagraphs = paragraphMatches.length;
@@ -163,6 +165,7 @@ export async function parseDocxMonograph(
       ? wordReviewParagraph(sourceParagraphXml, documentXml) : undefined;
 
     if (generated.has(paragraphMatches[index]!)) {
+      recordCaptionPosition(wordCaptionPositions, generated.captionStarts.get(paragraphMatches[index]!), sections);
       if (reviewParagraph) reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, crypto.randomUUID(), importedAt));
       await maybeYield(index, totalParagraphs, options);
       continue;
@@ -225,6 +228,7 @@ export async function parseDocxMonograph(
           section.title = wordHeadingLabel(content) || plainText;
         }
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
+        if (hasReference) importWordSequences(heading, paragraphXml, warnings);
         section.blocks.push(heading);
         if (reviewParagraph) reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, heading.id, importedAt));
       }
@@ -287,6 +291,7 @@ export async function parseDocxMonograph(
           content: [{ type: 'paragraph', content: inline }],
         }),
       });
+      importWordSequences(section.blocks.at(-1)!, paragraphXml, warnings);
       if (bookmarkParagraph) captureBookmarks(bookmarkParagraph, blockId, 'block', section.blocks.at(-1)!.content);
       if (reviewParagraph) {
         reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, blockId, importedAt));
@@ -342,6 +347,7 @@ export async function parseDocxMonograph(
     ...(wordIndexOnlyParagraphs.size ? { wordIndexOnlyParagraphs } : {}),
     ...(namedAnchors.length ? { namedAnchors } : {}),
     ...(crossReferences.length ? { crossReferences } : {}),
+    ...(wordCaptionPositions.size ? { wordCaptionPositions } : {}),
     ...(wordTocAfterBlockId ? { wordTocAfterBlockId } : {}),
     ...(reviewChanges.length ? { proofing: { trackChanges: false, changes: reviewChanges } } : {}),
     title,

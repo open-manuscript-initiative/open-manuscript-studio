@@ -1,3 +1,5 @@
+import { buildCaptionListEntries } from '../src/model/generatedLists.ts';
+import { buildDocxImportManuscript } from '../src/app/docxImportActions.ts';
 // Synthetic release checks. Keep Word field destinations across two OMI reopens.
 import { createInitialVersioningEnvelope, extractManuscriptState } from '../src/model/versioning.ts';
 import { createPersonAgent, createContribution } from '../src/model/identity.ts';
@@ -286,6 +288,116 @@ export function registerWordFieldDestinations(
       const between = paragraphs.findIndex(p => p.textContent === 'Between');
       assert.match(paragraphs[between - 1]?.textContent ?? '', /XE\s+"Record"/);
       assert.match(paragraphs[between + 1]?.getElementsByTagName('w:fldSimple').item(0)?.getAttribute('w:instr') ?? '', /XE\s+"Record"/);
+    });
+  }
+
+  const fieldCode = (code: string) => '<w:r><w:instrText xml:space="preserve">' + code + '</w:instrText></w:r>';
+  const complex = (code: string, value: string) => '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+    + fieldCode(code) + '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' + value
+    + '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+  const list = (label: string) => paragraph(complex(' TOC \\h \\z \\c "' + label + '" ', text('Old page 87')));
+  const sequence = (label: string) => complex(' SEQ ' + label + ' \\* ARABIC ', text('1'));
+  const loadCaptionSample = async (file: File, mib: number) => {
+    if (mib) Object.defineProperty(file, 'size', { value: mib * 1024 * 1024 });
+    let mode = '';
+    const plan = await parseDocxForStudio(file, {
+      onProgress: p => { mode = p.monographMode ? 'monograph' : p.largeDocumentMode ? 'large' : 'regular'; },
+    });
+    assert.equal(mode, mib === 4 ? 'monograph' : mib === 1 ? 'large' : 'regular');
+    plan.authors = [{ source: 'core-properties', displayName: 'Test Author', givenName: 'Test', familyName: 'Author' }];
+    return buildDocxImportManuscript(plan,
+      { importDetectedAuthors: true, source: 'synthetic.docx', importMode: 'editorial' },
+      createBlankManuscript({ kind: 'study', locale: 'en', title: 'Field test' }));
+  };
+  const docXml = (bytes: Uint8Array) => readZipParts(bytes).get('word/document.xml')!.toString();
+  for (const [mode, mib] of [['regular', 0], ['large', 1], ['monograph', 4]] as const) {
+    test(mode + ': caption lists retain positions and live SEQ fields after OMI and DOCX reopens', async () => {
+      const body = paragraph(text('Maps')) + list('Térkép') + paragraph(text('Tables')) + list('Table')
+        + paragraph(text('Térkép ') + sequence('Térkép') + text('. North'))
+        + paragraph(text('Table ') + sequence('Table') + text('. Counts'));
+      const original = await loadCaptionSample(makeDocx(body), mib);
+      const portable = parseOmiJson(serializeOmiJson(original));
+      const container = await buildOmiContainer(portable);
+      const loaded = await inspectOmiContainer(container.bytes);
+      assert.ok(container.validForExport && loaded.validForImport && loaded.manuscript);
+      let ms = loaded.manuscript;
+      for (let cycle = 0; cycle < 2; cycle++) {
+        assert.deepEqual(ms.generatedListDefinitions?.map(d => [d.kind, d.source?.captionLabel]),
+          [['figures', 'Térkép'], ['tables', 'Table']]);
+        assert.ok(ms.generatedListDefinitions?.every(d => d.source?.afterBlockId));
+        assert.deepEqual(buildCaptionListEntries(ms.sections, 'figures', 'Térkép').map(e => e.label), ['Térkép 1. North']);
+        assert.deepEqual(buildCaptionListEntries(ms.sections, 'tables', 'Table').map(e => e.label), ['Table 1. Counts']);
+        const output = buildDocxExport(ms);
+        const xml = docXml(output.bytes);
+        assert.doesNotMatch(xml, /Old page 87/);
+        const doc = new XmlDomParser().parseFromString(xml, 'application/xml');
+        const paragraphs = Array.from(doc.getElementsByTagName('w:p'));
+        for (const [title, label] of [['Maps', 'Térkép'], ['Tables', 'Table']]) {
+          const index = paragraphs.findIndex(p => p.textContent === title);
+          assert.ok(index >= 0);
+          assert.equal(paragraphs[index + 1]?.getElementsByTagName('w:instrText').item(0)?.textContent?.trim(),
+            'TOC \\h \\z \\c "' + label + '"');
+        }
+        const seq = Array.from(doc.getElementsByTagName('w:fldSimple'));
+        assert.deepEqual(seq.map(f => f.getAttribute('w:instr')?.trim()), ['SEQ Térkép \\* ARABIC', 'SEQ Table \\* ARABIC']);
+        assert.deepEqual(seq.map(f => f.parentNode?.textContent), ['Térkép 1. North', 'Table 1. Counts']);
+        assert.ok(seq.every(f => f.getAttribute('w:dirty') === 'true' && f.textContent === '1'));
+        if (!cycle) ms = await loadCaptionSample(new File([new Uint8Array(output.bytes)], 'again.docx'), mib);
+      }
+    });
+
+    test(mode + ': split SEQ codes, styled results, simple lists and adjacent XE markers coexist', async () => {
+      const split = sequence('Figure').replace(fieldCode(' SEQ Figure \\* ARABIC '),
+        fieldCode(' SE') + fieldCode('Q Figure \\* ARABIC ')).replace(text('1'),
+        '<w:r><w:rPr><w:b/></w:rPr><w:t>1</w:t></w:r>');
+      const body = paragraph(text('Figures')) + paragraph('<w:fldSimple w:instr=" TOC \\c &quot;Figure&quot; ">'
+        + text('Cached 12') + '</w:fldSimple>') + paragraph(text('Figure ') + split + marker('Record')
+        + text(' and ') + '<w:fldSimple w:instr=" SEQ Figure \\r 4 ">' + text('4') + '</w:fldSimple>');
+      const ms = await loadCaptionSample(makeDocx(body), mib);
+      const xml = docXml(buildDocxExport(ms).bytes);
+      assert.doesNotMatch(xml, /Cached 12/);
+      const doc = new XmlDomParser().parseFromString(xml, 'application/xml');
+      const seq = Array.from(doc.getElementsByTagName('w:fldSimple'));
+      assert.equal(ms.generatedListDefinitions?.[0]?.source?.captionLabel, 'Figure');
+      assert.deepEqual(seq.map(f => f.textContent), ['1','4']);
+      assert.equal(seq[1]?.getAttribute('w:instr')?.trim(), 'SEQ Figure \\r 4');
+      assert.equal(seq[0]?.getElementsByTagName('w:rStyle').item(0)?.getAttribute('w:val'), 'OMIStrong');
+      assert.deepEqual(fieldPositions(doc), [{container: 'w:body', count: 8}]);
+      assert.equal(seq[0]?.getElementsByTagName('w:instrText').length, 0);
+    });
+
+    test(mode + ': retain SEQ instructions in headings and before Word calculates a first result', async () => {
+      const body = paragraph(title + text('Plate ') + sequence('Plate'))
+        + paragraph(text('Next ') + '<w:fldSimple w:instr=" SEQ Plate "/>')
+        + paragraph('<w:fldSimple w:instr=" SEQ Plate "/>');
+      const ms = await loadCaptionSample(makeDocx(body), mib);
+      const output = buildDocxExport(ms);
+      const doc = new XmlDomParser().parseFromString(docXml(output.bytes), 'application/xml');
+      const seq = Array.from(doc.getElementsByTagName('w:fldSimple'));
+      assert.deepEqual(seq.map(f => f.getAttribute('w:instr')?.trim()), ['SEQ Plate \\* ARABIC', 'SEQ Plate', 'SEQ Plate']);
+      assert.deepEqual(seq.map(f => f.textContent), ['1', '', '']);
+      assert.equal((doc.documentElement?.textContent?.match(/Plate 1/g) ?? []).length, 1);
+    });
+
+    test(mode + ': never reinsert stale field values or untrusted Word instructions', async () => {
+      const ms = await loadCaptionSample(makeDocx(paragraph(text('Figures')) + list('Figure')
+        + paragraph(text('Figure ') + sequence('Figure') + text('. Caption'))), mib);
+      const block = ms.sections.flatMap(s => s.blocks).find(b => b.wordSequences?.length)!;
+      const clean = block.content;
+      block.content = clean.replace('Caption', 'Updated');
+      assert.match(docXml(buildDocxExport(ms).bytes), /SEQ Figure/);
+      assert.deepEqual(buildCaptionListEntries(ms.sections, 'figures', 'Figure').map(e => e.label), ['Figure 1. Updated']);
+      block.content = clean.replace('1', '9');
+      const edited = buildDocxExport(ms);
+      assert.match(docXml(edited.bytes), /9/);
+      assert.doesNotMatch(docXml(edited.bytes), /SEQ Figure/);
+      assert.ok(edited.warnings.some(w => w.includes('SEQ')));
+      block.content = clean;
+      block.wordSequences![0]!.instruction = 'SEQ Figure \\* ARABIC "BAD_FIELD"';
+      ms.generatedListDefinitions![0]!.source!.captionLabel = 'Bad" BAD_LIST';
+      const rejected = buildDocxExport(ms);
+      assert.doesNotMatch(docXml(rejected.bytes), /BAD_FIELD|BAD_LIST|SEQ Figure/);
+      assert.ok(rejected.warnings.some(w => w.includes('caption list')));
     });
   }
 }

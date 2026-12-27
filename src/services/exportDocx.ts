@@ -1,3 +1,5 @@
+import { resolveSequenceRanges } from '../model/wordSequence';
+import { wordCaptionLists } from './wordCaptionFields';
 import { nativeOmml } from './wordEquationExport';
 import { WordImageRegistry } from './wordImageExport';
 import { WORD_TEXT_BOX_LINK_EXTENSION, normalizeWordTextBoxLink } from '../model/wordTextBoxLink';
@@ -176,6 +178,8 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
   const noteScope=getDocumentStructureProfile(manuscript).noteNumberingScope;
   const restartNotes=noteScope!=='continuous';
   let lastLayout:import('../types/omi').OmiSectionLayout|undefined;
+  const captionLists = wordCaptionLists(manuscript.generatedListDefinitions, warnings, xml);
+  body.push(...captionLists.after(''));
   const runningParts=new WordRunningMatterRegistry();
   let evenAndOddHeaders=false;
   const sectionXml=()=>'<w:sectPr>'+runningParts.references(lastLayout?.wordSection)+(restartNotes?'<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr><w:endnotePr><w:numRestart w:val="eachSect"/></w:endnotePr>':'')+wordSectionGeometryXml(lastLayout?.wordSection,lastLayout?.columns,lastLayout?.columnGapMm??DEFAULT_SECTION_COLUMN_GAP_MM,restartNotes?'continuous':undefined)+(lastLayout?.wordSection?.differentFirstPage===true?'<w:titlePg/>':lastLayout?.wordSection?.differentFirstPage===false?'<w:titlePg w:val="0"/>':'')+'</w:sectPr>';
@@ -201,7 +205,7 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
       if (sharedHeading) {
         const heading = richParagraph(
           renderWordContent(first.content, resolveNote, resolveCrossReference),
-          fieldsFor(first.id),
+          { ...fieldsFor(first.id), sequences: first.wordSequences },
           first.content, sourceStyles, documentLinks, bookmarkRegistry.ranges(first.id), { level, number },
         );
         body.push(bookmarkRegistry.wrap(section.id, bookmarkRegistry.wrap(first.id, heading)));
@@ -210,9 +214,11 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
         body.push(bookmarkRegistry.wrap(section.id, paragraph(heading, 'Heading' + level)));
       } else if (bookmarkRegistry.has(section.id)) body.push(bookmarkRegistry.wrap(section.id, paragraph('')));
       if (section.title.trim()) lastHeading = { title: section.title.trim(), position: body.length };
-      for (const block of section.blocks) {
+      body.push(...captionLists.after(section.id));
+      for (const [i, block] of section.blocks.entries()) {
+        if (i > 0) body.push(...captionLists.after(section.blocks[i - 1]!.id));
         if (sharedHeading && block === first) continue;
-        const fields = fieldsFor(block.id);
+        const fields = { ...fieldsFor(block.id), sequences: block.wordSequences };
         const indexFields = block.visual ? renderWordIndexEntryFields(
           fields.entries.filter(entry => entry.source?.wordMarker?.tableParagraph === undefined), indexTypes,
         ) : '';
@@ -262,7 +268,7 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
         const lists = renderWordLists(block.content, numbering, resolveNote, fields, sourceStyles,resolveCrossReference,documentLinks);
         if (lists !== undefined) { body.push(bookmarkRegistry.wrap(block.id,lists)); continue; }
         const rendered = renderWordContent(block.content, resolveNote,resolveCrossReference);
-        if (rendered.length) {
+        if (rendered.length || fields.sequences?.length) {
           body.push(bookmarkRegistry.wrap(block.id,richParagraph(rendered, fields, block.content, sourceStyles,documentLinks,bookmarkRegistry.ranges(block.id))));
           if (toc?.source?.format === 'docx-toc' && toc.source.afterBlockId === block.id) tocPosition = body.length;
         } else {
@@ -271,10 +277,13 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
           if (text || fallback || bookmarkRegistry.has(block.id)) body.push(bookmarkRegistry.wrap(block.id,paragraph(text, undefined, fallback)));
         }
       }
+      const last = section.blocks.at(-1);
+      if (last) body.push(...captionLists.after(last.id));
       renderSections(section.children,root);
     }
   };
   renderSections(context.sections);
+  body.push(...captionLists.remaining());
 
   const unanchoredNotes = manuscript.annotations.filter(
     (annotation) => isNoteAnnotation(annotation) && !referencedNoteIds.has(annotation.id),
@@ -734,6 +743,7 @@ function richParagraph(runs: readonly WordInlinePart[], fields: WordIndexFields,
 }
 
 interface WordIndexFields {
+  sequences?: OmiBlock['wordSequences'];
   entries: readonly OmiIndexEntry[];
   indexTypes: ReadonlyMap<string, string>;
   warnings: string[];
@@ -747,13 +757,13 @@ function renderParagraphRuns(
   fields?: WordIndexFields,
   ranges: readonly { id: number; name: string; range: WordBookmarkRange }[] = [],
 ): string {
-  if (!ranges.length && !fields?.entries.length) return runs.map(render).join('');
+  if (!ranges.length && !fields?.entries.length && !fields?.sequences?.length) return runs.map(render).join('');
   const events = ranges.flatMap(({ id, name, range }) => [
     { offset: range.start, closing: false, xml: '<w:bookmarkStart w:id="' + id + '" w:name="' + name + '"/>' },
     { offset: range.end, closing: true, xml: '<w:bookmarkEnd w:id="' + id + '"/>' },
   ]);
   let suffix = '';
-  if (fields?.entries.length) {
+  if (fields && (fields.entries.length || fields.sequences?.length)) {
     const text = runs.map(run => 'kind' in run ? '\uFFFC' : run.text).join('');
     for (const entry of fields.entries) {
       const field = renderWordIndexEntryFields([entry], fields.indexTypes);
@@ -764,6 +774,25 @@ function renderParagraphRuns(
       } else {
         if (marker) fields.warnings.push('A Word XE position no longer matches the text. Its field was retained at paragraph end.');
         suffix += field;
+      }
+    }
+    if (fields.sequences?.length) {
+      for (const { start, end, instruction } of resolveSequenceRanges(fields.sequences, text, fields.warnings)) {
+        // Preserve the cached result and all source run formatting. Do not
+        // cross another field or cut a bookmark / index marker in half.
+        let pos = 0;
+        const overlaps = runs.some(run => {
+          const from = pos;
+          pos += 'kind' in run ? 1 : run.text.length;
+          return from < end && pos > start && ('kind' in run || !!run.wordField || !!run.link);
+        });
+        if (overlaps || events.some(e => e.offset > start && e.offset < end)) {
+          fields.warnings.push('A Word SEQ field overlaps another field. The visible caption was retained.');
+          continue;
+        }
+        const tag = '<w:fldSimple w:instr=" ' + xml(instruction) + ' " w:dirty="true"';
+        events.push({ offset: start, closing: false, xml: tag + (start === end ? '/>' : '>') });
+        if (end > start) events.unshift({ offset: end, closing: true, xml: '</w:fldSimple>' });
       }
     }
   }

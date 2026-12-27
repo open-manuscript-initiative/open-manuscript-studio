@@ -42,6 +42,12 @@ export function extractWordGeneratedListsFromXml(xml: string): WordGeneratedList
   let previousVisible = '';
 
   for (const paragraph of paragraphs) {
+    const simple = /<w:fldSimple\b[^>]*\bw:instr\s*=\s*(["'])(.*?)\1/i.exec(paragraph);
+    if (simple) {
+      const instruction = normalizeInstruction(decodeXml(simple[2]!));
+      const label = captionLabelFromToc(instruction);
+      if (label) definitions.push(createCaptionListDefinition(label, instruction, previousVisible));
+    }
     let inSupportedResult = stack.some((field) => field.kind && field.phase === 'result');
     const tokens = paragraph.match(/<w:fldChar\b[^>]*\/?\s*>|<w:instrText\b[^>]*>[\s\S]*?<\/w:instrText>/gi) ?? [];
 
@@ -82,7 +88,7 @@ export function extractWordGeneratedListsFromXml(xml: string): WordGeneratedList
       const normalized = normalizeGeneratedDisplayText(display);
       if (normalized) renderedLines.add(normalized);
     }
-    if (display && !inSupportedResult && !tokens.some((token) => /w:instrText/i.test(token))) previousVisible = display;
+    if (display && !inSupportedResult && !simple && !tokens.some((token) => /w:instrText/i.test(token))) previousVisible = display;
   }
 
   return { definitions: deduplicateDefinitions(definitions), renderedLines, headings };
@@ -92,7 +98,14 @@ export function attachWordGeneratedLists(
   plan: DocxManuscriptImportPlan,
   preflight: WordGeneratedListPreflight,
 ): DocxManuscriptImportPlan {
+  const positions = plan.wordCaptionPositions;
+  delete plan.wordCaptionPositions;
   if (!preflight.definitions.length && !preflight.renderedLines.size) return plan;
+  for (const definition of preflight.definitions) {
+    const source = definition.source;
+    const after = source?.captionLabel && positions?.get(source.captionLabel);
+    if (source && after !== undefined) source.afterBlockId = after;
+  }
 
   const existing = plan.generatedListDefinitions ?? [];
   plan.generatedListDefinitions = deduplicateDefinitions([...existing, ...preflight.definitions]);
@@ -118,12 +131,15 @@ export function normalizeGeneratedDisplayText(value: string): string {
 
 function classifyGeneratedField(instruction: string): FieldState['kind'] {
   if (/^INDEX\b/i.test(instruction)) return 'index';
-  if (/^TOC\b/i.test(instruction) && /(?:^|\s)\\c\s+"[^"]+"/i.test(instruction)) return 'caption-list';
+  if (captionLabelFromToc(instruction)) return 'caption-list';
   return null;
 }
 
-function captionLabelFromToc(instruction: string): string | undefined {
-  return /(?:^|\s)\\c\s+"([^"]+)"/i.exec(instruction)?.[1]?.trim() || undefined;
+export function captionLabelFromToc(instruction: string): string | undefined {
+  if (!/^\s*TOC\b/i.test(instruction)) return;
+  instruction = decodeXml(instruction);
+  const match = /(?:^|\s)\\c\s+(?:"([^"]+)"|([^\s"\\]+))/i.exec(instruction);
+  return (match?.[1] ?? match?.[2])?.trim() || undefined;
 }
 
 function createCaptionListDefinition(label: string, instruction: string, heading: string): OmiGeneratedListDefinition {
@@ -243,5 +259,6 @@ class DocxZipArchive {
 declare module './docxManuscriptImport' {
   interface DocxManuscriptImportPlan {
     generatedListDefinitions?: OmiGeneratedListDefinition[];
+    wordCaptionPositions?: Map<string, string>;
   }
 }
