@@ -1,8 +1,9 @@
 # Release-readiness evidence
 
 The 1.0 release uses committed scope, automated evidence, and explicit manual
-acceptance. The current source candidate is [1.0.0-rc.15](./1.0.0-rc.15.md)
-(LaTeX editing, code projects, research review and mechanics). Earlier candidates include [RC14](./1.0.0-rc.14.md), [RC13](./1.0.0-rc.13.md), [RC12](./1.0.0-rc.12.md), [RC11](./1.0.0-rc.11.md), [RC10](./1.0.0-rc.10.md), [RC9](./1.0.0-rc.9.md), [RC8](./1.0.0-rc.8.md), [RC7](./1.0.0-rc.7.md), [RC6](./1.0.0-rc.6.md), [RC5](./1.0.0-rc.5.md), [RC4](./1.0.0-rc.4.md) and [RC3](./1.0.0-rc.3.md).
+acceptance. [1.0.0](./1.0.0.md) is in preparation. Its final main commit
+requires fresh evidence and an explicit release decision.
+Earlier candidates include [RC15](./1.0.0-rc.15.md), [RC14](./1.0.0-rc.14.md), [RC13](./1.0.0-rc.13.md), [RC12](./1.0.0-rc.12.md), [RC11](./1.0.0-rc.11.md), [RC10](./1.0.0-rc.10.md), [RC9](./1.0.0-rc.9.md), [RC8](./1.0.0-rc.8.md), [RC7](./1.0.0-rc.7.md), [RC6](./1.0.0-rc.6.md), [RC5](./1.0.0-rc.5.md), [RC4](./1.0.0-rc.4.md) and [RC3](./1.0.0-rc.3.md).
 The current PKP policy is [ADR-033](../architecture/adr-033-pkp-support-and-release-evidence.md): OJS/OMP -4/-5/-6/-7 automated evidence and 15 manual gates, with OMP remaining Preview. For a new candidate, follow the [E02 procedure](rc-e02-evidence.md) and
 [owner receipt instructions](rc-evidence.md). Strict checks run automatically
 on 1.0 RC and stable pushes to main. Wait for the successful main runs and

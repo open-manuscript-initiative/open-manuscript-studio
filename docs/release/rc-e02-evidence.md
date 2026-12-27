@@ -2,8 +2,13 @@
 
 Use this read-only workflow to prepare [the owner receipt](rc-evidence.md)
 for one reviewed main commit. The current inventory covers seven workflows,
-44 mandatory jobs and 15 archive records. Check all three totals. A green run
-can still have skipped a mandatory job.
+43 mandatory jobs, one mandatory step and 15 archive records. Check all four totals.
+
+Linux and Windows run the interrupted-save suite in separate jobs. On macOS,
+the Apple Silicon host runs the same suite before packaging. Both E02 and
+publication require one successful `Interrupted working-file Save (macos-latest)`
+step inside the successful `Desktop (macos-aarch64)` job. A skipped step, a
+duplicate result or a result from the Intel job cannot satisfy that requirement.
 
 ## Main-branch checks
 
@@ -21,7 +26,7 @@ the requirement for manual sign-off.
 1. Select and record an immutable reviewed **main branch** 40-character commit SHA; avoid using a pull request's synthetic merge ref.
 2. On that exact main commit, complete **all** named workflows: `OMI Studio CI/CD`, `1.0 Readiness`, `CodeQL`, `OMI-SPEC-320 conformance`, `PKP integration environment` with OJS 3.5.0-4/5/6/7 Stable and OMP 3.5.0-4/5/6/7 Preview targets, `Press PDF and ink production`, and `Tauri Builds and Releases` for Windows, Linux, both macOS previews and Android. If PKP was filtered out or only one platform ran, dispatch it on main with `platform=both`. Use only the latest main results for the reviewed commit.
 3. Open GitHub Actions → **1.0 RC exact-commit evidence (E02)** → Run workflow; choose `main` and paste that identical commit SHA as `reviewed_sha`.
-4. The workflow's job fails closed if the reviewed SHA does not equal its checkout/dispatch SHA or when any required workflow/job/archive is missing, red, skipped, cancelled, stale (over 14 days), or attached to a different commit. The latest matching attempt wins; a successful earlier run never hides a later failed run.
+4. The workflow stops if the reviewed SHA differs from its checkout/dispatch SHA or if any required workflow, job, step or archive is missing, failed, skipped, cancelled, stale (over 14 days) or attached to a different commit. The latest matching attempt wins.
 5. On success, a content-neutral `omi-rc-e02-<sha>-<attempt>` artifact contains `evidence.json` and `evidence.md` with each run ID/attempt, immutable GitHub archive SHA-256 digest, byte count, and status. Review this **alongside**, not instead of, the `1.0 Readiness` artifact's own `SHA256SUMS.txt` and source manifest.
 
 The E02 report is a **candidate evidence inventory**, even when all seven workflow classes pass. It does not modify tags, container images, installed client versions, PostgreSQL or any manuscript.

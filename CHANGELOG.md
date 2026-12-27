@@ -1,5 +1,12 @@
 ## Unreleased
 
+## 1.0.0 — release preparation
+
+- Preserve Word bookmark ranges across paragraphs, keep internal links and index entries at their original positions, and retain editable caption lists and supported SEQ fields.
+- Keep nested tables, merged cells, references, equations, graphics and controls in DOCX table cells. Choose separately whether a private editorial copy should include review history or original attachments.
+- Run the interrupted-save check on the Apple Silicon build host before packaging. The release checks verify its individual result.
+- See the [1.0.0 release notes](docs/release/1.0.0.md) for package numbers, supported targets and upgrade checks. Distribution awaits acceptance of the final build.
+
 ## 1.0.0-rc.15 — 2026-12-26
 
 - Work on the same LaTeX draft in the manuscript and code editor. Round-trip supported footnotes, cross-references, bibliography keys and edited PDF figures. Compile trusted multi-file projects with pdfLaTeX, XeLaTeX or LuaLaTeX.

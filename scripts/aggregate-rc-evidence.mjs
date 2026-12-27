@@ -3,6 +3,22 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PKP_RELEASE_TARGETS } from './pkp-release-policy.mjs';
 
+export const MAC_SAVE_CHECK = Object.freeze({
+  job: 'Desktop (macos-aarch64)',
+  step: 'Interrupted working-file Save (macos-latest)',
+});
+
+// Other matrix jobs list the same step as skipped. Only the successful
+// Apple Silicon build itself can supply the interrupted-save evidence.
+export function requiredStepPassed(jobs, check) {
+  const parents = jobs.filter(job => job.name === check.job);
+  if (parents.length !== 1) return false;
+  const [parent] = parents;
+  if (parent.status !== 'completed' || parent.conclusion !== 'success' || !Array.isArray(parent.steps)) return false;
+  const steps = parent.steps.filter(step => step?.name === check.step);
+  return steps.length === 1 && steps[0].status === 'completed' && steps[0].conclusion === 'success';
+}
+
 /**
  * E02 exact-commit cross-workflow gate. Pure assessment is exported for
  * synthetic tests; only the CLI retrieves GitHub API evidence.
@@ -58,8 +74,9 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
       'Desktop (macos-aarch64)',
       'Desktop (macos-x86_64)',
       'Android universal APK',
-      ...['ubuntu-22.04', 'windows-latest', 'macos-latest'].map(platform => `Interrupted working-file Save (${platform})`),
+      ...['ubuntu-22.04', 'windows-latest'].map(platform => `Interrupted working-file Save (${platform})`),
     ],
+    requiredSteps: [MAC_SAVE_CHECK],
     artifacts: [
       'open-manuscript-studio-linux-x86_64',
       'open-manuscript-studio-windows-x86_64',
@@ -116,6 +133,7 @@ export function assessRcEvidence({
     const record = {
       workflow: spec.id, status: 'missing', artifacts: [],
       jobsRequired: spec.jobs.length, jobsPassed: 0, archivesRequired: spec.artifacts.length,
+      steps: (spec.requiredSteps ?? []).map(check => ({ ...check, passed: false })),
     };
     results.push(record);
     const data = workflows?.[spec.id];
@@ -172,6 +190,10 @@ export function assessRcEvidence({
           record.jobsPassed++;
         }
       }
+      for (const step of record.steps) {
+        step.passed = requiredStepPassed(jobs, step);
+        if (!step.passed) fail('MISSING_OR_SKIPPED_STEP', 'Mandatory step not successful: ' + step.job + ' / ' + step.step);
+      }
     }
 
     const artifacts = data.artifacts;
@@ -222,6 +244,8 @@ export function assessRcEvidence({
       required: required.length, passed: results.filter(item => item.status === 'pass').length,
       jobsRequired: results.reduce((sum, item) => sum + item.jobsRequired, 0),
       jobsPassed: results.reduce((sum, item) => sum + item.jobsPassed, 0),
+      stepsRequired: results.reduce((sum, item) => sum + item.steps.length, 0),
+      stepsPassed: results.reduce((sum, item) => sum + item.steps.filter(step => step.passed).length, 0),
       archivesRequired: results.reduce((sum, item) => sum + item.archivesRequired, 0),
       archivesValid: results.reduce((sum, item) => sum + item.artifacts.length, 0),
     },
@@ -256,11 +280,14 @@ export function renderRcEvidence(report) {
     '**Generated:** ' + report.generatedAt,
     '**Required workflows:** ' + report.counts.passed + '/' + report.counts.required,
     '**Required jobs:** ' + report.counts.jobsPassed + '/' + report.counts.jobsRequired,
+    '**Required steps:** ' + report.counts.stepsPassed + '/' + report.counts.stepsRequired,
     '**Valid archives:** ' + report.counts.archivesValid + '/' + report.counts.archivesRequired,
     '',
     '| Workflow | Result | Run | Jobs | Archives |',
     '|---|---|---|---:|---:|',
     ...rows, '',
+    ...report.workflows.flatMap(item => item.steps.map(step =>
+      '- ' + step.job + ' / ' + step.step + ': **' + (step.passed ? 'pass' : 'fail') + '**')), '',
     ...(problems.length ? ['## Blocking evidence gaps', '', ...problems, ''] : []),
     '## Boundaries of this automated check',
     '',

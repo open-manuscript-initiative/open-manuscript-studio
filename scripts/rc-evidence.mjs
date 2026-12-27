@@ -1,4 +1,4 @@
-import { collectRcWorkflowEvidence, assessRcEvidence, REQUIRED_WORKFLOWS } from './aggregate-rc-evidence.mjs';
+import { collectRcWorkflowEvidence, assessRcEvidence, REQUIRED_WORKFLOWS, MAC_SAVE_CHECK, requiredStepPassed } from './aggregate-rc-evidence.mjs';
 import { RELEASE_ASSETS, hashReleaseAssets } from './prepare-release-assets.mjs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -25,6 +25,7 @@ export function validateBuildRun(run, jobs, expectedSha, repository) {
       throw new Error('RC_BUILD_JOB_NOT_PASSED: ' + name);
     }
   }
+  if (!requiredStepPassed(jobs, MAC_SAVE_CHECK)) throw new Error('RC_BUILD_STEP_NOT_PASSED: ' + MAC_SAVE_CHECK.step);
 }
 
 /** Owner attestations are explicit human evidence, never called independent certification. */

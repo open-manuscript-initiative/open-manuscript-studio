@@ -43,6 +43,8 @@ function complete() {
     const jobs = spec.jobs.map((wanted, index) => ({
       name: typeof wanted === 'string' ? wanted : 'Analyze (javascript-typescript)',
       status: 'completed', conclusion: 'success', id: index + 1,
+      steps: wanted === 'Desktop (macos-aarch64)'
+        ? [{ name: 'Interrupted working-file Save (macos-latest)', status: 'completed', conclusion: 'success' }] : [],
     }));
     const artifacts = spec.artifacts.map((template, index) => ({
       id: id * 10 + index, name: template.replace('{attempt}', '1'),
@@ -63,8 +65,11 @@ test('complete same-SHA workflows yield only readiness for a later manual review
   assert.equal(report.status, 'ready-for-manual-review');
   assert.equal(report.counts.required, 7);
   assert.equal(report.counts.passed, 7);
-  assert.equal(report.counts.jobsRequired, 44);
-  assert.equal(report.counts.jobsPassed, 44);
+  assert.equal(report.counts.jobsRequired, 43);
+  assert.equal(report.counts.jobsPassed, 43);
+  assert.equal(report.counts.stepsRequired, 1);
+  assert.equal(report.counts.stepsPassed, 1);
+  assert.match(renderRcEvidence(report), /Interrupted working-file Save \(macos-latest\): \*\*pass\*\*/);
   assert.equal(report.counts.archivesRequired, 15);
   assert.equal(report.counts.archivesValid, 15);
   assert.equal(report.supplemental.pdfVectorFidelity.required, false);
@@ -77,6 +82,49 @@ test('complete same-SHA workflows yield only readiness for a later manual review
   assert.equal(report.independentSecurityReviewVerified, false);
   assert.ok(renderRcEvidence(report).includes(SHA));
   assert.ok(renderRcEvidence(report).includes('not a per-installer signature'));
+});
+
+test('a green desktop job cannot hide a missing, skipped, failed or ambiguous macOS save check', () => {
+  for (const change of [
+    job => { delete job.steps; },
+    job => { job.steps = []; },
+    job => { job.steps[0].conclusion = 'skipped'; },
+    job => { job.steps[0].conclusion = 'cancelled'; },
+    job => { job.steps[0].conclusion = 'failure'; },
+    job => { job.steps[0].status = 'in_progress'; },
+    job => { job.steps.push({ ...job.steps[0] }); },
+    (job, jobs) => { jobs.push(structuredClone(job)); },
+  ]) {
+    const workflows = complete();
+    const jobs = workflows['tauri-desktop.yml'].jobs;
+    const arm = jobs.find(job => job.name === 'Desktop (macos-aarch64)');
+    // Neither another matrix member nor the historical standalone job counts.
+    jobs.find(job => job.name === 'Desktop (macos-x86_64)').steps = structuredClone(arm.steps);
+    jobs.push({ ...arm.steps[0] });
+    change(arm, jobs);
+    const report = assess(workflows);
+    assert.equal(report.status, 'blocked');
+    assert.equal(report.counts.stepsPassed, 0);
+    assert.deepEqual(failureCodes(report), ['MISSING_OR_SKIPPED_STEP']);
+    assert.match(renderRcEvidence(report), /Required steps:\*\* 0\/1/);
+  }
+});
+
+test('only the Apple Silicon build runs the native macOS save suite before packaging', () => {
+  const yml = readFileSync('.github/workflows/tauri-desktop.yml', 'utf8');
+  const standalone = yml.split('\n  safe-working-file-save:\n')[1].split('\n  build-desktop:\n')[0];
+  assert.ok(standalone.includes('platform: [ubuntu-22.04, windows-latest]'));
+  assert.ok(standalone.includes('cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml'));
+  const desktop = yml.split('\n  build-desktop:\n')[1].split('\n  build-android:\n')[0];
+  const name = '      - name: Interrupted working-file Save (macos-latest)';
+  assert.equal(desktop.split(name).length, 2);
+  const step = desktop.split(name)[1].split('\n      - name:')[0];
+  assert.ok(step.includes("if: matrix.artifact == 'macos-aarch64'"));
+  assert.ok(step.includes('test "$(uname -s)" = Darwin'));
+  assert.ok(step.includes('test "$(uname -m)" = arm64'));
+  assert.ok(step.includes('cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml'));
+  assert.ok(!step.includes('continue-on-error'));
+  assert.ok(desktop.indexOf(name) < desktop.indexOf('- name: Build Tauri bundles'));
 });
 
 test('strict vector diagnostics are independent of mandatory Press evidence', () => {
@@ -122,8 +170,8 @@ test('a missing PKP run and skipped strict check still produce a usable blocking
   const workflows = complete();
   workflows['1.0-readiness.yml'].jobs[1].conclusion = 'skipped';
   const skipped = assess(workflows);
-  assert.equal(skipped.counts.jobsPassed, 43);
-  assert.match(renderRcEvidence(skipped), /43\/44/);
+  assert.equal(skipped.counts.jobsPassed, 42);
+  assert.match(renderRcEvidence(skipped), /42\/43/);
   workflows['pkp-integration-environment.yml'].runs = [];
   const blocked = assess(workflows);
   assert.equal(blocked.status, 'blocked');
@@ -131,7 +179,7 @@ test('a missing PKP run and skipped strict check still produce a usable blocking
   assert.ok(markdown.includes('`pkp-integration-environment.yml` | missing | missing | 0/9 | 0/8'));
   assert.match(markdown, /MISSING_EXACT_SHA_RUN/);
   assert.match(markdown, /Strict candidate readiness/);
-  assert.match(markdown, /34\/44/);
+  assert.match(markdown, /33\/43/);
   assert.match(markdown, /7\/15/);
   delete workflows['pkp-integration-environment.yml'];
   assert.match(renderRcEvidence(assess(workflows)), /MISSING_WORKFLOW_EVIDENCE/);
