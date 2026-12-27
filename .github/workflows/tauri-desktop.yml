@@ -158,7 +158,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-22.04, windows-latest, macos-latest]
+        # macOS runs on the Apple Silicon build host below. Do not request
+        # a second concurrent ARM64 machine for this short test.
+        platform: [ubuntu-22.04, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -223,6 +225,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Interrupted working-file Save (macos-latest)
+        if: matrix.artifact == 'macos-aarch64'
+        shell: bash
+        env:
+          OMI_SAVE_TEST_REQUIRE_ACL: '0'
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml
 
       - name: Test isolated atomic manuscript staging
         shell: bash

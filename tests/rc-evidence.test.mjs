@@ -3,6 +3,7 @@ import test from 'node:test';
 import { RELEASE_ASSETS } from '../scripts/prepare-release-assets.mjs';
 import { RC_MANUAL_GATES, RC_WORKFLOWS, validateRcEvidence, validateBuildRun } from '../scripts/rc-evidence.mjs';
 const sha = 'a'.repeat(40);
+const macSave = () => ({ name: 'Interrupted working-file Save (macos-latest)', status: 'completed', conclusion: 'success' });
 const artifacts = Object.fromEntries(RELEASE_ASSETS.map(([, , name]) => [name, 'b'.repeat(64)]));
 const receipt = () => ({ format: 'omi-studio-rc-evidence', version: '1', sourceSha: sha, buildRunId: 123,
   owner: 'synthetic-owner', reviewedAt: '2026-11-01T12:00:00Z', artifacts: { ...artifacts },
@@ -53,6 +54,11 @@ test('OJS -7 requires its own exact-candidate observation; historical 14-gate re
 test('prior native build must be trusted main source and all platform builds successful', () => {
   const run = { head_sha: sha, path: '.github/workflows/tauri-desktop.yml', head_repository: { full_name: 'synthetic/studio' }, head_branch: 'main', event: 'push' };
   const jobs = ['Desktop (linux-x86_64)', 'Desktop (windows-x86_64)', 'Desktop (macos-aarch64)', 'Desktop (macos-x86_64)', 'Android universal APK'].map(name => ({ name, status: 'completed', conclusion: 'success' }));
+  const mac = jobs.find(job => job.name === 'Desktop (macos-aarch64)');
+  assert.throws(() => validateBuildRun(run, jobs, sha, 'synthetic/studio'), /RC_BUILD_STEP_NOT_PASSED/);
+  mac.steps = [{ ...macSave(), conclusion: 'skipped' }];
+  assert.throws(() => validateBuildRun(run, jobs, sha, 'synthetic/studio'), /RC_BUILD_STEP_NOT_PASSED/);
+  mac.steps = [macSave()];
   assert.doesNotThrow(() => validateBuildRun(run, jobs, sha, 'synthetic/studio'));
   assert.throws(() => validateBuildRun({ ...run, event: 'pull_request' }, jobs, sha, 'synthetic/studio'));
   assert.throws(() => validateBuildRun(run, jobs.slice(1), sha, 'synthetic/studio'));
@@ -107,6 +113,7 @@ test('publication reuses E02, omits only its own run, and binds newest candidate
     }
     if (String(url).includes('/jobs')) {
       const jobs = spec.jobs.map(wanted => ({ name: typeof wanted === 'string' ? wanted : 'Analyze (javascript-typescript)', status: 'completed', conclusion: skipped ? 'skipped' : 'success' }));
+      if (spec.id === 'tauri-desktop.yml') jobs.find(job => job.name === 'Desktop (macos-aarch64)').steps = [macSave()];
       return Response.json({ jobs, total_count: jobs.length });
     }
     if (String(url).includes('/artifacts')) {
