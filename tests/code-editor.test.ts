@@ -3645,3 +3645,142 @@ test('LaTeX environment-local declarations expire while global definitions persi
   assert.deepEqual(issues, []);
   assert.deepEqual(nodes.map(n => n.textContent), ['Inside', 'Outer, Saved.']);
 });
+
+test('LaTeX preflight locates source-only regions in older projects, distinguishes DOCX and fails closed on damaged bindings', async () => {
+  const { importLatexProject } = await import('../src/editor/latexSource.ts');
+  const { latexPreflight, forDestination } = await import('../src/editor/latexPreflight.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [{ name: 'main.tex', source: '\\documentclass{article}\n\\begin{document}\n\\input{part}\n\\input{missing}\n\\end{document}' },
+    { name: 'part.tex', source: '% private\r\nHello.\r\n\r\n\\vendor{Secret}\r\n\r\n\\[x^2\\]\r\n' }];
+  const review = importLatexProject(base, files, 'main.tex');
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const sections = projectContinuousManuscriptDocument(doc.toJSON(), []);
+  const report = latexPreflight(sections);
+  assert.deepEqual(report.filter(row => row.reason === 'retained'), [{ file: 'part.tex', line: 4, reason: 'retained' }]);
+  assert.ok(report.some(row => row.reason === 'dependency' && row.file === 'main.tex'));
+  assert.ok(forDestination(report, 'docx').some(row => row.reason === 'wordEquation'));
+  for (const format of ['pdf', 'html', 'jats']) assert.equal(forDestination(report, format).length, 2);
+  assert.doesNotMatch(JSON.stringify(report), /Secret|private/);
+  const damaged = JSON.parse(JSON.stringify(sections).replace('Secret','Damaged'));
+  assert.ok(latexPreflight(damaged).some(row => row.reason === 'unverified'));
+  const gone = sections.map(section => ({ ...section, blocks: section.blocks.filter(b => b.id !== review.nodes[0]!.attrs.omiBlockId) }));
+  assert.ok(latexPreflight(gone).some(row => row.reason === 'missingBlock'));
+});
+
+test('LaTeX sync preserves native identities, first import, local edits, CRLF and undo through repeated source edits', async () => {
+  const { updateSource, originalFiles, importSource } = await import('../src/editor/latexSource.ts');
+  const { planLatexSync } = await import('../src/editor/latexSync.ts');
+  const { inspectLatexDraft } = await import('../src/editor/latexDraft.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph', { omiBlockId: 'original' })]));
+  const original = 'One.\r\n\r\n\\vendor{private}\r\n\r\nTwo.';
+  const edit = importSource(base, original);
+  const imported = projectLatex(latexTransaction(EditorState.create({ doc: base.doc }), base, edit.plan)!.doc);
+  const tr = latexTransaction(EditorState.create({ doc: imported.doc }), imported, planLatex(imported, imported.source.replace('One.', 'First.')))!;
+  let state = EditorState.create({ doc: tr.doc, plugins: [history()] });
+  async function change(source: string) {
+    const view = projectLatex(state.doc);
+    const index = view.blocks.length - 1;
+    const assets: never[] = [];
+    const read = (text: string) => inspectLatexDraft(view, { single: true, main: 'main.tex', files: [{ name: 'main.tex', source: text }], assets },
+      new AbortController().signal, async () => []);
+    const sync = planLatexSync(view, index, await read(updateSource(view, index)), await read(source));
+    const operation = latexTransaction(state, view, sync.plan)!;
+    state = state.apply(operation);
+    assert.equal(latexTransaction(state, view, sync.plan), undefined);
+    const saved = projectLatex(texSchema.nodeFromJSON(buildContinuousManuscriptDocument(projectContinuousManuscriptDocument(state.doc.toJSON(), []))));
+    assert.equal(originalFiles(saved, saved.blocks.length - 1)[0]!.source, original);
+    assert.equal(updateSource(saved, saved.blocks.length - 1), source);
+    return sync;
+  }
+  const next = original.replace('One.', 'First.').replace('Two.', 'Second.').replace('private', 'private2');
+  assert.equal((await change(next)).changed, 1);
+  assert.equal(state.doc.child(2).attrs.omiBlockId, edit.nodes[1]!.attrs.omiBlockId);
+  const previous = state.doc;
+  assert.equal((await change(next + '\r\n\r\nThird.')).added, 1);
+  assert.equal(state.doc.child(3).textContent, 'Third.');
+  undo(state, transaction => { state = state.apply(transaction); });
+  assert.ok(state.doc.eq(previous));
+  await assert.rejects(change(next.replace('Second.', '\\unknown{Second.}')), /conflict/);
+  assert.ok(state.doc.eq(previous));
+  assert.equal((await change(next.replace('\r\n\r\nSecond.', ''))).removed, 1);
+});
+
+test('LaTeX sync updates semantic macros across files, retains repeated links and rejects root changes', async () => {
+  const { exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const { planLatexSync } = await import('../src/editor/latexSync.ts');
+  const { inspectLatexDraft } = await import('../src/editor/latexDraft.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const input = { single: false, assets: [], main: 'main.tex', files: [
+    { name: 'main.tex', source: '\\newcommand{\\who}{Old}\n\\begin{document}\n\\input{part}\n\n\\input{part}\n\\end{document}' },
+    { name: 'part.tex', source: 'Name \\who.' }, { name: 'other.tex', source: '% untouched' }] };
+  const initial = await inspectLatexDraft(base, input, new AbortController().signal, async () => []);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, initial.data.plan)!.doc;
+  const view = projectLatex(doc);
+  const index = view.blocks.length - 1;
+  const changed = { ...input, files: input.files.map(f => ({ ...f, source: f.source.replace('Old', 'New') })) };
+  const review = await inspectLatexDraft(view, changed, new AbortController().signal, async () => []);
+  assert.throws(() => planLatexSync(view, index, initial, { ...review, input: { ...changed, main: 'other.tex' } }));
+  const plan = planLatexSync(view, index, initial, review);
+  assert.equal(plan.changed, 2);
+  const next = projectLatex(latexTransaction(EditorState.create({ doc }), view, plan.plan)!.doc);
+  assert.equal(next.doc.childCount, doc.childCount);
+  assert.equal(next.doc.child(1).textContent, 'Name New.');
+  assert.deepEqual(exportLatexProject(next, index, true), input.files);
+  assert.deepEqual(exportLatexProject(next, index, false), changed.files);
+  const state = extractManuscriptState(createTestManuscript());
+  state.sections = projectContinuousManuscriptDocument(next.doc.toJSON(), []);
+  const manuscript = { ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Synchronized source', timestamp: state.updatedAt, completeness: 'complete' }) };
+  assert.doesNotMatch(JSON.stringify(publicPublicationManuscript(manuscript).sections), /importedFiles|untouched|omiLatexMap/);
+  const pkg = await buildOmiContainer(manuscript);
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const reopened = projectLatex(texSchema.nodeFromJSON(buildContinuousManuscriptDocument(parsed.manuscript!.sections)));
+  assert.deepEqual(exportLatexProject(reopened, index, true), input.files);
+  assert.deepEqual(exportLatexProject(reopened, index, false), changed.files);
+});
+
+test('LaTeX PDF comparison retains duplicates, signs and reading order and checks real pixel changes', async () => {
+  const { compareText, comparePixels, texTokens } = await import('../src/editor/latexComparison.ts');
+  const diff = (a: string, b: string) => compareText(texTokens(a), texTokens(b));
+  assert.deepEqual(diff('ﬁle é\u00adv\n2026', 'file e\u0301v 2026').missing.sample, []);
+  assert.equal(diff('A B A', 'A A B').reordered, true);
+  assert.equal(diff('A B A', 'A B').missing.count, 1);
+  assert.deepEqual(diff('x + 1', 'x − 1').extra.sample, ['−']);
+  assert.deepEqual(diff('x + 1', 'x − 1').missing.sample, ['+']);
+  const white = new Uint8ClampedArray(8).fill(255);
+  const other = white.slice();
+  other[0] = 240; other[4] = 200;
+  const pixels = comparePixels(white, other);
+  assert.equal(pixels.total, 2);
+  assert.equal(pixels.changed, 1);
+  assert.equal(pixels.overlay[4], 200);
+  assert.throws(() => comparePixels(white, other.subarray(0, 4)));
+});
+
+test('LaTeX sync retains existing note IDs when prose changes, refuses silently replacing the note or losing the original', async () => {
+  const { updateSource, originalFiles } = await import('../src/editor/latexSource.ts');
+  const { planLatexSync } = await import('../src/editor/latexSync.ts');
+  const { inspectLatexDraft } = await import('../src/editor/latexDraft.ts');
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const input = { single: true, assets: [], main: 'main.tex', files: [{ name: 'main.tex', source: 'Body\\footnote{Author}.' }] };
+  const initial = await inspectLatexDraft(base, input, new AbortController().signal, async () => []);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, initial.data.plan)!.doc;
+  const notes = initial.data.plan.notes!;
+  const view = projectLatex(doc, notes);
+  async function draft(source: string) {
+    const next = await inspectLatexDraft(view, { ...input, files: [{ name: 'main.tex', source }] },
+      new AbortController().signal, async () => []);
+    return planLatexSync(view, 2, initial, next);
+  }
+  await assert.rejects(draft('Body.'), /conflict/);
+  await assert.rejects(draft('Body\\footnote{Other}.'), /conflict/);
+  const updated = 'Revised\\footnote{Author}.';
+  const sync = await draft(updated);
+  const revised = latexTransaction(EditorState.create({ doc }), view, sync.plan)!.doc;
+  assert.equal(revised.child(1).child(1).attrs.noteId, notes[0]!.id);
+  assert.equal(updateSource(projectLatex(revised, notes), 2), updated);
+  const invalid = revised.toJSON();
+  invalid.content[2].attrs.omiLatexMap = invalid.content[2].attrs.omiLatexMap.replace('Author', 'Changed');
+  assert.throws(() => originalFiles(projectLatex(texSchema.nodeFromJSON(invalid), notes), 2));
+});

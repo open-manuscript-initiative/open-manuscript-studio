@@ -11,13 +11,17 @@ import { useFormattingStore } from '../../../editor/useFormattingEditor';
 import { isExplicitAcceptanceMutationBlocked } from '../../../editor/publicationEditorActivity';
 import { latexZip, readLatexFiles, type LatexFile } from '../../../editor/latexFiles';
 import { inspectLatexDraft, type LatexInput, type LatexReview } from '../../../editor/latexDraft';
+import { planLatexSync } from '../../../editor/latexSync';
+import { latexReviewCopy } from '../../../i18n/latexReview';
+import { LatexComparison } from './LatexComparison';
+import { Coverage } from './LatexPreflight';
 import { LatexLinks } from './LatexLinks';
 import { LatexFileEditor } from './LatexFileEditor';
 import { LatexRuntime, AttachmentEditor } from './LatexResources';
 import type { Measured } from '../../../editor/latexObservation';
 import type { LatexAsset } from '../../../editor/latexAssets';
 import { getAssetPayload } from '../../../services/assetRepository';
-import { linkedPdfFigures, exportLatexPackage, manuscriptFiles, resolveLatexImages, importLatexProject, importSource, projectAttachments, projectMain, replaceLatexAsset, updateSource } from '../../../editor/latexSource';
+import { originalFiles, linkedPdfFigures, exportLatexPackage, manuscriptFiles, resolveLatexImages, importLatexProject, importSource, projectAttachments, projectMain, replaceLatexAsset, updateSource } from '../../../editor/latexSource';
 import { isLatexArchive, packLatex, unpackLatex } from '../../../services/latexArchive';
 import { MAX_OMI_IMPORT_BYTES } from '../../../model/omiContainerLimits';
 import { decodeDataUrl, sha256Hex } from '../../../model/assets';
@@ -73,7 +77,7 @@ function capture(id: string) {
   try {
     const base = projectLatex(doc, annotations, noteBibliography(bibliographicRecords,
       manuscript.embeddedPublicationProfile?.rules.citations?.noteFirstStyle ?? manuscript.citationStyle, manuscript.locale, citations, manuscript.citationStyle), { crossReferences, namedAnchors });
-    return { base, editor, current, subscribe(notify: () => void) {
+    return { base, editor, manuscript, current, subscribe(notify: () => void) {
       editor.on('transaction', notify);
       editor.on('destroy', notify);
       const stop = [useFormattingStore.subscribe(notify), useStudioStore.subscribe(notify)];
@@ -197,7 +201,7 @@ function Block({ node, notes }: { node: Node; notes?: ReadonlyMap<string, Previe
       <div key={i}><sup>{entry.label}</sup> <NotePreview entry={entry} /></div>)}</div>}</>;
 }
 
-type Incoming = { exportCopy?: boolean; initial: LatexInput; input: LatexInput; selected: string; editing: boolean; jump?: { line: number } };
+type Incoming = { exportCopy?: { index: number; baseline: LatexReview }; initial: LatexInput; input: LatexInput; selected: string; editing: boolean; jump?: { line: number } };
 function FilePreview({ value, line }: { value: string; line?: number }) {
   const marker = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -258,8 +262,10 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
   const { base, editor } = session;
   const copy = latexCopy(lang);
   const code = codeEditorCopy(lang);
+  const checks = latexReviewCopy(lang);
   const current = useSyncExternalStore(session.subscribe, session.current);
   const [source, update] = useState(base.source);
+  const [compare, setCompare] = useState<number>();
   const [linksIndex, showLinks] = useState(panel);
   const [incoming, review] = useState<Incoming | undefined>(() => seed && {
     initial: seed.input, input: seed.input, selected: seed.selected, editing: true,
@@ -277,6 +283,12 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
   const runtime = checked?.runtime;
   const modified = draft && incoming ? draft.files.filter((file, i) => file.source !== incoming.initial.files[i]!.source) : [];
   const dirty = incoming && (modified.length || draft?.assets !== incoming.initial.assets);
+  const linkedCopy = incoming?.exportCopy;
+  const sync = useMemo(() => {
+    if (!linkedCopy || !checked || !dirty) return;
+    try { return planLatexSync(base, linkedCopy.index, linkedCopy.baseline, checked); }
+    catch { return; }
+  }, [base, checked, dirty, linkedCopy]);
   const last = useRef<LatexReview | undefined>(undefined);
   useEffect(() => {
     if (!draft) { last.current = undefined; setResult(undefined); fail(undefined); return; }
@@ -410,8 +422,9 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
     cm?.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: 'center' }) });
   }
   function apply() {
-    const plan = incoming ? checked?.data.plan : preview.plan;
-    if (incoming?.exportCopy || conflict || !session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
+    const plan = linkedCopy ? sync?.plan : incoming ? checked?.data.plan : preview.plan;
+    if (linkedCopy && (!sync || !window.confirm(checks.confirm))) return;
+    if (conflict || !session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
     if (plan.links && !useFormattingStore.getState().target?.canImportCrossReferences?.()) return showError(copy.linksUnavailable);
     if (plan.references && !useFormattingStore.getState().target?.canImportReferences?.()) return showError(copy.referencesUnavailable);
     if (plan.notes?.length && !useFormattingStore.getState().target?.canImportNotes?.()) return showError(copy.notesUnavailable);
@@ -478,12 +491,18 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
           ? await (await import('../../../services/latexPdfFigures')).pdfEdits(project, index, () => window.confirm(copy.bitmap)) : undefined;
         if (!view.current || (!original && (!session.current() || view.current.state.doc.toString() !== base.source))) return showError(copy.stale);
         const output = exportLatexPackage(project, index, original, edits);
-        if (editCopy) return openCopy({ ...output, single: false, main: projectMain(base, index)! });
+        if (editCopy) return await openCopy(index, { ...output, single: false, main: projectMain(base, index)! });
         await saveExportBlob(latexZip(output.files, output.assets), original ? 'PRIVATE-original.zip' : 'PRIVATE-updated.zip');
         return;
       }
-      const value = original ? base.blocks[index]!.node.textContent : updateSource(base, index);
-      if (editCopy) return openCopy({ main: 'main.tex', single: true, files: [{ name: 'main.tex', source: value }], assets: [] });
+      let value: string;
+      if (original) {
+        const node = base.blocks[index]!.node;
+        // A legacy archive with a damaged binding can still be recovered as text.
+        value = String(node.attrs.omiLatexMap).includes('"importedFiles"') ?
+          originalFiles(base, index)[0]!.source : node.textContent;
+      } else value = updateSource(base, index);
+      if (editCopy) return await openCopy(index, { main: 'main.tex', single: true, files: [{ name: 'main.tex', source: value }], assets: [] });
       await saveExportText(value, original ? 'PRIVATE-original.tex' : 'PRIVATE-updated.tex', 'text/x-tex');
     } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) showError(copy.conflict); }
     finally { setBusy(false); }
@@ -513,9 +532,15 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
     const { renderPdfPages } = await import('../../../services/latexPdfFigures');
     return renderPdfPages(requests, assets, controller.signal);
   }
-  function openCopy(input: LatexInput) {
+  async function openCopy(index: number, input: LatexInput) {
+    const controller = new AbortController();
+    rendering.current = controller;
+    const baseline = await inspectLatexDraft(base, input, controller.signal, async (requests, assets, signal) =>
+      (await import('../../../services/latexPdfFigures')).renderPdfPages(requests, assets, signal));
+    if (controller.signal.aborted) return;
+    last.current = baseline;
     if (!session.current() || view.current?.state.doc.toString() !== base.source) return showError(copy.stale);
-    review({ initial: input, input, selected: input.main, editing: true, exportCopy: true });
+    review({ initial: input, input, selected: input.main, editing: true, exportCopy: { index, baseline } });
     showEditor();
   }
   function startImport(input: LatexInput) {
@@ -648,6 +673,8 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
               onClick={() => expandSource(!sourceOnly)}>{sourceOnly ? <PanelRightOpen /> : <PanelRightClose />}</button>
             {helpButton}
           </>}
+          {linkedCopy && <button type="button" className="apply" disabled={!sync || conflict || !current || busy}
+            onClick={apply}>{checks.sync}</button>}
           {!incoming?.exportCopy && <button type="button" className="apply" aria-label={copy.apply} disabled={conflict || !current || busy || (incoming ? !checked : !changed.size || !!preview.error)}
             onClick={apply}>{compact ? copy.applyShort : copy.apply}</button>}
           <button type="button" aria-label={code.close} onClick={exit}>{compact ? <X /> : code.close}</button>
@@ -660,7 +687,10 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
         </div>}
       </div>
       {compact && fileMenu && fileActions}
-      {incoming?.exportCopy && <div className="tex-help">{copy.sourceCopy}</div>}
+      {linkedCopy && <div className="tex-help">{copy.sourceCopy}
+        {sync && <strong role="status"> {checks.delta} · {sync.changed} / {sync.added} / {sync.removed}</strong>}
+        {!!dirty && checked && !sync && <div role="alert">{checks.conflict}</div>}
+      </div>}
       {draft?.sourceIds && <div className="tex-help">{copy.convert}</div>}
       {showHint && !incoming?.exportCopy && <div className="tex-help">{incoming?.editing ? copy.draftHint : incoming ? project ? copy.projectHint : copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>}
       {incoming && <div className={picking ? 'tex-files tex-project tex-picking' : 'tex-files tex-project'}>
@@ -692,6 +722,8 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
           {main ?? j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{main ? copy.originalZip : copy.original}</button>
           <button type="button" disabled={busy || !current || base.source !== source}
             onClick={() => void saveLinked(i, false, true)}>{copy.fullSource}</button>
+          <button type="button" disabled={busy || !current || base.source !== source} aria-expanded={compare === i}
+            onClick={() => { setCompare(compare === i ? undefined : i); openSide(false); }}>{checks.compare}</button>
           <button type="button" aria-expanded={linksIndex === i} disabled={!current || base.source !== source}
             onClick={() => { manage(undefined); showLinks(linksIndex === i ? undefined : i); }}>{copy.linksPanel}</button>
           {main && <button type="button" disabled={!current || base.source !== source} onClick={() => {
@@ -784,6 +816,10 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
           busy={!current} include={() => {}} remember={() => {}} enable={enableLsp}
           cursor={() => view.current?.state.selection.main.head ?? 0} go={(_, offset) => go(offset)} /> :
           <><strong>{copy.preview}</strong><div role="status">{copy.changes} · {changed.size}</div>
+            {!!archives.length && current && <Coverage lang={lang} sections={session.manuscript.sections} />}
+            {compare !== undefined && current && !busy && source === base.source &&
+              <LatexComparison key={compare} index={compare} base={base} lang={lang} current={session.current}
+                pairing={pairing} pair={pair} />}
             {!preview.error && base.blocks.map(({ node, pos }, i) => <div key={pos} className="tex-block" data-change={changed.has(pos)}>
               <button type="button" onClick={() => {
                 const from = source.indexOf('% OMI:' + (i + 1) + '\n');

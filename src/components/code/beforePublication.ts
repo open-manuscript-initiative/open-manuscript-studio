@@ -1,3 +1,4 @@
+import { walkManuscriptStructure } from '../../model/manuscriptTreeTraversal';
 import type { DataVisual } from '../../model/refreshVisualData';
 import { useStudioStore } from '../../app/useStudioStore';
 import { stageContinuousDocumentChange } from '../../app/continuousDocumentActions';
@@ -51,7 +52,7 @@ export async function restoreSharedResult(id: string, data: DataVisual, index: n
 }
 
 let reviewing = false;
-export async function beforePublication(locale: string, restartAfterUpdate = false) {
+export async function beforePublication(locale: string, restartAfterUpdate = false, format?: string) {
   if (reviewing) return false;
   const { manuscript } = useStudioStore.getState();
   const initial = owner;
@@ -59,6 +60,26 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
   if (shared && sharedRefreshPending(shared)) {
     window.alert(publicationResultsCopy(locale).unconfirmed);
     return false;
+  }
+  // Keep the normal export path synchronous until a linked archive is found.
+  if (!format || ['pdf', 'html', 'jats', 'docx'].includes(format)) {
+    for (const entry of walkManuscriptStructure(manuscript.sections)) {
+      if (entry.kind !== 'block' || !entry.block.content?.includes('omiLatexMap')) continue;
+      reviewing = true;
+      try {
+        const { reviewLatexExport } = await import('./latex/LatexPreflight');
+        if (!await reviewLatexExport(manuscript.sections, locale, format)) return false;
+        const state = useStudioStore.getState();
+        if (!state.hasOpenDocument || state.manuscript.id !== manuscript.id ||
+            state.manuscript.sections !== manuscript.sections || initial !== owner ||
+            (shared && sharedRefreshPending(shared))) return false;
+      } catch {
+        const { latexReviewCopy } = await import('../../i18n/latexReview');
+        window.alert(latexReviewCopy(locale).unverified);
+        return false;
+      } finally { reviewing = false; }
+      break;
+    }
   }
   const results = checkResults(manuscript.sections, manuscript.documentStructure?.kind === 'project');
   if (!results.some(item => item.status !== 'current')) return true;

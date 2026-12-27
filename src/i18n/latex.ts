@@ -1,6 +1,6 @@
 const en = {
   runtimeSteps: 'Runtime operations', fullSource: 'Edit full source copy', backToManuscript: 'Back to manuscript',
-  sourceCopy: 'This copy includes manuscript edits and all retained source. Save it as .tex or ZIP. Changes here leave the linked manuscript and stored originals intact.',
+  sourceCopy: 'Save this working copy separately, or review the preview and sync it to the manuscript. The first import remains available.',
   rawPart: 'Retained LaTeX', showRaw: 'Edit in source', rawHint: 'Stored in the private source. Use Updated .tex or Updated .zip to include these parts in the output.',
   convert: 'Applying converts the selected project files into editable manuscript content and linked originals. Use Undo to restore the code blocks.',
   linksPanel: 'Links and bibliography', label: 'LaTeX label', key: 'New key', rename: 'Rename',
@@ -62,7 +62,7 @@ const en = {
 };
 const hu: typeof en = {
   runtimeSteps: 'Futás közbeni műveletek', fullSource: 'Teljes forrásmásolat szerkesztése', backToManuscript: 'Vissza a kézirathoz',
-  sourceCopy: 'A másolat tartalmazza a kézirat javításait és a teljes megőrzött forrást. Mentsd .tex vagy ZIP formátumban. Az itteni módosítások a kapcsolt kéziratot és a tárolt eredetit érintetlenül hagyják.',
+  sourceCopy: 'A munkapéldány külön menthető. Az előnézet ellenőrzése után a módosítások visszavezethetők a kéziratba. Az eredeti forrás továbbra is elérhető.',
   rawPart: 'Megőrzött LaTeX-rész', showRaw: 'Szerkesztés a forrásban', rawHint: 'A privát forrásban megmarad. A Frissített .tex vagy a Frissített .zip mentésével ezeket a részeket is visszakapod.',
   convert: 'Alkalmazáskor a kijelölt projektfájlokból szerkeszthető kézirat és kapcsolt forrásmásolat készül. A Visszavonás visszaállítja a kódblokkokat.',
   linksPanel: 'Hivatkozások és bibliográfia', label: 'LaTeX-címke', key: 'Új kulcs', rename: 'Átnevezés',
@@ -124,7 +124,7 @@ const hu: typeof en = {
 };
 const de: typeof en = {
   runtimeSteps: 'Laufzeitoperationen', fullSource: 'Vollständige Quellkopie bearbeiten', backToManuscript: 'Zurück zum Manuskript',
-  sourceCopy: 'Diese Kopie enthält die Änderungen am Manuskript und den gesamten Quelltext. Speichern Sie sie als .tex oder ZIP. Das verknüpfte Manuskript und die Originale bleiben unverändert.',
+  sourceCopy: 'Arbeitskopie separat speichern oder nach der Vorschau mit dem Manuskript synchronisieren. Das Original bleibt verfügbar.',
   rawPart: 'Erhaltener LaTeX-Abschnitt', showRaw: 'Im Quelltext bearbeiten', rawHint: 'Im privaten Quelltext gespeichert. Die aktualisierte .tex- oder ZIP-Datei enthält auch diese Abschnitte.',
   convert: 'Beim Übernehmen werden die ausgewählten Projektdateien in bearbeitbaren Manuskripttext und verknüpfte Originale umgewandelt. Rückgängig stellt die Codeblöcke wieder her.',
   linksPanel: 'Verweise und Literatur', label: 'LaTeX-Marke', key: 'Neuer Schlüssel', rename: 'Umbenennen',

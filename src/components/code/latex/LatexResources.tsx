@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { latexReviewCopy } from '../../../i18n/latexReview';
 import { latexCopy } from '../../../i18n/latex';
 import { codeTools } from '../../../i18n/codeTools';
 import { codeEditorCopy } from '../../../i18n/codeEditor';
@@ -85,9 +86,9 @@ export function AttachmentEditor({ assets, lang, disabled, replace, links }: {
 }
 
 type Sources = { main: string; files: LatexFile[]; assets: LatexAsset[]; used: string[] };
-export function LatexRuntime({ input, pairing, pair, lang, disabled, accept }: {
+export function LatexRuntime({ input, pairing, pair, lang, disabled, accept, compileOnly }: {
   input: Sources; pairing?: Pairing; pair: (value?: Pairing) => void; lang: string; disabled: boolean;
-  accept: (values: Measured[]) => void;
+  accept?: (values: Measured[]) => void; compileOnly?: (pdf?: Blob) => void;
 }) {
   const copy = latexCopy(lang);
   const local = codeTools(lang);
@@ -110,15 +111,15 @@ export function LatexRuntime({ input, pairing, pair, lang, disabled, accept }: {
   const optional = [...input.files.filter(f => !input.used.includes(f.name)),
     ...input.assets.filter(a => /\.(?:png|jpe?g|pdf|ttf|otf|csv|tsv|txt|dat)$/i.test(a.name))];
   useLayoutEffect(() => {
-    preview(undefined);
+    preview(undefined); compileOnly?.();
     return () => { controller.current?.abort(); controller.current = null; };
-  }, [input, engine, disabled, names, selected, pairing]);
+  }, [input, engine, disabled, names, selected, pairing, compileOnly]);
 
   async function run(connect: boolean, measure = true) {
     if (pending || disabled || (!connect && !window.confirm(copy.measureWarning))) return;
     const work = new AbortController();
     controller.current = work;
-    busy(true); fail(''); preview(undefined);
+    busy(true); fail(''); preview(undefined); compileOnly?.();
     try {
       if (connect) {
         const token = key.current!.value.trim();
@@ -131,19 +132,19 @@ export function LatexRuntime({ input, pairing, pair, lang, disabled, accept }: {
         if (work.signal.aborted) return;
         if (!result.pdf) return fail(result.output || copy.failed);
         preview(result.pdf);
-        if (!measure) return;
-        accept(result.observations);
+        if (!measure) { compileOnly?.(result.pdf); return; }
+        accept?.(result.observations);
         if (!result.observations.length) fail(copy.noValues);
       }
     } catch { if (!work.signal.aborted) fail(connect ? local.error : copy.failed); }
     finally { if (controller.current === work) controller.current = null; busy(false); }
   }
   return <details className="tex-runtime">
-    <summary>{copy.runtime}</summary>
+    <summary>{compileOnly ? latexReviewCopy(lang).source : copy.runtime}</summary>
     <p>{copy.measureWarning}</p>
     <fieldset disabled={disabled || pending}>
-      <label>{copy.macros} <input value={names} maxLength={1024} onChange={e => setNames(e.target.value)} /></label>
-      <p>{copy.sites} · {sites.length}</p>
+      {!compileOnly && <><label>{copy.macros} <input value={names} maxLength={1024} onChange={e => setNames(e.target.value)} /></label>
+      <p>{copy.sites} · {sites.length}</p></>}
       <pre>{sources.map(f => f.name).join('\n')}</pre>
       {!!optional.length && <fieldset><legend>{copy.include}</legend>
         {optional.map(f => <label key={f.name}><input type="checkbox" checked={selected.has(f.name)} onChange={e => {
@@ -160,7 +161,7 @@ export function LatexRuntime({ input, pairing, pair, lang, disabled, accept }: {
               {pairing.latex?.map(id => <option key={id}>{id}</option>)}
             </select></label>
             <button type="button" onClick={() => void run(false, false)}>{copy.build}</button>
-            <button type="button" disabled={!sites.length} onClick={() => void run(false)}>{copy.measure}</button>
+            {!compileOnly && <button type="button" disabled={!sites.length} onClick={() => void run(false)}>{copy.measure}</button>}
           </>}
         </>}
     </fieldset>
