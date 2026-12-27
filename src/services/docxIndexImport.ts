@@ -33,7 +33,7 @@ export async function extractWordIndexData(file: File, noteFields: readonly Word
   }
 
   const xml = await archive.text('word/document.xml');
-  const instructions = collectFieldInstructions(xml);
+  const { fields: instructions } = collectWordFields(xml);
   const entries: OmiIndexEntry[] = [];
   const generatedIndexes: OmiGeneratedIndex[] = [];
 
@@ -72,6 +72,7 @@ export async function extractWordIndexData(file: File, noteFields: readonly Word
           format: 'docx-xe',
           instruction: normalized,
           fieldForm,
+          ...('noteId' in field && field.wordMarker ? { wordMarker: field.wordMarker } : {}),
         },
       });
       continue;
@@ -95,36 +96,39 @@ export async function extractWordIndexData(file: File, noteFields: readonly Word
   return { entries, generatedIndexes, indexDefinitions:[...definitions.values()] };
 }
 
-function collectFieldInstructions(xml: string): Array<{instruction:string;fieldForm:'simple'|'complex'}> {
-  const tokens = xml.match(/<w:fldSimple\b[^>]*>|<w:fldChar\b[^>]*\/?\s*>|<w:instrText\b[^>]*>[\s\S]*?<\/w:instrText>/gi) ?? [];
-  const result:Array<{instruction:string;fieldForm:'simple'|'complex'}>=[];
-  const stack: Array<{ instruction: string }> = [];
-
-  for (const token of tokens) {
-    if(/^<w:fldSimple\b/i.test(token)){
-      const raw=/\bw:instr\s*=\s*(["'])(.*?)\1/i.exec(token)?.[2];
-      if(raw)result.push({instruction:decodeXml(raw),fieldForm:'simple'});
-      continue;
-    }
-    if (/^<w:fldChar\b/i.test(token)) {
-      const type = /\bw:fldCharType="([^"]+)"/i.exec(token)?.[1]?.toLowerCase();
-      if (type === 'begin') {
-        stack.push({ instruction: '' });
-      } else if (type === 'end') {
+/** Keep the body inventory and the paragraph scan on the same field order.
+ * Only the latter needs text. Avoid collecting the text of an entire book. */
+export function collectWordFields(xml: string, withText = false) {
+  const tokens = withText
+    ? /<w:(t|instrText)\b(?![^>]*\/>)[^>]*>([\s\S]*?)<\/w:\1>|<w:(tab|br|cr|footnoteReference|endnoteReference|fldSimple|fldChar)\b[^>]*>/gi
+    : /<w:(instrText)\b(?![^>]*\/>)[^>]*>([\s\S]*?)<\/w:\1>|<w:(fldSimple|fldChar)\b[^>]*>/gi;
+  const fields: Array<{ instruction: string; fieldForm: 'simple' | 'complex'; offset: number }> = [];
+  const stack: Array<{ instruction: string; offset: number }> = [];
+  let text = '';
+  for (const [token, tag, content, emptyTag] of xml.matchAll(tokens)) {
+    const kind = (tag ?? emptyTag).toLowerCase();
+    if (kind === 't') text += decodeXml(content);
+    else if (kind === 'tab') text += '\t';
+    else if (kind === 'br' || kind === 'cr') text += '\n';
+    else if (kind === 'footnotereference' || kind === 'endnotereference') text += '\uFFFC';
+    else if (kind === 'fldsimple') {
+      const raw = /\bw:instr\s*=\s*(["'])(.*?)\1/i.exec(token)?.[2];
+      if (raw) fields.push({ instruction: decodeXml(raw), fieldForm: 'simple', offset: text.length });
+    } else if (kind === 'fldchar') {
+      const type = /\bw:fldCharType\s*=\s*["']([^"']+)["']/i.exec(token)?.[1]?.toLowerCase();
+      if (type === 'begin') stack.push({ instruction: '', offset: text.length });
+      if (type === 'end') {
         const field = stack.pop();
-        if (field?.instruction.trim()) result.push({instruction:field.instruction.trim(),fieldForm:'complex'});
+        if (field?.instruction.trim()) fields.push({ ...field, fieldForm: 'complex' });
       }
-      continue;
+    } else if (kind === 'instrtext' && stack.length) {
+      stack[stack.length - 1]!.instruction += decodeXml(content);
     }
-
-    const text = decodeXml(/>([\s\S]*?)<\/w:instrText>/i.exec(token)?.[1] ?? '');
-    if (stack.length) stack[stack.length - 1]!.instruction += text;
   }
-
-  return result;
+  return { fields, text };
 }
 
-function parseXeInstruction(instruction: string): { terms: string[]; sortKey?: string } | null {
+export function parseXeInstruction(instruction: string): { terms: string[]; sortKey?: string } | null {
   const payload = instruction.replace(/^XE\b/i, '').trim();
   if (!payload) return null;
 

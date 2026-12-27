@@ -35,7 +35,7 @@ import {
   type OmiInlineRun,
   type OmiInlineSemanticKind,
 } from '../model/inlineSemantics';
-import { DEFAULT_INDEX_ID, type OmiIndexEntry, type OmiGeneratedIndex } from '../model/indexing';
+import { DEFAULT_INDEX_ID, resolveWordIndexMarker, type OmiIndexEntry, type OmiGeneratedIndex } from '../model/indexing';
 import { getNoteKind, getNoteCustomMark, isNoteAnnotation } from '../model/notes';
 import { getManuscriptFundingStatement } from '../model/semanticFields';
 import { createNoteBodyDocument, type NoteJsonNode } from '../model/noteRichText';
@@ -87,6 +87,10 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
   const localNoteLayout = profile.rules.notes.localNotePlacement ?? 'inline';
   const { byBlock: indexEntriesByBlock, byNote: indexEntriesByNote } = groupIndexEntries(manuscript.indexEntries ?? []);
   const indexTypes=wordIndexTypes(manuscript,warnings);
+  const fieldsFor = (id: string): WordIndexFields => ({ entries: indexEntriesByBlock.get(id) ?? [], indexTypes, warnings });
+  if (manuscript.indexEntries?.some(entry => entry.source?.format === 'docx-xe' && !entry.targetBlockId && !entry.noteTarget && (!entry.relation || entry.relation === 'location'))) {
+    warnings.push('Unbound Word XE fields could not be exported. Check the index anchors before publication.');
+  }
   const annotationsById = new Map(
     manuscript.annotations.filter(isNoteAnnotation).map((annotation) => [annotation.id, annotation]),
   );
@@ -197,7 +201,7 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
       if (sharedHeading) {
         const heading = richParagraph(
           renderWordContent(first.content, resolveNote, resolveCrossReference),
-          renderWordIndexEntryFields(indexEntriesByBlock.get(first.id) ?? [], indexTypes),
+          fieldsFor(first.id),
           first.content, sourceStyles, documentLinks, bookmarkRegistry.ranges(first.id), { level, number },
         );
         body.push(bookmarkRegistry.wrap(section.id, bookmarkRegistry.wrap(first.id, heading)));
@@ -208,7 +212,8 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
       if (section.title.trim()) lastHeading = { title: section.title.trim(), position: body.length };
       for (const block of section.blocks) {
         if (sharedHeading && block === first) continue;
-        const indexFields = renderWordIndexEntryFields(indexEntriesByBlock.get(block.id) ?? [],indexTypes);
+        const fields = fieldsFor(block.id);
+        const indexFields = block.visual ? renderWordIndexEntryFields(fields.entries, indexTypes) : '';
         if (block.visual?.kind === 'table' && block.visual.cells.length && block.visual.cells.some(row=>row.length)) {
           if (indexFields) body.push(paragraph('', undefined, indexFields));
           if (block.visual.caption?.trim()) body.push(paragraph(block.visual.caption));
@@ -238,15 +243,16 @@ export function buildDocxExport(manuscript: OmiManuscript, options: { svgFallbac
           warnings.push(`Structured ${block.visual.kind} object ${block.id} was exported as descriptive text in DOCX.`);
           continue;
         }
-        const lists = renderWordLists(block.content, numbering, resolveNote, indexFields, sourceStyles,resolveCrossReference,documentLinks);
+        const lists = renderWordLists(block.content, numbering, resolveNote, fields, sourceStyles,resolveCrossReference,documentLinks);
         if (lists !== undefined) { body.push(bookmarkRegistry.wrap(block.id,lists)); continue; }
         const rendered = renderWordContent(block.content, resolveNote,resolveCrossReference);
         if (rendered.length) {
-          body.push(bookmarkRegistry.wrap(block.id,richParagraph(rendered, indexFields, block.content, sourceStyles,documentLinks,bookmarkRegistry.ranges(block.id))));
+          body.push(bookmarkRegistry.wrap(block.id,richParagraph(rendered, fields, block.content, sourceStyles,documentLinks,bookmarkRegistry.ranges(block.id))));
           if (toc?.source?.format === 'docx-toc' && toc.source.afterBlockId === block.id) tocPosition = body.length;
         } else {
           const text = blockPlainText(block);
-          if (text || indexFields||bookmarkRegistry.has(block.id)) body.push(bookmarkRegistry.wrap(block.id,paragraph(text, undefined, indexFields)));
+          const fallback = renderWordIndexEntryFields(fields.entries, indexTypes);
+          if (text || fallback || bookmarkRegistry.has(block.id)) body.push(bookmarkRegistry.wrap(block.id,paragraph(text, undefined, fallback)));
         }
       }
       renderSections(section.children,root);
@@ -548,7 +554,7 @@ class WordListNumbering {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + abstracts + nums + '</w:numbering>';
   }
 }
-function renderWordLists(content: string, numbering: WordListNumbering, resolveNote: (id:string)=>WordNoteReference|undefined, suffix: string, sourceStyles: SourceWordStyleRegistry,resolveCrossReference?:ResolveWordCrossReference,links?:WordHyperlinkRegistry): string | undefined {
+function renderWordLists(content: string, numbering: WordListNumbering, resolveNote: (id:string)=>WordNoteReference|undefined, fields: WordIndexFields | undefined, sourceStyles: SourceWordStyleRegistry,resolveCrossReference?:ResolveWordCrossReference,links?:WordHyperlinkRegistry): string | undefined {
   let root: NoteJsonNode;
   try { root = JSON.parse(content) as NoteJsonNode; } catch { return undefined; }
   const list = (node: NoteJsonNode) => node.type === 'orderedList' || node.type === 'bulletList';
@@ -562,7 +568,10 @@ function renderWordLists(content: string, numbering: WordListNumbering, resolveN
     const sourceParagraph = node.attrs?.omiWordParagraphStyle;
     const styleId = sourceStyles.register(sourceParagraph);
     const properties = (styleId ? '<w:pStyle w:val="'+styleId+'"/>' : '') + numPr + paragraphFormattingWordXml(node.attrs);
-    output.push('<w:p>' + (properties ? '<w:pPr>'+properties+'</w:pPr>' : '') + runs.map(run=>'kind' in run ? wordNoteReference(run.kind,run.id,run.customMark) : wordRun(run, sourceStyles, sourceParagraph,links)).join('') + (output.length === 0 ? suffix : '') + '</w:p>');
+    const inline = renderParagraphRuns(runs, run => 'kind' in run
+      ? wordNoteReference(run.kind, run.id, run.customMark)
+      : wordRun(run, sourceStyles, sourceParagraph, links), output.length ? undefined : fields);
+    output.push('<w:p>' + (properties ? '<w:pPr>'+properties+'</w:pPr>' : '') + inline + '</w:p>');
   };
   const renderList = (node: NoteJsonNode, depth: number, parent?: NumberingGroup) => {
     const {group,level} = numbering.register(node,depth,parent);
@@ -626,7 +635,7 @@ function wordTable(table: OmiTableBlockData, warnings: string[],numbering:WordLi
       const rich=doc?.content?.map(p=>{
         const nested=cellNestedTable(p);
         if(nested) return wordTable(nested,warnings,numbering,sourceStyles,resolveNote,Math.max(1,cellWidth),links);
-        if(p.type==='orderedList'||p.type==='bulletList') return renderWordLists(JSON.stringify({type:'doc',content:[cellDocumentWithDefaults(p,format.horizontalAlign)]}),numbering,resolveNote,'',sourceStyles,undefined,links)??'';
+        if(p.type==='orderedList'||p.type==='bulletList') return renderWordLists(JSON.stringify({type:'doc',content:[cellDocumentWithDefaults(p,format.horizontalAlign)]}),numbering,resolveNote,undefined,sourceStyles,undefined,links)??'';
         const runs=(p.content??[]).map(n=>renderJsonNode(n,resolveNote).map(run=>'kind' in run?wordNoteReference(run.kind,run.id,run.customMark):wordRun(run,undefined,{},links)).join('')).join('');
         const properties=paragraphFormattingWordXml(effectiveCellParagraphAttrs(p.attrs,format.horizontalAlign));
         return '<w:p>'+(properties?'<w:pPr>'+properties+'</w:pPr>':'')+runs+'</w:p>';
@@ -683,7 +692,7 @@ function wordStyledText(value: string, styleId?: string): string {
   return `<w:r>${rPr}<w:t xml:space="preserve">${xml(value)}</w:t></w:r>`;
 }
 
-function richParagraph(runs: readonly WordInlinePart[], suffix = '', content = '', sourceStyles?: SourceWordStyleRegistry,links?:WordHyperlinkRegistry,ranges:readonly {id:number;name:string;range:WordBookmarkRange}[]=[], heading?: { level: number; number?: string }): string {
+function richParagraph(runs: readonly WordInlinePart[], fields: WordIndexFields, content = '', sourceStyles?: SourceWordStyleRegistry,links?:WordHyperlinkRegistry,ranges:readonly {id:number;name:string;range:WordBookmarkRange}[]=[], heading?: { level: number; number?: string }): string {
   let properties = '';
   let sourceParagraph: unknown;
   try {
@@ -698,31 +707,69 @@ function richParagraph(runs: readonly WordInlinePart[], suffix = '', content = '
   const render=(run:WordInlinePart)=>'kind' in run ? wordNoteReference(run.kind,run.id,run.customMark) : wordRun(run,sourceStyles,sourceParagraph,links);
   const prefix = heading?.number ? wordStyledText(heading.number + ' ') : '';
   if (heading) properties = '<w:pStyle w:val="Heading' + heading.level + '"/>';
-  const rendered = prefix + (ranges.length ? renderBookmarkRanges(runs,ranges,render) : runs.map(render).join(''));
-  return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}${rendered}${suffix}</w:p>`;
+  const rendered = prefix + renderParagraphRuns(runs, render, fields, ranges);
+  return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}${rendered}</w:p>`;
 }
 
-/** Insert exact bookmark boundaries between formatted runs without widening
- * the selected range. Registry only admits unchanged, text-only paragraphs. */
-function renderBookmarkRanges(runs:readonly WordInlinePart[], ranges:readonly {id:number;name:string;range:WordBookmarkRange}[], render:(run:WordInlinePart)=>string):string {
-  const events=ranges.flatMap(({id,name,range})=>[
-    {offset:range.start,closing:false,xml:'<w:bookmarkStart w:id="'+id+'" w:name="'+name+'"/>'},
-    {offset:range.end,closing:true,xml:'<w:bookmarkEnd w:id="'+id+'"/>'},
-  ]).sort((a,b)=>a.offset-b.offset||Number(b.closing)-Number(a.closing));
-  let offset=0,index=0,output='';
-  for(const run of runs){
-    if('kind' in run){output+=render(run);continue;}
-    const end=offset+run.text.length;
-    let cursor=offset;
-    while(index<events.length&&events[index]!.offset<=end){
-      const event=events[index++]!;
-      if(event.offset>cursor)output+=render({...run,text:run.text.slice(cursor-offset,event.offset-offset)});
-      output+=event.xml;cursor=event.offset;
+interface WordIndexFields {
+  entries: readonly OmiIndexEntry[];
+  indexTypes: ReadonlyMap<string, string>;
+  warnings: string[];
+}
+
+/** Share one boundary pass so fields and bookmark ranges can coexist inside
+ * a formatted run. Never split a note reference, a native field or a surrogate pair. */
+function renderParagraphRuns(
+  runs: readonly WordInlinePart[],
+  render: (run: WordInlinePart) => string,
+  fields?: WordIndexFields,
+  ranges: readonly { id: number; name: string; range: WordBookmarkRange }[] = [],
+): string {
+  if (!ranges.length && !fields?.entries.length) return runs.map(render).join('');
+  const events = ranges.flatMap(({ id, name, range }) => [
+    { offset: range.start, closing: false, xml: '<w:bookmarkStart w:id="' + id + '" w:name="' + name + '"/>' },
+    { offset: range.end, closing: true, xml: '<w:bookmarkEnd w:id="' + id + '"/>' },
+  ]);
+  let suffix = '';
+  if (fields?.entries.length) {
+    const text = runs.map(run => 'kind' in run ? '\uFFFC' : run.text).join('');
+    for (const entry of fields.entries) {
+      const field = renderWordIndexEntryFields([entry], fields.indexTypes);
+      const marker = entry.source?.wordMarker;
+      const offset = marker && resolveWordIndexMarker(text, marker);
+      if (typeof offset === 'number' && !/[\uD800-\uDBFF]/.test(text.charAt(offset - 1))) {
+        events.push({ offset, closing: false, xml: field });
+      } else {
+        if (marker) fields.warnings.push('A Word XE position no longer matches the text. Its field was retained at paragraph end.');
+        suffix += field;
+      }
     }
-    if(cursor<end)output+=render({...run,text:run.text.slice(cursor-offset)});
-    offset=end;
   }
-  return output;
+  events.sort((a, b) => a.offset - b.offset || Number(b.closing) - Number(a.closing));
+  let offset = 0, index = 0, output = '';
+  for (const run of runs) {
+    const end = offset + ('kind' in run ? 1 : run.text.length);
+    let cursor = offset;
+    const emitTo = (position: number) => {
+      if (position <= cursor) return;
+      if ('kind' in run || run.wordField) {
+        if (position < end) fields?.warnings.push('An XE field inside a native reference was placed after that reference.');
+        output += render(run);
+        cursor = end;
+      } else {
+        output += render({ ...run, text: run.text.slice(cursor - offset, position - offset) });
+        cursor = position;
+      }
+    };
+    while (index < events.length && events[index]!.offset <= end) {
+      const event = events[index++]!;
+      emitTo(event.offset);
+      output += event.xml;
+    }
+    emitTo(end);
+    offset = end;
+  }
+  return output + events.slice(index).map(event => event.xml).join('') + suffix;
 }
 
 type WordNoteKind = 'footnote' | 'endnote';
@@ -761,11 +808,11 @@ function renderWordContent(
   }
 }
 
-function renderJsonContent(document: NoteJsonNode,links?:WordHyperlinkRegistry): string {
+function renderJsonContent(document: NoteJsonNode, links: WordHyperlinkRegistry, fields: WordIndexFields): string {
   const runs = renderJsonNode(document);
   const last = runs.at(-1);
   if (last && !('kind' in last) && last.paragraphEnd) runs.pop();
-  return runs.map((run) => 'kind' in run ? '' : wordRun(run,undefined,undefined,links)).join('');
+  return renderParagraphRuns(runs, run => 'kind' in run ? '' : wordRun(run, undefined, undefined, links), fields);
 }
 
 function renderJsonNode(
@@ -827,15 +874,22 @@ function renderWordNotes(
     };
     collect(note.body);
     if(!paragraphs.length)paragraphs.push({type:'paragraph'});
-    const marker=`<w:r><w:rPr><w:rStyle w:val="${kind==='footnote'?'FootnoteReference':'EndnoteReference'}"/></w:rPr>${note.customMark?'<w:t>*</w:t>':`<w:${reference}/>`}</w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>`;
-    const fields = new Map<number, string>();
+    // Retain original spacing for indexed Word notes across repeated exports.
+    const indexedFirst = note.indexEntries?.some(e => e.noteTarget?.paragraphIndex === 0 && e.source?.wordMarker);
+    const prefixSpace = indexedFirst || /^\s/.test(paragraphs[0]?.content?.[0]?.text ?? '') ? '' : '<w:r><w:t xml:space="preserve"> </w:t></w:r>';
+    const marker=`<w:r><w:rPr><w:rStyle w:val="${kind==='footnote'?'FootnoteReference':'EndnoteReference'}"/></w:rPr>${note.customMark?'<w:t>*</w:t>':`<w:${reference}/>`}</w:r>${prefixSpace}`;
+    const fields = new Map<number, OmiIndexEntry[]>();
     for (const entry of note.indexEntries ?? []) {
       let position = entry.noteTarget!.paragraphIndex;
+      let field = entry;
       if (!Number.isInteger(position) || position < 0 || position >= paragraphs.length) {
         warnings.push('An indexed note paragraph is missing. Its XE field was retained at the end of the same note.');
         position = paragraphs.length - 1;
+        field = entry.source ? { ...entry, source: { ...entry.source, wordMarker: undefined } } : entry;
       }
-      fields.set(position, (fields.get(position) ?? '') + renderWordIndexEntryFields([entry], indexTypes));
+      const bucket = fields.get(position) ?? [];
+      bucket.push(field);
+      fields.set(position, bucket);
     }
     const content=paragraphs.map((p,index)=>{
       const attrs={...p.attrs};
@@ -843,7 +897,7 @@ function renderWordNotes(
         if(attrs.omiKeepLines===undefined)attrs.omiKeepLines=!allowContinuation;
         if(!allowContinuation&&index<paragraphs.length-1&&attrs.omiKeepNext===undefined)attrs.omiKeepNext=true;
       }
-      return `<w:p><w:pPr><w:pStyle w:val="${note.funding?'FundingNote':kind==='footnote'?'FootnoteText':'EndnoteText'}"/>${paragraphFormattingWordXml(attrs)}</w:pPr>${index===0?marker:''}${renderJsonContent(p,links)}${fields.get(index) ?? ''}</w:p>`;
+      return `<w:p><w:pPr><w:pStyle w:val="${note.funding?'FundingNote':kind==='footnote'?'FootnoteText':'EndnoteText'}"/>${paragraphFormattingWordXml(attrs)}</w:pPr>${index===0?marker:''}${renderJsonContent(p, links, { entries: fields.get(index) ?? [], indexTypes, warnings })}</w:p>`;
     }).join('');
     return `<w:${item} w:id="${note.id}">${content}</w:${item}>`;
   }).join('');

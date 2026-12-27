@@ -33,8 +33,8 @@ test('extracts each XE marker with the Word paragraph that contains it', () => {
     </w:body></w:document>`;
 
   assert.deepEqual(extractWordIndexMarkerLocations(xml), [
-    { entryOrdinal: 0, paragraphOrdinal: 0, paragraphText: 'Petki István levele.' },
-    { entryOrdinal: 1, paragraphOrdinal: 1, paragraphText: 'Bethlen Gábor fejedelem.' },
+    { entryOrdinal: 0, paragraphOrdinal: 0, paragraphText: 'Petki István levele.', offset: 20 },
+    { entryOrdinal: 1, paragraphOrdinal: 1, paragraphText: 'Bethlen Gábor fejedelem.', offset: 24 },
   ]);
 });
 
@@ -52,7 +52,7 @@ test('keeps imported index navigation when XE spelling differs from visible text
   }] as DocxManuscriptImportPlan['sections'];
 
   const [bound] = bindWordIndexEntriesToBlocks(entries, [
-    { entryOrdinal: 0, paragraphOrdinal: 12, paragraphText: 'Petki István levele.' },
+    { entryOrdinal: 0, paragraphOrdinal: 12, paragraphText: 'Petki István levele.', offset: 20 },
   ], sections);
 
   assert.equal(bound?.targetBlockId, 'block-1');

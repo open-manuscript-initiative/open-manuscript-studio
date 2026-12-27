@@ -1,3 +1,4 @@
+import { wordIndexMarker, type WordIndexMarker } from '../model/indexing';
 import { wordBreakNode } from './docxBreaks';
 import { readWordParagraphFormatting, readWordParagraphDecoration } from '../model/directParagraphFormatting';
 import { wordDirectFormatting, mergeWordDirectFormatting } from './docxDirectFormatting';
@@ -10,6 +11,7 @@ interface NoteIndexMarker {
   instruction: string;
   fieldForm: 'simple' | 'complex';
   paragraphIndex: number;
+  wordMarker?: WordIndexMarker;
 }
 
 export interface WordNoteIndexField extends NoteIndexMarker {
@@ -82,28 +84,30 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
       if (!id || Number(id) < 1) continue;
       const indexMarkers: NoteIndexMarker[] = [];
       const content = descendants(note, 'p').map((paragraph, paragraphIndex): NoteJsonNode => {
-        const captureIndex = (instruction: string, fieldForm: NoteIndexMarker['fieldForm']) => {
-          if (/^\s*XE\b/i.test(instruction)) indexMarkers.push({ instruction, fieldForm, paragraphIndex });
+        let text = '';
+        const positions: Array<{ instruction: string; fieldForm: NoteIndexMarker['fieldForm']; offset: number }> = [];
+        const captureIndex = (instruction: string, fieldForm: NoteIndexMarker['fieldForm'], offset: number) => {
+          if (/^\s*XE\b/i.test(instruction)) positions.push({ instruction, fieldForm, offset });
         };
         const base = styleMarks(attr(child(child(paragraph, 'pPr'), 'pStyle'), 'val'),
           applyProperties(child(defaults, 'rPr'), []));
         const inline: NoteJsonNode[] = [];
-        const fields: Array<{ instruction: string; result: boolean }> = [];
+        const fields: Array<{ instruction: string; result: boolean; offset: number }> = [];
         const visit = (element: Element, inherited: Mark[]): void => {
           // Keep cached field results, not instructions, deleted revisions or
           // Word's automatic note-number run (footnoteRef/endnoteRef).
           if (['del', 'moveFrom', 'rPr', 'pPr', 'footnoteRef', 'endnoteRef'].includes(element.localName ?? '')) return;
           if (element.localName === 'fldChar') {
             const kind = attr(element, 'fldCharType');
-            if (kind === 'begin') fields.push({ instruction: '', result: false });
+            if (kind === 'begin') fields.push({ instruction: '', result: false, offset: text.length });
             else if (kind === 'separate' && fields.length) fields.at(-1)!.result = true;
             else if (kind === 'end') {
               const field = fields.pop();
-              if (field) captureIndex(field.instruction, 'complex');
+              if (field) captureIndex(field.instruction, 'complex', field.offset);
             }
             return;
           }
-          if (element.localName === 'fldSimple') captureIndex(attr(element, 'instr') ?? '', 'simple');
+          if (element.localName === 'fldSimple') captureIndex(attr(element, 'instr') ?? '', 'simple', text.length);
           if (element.localName === 'instrText') {
             if (fields.length && !fields.at(-1)!.result) fields.at(-1)!.instruction += element.textContent ?? '';
             return;
@@ -125,15 +129,19 @@ export async function readDocxNotes(archive: WordNoteArchive): Promise<{
           if (fieldHref) marks = mergeMarks(marks, [{ type: 'omiLink', attrs: { href: fieldHref } }]);
           if (element.localName === 't') {
             if (fields.some((field) => !field.result)) return;
-            const text = element.textContent ?? '';
-            if (text) inline.push({ type: 'text', text, ...(marks.length ? { marks } : {}) });
+            const value = element.textContent ?? '';
+            text += value;
+            if (value) inline.push({ type: 'text', text: value, ...(marks.length ? { marks } : {}) });
             return;
           }
-          if (element.localName === 'tab') { inline.push({ type: 'text', text: '\t', ...(marks.length ? { marks } : {}) }); return; }
-          if (element.localName === 'br' || element.localName === 'cr') { inline.push(wordBreakNode(element.localName === 'br' ? attr(element, 'type') : undefined)); return; }
+          if (element.localName === 'tab') { text += '\t'; inline.push({ type: 'text', text: '\t', ...(marks.length ? { marks } : {}) }); return; }
+          if (element.localName === 'br' || element.localName === 'cr') { text += '\n'; inline.push(wordBreakNode(element.localName === 'br' ? attr(element, 'type') : undefined)); return; }
           for (const item of elements(element)) visit(item, marks);
         };
         for (const item of elements(paragraph)) visit(item, base);
+        for (const { instruction, fieldForm, offset } of positions) {
+          indexMarkers.push({ instruction, fieldForm, paragraphIndex, wordMarker: wordIndexMarker(text, offset) });
+        }
         const pPr=child(paragraph,'pPr');
         const attrs=readWordParagraphFormatting((property,attribute)=>attr(child(pPr,property),attribute),property=>Boolean(child(pPr,property)));
         Object.assign(attrs,readWordParagraphDecoration((parent,name)=>{
