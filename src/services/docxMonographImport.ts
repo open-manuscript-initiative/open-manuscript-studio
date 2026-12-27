@@ -24,7 +24,7 @@ import { createImageBlock, createTextBoxBlock } from '../model/visualBlocks';
 import { normalizeExternalHref, normalizeInlineLanguageTag } from '../model/richText';
 import { withParentSectionId } from '../model/sectionStructure';
 import type { OmiAnnotation, OmiBlock, OmiImportProvenance, OmiSection, OmiProofingChange } from '../types/omi';
-import { collectWordFields } from './docxIndexImport';
+import { hasWordIndexEntry, hasWordReference } from './docxIndexImport';
 import { createWordReferenceImport, parseParagraphInline, type DocxManuscriptImportPlan } from './docxManuscriptImport';
 
 interface ZipEntry {
@@ -129,6 +129,7 @@ export async function parseDocxMonograph(
   }
 
   const sections: OmiSection[] = [];
+  const wordIndexOnlyParagraphs = new Map<number, string>();
   const annotations: OmiAnnotation[] = [];
   const noteIndexFields: WordNoteIndexField[] = [];
   const { namedAnchors, wordReferences, captureBookmarks, resolveReferences } = createWordReferenceImport(warnings);
@@ -169,8 +170,7 @@ export async function parseDocxMonograph(
     // Exclude generated TOC/index caches before inspecting fields. Word can
     // split a single instruction over several runs. Keep ordinary text, notes
     // and XE-only paragraphs on the lightweight monograph path.
-    const hasReference = /<w:(?:fldSimple|instrText)\b/i.test(paragraphXml)
-      && collectWordFields(paragraphXml).fields.some(({ instruction }) => /^\s*(?:REF|PAGEREF|NOTEREF)\b/i.test(instruction));
+    const hasReference = hasWordReference(paragraphXml);
     const bookmarkParagraph = hasReference || /<w:bookmarkStart\b/i.test(paragraphXml)
       ? (paragraphXml === sourceParagraphXml ? reviewParagraph : undefined) ?? wordReviewParagraph(paragraphXml, documentXml)
       : undefined;
@@ -221,7 +221,9 @@ export async function parseDocxMonograph(
         const level = Math.min(6, headingStack.length + 1);
         const heading = createSectionHeadingBlock(plainText, level);
         const content = readInline(heading.id);
-        if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
+        if (hasPageBreak || (hasReference && content.some(node => node.type === 'hardBreak'))) {
+          section.title = wordHeadingLabel(content) || plainText;
+        }
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
         section.blocks.push(heading);
         if (reviewParagraph) reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, heading.id, importedAt));
@@ -266,7 +268,10 @@ export async function parseDocxMonograph(
     if (generated.tocStart && paragraphMatches[index + 1] === generated.tocStart && inline.at(-1)?.attrs?.omiBreakType === 'page') {
       wordTocAfterBlockId = blockId;
     }
-    const hasInlineContent = hasMeaningfulInlineContent(inline) || Boolean(bookmarkParagraph);
+    const meaningful = hasMeaningfulInlineContent(inline);
+    const indexOnly = !meaningful && hasWordIndexEntry(paragraphXml);
+    if (indexOnly) wordIndexOnlyParagraphs.set(index, blockId);
+    const hasInlineContent = meaningful || indexOnly || Boolean(bookmarkParagraph);
     if (!hasInlineContent && !hasRevision && !reviewParagraph && visuals.length === 0) {
       await maybeYield(index, totalParagraphs, options);
       continue;
@@ -334,6 +339,7 @@ export async function parseDocxMonograph(
 
   return {
     fileName: file.name,
+    ...(wordIndexOnlyParagraphs.size ? { wordIndexOnlyParagraphs } : {}),
     ...(namedAnchors.length ? { namedAnchors } : {}),
     ...(crossReferences.length ? { crossReferences } : {}),
     ...(wordTocAfterBlockId ? { wordTocAfterBlockId } : {}),

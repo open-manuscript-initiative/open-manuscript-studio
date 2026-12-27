@@ -33,6 +33,8 @@ export async function attachWordIndexLocations(
   plan: DocxManuscriptImportPlan,
 ): Promise<DocxManuscriptImportPlan> {
   const cells = plan.wordTableParagraphs;
+  const indexOnly = plan.wordIndexOnlyParagraphs;
+  delete plan.wordIndexOnlyParagraphs;
   delete plan.wordTableParagraphs;
   if (!plan.indexEntries?.length) return plan;
 
@@ -40,7 +42,7 @@ export async function attachWordIndexLocations(
   if (!archive.has('word/document.xml')) return plan;
 
   const locations = extractWordIndexMarkerLocations(await archive.text('word/document.xml'), cells);
-  plan.indexEntries = bindWordIndexEntriesToBlocks(plan.indexEntries, locations, plan.sections);
+  plan.indexEntries = bindWordIndexEntriesToBlocks(plan.indexEntries, locations, plan.sections, indexOnly);
   return plan;
 }
 
@@ -77,6 +79,7 @@ export function bindWordIndexEntriesToBlocks(
   entries: readonly OmiIndexEntry[],
   locations: readonly WordIndexMarkerLocation[],
   sections: DocxManuscriptImportPlan['sections'],
+  indexOnly?: ReadonlyMap<number, string>,
 ): OmiIndexEntry[] {
   const blocks = sections
     .flatMap((section) => flattenBlocks(section.blocks))
@@ -112,7 +115,14 @@ export function bindWordIndexEntriesToBlocks(
     let target = paragraphTargets.get(location.paragraphOrdinal);
     if (!target) {
       const paragraph = normalizeMatchingText(location.paragraphText);
-      if (!paragraph) return { ...entry };
+      if (!paragraph) {
+        const targetBlockId = indexOnly?.get(location.paragraphOrdinal);
+        if (!targetBlockId) return { ...entry };
+        return {
+          ...entry, targetBlockId, anchorId: entry.anchorId ?? crypto.randomUUID(),
+          source: { ...entry.source, wordMarker: wordIndexMarker(location.paragraphText, location.offset ?? 0) },
+        };
+      }
       const exact = byText.get(paragraph);
       const occurrence = location.occurrence === undefined ? undefined : exact?.[location.occurrence];
       const matchIndex = occurrence ?? exact?.find(i => i >= blockCursor) ?? exact?.[0]
@@ -181,7 +191,8 @@ function blockPlainText(block: OmiBlock): string {
 
 function collectJsonText(value: unknown): string {
   if (!value || typeof value !== 'object') return '';
-  const node = value as { type?: string; text?: unknown; content?: unknown[] };
+  const node = value as { type?: string; text?: unknown; attrs?: { label?: unknown }; content?: unknown[] };
+  if (node.type === 'omiCrossReference' && typeof node.attrs?.label === 'string') return node.attrs.label;
   if (node.type === 'hardBreak') return '\n';
   if (node.type === 'omiTab') return '\t';
   if (node.type === 'omiNote') return '\uFFFC';

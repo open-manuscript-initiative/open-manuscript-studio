@@ -69,6 +69,29 @@ export function isSectionHeadingBlock(
   return block?.type === 'heading';
 }
 
+interface HeadingInline {
+  type?: string;
+  text?: string;
+  attrs?: Record<string, unknown>;
+}
+
+/** Compare a section label with the visible words in its editable heading.
+ * Keep actual breaks, formatting and references in the original nodes. */
+export function headingInlineLabel(nodes: readonly HeadingInline[]): string {
+  return nodes.map(node => {
+    if (node.type === 'hardBreak') return ' ';
+    if (node.type === 'omiCrossReference' && typeof node.attrs?.label === 'string') return node.attrs.label;
+    return node.text ?? '';
+  }).join('').replace(/\s+/g, ' ').trim();
+}
+
+export function matchesLinkedHeading(nodes: readonly HeadingInline[], title: string): boolean {
+  return nodes.some(node => node.type === 'omiCrossReference')
+    && nodes.every(node => node.type === 'text' || node.type === 'hardBreak'
+      || (node.type === 'omiCrossReference' && typeof node.attrs?.label === 'string'))
+    && headingInlineLabel(nodes) === title.replace(/\s+/g, ' ').trim();
+}
+
 export function textFromAtomicBlock(content: string): string {
   try {
     return collectText(JSON.parse(content) as unknown)

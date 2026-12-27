@@ -6,6 +6,4 @@ export function wordBreakNode(type?: string) {
     : { type: 'hardBreak' };
 }
 
-export function wordHeadingLabel(nodes: readonly { type: string; text?: string }[]): string {
-  return nodes.map(node => node.type === 'hardBreak' ? ' ' : node.text ?? '').join('').replace(/\s+/g, ' ').trim();
-}
+export { headingInlineLabel as wordHeadingLabel } from '../model/atomicTextBlocks';

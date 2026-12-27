@@ -1,3 +1,4 @@
+import { matchesLinkedHeading } from '../model/atomicTextBlocks';
 import { indent } from './indentPublicationMarkup';
 import { importedOjsIssueFields } from '../model/ojsIssuePublication';
 import { publicationDoi, publicationDoiUrl } from '../model/publicationDoi';
@@ -473,7 +474,18 @@ function renderSection(section: OmiRenderedSection, state: RenderState): string 
   const number = section.number
     ? `<span class="section-number" aria-hidden="true">${escapeHtml(section.number)}</span>`
     : '';
-  const blocks = section.blocks
+  // Keep the editable heading's live reference and block target in the
+  // section title. Do not consume a distinct heading or a block with children.
+  const first = section.blocks[0];
+  const doc = first?.type === 'heading' && !first.visual && !first.children?.length
+    ? parseStructuredContent(first.content) : null;
+  const titleNode = doc?.type === 'doc' && doc.content?.length === 1 ? doc.content[0] : doc;
+  const inline = titleNode?.type === 'heading' ? titleNode.content ?? [] : [];
+  const useFirstTitle = matchesLinkedHeading(inline, section.title);
+  const title = useFirstTitle
+    ? `<span class="section-title" id="${htmlId('block', first!.id)}" data-omi-block-id="${escapeAttribute(first!.id)}">${inline.map(node => renderJsonNode(node, state)).join('')}</span>`
+    : `<span class="section-title">${escapeHtml(section.title)}</span>`;
+  const blocks = (useFirstTitle ? section.blocks.slice(1) : section.blocks)
     .map((block) => renderBlockTree(block, state))
     .filter(Boolean)
     .join('\n');
@@ -494,9 +506,7 @@ function renderSection(section: OmiRenderedSection, state: RenderState): string 
     : '';
   const articleRoot = section.depth === 0 && state.manuscript.sections.some(item => item.id === section.id && item.studyMetadata);
   const content = [
-    `<h${headingLevel}${ariaLevel}>${number}<span class="section-title">${escapeHtml(
-      section.title,
-    )}</span></h${headingLevel}>`,
+    `<h${headingLevel}${ariaLevel}>${number}${title}</h${headingLevel}>`,
     // Imported studies own their authors; never promote them to issue-level authors.
     articleRoot ? renderContributors(state, section.id) : '',
     articleRoot && state.ojsIssue ? renderDoiLink(projectIssueStudyCitationMetadata(state.manuscript, section.id, state.context.locale)?.articleDoi) : '',
