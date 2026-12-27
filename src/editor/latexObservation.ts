@@ -20,7 +20,7 @@ export function suggestedMacros(files: LatexFile[]) {
       }
     }
     for (const def of definitions) {
-      const body = def.macro.body;
+      const body = def.kind === 'let' ? '\\' + def.macro.body : def.macro.body;
       if (/\\(?:if|the|arabic|roman|Roman|alph|Alph|value|number|csname|numexpr|(?:ref)?stepcounter|(?:set|addto)counter|global|advance|multiply|divide|[egx]def|immediate|write|label|ref\b|pageref|protected@edef|random)/.test(body)) names.add(def.name);
       for (const use of body.matchAll(/\\([a-zA-Z@]+)/g)) {
         const parents = callers.get(use[1]!) ?? new Set<string>();
@@ -50,11 +50,22 @@ export function latexSites(files: LatexFile[], names: string[]) {
   // A marker between a command and a required argument would itself be
   // consumed as the argument. Use declared signatures, even across files.
   const signatures = new Map<string, string>();
+  const aliases = new Map<string, string>();
   for (const { definitions } of scans) {
-    for (const { name, macro } of definitions) {
+    for (const { name, macro, kind } of definitions) {
+      if (kind === 'let') {
+        if (aliases.has(name) && aliases.get(name) !== macro.body) signatures.set(name, '?');
+        aliases.set(name, macro.body);
+        continue;
+      }
       const signature = macro.args.map(a => a.test === 'star' ? '*' : a.test || a.optional !== undefined ? '[' : '{').join('');
       signatures.set(name, signatures.has(name) && signatures.get(name) !== signature ? '?' : signature);
     }
+  }
+  for (const [name, target] of aliases) {
+    // An unresolved or conflicting alias cannot safely be instrumented.
+    const signature = aliases.has(target) ? '?' : signatures.get(target) ?? '?';
+    signatures.set(name, signatures.has(name) && signatures.get(name) !== signature ? '?' : signature);
   }
   for (const { file, masked, definitions, opaque, from, to } of scans) {
     if (!/\.(?:tex|ltx)$/i.test(file.name)) continue;
@@ -164,14 +175,17 @@ export function readMeasurements(sites: LatexSite[], samples: unknown): Measured
   });
 }
 
-export function measuredText(raw: string, origin: { name: string; from: number; to: number }, observations: Measured[]) {
+export function measuredText(raw: string, origin: { name: string; from: number; to: number }, observations: Measured[],
+  samples?: Map<number, { call: string; escaped: string }>) {
   let pos = 0;
   const parts: string[] = [];
   for (const sample of observations) {
     if (sample.name !== origin.name || sample.from < origin.from || sample.from >= origin.to) continue;
     const index = sample.from - origin.from;
     if (pos > index || !raw.startsWith(sample.call, index)) throw Error('stale observation');
-    parts.push(raw.slice(pos, index), escapeLatexText(sample.value));
+    const escaped = escapeLatexText(sample.value);
+    samples?.set(index, { call: sample.call, escaped });
+    parts.push(raw.slice(pos, index), escaped);
     pos = index + sample.call.length;
   }
   return parts.length ? parts.join('') + raw.slice(pos) : undefined;

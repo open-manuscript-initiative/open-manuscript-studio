@@ -1373,6 +1373,38 @@ A számozást a kéziratban a Stúdió, a fordított dokumentumban a használt L
 
 A beolvasás legfeljebb 2000 bejegyzést kezel. Az egyszerű, kapcsos zárójeles, idézőjeles vagy számmal megadott mezők támogatottak. Az ismétlődő kulcsok, az ütköző adatok és a makrókból összefűzött értékek az eredeti forrásban maradnak. Korábban felvett, egyező rekordhoz csatlakozhat hivatkozás, de az ilyen rekord szerkesztése nem írja át egy új projekt adatbázisát. Meglévő rekord típusát a forrásban módosíthatod. Ha a módosított értékeket a Stúdió nem tudja egyértelműen visszaolvasni, a frissített csomag mentése leáll.
 
+### Változó makrók az előnézetben
+
+A beolvasó a hívás helyén érvényes definíciót használja. Az alábbi példában az első sor után a számláló értéke 1. Az `\edef` ekkor rögzíti az értéket. A második hívás 2-re lépteti a számlálót, a mentett érték továbbra is 1.
+
+```tex
+\documentclass{article}
+\newcounter{tetel}
+\newcommand{\sor}[1]{\stepcounter{tetel}\ifnum\value{tetel}>1 További\else Első\fi: \textbf{#1} (\arabic{tetel})}
+\begin{document}
+\sor{Levél}
+
+\edef\elso{\arabic{tetel}}
+\sor{Napló}
+
+Az első sorszám \elso, a jelenlegi \arabic{tetel}.
+\end{document}
+```
+
+- A `\def` és `\gdef` mellett az `\edef` és `\xdef` azonnali kifejtése, a `\noexpand`, valamint a `\let` által átvett makró is használható. A beolvasó kezeli a makróban létrehozott egyszerű definíciókat, a `\begingroup` és `\endgroup` közötti helyi neveket és a `\csname…\endcsname` alakban összeállított neveket.
+- A saját számlálókhoz a `\newcounter`, `\setcounter`, `\addtocounter`, `\stepcounter` és `\refstepcounter` használható. Az érték arab vagy római számmal és betűvel is megjeleníthető. A feltételek közül az egyszerű `\ifnum`, `\ifodd`, `\ifdefined`, `\iftrue`, `\iffalse` és `\newif` kapcsolókat ismeri a beolvasó. Csak a kiválasztott ágat fejti ki.
+- A **Futás közbeni műveletek** száma a definíciók összesítésében látható. A helyi elemzés a feldolgozási sorrendet követi az ismételten beillesztett fájloknál is. Nem indít fordítót. A tördeléstől vagy külső csomagoktól függő értékeket a megbízható projekt külön fordításával ellenőrizd.
+
+### Teljes LaTeX-forrás visszanyerése
+
+A **Megőrzött LaTeX-rész** az előnézetben jelzi azokat a helyeket, amelyekhez a Stúdió nem tudott szerkeszthető kéziratelemet készíteni. Nyisd le a részt, majd a **Szerkesztés a forrásban** gombbal ugorj a megfelelő fájlra és sorra. A hosszú részletek eleje látható a kártyán, a forrásban a teljes szöveg elérhető. A `verbatim*`, `lstlisting` és `minted` egyszerű kódblokkjainál a kód közvetlenül szerkeszthető. A frissített fájlban az eredeti környezet, a nyelv és a beállítások megmaradnak.
+
+Alkalmazás után az `.omi` a privát forrásfájlokat is tárolja. A **Frissített .tex** vagy **Frissített .zip** az ellenőrzött kéziratjavításokat az eredeti forrás megfelelő helyére írja. A többi részben a saját környezetek, megjegyzések, sortörések és a nem értelmezett parancsok is megmaradnak. A ZIP-ben a fájlok tartalma és útvonala őrződik meg, a csomag tömörítése eltérhet. Ütközés esetén a tárolt eredetit külön is kimentheted.
+
+A **Teljes forrásmásolat szerkesztése** a javításokkal kiegészített fájlokat nyitja meg a kódszerkesztőben. Itt a megőrzött részeket is szerkesztheted. A másolatot a **.tex mentése** vagy a **ZIP mentése** gombbal mentsd el. A **Vissza a kézirathoz** bezárja a másolatot. Az eredeti kézirat és az eltett fájlok változatlanok maradnak.
+
+A veszteségmentesség a megőrzött, támogatott méretű UTF-8 forrásfájlokra vonatkozik. Az önálló kiadványexport a kéziratban ábrázolható elemekből épül fel. Egyedi csomagok, rajzok és összetett TeX-programok megjelenítéséhez a teljes projektet fordítsd le. Megosztás előtt ellenőrizd a privát megjegyzéseket és a fel nem használt fájlokat is.
+
 ### Futás közbeni makróértékek
 
 Ha egy név, felirat vagy szám csak a fordításkor számítható ki, beolvasáskor nyisd le a **Futás közbeni makróértékek** részt. A fájl megnyitása önmagában nem futtatja a forrást.

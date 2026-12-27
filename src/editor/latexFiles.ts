@@ -109,10 +109,10 @@ export function assembleLatex(files: LatexFile[], main: string) {
     let parsed = scanned.get(name);
     if (!parsed) {
       const directives: SourceDirective[] = [];
-      const { definitions } = scanLatex(source, directives);
+      const { definitions, setup } = scanLatex(source, directives);
       const lines = [0];
       for (const match of source.matchAll(/\r\n?|\n/g)) lines.push(match.index + match[0].length);
-      parsed = { definitions, directives, lines };
+      parsed = { definitions: definitions.concat(setup).sort((a, b) => a.from - b.from), directives, lines };
       scanned.set(name, parsed);
     }
     let next = 0;
@@ -158,7 +158,7 @@ export function assembleLatex(files: LatexFile[], main: string) {
       let value = directive.value;
       if (value.includes('\\')) {
         try {
-          value = paths.expand(value);
+          value = paths.path(value);
         } catch (e) {
           issues.push({ ...location(name, from), reason: e instanceof MacroLimit ? 'limit' : 'computed', target: value.slice(0, 255) });
           if (command === 'includeonly') only = new Set();

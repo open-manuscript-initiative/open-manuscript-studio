@@ -6,8 +6,8 @@ import type { Node } from '@tiptap/pm/model';
 import { group, MacroLimit, type latexContext } from './latexMacros';
 
 type Context = ReturnType<typeof latexContext>;
-type Region = { from: number; to: number; line: number };
-const environment = /\\(begin|end)\s*\{([\w@*-]+)\}/y;
+type Region = { from: number; to: number; line: number; conditional?: boolean };
+const environment = /\\(begin|end)\s*\{([^{}\r\n\\]{1,256})\}/y;
 const bibliographyLine = /^\\(?:bibliography(?:style)?|printbibliography|addbibresource)\b/;
 const heading = /^\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\s*(?:\[|{)/;
 
@@ -19,14 +19,14 @@ export function regions(ctx: Context) {
   let pos = from, next = 0, depth = 0, first = -1;
   let line = 1, startLine = 1;
   for (let i = 0; i < from; i++) if (visible[i] === '\n') line++;
-  let standalone = false;
+  let standalone = false, conditional = false;
   const stack: string[] = [];
   function flush(until: number) {
     if (first < 0) return;
     const end = first + visible.slice(first, until).trimEnd().length;
-    if (end > first) ranges.push({ from: first, to: end, line: startLine });
+    if (end > first) ranges.push({ from: first, to: end, line: startLine, ...(conditional && { conditional }) });
     if (ranges.length > 10000) throw new MacroLimit();
-    first = -1; standalone = false;
+    first = -1; standalone = conditional = false;
   }
   while (pos < to) {
     while (next < definitions.length && definitions[next]!.to <= pos) next++;
@@ -39,10 +39,11 @@ export function regions(ctx: Context) {
     const stop = ctx.opaque.get(pos);
     if (stop !== undefined) {
       // Keep arbitrary TeX branches together, even across blank lines.
-      if (!depth && !stack.length) flush(pos);
+      conditional = true;
+      const separate = first < 0 && !depth && !stack.length;
       if (first < 0) { first = pos; startLine = line; }
       while (pos < stop) if (visible[pos++] === '\n') line++;
-      if (!depth && !stack.length) flush(pos);
+      if (separate && (!visible[pos] || /[\r\n]/.test(visible[pos]!))) flush(pos);
       continue;
     }
     const ch = visible[pos]!;
@@ -65,6 +66,15 @@ export function regions(ctx: Context) {
       }
     }
     if (ch === '\\' && !depth) {
+      const scope = /^\\(begin|end)group\b/.exec(visible.slice(pos, pos + 13));
+      if (scope) {
+        if (first < 0) { first = pos; startLine = line; }
+        if (scope[1] === 'begin') {
+          if (stack.push('') > 32) throw new MacroLimit();
+        } else if (stack.at(-1) === '') stack.pop();
+        pos += scope[0].length;
+        continue;
+      }
       environment.lastIndex = pos;
       const match = environment.exec(visible);
       if (match) {
@@ -81,7 +91,7 @@ export function regions(ctx: Context) {
           }
         } else {
           if (!stack.length && first < 0) { first = pos; startLine = line; }
-          stack.pop();
+          if (stack.at(-1) === name) stack.pop();
           pos = environment.lastIndex;
           if (!stack.length) flush(pos);
         }
