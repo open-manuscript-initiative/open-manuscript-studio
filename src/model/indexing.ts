@@ -19,6 +19,39 @@ export interface OmiIndexTextRange {
   text?: string;
 }
 
+/** A Word XE field is a point, independent of how its term is spelled.
+ * Count UTF-16 code units, with one unit per tab, break and note reference. */
+export interface WordIndexMarker {
+  offset: number;
+  before: string;
+  after: string;
+}
+
+const markerContext = 16;
+
+export function wordIndexMarker(text: string, offset: number): WordIndexMarker {
+  return {
+    offset,
+    before: text.slice(Math.max(0, offset - markerContext), offset).replace(/^[\uDC00-\uDFFF]/u, ''),
+    after: text.slice(offset, offset + markerContext).replace(/[\uD800-\uDBFF]$/u, ''),
+  };
+}
+
+/** After an edit, only move a field if its original surroundings are unique. */
+export function resolveWordIndexMarker(text: string, marker: WordIndexMarker): number | undefined {
+  const { offset, before, after } = marker;
+  if (!Number.isSafeInteger(offset) || offset < 0 ||
+      typeof before !== 'string' || typeof after !== 'string' ||
+      before.length > markerContext || after.length > markerContext) return undefined;
+  const context = before + after;
+  if (!context) return !text && offset === 0 ? 0 : undefined;
+  const start = offset - before.length;
+  if (start >= 0 && text.startsWith(context, start)) return offset;
+  const found = text.indexOf(context);
+  if (found >= 0 && text.indexOf(context, found + 1) < 0) return found + before.length;
+  return undefined;
+}
+
 export interface OmiIndexEntry {
   id: string;
   /** Optional document-defined index. Legacy entries without this field use the default index. */
@@ -48,6 +81,7 @@ export interface OmiIndexEntry {
     format: 'manual' | 'docx-xe' | 'ai-suggestion' | string;
     instruction?: string;
     fieldForm?: 'simple' | 'complex';
+    wordMarker?: WordIndexMarker;
   };
 }
 

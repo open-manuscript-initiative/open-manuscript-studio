@@ -1,4 +1,5 @@
-import type { OmiIndexEntry } from '../model/indexing';
+import { wordIndexMarker, type OmiIndexEntry } from '../model/indexing';
+import { collectWordFields, parseXeInstruction } from './docxIndexImport';
 import type { OmiBlock } from '../types/omi';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 
@@ -14,6 +15,9 @@ export interface WordIndexMarkerLocation {
   entryOrdinal: number;
   paragraphOrdinal: number;
   paragraphText: string;
+  offset?: number;
+  /** Zero-based occurrence among equal paragraphs, including those without an XE. */
+  occurrence?: number;
 }
 
 /**
@@ -38,16 +42,22 @@ export async function attachWordIndexLocations(
 }
 
 export function extractWordIndexMarkerLocations(xml: string): WordIndexMarkerLocation[] {
-  const paragraphs = xml.match(/<w:p\b[\s\S]*?<\/w:p>/gi) ?? [];
+  const paragraphs = xml.match(/<w:p\b(?![^>]*\/>)[^>]*>[\s\S]*?<\/w:p>/gi) ?? [];
   const result: WordIndexMarkerLocation[] = [];
+  const occurrences = new Map<string, number>();
   let entryOrdinal = 0;
 
   paragraphs.forEach((paragraph, paragraphOrdinal) => {
-    const paragraphText = extractWordParagraphDisplayText(paragraph);
-    for (const instruction of collectFieldInstructions(paragraph)) {
-      if (!/^XE\b/i.test(normalizeInstruction(instruction))) continue;
-      result.push({ entryOrdinal, paragraphOrdinal, paragraphText });
-      entryOrdinal += 1;
+    const { fields, text } = collectWordFields(paragraph, true);
+    const key = normalizeMatchingText(text);
+    const occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    for (const { instruction, offset } of fields) {
+      // Ignore the same malformed XE fields as the inventory, or the next
+      // well-formed occurrence would inherit the wrong position.
+      const field = instruction.trim();
+      if (!/^XE\b/i.test(field) || !parseXeInstruction(field)) continue;
+      result.push({ entryOrdinal: entryOrdinal++, paragraphOrdinal, paragraphText: text, offset, ...(occurrence ? { occurrence } : {}) });
     }
   });
 
@@ -61,12 +71,16 @@ export function bindWordIndexEntriesToBlocks(
 ): OmiIndexEntry[] {
   const blocks = sections
     .flatMap((section) => flattenBlocks(section.blocks))
-    .map((block, ordinal) => ({
-      block,
-      ordinal,
-      text: blockPlainText(block),
-      normalized: normalizeMatchingText(blockPlainText(block)),
-    }));
+    .map(block => {
+      const text = blockPlainText(block);
+      return { block, text, normalized: normalizeMatchingText(text) };
+    });
+  const byText = new Map<string, number[]>();
+  blocks.forEach(({ normalized }, index) => {
+    const group = byText.get(normalized) ?? [];
+    group.push(index);
+    byText.set(normalized, group);
+  });
   const locationByEntry = new Map(locations.map((location) => [location.entryOrdinal, location]));
   const paragraphTargets = new Map<number, { block: OmiBlock; text: string }>();
   let blockCursor = 0;
@@ -80,7 +94,10 @@ export function bindWordIndexEntriesToBlocks(
     if (!target) {
       const paragraph = normalizeMatchingText(location.paragraphText);
       if (!paragraph) return { ...entry };
-      const matchIndex = findMatchingBlock(blocks, paragraph, blockCursor);
+      const exact = byText.get(paragraph);
+      const occurrence = location.occurrence === undefined ? undefined : exact?.[location.occurrence];
+      const matchIndex = occurrence ?? exact?.find(i => i >= blockCursor) ?? exact?.[0]
+        ?? findContainingBlock(blocks, paragraph, blockCursor);
       if (matchIndex < 0) return { ...entry };
       const match = blocks[matchIndex]!;
       target = { block: match.block, text: match.text };
@@ -89,28 +106,23 @@ export function bindWordIndexEntriesToBlocks(
     }
 
     const term = entry.terms.at(-1)?.trim() ?? '';
-    const targetTextOffset = term ? findTextOffset(target.text, term) : -1;
+    const marker = location.offset === undefined ? undefined : wordIndexMarker(location.paragraphText, location.offset);
+    const targetTextOffset = term ? findTextOffset(target.text, term, location.offset) : -1;
     return {
       ...entry,
       targetBlockId: target.block.id,
+      ...(marker ? { source: { ...entry.source, wordMarker: marker } } : {}),
       anchorId: entry.anchorId ?? crypto.randomUUID(),
       ...(targetTextOffset >= 0 ? { targetText: term, targetTextOffset } : {}),
     };
   });
 }
 
-function findMatchingBlock(
+function findContainingBlock(
   blocks: Array<{ normalized: string }>,
   paragraph: string,
   cursor: number,
 ): number {
-  for (let index = cursor; index < blocks.length; index += 1) {
-    if (blocks[index]!.normalized === paragraph) return index;
-  }
-  for (let index = 0; index < cursor; index += 1) {
-    if (blocks[index]!.normalized === paragraph) return index;
-  }
-
   // Importers may normalize a small amount of punctuation/whitespace or split
   // a paragraph around structured inline content. Only use a containment
   // fallback for substantial text so short/repeated paragraphs cannot be
@@ -123,47 +135,15 @@ function findMatchingBlock(
   return -1;
 }
 
-function findTextOffset(text: string, term: string): number {
-  return text.toLocaleLowerCase().indexOf(term.toLocaleLowerCase());
-}
-
-function extractWordParagraphDisplayText(paragraph: string): string {
-  const tokens = paragraph.match(/<w:t\b[^>]*>[\s\S]*?<\/w:t>|<w:tab\b[^>]*\/?\s*>|<w:(?:br|cr)\b[^>]*\/?\s*>/gi) ?? [];
-  return tokens.map((token) => {
-    if (/^<w:tab\b/i.test(token)) return '\t';
-    if (/^<w:(?:br|cr)\b/i.test(token)) return '\n';
-    return decodeXml(/>([\s\S]*?)<\/w:t>/i.exec(token)?.[1] ?? '');
-  }).join('');
-}
-
-function collectFieldInstructions(xml: string): string[] {
-  const tokens = xml.match(/<w:fldSimple\b[^>]*>|<w:fldChar\b[^>]*\/?\s*>|<w:instrText\b[^>]*>[\s\S]*?<\/w:instrText>/gi) ?? [];
-  const result: string[] = [];
-  const stack: Array<{ instruction: string }> = [];
-
-  for (const token of tokens) {
-    if(/^<w:fldSimple\b/i.test(token)){
-      const raw=/\bw:instr\s*=\s*(["'])(.*?)\1/i.exec(token)?.[2];
-      if(raw)result.push(decodeXml(raw));
-      continue;
-    }
-    if (/^<w:fldChar\b/i.test(token)) {
-      const type = /\bw:fldCharType="([^"]+)"/i.exec(token)?.[1]?.toLowerCase();
-      if (type === 'begin') stack.push({ instruction: '' });
-      else if (type === 'end') {
-        const field = stack.pop();
-        if (field?.instruction.trim()) result.push(field.instruction.trim());
-      }
-      continue;
-    }
-    const field = stack.at(-1);
-    if (field) field.instruction += decodeXml(/>([\s\S]*?)<\/w:instrText>/i.exec(token)?.[1] ?? '');
+function findTextOffset(text: string, term: string, offset?: number): number {
+  const lower = text.toLocaleLowerCase();
+  const needle = term.toLocaleLowerCase();
+  if (offset !== undefined) {
+    const start = offset - term.length;
+    if (start >= 0 && lower.startsWith(needle, start)) return start;
+    if (lower.startsWith(needle, offset)) return offset;
   }
-  return result;
-}
-
-function normalizeInstruction(value: string): string {
-  return value.replace(/\s+/g, ' ').trim();
+  return lower.indexOf(needle);
 }
 
 function normalizeMatchingText(value: string): string {
@@ -182,7 +162,10 @@ function blockPlainText(block: OmiBlock): string {
 
 function collectJsonText(value: unknown): string {
   if (!value || typeof value !== 'object') return '';
-  const node = value as { text?: unknown; content?: unknown[] };
+  const node = value as { type?: string; text?: unknown; content?: unknown[] };
+  if (node.type === 'hardBreak') return '\n';
+  if (node.type === 'omiTab') return '\t';
+  if (node.type === 'omiNote') return '\uFFFC';
   const own = typeof node.text === 'string' ? node.text : '';
   return own + (node.content ?? []).map(collectJsonText).join('');
 }
@@ -194,14 +177,6 @@ function flattenBlocks(blocks: OmiBlock[]): OmiBlock[] {
     if (block.children?.length) result.push(...flattenBlocks(block.children));
   }
   return result;
-}
-
-function decodeXml(value: string): string {
-  return value
-    .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
-    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 10)))
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 }
 
 class DocxZipArchive {

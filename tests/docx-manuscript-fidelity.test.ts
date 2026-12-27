@@ -2409,3 +2409,106 @@ for (const large of [false, true]) {
     });
   }
 }
+
+/** Measure emitted Word locations independently of the importer's own model. */
+function wordXePositions(xml: string) {
+  const parsed = new XmlDomParser().parseFromString(xml, 'application/xml');
+  const positions: Array<[string, number, number]> = [];
+  for (const paragraph of Array.from(parsed.getElementsByTagName('w:p'))) {
+    let count = 0, breaks = 0;
+    for (const el of Array.from(paragraph.getElementsByTagName('*'))) {
+      if (el.tagName === 'w:t') count += (el.textContent ?? '').length;
+      if (el.tagName === 'w:tab') count++;
+      if (el.tagName === 'w:br' && el.getAttribute('w:type') === 'page') breaks++;
+      const instruction = el.tagName === 'w:instrText' ? el.textContent : el.getAttribute('w:instr');
+      const match = /^\s*XE\s+"([^"]+)"/i.exec(instruction ?? '');
+      if (match) positions.push([match[1]!, count, breaks]);
+    }
+  }
+  return positions;
+}
+
+async function indexedWordParagraph(large: boolean, content: string, note?: string) {
+  const file = makeDocx('<w:p>' + content + (note ? '<w:r><w:footnoteReference w:id="1"/></w:r>' : '') + '</w:p>', {
+    footnotes: note ? '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+      + '<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>' + note + '</w:p></w:footnote></w:footnotes>' : undefined,
+  });
+  if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+  const plan = await parseDocxForStudio(file);
+  const manuscript = parseOmiJson(serializeOmiJson({
+    ...createBlankManuscript({ kind: 'study', locale: 'en', title: 'Index positions' }),
+    sections: plan.sections, annotations: plan.annotations, indexEntries: plan.indexEntries,
+  }));
+  const exported = buildDocxExport(manuscript);
+  assert.ok(!exported.warnings.some(w => w.includes('XE ')));
+  const xml = readZipParts(exported.bytes).get(note ? 'word/footnotes.xml' : 'word/document.xml')!.toString('utf8');
+  return { manuscript, xml, positions: wordXePositions(xml) };
+}
+
+for (const large of [false, true]) {
+  const route = large ? 'monograph' : 'regular';
+  for (const withBreak of [false, true]) {
+    test('Repeated Word XE positions ' + (withBreak ? 'across a page break' : 'inside a paragraph') + ' · ' + route, async () => {
+      const result = await indexedWordParagraph(large, indexRun('Alpha') + complexXe('Alpha')
+        + (withBreak ? pageBreakRun : '') + indexRun('Beta Alpha') + complexXe('Alpha') + indexRun('Gamma'));
+      assert.deepEqual(result.positions, [['Alpha', 5, 0], ['Alpha', 15, withBreak ? 1 : 0]]);
+      assert.deepEqual(result.manuscript.indexEntries?.map(e => e.targetTextOffset), [0, withBreak ? 11 : 10]);
+      assert.ok(result.manuscript.indexEntries?.every(e => e.targetBlockId));
+    });
+  }
+
+  test('Word XE stays within the note text · ' + route, async () => {
+    const result = await indexedWordParagraph(large, indexRun('Body'), indexRun('Delta') + complexXe('Delta') + indexRun('Omega'));
+    assert.ok(result.manuscript.indexEntries?.[0]?.noteTarget);
+    assert.deepEqual(result.positions, [['Delta', 5, 0]]);
+  });
+
+  test('Word XE already at paragraph end stays there · ' + route, async () => {
+    const result = await indexedWordParagraph(large, indexRun('Alpha') + complexXe('Alpha'));
+    assert.deepEqual(result.positions, [['Alpha', 5, 0]]);
+  });
+
+  test('Simple XE keeps its exact point between styled runs regardless of term spelling · ' + route, async () => {
+    const bold = (value: string) => '<w:r><w:rPr><w:b/></w:rPr><w:t>' + value + '</w:t></w:r>';
+    const result = await indexedWordParagraph(large, bold('Árvíz 🌊') + '<w:fldSimple w:instr=" XE &quot;Water&quot; "/>' + bold('után'));
+    assert.deepEqual(result.positions, [['Water', 'Árvíz 🌊'.length, 0]]);
+    assert.match(result.xml, /Árvíz 🌊[\s\S]*w:fldSimple[\s\S]*w:rPr[\s\S]*után/);
+  });
+}
+
+test('Word XE follows an unambiguous prefix edit and warns if the source text disappears', async () => {
+  const { manuscript } = await indexedWordParagraph(false, indexRun('Alpha') + complexXe('Alias') + indexRun('Beta'));
+  const block = manuscript.sections.flatMap(section => section.blocks).find(b => b.id === manuscript.indexEntries?.[0]?.targetBlockId)!;
+  block.content = block.content.replace('Alpha', 'Earlier Alpha');
+  const edited = buildDocxExport(manuscript);
+  const xml = readZipParts(edited.bytes).get('word/document.xml')!.toString('utf8');
+  assert.deepEqual(wordXePositions(xml), [['Alias', 'Earlier Alpha'.length, 0]]);
+  assert.ok(!edited.warnings.some(w => w.includes('XE ')));
+  block.content = block.content.replace('Alpha', 'Other');
+  const stale = buildDocxExport(manuscript);
+  assert.ok(stale.warnings.some(w => w.includes('XE position')));
+  const fallback = readZipParts(stale.bytes).get('word/document.xml')!.toString('utf8');
+  assert.deepEqual(wordXePositions(fallback), [['Alias', 'Earlier OtherBeta'.length, 0]]);
+});
+
+test('XE binds to the marked occurrence even when the previous paragraph is identical', async () => {
+  const file = makeDocx('<w:p>' + indexRun('Same text') + '</w:p><w:p>'
+    + indexRun('Same') + complexXe('Same') + indexRun(' text') + '</w:p>');
+  const plan = await parseDocxForStudio(file);
+  const paragraphs = plan.sections.flatMap(section => section.blocks).filter(block => blockText(block) === 'Same text');
+  assert.equal(paragraphs.length, 2);
+  assert.equal(plan.indexEntries?.[0]?.targetBlockId, paragraphs[1]!.id);
+});
+
+test('A Word bookmark and an XE can share a formatted run without splitting the reference', async () => {
+  const { manuscript } = await indexedWordParagraph(false, indexRun('First') + complexXe('First') + indexRun('Last'));
+  const targetId = manuscript.indexEntries![0]!.targetBlockId!;
+  manuscript.namedAnchors = [{
+    id: 'ref', name: 'Example', exportName: 'Example', targetKind: 'block', targetId,
+    source: { wordRange: { text: 'FirstLast', start: 2, end: 7 } },
+  }];
+  const output = buildDocxExport(manuscript);
+  const xml = readZipParts(output.bytes).get('word/document.xml')!.toString('utf8');
+  assert.match(xml, />Fi<.*?w:bookmarkStart.*?>rst<.*? XE .*?>La<.*?w:bookmarkEnd.*?>st</s);
+  assert.deepEqual(wordXePositions(xml), [['First', 5, 0]]);
+});
