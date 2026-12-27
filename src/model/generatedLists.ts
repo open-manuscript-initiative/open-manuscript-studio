@@ -1,3 +1,5 @@
+import { extractOmiInlineRuns } from './inlineSemantics';
+import { resolveSequenceRanges, sequenceLabel } from './wordSequence';
 import { defaultCaptionLabel, resolveSemanticCaptions } from './captions';
 import type { OmiBlock, OmiSection, OmiVisualBlockData } from '../types/omi';
 
@@ -11,6 +13,7 @@ export interface OmiGeneratedListDefinition {
     format?: string;
     instruction?: string;
     captionLabel?: string;
+    afterBlockId?: string;
     indexId?: string;
     categorizedReferenceListId?: string;
   };
@@ -57,6 +60,24 @@ export function buildCaptionListEntries(
   captionLabel?: string,
 ): GeneratedListEntry[] {
   const normalizedLabel = captionLabel?.trim().toLocaleLowerCase();
+  // An imported caption list is scoped to its named Word sequence.
+  // A nearby image alone does not establish membership in that sequence.
+  if (normalizedLabel) {
+    const imported: GeneratedListEntry[] = [];
+    let found = false;
+    for (const section of sections) for (const block of flattenBlocks(section.blocks)) {
+      if (!Array.isArray(block.wordSequences)) continue;
+      const matching = block.wordSequences.filter(seq =>
+        sequenceLabel(seq?.instruction)?.toLocaleLowerCase() === normalizedLabel);
+      if (!matching.length) continue;
+      found = true;
+      const text = extractOmiInlineRuns(block.content).map(run => run.text).join('');
+      if (resolveSequenceRanges(matching, text, []).length) {
+        imported.push({ id: 'seq:' + block.id, label: text.trim(), blockId: block.id });
+      }
+    }
+    if (found) return imported;
+  }
   const semantic = resolveSemanticCaptions(sections).filter((caption) => {
     const kindMatches = kind === 'figures'
       ? caption.objectKind === 'image' || caption.objectKind === 'chart'

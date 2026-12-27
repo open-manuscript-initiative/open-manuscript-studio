@@ -1,3 +1,4 @@
+import { importWordSequences, recordCaptionPosition } from './wordCaptionFields';
 import { wordBreakNode, wordHeadingLabel } from './docxBreaks';
 import { hasWordIndexEntry, hasWordReference } from './docxIndexImport';
 import { generatedWordRows } from './docxGeneratedRows';
@@ -215,6 +216,7 @@ export async function parseDocxManuscript(
   const drawings = await prepareWordDrawings(await archive.text('word/document.xml'), archive, relationships);
   warnings.push(...drawings.warnings);
   const document = parseXml(drawings.xml);
+  const wordCaptionPositions = new Map<string, string>();
   let wordTocAfterBlockId: string | undefined;
   const generated = generatedWordRows(drawings.xml, document.getElementsByTagName('w:p'));
   const body = descendantsByLocalName(document, 'body')[0];
@@ -332,6 +334,7 @@ export async function parseDocxManuscript(
     const child = children[index];
     if (!child) break;
     if (generated.has(child)) {
+      recordCaptionPosition(wordCaptionPositions, generated.captionStarts.get(child), sections);
       // Preserve the review thread. The existing reconciliation pass moves
       // its obsolete cache selection to a surviving manuscript block.
       reviewAnnotations.push(...commentImporter.importParagraph(child, crypto.randomUUID(), importedAt));
@@ -442,6 +445,7 @@ export async function parseDocxManuscript(
           section.title = wordHeadingLabel(content) || plainText;
         }
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
+        if (hasReference) importWordSequences(heading, serializeXml(child), warnings);
         section.blocks.push(heading);
         reviewAnnotations.push(...commentImporter.importParagraph(child, heading.id, importedAt));
       }
@@ -586,7 +590,7 @@ export async function parseDocxManuscript(
     const meaningful = hasMeaningfulInlineContent(inline);
     const indexOnly = !meaningful && hasWordIndexEntry(serializeXml(child));
     if (indexOnly) indexOnlyParagraphs.set(child, blockId);
-    const hasInlineContent = meaningful || indexOnly;
+    const hasInlineContent = meaningful || indexOnly || hasWordReference(serializeXml(child));
 
     const hasRevision = ['ins', 'del', 'rPrChange'].some(name => descendantsByLocalName(child, name).length);
     const hasComment = commentImporter.hasActiveRanges || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length);
@@ -636,6 +640,9 @@ export async function parseDocxManuscript(
         type,
         content: JSON.stringify(tiptapContent),
       });
+      if (child.getElementsByTagName('w:instrText').length || child.getElementsByTagName('w:fldSimple').length) {
+        importWordSequences(section.blocks.at(-1)!, serializeXml(child), warnings);
+      }
       captureBookmarks(child,blockId,'block',JSON.stringify(tiptapContent));
       reviewAnnotations.push(...commentImporter.importParagraph(child, blockId, importedAt));
       const revision=importParagraphRevision(child,tiptapContent,context,relationships,importedAt);
@@ -701,6 +708,7 @@ export async function parseDocxManuscript(
 
   return {
     fileName: file.name,
+    ...(wordCaptionPositions.size ? { wordCaptionPositions } : {}),
     ...(wordTocAfterBlockId ? { wordTocAfterBlockId } : {}),
     ...(reviewChanges.length?{proofing:{trackChanges:false,changes:reviewChanges}}:{}),
     ...(wordHyphenation?{wordHyphenation}:{}),

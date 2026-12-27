@@ -1,7 +1,9 @@
+import { captionLabelFromToc } from './docxGeneratedListImport';
 import { isTocInstruction } from './docxTocImport';
 
 class GeneratedWordRows<T> extends Set<T> {
   tocStart?: T;
+  readonly captionStarts = new Map<T, string>();
 }
 
 const generatedSimpleField = /<w:fldSimple\b[^>]*\bw:instr\s*=\s*["']\s*(?:TOC|INDEX)\b/i;
@@ -31,7 +33,7 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Gen
   const rows = new GeneratedWordRows<T>();
   if (!/<w:fld(?:Char|Simple)\b/i.test(xml)) return rows;
   const stack: { start: number; instruction: string; result: boolean }[] = [];
-  const ranges: { start: number; end: number; toc: boolean }[] = [];
+  const ranges: { start: number; end: number; toc: boolean; caption?: string }[] = [];
   for (const match of xml.matchAll(/<w:fldChar\b[^>]*>|<w:instrText\b[^>]*>[\s\S]*?<\/w:instrText>/gi)) {
     const token = match[0];
     const current = stack.at(-1);
@@ -45,7 +47,7 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Gen
     if (type === 'end' && current) {
       stack.pop();
       if (!stack.length && current.result && /^\s*(?:TOC|INDEX)\b/i.test(current.instruction)) {
-        ranges.push({ start: current.start, end: match.index + token.length, toc: isTocInstruction(current.instruction) });
+        ranges.push({ start: current.start, end: match.index + token.length, toc: isTocInstruction(current.instruction), caption: captionLabelFromToc(current.instruction) });
       }
     }
   }
@@ -76,6 +78,8 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Gen
     const content = source.replace(/^\s*<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '').trim();
     if (isStandaloneGeneratedField(content)) {
       const code = /\bw:instr\s*=\s*(["'])(.*?)\1/i.exec(content)?.[2];
+      const caption = code && captionLabelFromToc(code);
+      if (caption) rows.captionStarts.set(paragraph, caption);
       if (code && isTocInstruction(code)) rows.tocStart ??= paragraph;
       markGenerated();
       continue;
@@ -85,6 +89,7 @@ export function generatedWordRows<T>(xml: string, paragraphs: ArrayLike<T>): Gen
     const prefix = xml.slice(offset, field.start).replace(/<w:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:pPr>)/i, '');
     const suffix = xml.slice(field.end, end);
     if (!/<w:(?:t|tab|br|fldChar|fldSimple|instrText)\b/i.test(prefix + suffix)) {
+      if (field.caption && field.start >= offset) rows.captionStarts.set(paragraph, field.caption);
       if (field.toc && field.start >= offset) rows.tocStart ??= paragraph;
       markGenerated();
     }

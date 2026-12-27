@@ -93,6 +93,7 @@ export function buildDocxImportManuscript(
     ...(plan.namedAnchors?.length?{namedAnchors:plan.namedAnchors}:{}),
     ...(plan.indexEntries ? { indexEntries: plan.indexEntries } : {}),
     ...(plan.indexDefinitions ? { indexDefinitions: plan.indexDefinitions } : {}),
+    ...(plan.generatedListDefinitions?.length ? { generatedListDefinitions: plan.generatedListDefinitions } : {}),
     ...(plan.generatedIndexes ? { generatedIndexes: plan.generatedIndexes } : {}),
     ...(plan.tableOfContents ? { tableOfContents: plan.tableOfContents } : {}),
     createdAt: timestamp,

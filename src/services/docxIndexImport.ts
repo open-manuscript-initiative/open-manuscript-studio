@@ -100,12 +100,18 @@ export async function extractWordIndexData(file: File, noteFields: readonly Word
  * Only the latter needs text. Avoid collecting the text of an entire book. */
 export function collectWordFields(xml: string, withText = false) {
   const tokens = withText
-    ? /<w:(t|instrText)\b(?![^>]*\/>)[^>]*>([\s\S]*?)<\/w:\1>|<w:(tab|br|cr|footnoteReference|endnoteReference|fldSimple|fldChar)\b[^>]*>/gi
+    ? /<w:(t|instrText)\b(?![^>]*\/>)[^>]*>([\s\S]*?)<\/w:\1>|<w:(tab|br|cr|footnoteReference|endnoteReference|fldSimple|fldChar)\b[^>]*>|<\/w:fldSimple\s*>/gi
     : /<w:(instrText)\b(?![^>]*\/>)[^>]*>([\s\S]*?)<\/w:\1>|<w:(fldSimple|fldChar)\b[^>]*>/gi;
-  const fields: Array<{ instruction: string; fieldForm: 'simple' | 'complex'; offset: number }> = [];
+  const fields: Array<{ instruction: string; fieldForm: 'simple' | 'complex'; offset: number; endOffset?: number }> = [];
+  const simple: Array<number | undefined> = [];
   const stack: Array<{ instruction: string; offset: number }> = [];
   let text = '';
   for (const [token, tag, content, emptyTag] of xml.matchAll(tokens)) {
+    if (token.startsWith('</')) {
+      const index = simple.pop();
+      if (index !== undefined) fields[index]!.endOffset = text.length;
+      continue;
+    }
     const kind = (tag ?? emptyTag).toLowerCase();
     if (kind === 't') text += decodeXml(content);
     else if (kind === 'tab') text += '\t';
@@ -113,13 +119,19 @@ export function collectWordFields(xml: string, withText = false) {
     else if (kind === 'footnotereference' || kind === 'endnotereference') text += '\uFFFC';
     else if (kind === 'fldsimple') {
       const raw = /\bw:instr\s*=\s*(["'])(.*?)\1/i.exec(token)?.[2];
-      if (raw) fields.push({ instruction: decodeXml(raw), fieldForm: 'simple', offset: text.length });
+      const instruction = raw && decodeXml(raw);
+      const sequence = withText && instruction && /^\s*SEQ\b/i.test(instruction);
+      const empty = token.endsWith('/>');
+      if (withText && !empty) simple.push(sequence ? fields.length : undefined);
+      if (instruction) fields.push({ instruction, fieldForm: 'simple', offset: text.length,
+        ...(sequence && empty ? { endOffset: text.length } : {}) });
     } else if (kind === 'fldchar') {
       const type = /\bw:fldCharType\s*=\s*["']([^"']+)["']/i.exec(token)?.[1]?.toLowerCase();
       if (type === 'begin') stack.push({ instruction: '', offset: text.length });
       if (type === 'end') {
         const field = stack.pop();
-        if (field?.instruction.trim()) fields.push({ ...field, fieldForm: 'complex' });
+        if (field?.instruction.trim()) fields.push({ ...field, fieldForm: 'complex',
+          ...(withText && /^\s*SEQ\b/i.test(field.instruction) ? { endOffset: text.length } : {}) });
       }
     } else if (kind === 'instrtext' && stack.length) {
       stack[stack.length - 1]!.instruction += decodeXml(content);
@@ -132,7 +144,7 @@ export function collectWordFields(xml: string, withText = false) {
 export function hasWordReference(xml: string): boolean {
   return /<w:hyperlink\b[^>]*\bw:anchor\s*=/i.test(xml)
     || (/<w:(?:fldSimple|instrText)\b/i.test(xml)
-      && collectWordFields(xml).fields.some(({ instruction }) => /^\s*(?:REF|PAGEREF|NOTEREF)\b/i.test(instruction)));
+      && collectWordFields(xml).fields.some(({ instruction }) => /^\s*(?:REF|PAGEREF|NOTEREF|SEQ)\b/i.test(instruction)));
 }
 
 export function hasWordIndexEntry(xml: string): boolean {
