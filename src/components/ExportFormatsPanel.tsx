@@ -1,4 +1,4 @@
-import { beforePublication } from './code/beforePublication';
+import { beforePublication, publicationSnapshotGuard, showLatexFindings } from './code/beforePublication';
 import { publicationProvenanceBudget } from '../services/publicationProvenanceBudget';
 import { publicationErrorMessage } from '../i18n/publicationVerification';
 import { getCatalogSurface } from '../i18n/catalogSurface';
@@ -127,7 +127,7 @@ export function ExportFormatsPanel() {
 
   const run = async (id: Exclude<ExportId, 'custom'>): Promise<void> => {
     if (!isStudioExportAvailable(id, mobile)) return;
-    if (id !== 'omi' && !await beforePublication(locale, false, id)) return;
+    if (id !== 'omi' && !await beforePublication(locale, false, id, true)) return;
     const generation = ++exportGeneration.current;
     setError('');
     setNotice('');
@@ -191,7 +191,13 @@ export function ExportFormatsPanel() {
       if (id === 'pdf' || id === 'html' || id === 'jats') publicationProvenanceBudget.assertAvailable();
       checkpoint('export');
       const manuscript = useStudioStore.getState().manuscript;
+      const current = publicationSnapshotGuard(manuscript);
       job = await ExportExchangeSession.begin(id, JSON.stringify(manuscript));
+      if (['pdf', 'html', 'jats', 'docx'].includes(id) && !await job.reviewLatexPreflight(manuscript, findings => showLatexFindings(findings, locale), current)) {
+        setExchangeReport(job.cancel());
+        setNotice(copy.cancelled);
+        return;
+      }
       if (isDirectExportFormat(id)) {
         const result = await buildRegisteredExport(id, manuscript);
         recordAdapterDiagnostics(result);

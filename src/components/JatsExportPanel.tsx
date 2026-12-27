@@ -113,7 +113,7 @@ export function JatsExportPanel() {
   async function downloadJats(): Promise<void> {
     if (!supported || hasBlockingDiagnostics || schemaBusy) return;
 
-    if (!await beforePublication(locale)) return;
+    if (!await beforePublication(locale, false, 'jats')) return;
     setDownloadError(null);
     publicationProvenanceBudget.assertAvailable();
     checkpoint('export');

@@ -105,5 +105,5 @@ function projectName(map: SourceMap | ProjectMap) {
 }
 
 export function forDestination(findings: TexFinding[], format?: string) {
-  return findings.filter(item => !item.only || item.only === format);
+  return findings.filter(item => !format || !item.only || item.only === format);
 }

@@ -1,4 +1,5 @@
 import validate from '../schemas/generated/latexAuthoring.js';
+import validateV2 from '../schemas/generated/latexAuthoringV2.js';
 
 const mapLimit = 2 * 1024 * 1024;
 const attachmentLimit = 34 * 1024 * 1024;
@@ -31,9 +32,16 @@ export function invalidLatexNodeFields(node: Record<string, unknown>): string[] 
   const issues: string[] = [];
   if (record(node.attrs)) {
     const { omiLatexMap, omiLatexAssets, omiLatexRecords } = node.attrs;
-    if (omiLatexRecords != null && (node.type !== 'codeBlock' || !Array.isArray(omiLatexRecords) ||
-        omiLatexRecords.length > 2000 || new Set(omiLatexRecords).size !== omiLatexRecords.length ||
-        omiLatexRecords.some(id => typeof id !== 'string' || !/^bib-[0-9a-f]{32}$/.test(id)))) issues.push('omiLatexRecords');
+    if (omiLatexRecords != null && (node.type !== 'codeBlock' ||
+        !validateV2({ kind: 'records', value: omiLatexRecords }))) issues.push('omiLatexRecords');
+    const { omiLatexCommand, omiLatexMembers } = node.attrs;
+    if (omiLatexCommand != null && !(
+        (node.type === 'omiCitation' && validateV2({ kind: 'citationCommand', value: omiLatexCommand })) ||
+        (node.type === 'omiCrossReference' && validateV2({ kind: 'crossReferenceCommand', value: omiLatexCommand })))) issues.push('omiLatexCommand');
+    if (omiLatexMembers != null && (node.type !== 'omiCrossReference' ||
+        !validateV2({ kind: 'crossReferenceMembers', value: omiLatexMembers }))) issues.push('omiLatexMembers');
+    if (node.type === 'omiNestedFootnote' &&
+        !validateV2({ kind: 'nestedFootnote', value: { number: node.attrs.number ?? null } })) issues.push('omiNestedFootnote');
     const map = omiLatexMap == null ? undefined : readLatexMap(omiLatexMap);
     if (omiLatexMap != null && (node.type !== 'codeBlock' || !map)) issues.push('omiLatexMap');
     // Unknown future map versions may carry opaque attachment representations.
@@ -41,8 +49,13 @@ export function invalidLatexNodeFields(node: Record<string, unknown>): string[] 
         (map && Number(map.version) > 2 ? typeof omiLatexAssets !== 'string' || omiLatexAssets.length > attachmentLimit : !readLatexAttachments(omiLatexAssets)))) issues.push('omiLatexAssets');
   }
   if (Array.isArray(node.marks)) for (const mark of node.marks) {
-    if (record(mark) && mark.type === 'omiInlineMath' &&
+    if (!record(mark)) continue;
+    if (mark.type === 'omiInlineMath' &&
         !validate({ kind: 'inlineMath', value: mark.attrs ?? { index: 0 } })) issues.push('omiInlineMath');
+    if (mark.type === 'omiNoteDisplayMath' &&
+        !validateV2({ kind: 'displayMath', value: mark.attrs ?? { index: 0 } })) issues.push('omiNoteDisplayMath');
+    if (mark.type === 'omiLatexCitation' &&
+        !validateV2({ kind: 'noteCitation', value: mark.attrs ?? { index: 0 } })) issues.push('omiLatexCitation');
   }
   return issues;
 }
