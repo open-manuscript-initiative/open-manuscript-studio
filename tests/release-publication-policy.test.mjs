@@ -9,9 +9,11 @@ import { androidReleasePlan } from '../scripts/android-release-plan.mjs';
 
 const repository = 'synthetic/studio';
 const sha = 'a'.repeat(40);
+const approved = { internalReview: 'automatic:' + sha };
+const artifacts = { build: true, track: '' };
 function playPlan(run = {}, current = { version: '1.0.0-rc.15', code: 7000 }, overrides = {}) {
   return androidReleasePlan({
-    eventName: 'workflow_run', repository, sha,
+    eventName: 'workflow_run', repository, sha, ...approved,
     event: { workflow_run: {
       id: 32, event: 'push', head_repository: { full_name: repository }, path: '.github/workflows/ci.yml',
       head_branch: 'main', head_sha: sha, conclusion: 'success', run_attempt: 1, ...run,
@@ -22,7 +24,7 @@ function playPlan(run = {}, current = { version: '1.0.0-rc.15', code: 7000 }, ov
 }
 
 test('only a new, CI-tested Android version goes to internal Play testing', () => {
-  assert.deepEqual(playPlan(), { build: true, track: 'internal' });
+  assert.deepEqual(playPlan(), { build: true, track: 'internal', reviewMode: 'automatic' });
   const skipped = { build: false, track: '' };
   for (const change of [
     { event: 'pull_request' }, { event: 'workflow_dispatch' }, { head_branch: 'feature' },
@@ -44,15 +46,61 @@ test('CI recovery releases once and later successful CI replays do not publish a
   assert.equal(playPlan({ run_attempt: 4 }, undefined, { priorConclusion }).build, false);
 });
 
-test('manual Android runs default to artifacts and cannot select a production or empty track', () => {
-  const dispatch = inputs => androidReleasePlan({ eventName: 'workflow_dispatch', event: { inputs } });
-  assert.deepEqual(dispatch({ publish_to_play: 'false', play_track: 'beta' }), { build: true, track: '' });
+test('CI review submission requires the exact tested SHA and never inherits dispatch inputs', () => {
+  const plan = internalReview => playPlan({}, undefined, { internalReview });
+  for (const setting of [undefined, '', 'artifacts_only', 'automatic:' + 'b'.repeat(40)]) {
+    assert.deepEqual(plan(setting), artifacts);
+  }
+  assert.deepEqual(plan('play_console'), { build: true, track: 'internal', reviewMode: 'play_console' });
+  assert.deepEqual(plan('automatic:' + sha), { build: true, track: 'internal', reviewMode: 'automatic' });
+  for (const setting of ['automatic', 'automatic:' + sha.slice(0, 7), 'automatic:' + 'z'.repeat(40),
+    'true', 'false', 'Automatic', 'play_console\ntrack=production']) {
+    assert.throws(() => plan(setting), /ANDROID_INTERNAL_PLAY_REVIEW/);
+  }
+});
+
+test('manual Play uploads require a testing track and independent, explicit review choice', () => {
+  const dispatch = inputs => androidReleasePlan({ eventName: 'workflow_dispatch', event: { inputs }, sha, ...approved });
+  const upload = { publish_to_play: 'true', play_track: 'internal', play_review: 'automatic' };
+  assert.deepEqual(dispatch({}), artifacts);
+  for (const value of [false, 'false', undefined, 'yes']) {
+    assert.deepEqual(dispatch({ ...upload, publish_to_play: value }), artifacts);
+  }
   for (const track of ['internal', 'alpha', 'beta']) {
-    assert.deepEqual(dispatch({ publish_to_play: 'true', play_track: track }), { build: true, track });
+    for (const reviewMode of ['automatic', 'play_console']) {
+      assert.deepEqual(dispatch({ ...upload, play_track: track, play_review: reviewMode }),
+        { build: true, track, reviewMode });
+    }
   }
   for (const track of [undefined, '', 'production', 'internal,production']) {
-    assert.throws(() => dispatch({ publish_to_play: 'true', play_track: track }), /testing track/);
+    assert.throws(() => dispatch({ ...upload, play_track: track }), /testing track/);
   }
+  for (const mode of [undefined, '', 'choose_if_uploading', 'Automatic', 'false', 'automatic\ntrack=production']) {
+    assert.throws(() => dispatch({ ...upload, play_review: mode }), /review mode/);
+  }
+});
+
+test('Android planner CLI exports only the effective manual review mode or no Play target', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'android-plan-'));
+  try {
+    const event = join(dir, 'event.json');
+    const output = join(dir, 'output');
+    const run = (publish_to_play, play_review) => {
+      writeFileSync(event, JSON.stringify({ inputs: { publish_to_play, play_track: 'internal', play_review } }));
+      writeFileSync(output, '');
+      execFileSync(process.execPath, ['scripts/android-release-plan.mjs'], { env: {
+        GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output,
+        GITHUB_SHA: sha, ANDROID_INTERNAL_PLAY_REVIEW: approved.internalReview,
+      }, stdio: 'pipe' });
+      return readFileSync(output, 'utf8');
+    };
+    assert.equal(run(false, 'automatic'), 'build=true\ntrack=\nreview_mode=\n');
+    for (const mode of ['automatic', 'play_console']) {
+      assert.equal(run(true, mode), 'build=true\ntrack=internal\nreview_mode=' + mode + '\n');
+    }
+    assert.throws(() => run(true, 'choose_if_uploading'), /review mode/);
+    assert.equal(readFileSync(output, 'utf8'), '');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('Android Release uses the approved Play action ref and checks the reviewed commit before signing', () => {
@@ -74,16 +122,20 @@ test('Android Release uses the approved Play action ref and checks the reviewed 
   assert.throws(() => verify('a'.repeat(40)), /Unexpected Play upload action tag/);
 });
 
-test('Android Play uploads defer review unless a manual run explicitly selects automatic', () => {
+test('Android Release maps only approved automatic review to the successful RC15 setting', () => {
   const workflow = readFileSync('.github/workflows/android-release.yml', 'utf8');
+  assert.match(workflow, /publish_to_play:\n.+\n +required: true\n +type: boolean\n +default: false/);
   const input = workflow.split('      play_review:\n')[1].split('\n\n')[0];
-  assert.match(input, /type: choice\n +default: play_console\n +options:\n +- play_console\n +- automatic$/);
+  assert.match(input, /type: choice\n +default: choose_if_uploading\n +options:\n +- choose_if_uploading\n +- automatic\n +- play_console$/);
+  assert.ok(workflow.includes('ANDROID_INTERNAL_PLAY_REVIEW: ${{ vars.ANDROID_INTERNAL_PLAY_REVIEW }}'));
+  assert.ok(workflow.includes('review_mode: ${{ steps.plan.outputs.review_mode }}'));
+  assert.doesNotMatch(workflow, /inputs\.play_review/);
   const upload = workflow.split('      - name: Upload AAB to Google Play\n')[1].split('\n\n')[0];
-  assert.ok(upload.includes("if: needs.select.outputs.track != ''"));
+  assert.ok(upload.includes("needs.select.outputs.track != '' &&"));
+  assert.ok(upload.includes("(needs.select.outputs.review_mode == 'automatic' || needs.select.outputs.review_mode == 'play_console')"));
   assert.ok(upload.includes('tracks: ${{ needs.select.outputs.track }}'));
   assert.ok(upload.includes('status: completed'));
-  // workflow_run has no dispatch inputs. The empty value must also defer review.
-  assert.ok(upload.includes("changesNotSentForReview: ${{ inputs.play_review != 'automatic' }}"));
+  assert.ok(upload.includes("changesNotSentForReview: ${{ needs.select.outputs.review_mode != 'automatic' }}"));
   assert.doesNotMatch(upload, /continue-on-error/);
 });
 
@@ -91,7 +143,7 @@ test('Android Play summary distinguishes a pending review from a failed commit',
   const workflow = readFileSync('.github/workflows/android-release.yml', 'utf8');
   const step = workflow.split('      - name: Report Google Play handoff\n')[1].split('\n      - name:')[0];
   assert.ok(step.includes("!cancelled() && (steps.play_upload.outcome == 'success' || steps.play_upload.outcome == 'failure')"));
-  assert.ok(step.includes('REVIEW_MODE: ${{ inputs.play_review }}'));
+  assert.ok(step.includes('REVIEW_MODE: ${{ needs.select.outputs.review_mode }}'));
   const script = step.split('        run: |\n')[1].replace(/^ {10}/gm, '');
   const dir = mkdtempSync(join(tmpdir(), 'android-play-handoff-'));
   try {
@@ -105,9 +157,10 @@ test('Android Play summary distinguishes a pending review from a failed commit',
       const report = readFileSync(summary, 'utf8');
       assert.match(report, /internal · versionCode 6280/);
       assert.ok(report.includes('[Signed AAB and APK](https://example.test/signed)'));
+      assert.ok(report.includes('Review mode: `' + mode + '`'));
       return report;
     };
-    for (const mode of ['', 'play_console', 'automatic']) {
+    for (const mode of ['play_console', 'automatic']) {
       const success = render('success', mode);
       assert.match(success, mode === 'automatic' ? /automatic review submission requested/ : /Publishing overview/);
       const failure = render('failure', mode);

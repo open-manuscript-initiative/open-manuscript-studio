@@ -59,11 +59,31 @@ Never place any of these values in source files, workflow YAML, issues, pull req
 Merge the Studio version bump and the higher Android `versionCode` together.
 After **OMI Studio CI/CD** succeeds for that push to `main`, **Android Release**
 checks the version against the first parent on `main`. Only the tested commit
-at the head of `main` is eligible. The workflow signs the APK and AAB, verifies
-the bundle, credentials and live App Links, then commits the AAB to Google
-Play **internal** testing with `status: completed`. Review submission is a
-separate step. Automatic version builds leave it to the release manager in
-Play Console. The production track and the public updater stay unchanged.
+at the head of `main` is eligible. By default the workflow builds and verifies
+signed artifacts only. **Migration:** an unset variable no longer attempts a
+deferred Play upload. Check the target in the run summary.
+
+For CI-triggered builds, a release manager can configure the Actions repository
+variable `ANDROID_INTERNAL_PLAY_REVIEW` before **Android Release** starts.
+The variable controls only the internal testing track.
+
+| Value | Effect on an eligible version bump |
+| --- | --- |
+| Unset, empty or `artifacts_only` | Keep the signed AAB and APK. Skip Google Play. |
+| `automatic:<full commit SHA>` | Request automatic submission only for the matching tested main commit. A different SHA produces artifacts only. |
+| `play_console` | Request deferred review for eligible internal uploads until changed. Use only if Play permits deferral. |
+| Any other value, including bare `automatic` | Stop at selection before signing or uploading. |
+
+For automatic submission, inspect **Publishing overview** and obtain approval
+for all affected changes first. Use the 40 lowercase hex digits of the merged
+commit, without angle brackets, after `automatic:`. Clear the variable after
+the run. If the SHA or approval is unavailable before selection, leave the
+variable unset and use a fresh, approved manual run later. Changing a variable
+does not start a run or revoke an upload already selected.
+
+Play uploads retain bundle, credential, action tag and live App Links checks
+and use `status: completed`. The production track and public updater stay
+unchanged.
 
 PR builds, ordinary pushes and replays of a previously successful CI run do
 not upload. A successful retry after failed CI is eligible. If another merge
@@ -95,22 +115,41 @@ Open **Actions → Android Release → Run workflow** and select the tested
 the old revision. A workflow-only merge does not count as a version bump.
 
 - To build the signed AAB and APK only, leave **Upload the signed AAB to Google Play after building** disabled.
-- To recover a missed internal release, check the last uploaded version code in
-  Play Console, enable that option, select **internal** and keep **play_console**
-  as the review mode. Check the **Google Play** section of the run summary.
+- For a Play upload, verify the last version code and all pending changes in
+  Play Console. Obtain approval for the selected track and review mode. Enable
+  upload, select the testing track and explicitly choose a mode below.
+  `choose_if_uploading` blocks an upload before signing. Manual runs ignore
+  `ANDROID_INTERNAL_PLAY_REVIEW`. Choosing a mode alone never enables uploads.
 
 ### Confirm the release in Play Console
 
-The default **play_console** mode sets
-[`changesNotSentForReview`](https://developers.google.com/android-publisher/api-ref/rest/v3/edits/commit)
-to `true`. After a successful commit, open **Publishing overview** in Play
-Console. Check the track and version code, set aside unrelated pending changes
-and [send the intended changes for review](https://support.google.com/googleplay/android-developer/answer/9859654).
-Confirm availability on the selected track before announcing the update. Keep the candidate SHA, run/artifact ID, version code, track, edit acceptance, review submission and availability as separate evidence in the release receipt. A green build or an accepted edit is not evidence that a specific device received an update. This handoff is independent of the required Android APK build in E02.
+The workflow passes the effective mode to both the upload and the run summary.
+The action's [review flag](https://developers.google.com/android-publisher/api-ref/rest/v3/edits/commit)
+controls submission of the edit.
 
-Only select **automatic** in a manual run if Play allows automatic review
-submission and the pending changes are ready to be sent together. Selecting
-a review mode alone never enables uploads.
+| Mode | `changesNotSentForReview` | Operator action |
+| --- | --- | --- |
+| `automatic` | `false` | Use when Play requires automatic submission and the pending changes are approved. Confirm the result in Play Console. |
+| `play_console` | `true` | Use only if Play accepts deferred submission. After commit, check **Publishing overview**, set aside unrelated changes and [send the approved changes for review](https://support.google.com/googleplay/android-developer/answer/9859654). |
+
+Check for reviews already in progress before uploading. A new edit can
+interrupt an existing review and submit other changes. If in doubt, keep the
+artifacts and wait. A rejected edit fails the workflow. It never retries with
+a different review mode. Recheck Play Console and obtain approval before
+changing modes.
+
+For RC15 on `internal`, the file transfer succeeded in all three runs.
+Play rejected deferred submission at commit for
+[7380](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/52004596288)
+and [7381](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/52007944534).
+It accepted [7382](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/52011371873)
+in automatic mode. Do not resubmit that build to test this policy.
+
+Confirm availability on the selected track before announcing the update.
+Record the candidate SHA, run/artifact ID, version code, track, edit acceptance,
+review submission and availability separately. An accepted edit does not
+prove device delivery. E02, the release owner's Go/No-Go and production
+promotion remain independent.
 
 If the log shows a successful file transfer followed by a failed **Committing
 the Edit** step, the track update is unconfirmed. The signed artifact is still
@@ -178,7 +217,7 @@ After the application exists in Play Console:
 3. grant it only the Play Console permissions required to create testing releases;
 4. store the service-account JSON as `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` in GitHub Actions secrets.
 
-Automatic version releases use only `internal`. For manual uploads, enable Play
+CI-triggered Play uploads use only `internal`. For manual uploads, enable Play
 upload in **Android Release** and select a testing track:
 
 - `internal` — the same testing track as automatic releases;
