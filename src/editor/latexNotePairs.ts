@@ -66,7 +66,7 @@ const label = (n?: number) => n === undefined ? '' : '[' + n + ']';
 
 // Compute a virtual paragraph per original source region. Offsets in the
 // archive stay in the original files. The same plan can be rebuilt on load.
-export function notePairs(source: string, ranges: Range[], visible = source, opaque = new Map<number, number>()) {
+export function notePairs(source: string, ranges: (Range & { conditional?: boolean })[], visible = source, opaque = new Map<number, number>()) {
   const parts = new Map<number, Part>();
   if (!visible.includes('\\footnotemark') || !visible.includes('\\footnotetext')) return parts;
   type Site = { command: Command; range: Range };
@@ -93,7 +93,7 @@ export function notePairs(source: string, ranges: Range[], visible = source, opa
   for (const range of ranges) {
     const { from, to } = range;
     const raw = visible.slice(from, to);
-    if (opaque.has(from)) { closeCounter(); continue; }
+    if (range.conditional || opaque.has(from)) { closeCounter(); continue; }
     if (raw.startsWith('\\begin{')) {
       if (!raw.startsWith('\\begin{verbatim}') && /\\(?:footnote|(?:addto|set|step|refstep)counter)/.test(raw)) closeCounter();
       continue;

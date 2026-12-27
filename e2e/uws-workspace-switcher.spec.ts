@@ -465,7 +465,7 @@ test('LaTeX runtime import waits for consent, lists observations and round-trips
   await open();
   const source = String.raw`\documentclass{article}
 \usepackage{graphicx}
-\edef\result{Passed}
+\edef\result{Preview}
 \begin{document}
 Status \textbf{\result}.
 
@@ -480,6 +480,13 @@ Status \textbf{\result}.
   await dialog.locator('input[type=file]').setInputFiles({ name: 'package.zip', mimeType: 'application/zip',
     buffer: Buffer.from(createStoreZip(files)) });
   await expect(dialog.locator('figure img')).toHaveAttribute('alt', 'star.png');
+  // The importer can now evaluate \edef without a compiler. Keep its value
+  // distinct from the PDF sample so a local preview cannot satisfy the wait.
+  const preview = dialog.locator('aside');
+  const observations = preview.locator('.tex-samples').filter({ hasText: 'Observed values' });
+  await expect(preview).toContainText('Status Preview.');
+  await expect(observations).toHaveCount(0);
+  expect(calls).toEqual([]);
   await dialog.getByText('Runtime macros', { exact: true }).click();
   await expect(dialog.getByLabel('Macro names')).toHaveValue('result');
   await dialog.getByLabel('Pairing key').fill('b'.repeat(64));
@@ -490,18 +497,25 @@ Status \textbf{\result}.
   const measure = dialog.getByRole('button', { name: 'Compile and measure' });
   page.once('dialog', d => d.dismiss());
   await measure.click();
+  await expect(measure).toBeEnabled();
+  await expect(observations).toHaveCount(0);
   expect(calls).toEqual(['probe']);
   page.once('dialog', d => d.accept());
   await measure.click();
-  await expect(dialog.locator('aside')).toContainText('Status Passed.');
+  await expect(observations).toContainText('\\result → Passed');
+  await expect(preview).toContainText('Status Passed.');
   expect(calls).toEqual(['probe', 'latex']);
   await dialog.getByRole('button', { name: 'Edit source' }).click();
   await dialog.locator('.tex-draft .cm-content').press('Control+Home');
   await page.keyboard.insertText('% Edited\n');
-  await expect(dialog.locator('aside')).not.toContainText('Status Passed.');
+  await expect(preview).toContainText('Status Preview.');
+  await expect(observations).toHaveCount(0);
+  await expect(preview).not.toContainText('Status Passed.');
   await dialog.getByRole('button', { name: 'Undo file edit' }).click();
   await expect(dialog.getByRole('button', { name: 'Apply to manuscript' })).toBeEnabled();
-  await expect(dialog.locator('aside')).not.toContainText('Status Passed.');
+  await expect(preview).toContainText('Status Preview.');
+  await expect(observations).toHaveCount(0);
+  await expect(preview).not.toContainText('Status Passed.');
   expect(calls).toEqual(['probe', 'latex']);
   await dialog.getByText('Runtime macros', { exact: true }).click();
   await dialog.getByRole('combobox', { name: 'Engine' }).selectOption('xelatex');
@@ -509,7 +523,8 @@ Status \textbf{\result}.
   await dialog.getByLabel('font.ttf').check();
   page.once('dialog', d => d.accept());
   await measure.click();
-  await expect(dialog.locator('aside')).toContainText('Status Passed.');
+  await expect(observations).toContainText('\\result → Passed');
+  await expect(preview).toContainText('Status Passed.');
   expect(calls).toEqual(['probe', 'latex', 'latex']);
   await dialog.getByRole('button', { name: 'Apply to manuscript' }).click();
   await expect(editor).toContainText('Status Passed.');

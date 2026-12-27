@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { container, resolveImage } from '../scripts/code-tools/bridge.mjs';
 import { guest } from '../scripts/code-tools/guest.mjs';
+import { latexContext } from '../src/editor/latexMacros.ts';
 import { instrumentLatex, latexSites, readMeasurements, suggestedMacros } from '../src/editor/latexObservation.ts';
 import { renderedSamples } from '../src/services/latexRenderedText.ts';
 import { vectorSheet } from '../src/services/latexPdfFigures.ts';
@@ -52,7 +53,13 @@ for (const engine of ['pdflatex', 'xelatex', 'lualatex']) {
     }
     const blob = new Blob([Buffer.from(result.pdf, 'base64')]);
     const samples = await renderedSamples(blob, measure, sites.length, new AbortController().signal);
-    assert.deepEqual(readMeasurements(sites, samples).map(s => s.value), ['First: John 1', 'Later: Joe 2', '2']);
+    const observed = readMeasurements(sites, samples).map(s => s.value);
+    assert.deepEqual(observed, ['First: John 1', 'Later: Joe 2', '2']);
+    const ctx = latexContext(files[0]!.source);
+    ctx.advance(ctx.from);
+    const predicted = sites.map(site => ctx.run(site.call, text =>
+      text.replace(/\\label\{[^{}]*\}/g, '').replace(/\\textbf\{([^{}]*)\}/g, '$1')));
+    assert.deepEqual(predicted, observed);
     // Docker deletes the private auxiliary files when each request ends.
     if (!dir) return;
     const aux = readFileSync(join(dir, 'omi-output.aux'), 'utf8');

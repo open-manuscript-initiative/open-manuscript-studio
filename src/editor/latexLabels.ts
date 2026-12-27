@@ -39,7 +39,7 @@ export function scanLabels(ctx: ReturnType<typeof latexContext>, ranges: ReturnT
   const byPosition = new Map<number, string>();
   const separate = new Set<number>();
   let previous: LatexDestination | undefined, previousEnd = 0, count = 0;
-  for (const { from, to } of ranges) {
+  for (const { from, to, conditional } of ranges) {
     const text = ctx.visible.slice(from, to);
     const heading = /^\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)(?=\s*[{[])/.test(text);
     const kind = heading ? 'section' : numberedEnvironment(text);
@@ -50,7 +50,7 @@ export function scanLabels(ctx: ReturnType<typeof latexContext>, ranges: ReturnT
     }
     previous = target;
     previousEnd = to;
-    if (!text.includes('\\label') || /^\\begin\{(?:verbatim\*?|lstlisting|minted)\}/.test(text) || ctx.opaque.has(from)) continue;
+    if (!text.includes('\\label') || /^\\begin\{(?:verbatim\*?|lstlisting|minted)\}/.test(text) || conditional || ctx.opaque.has(from)) continue;
     const tokens = /\\([a-zA-Z@]+|.)|[{}]/g;
     let token, depth = 0, caption = false;
     while ((token = tokens.exec(text))) {

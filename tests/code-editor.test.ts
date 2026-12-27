@@ -3451,3 +3451,197 @@ test('LaTeX project conversion keeps source IDs and unrelated code through one u
     sourceIds: new Map([['main.tex', 'file-0'], ['part.tex', 'other']]),
   }), LatexError);
 });
+
+test('LaTeX snapshots, aliases, generated names and scoped definitions resolve in execution order', async () => {
+  const source = String.raw`\def\who{Anna}
+\edef\frozen{\who}
+\let\copy=\who
+\edef\late{\noexpand\who}
+\def\who{Judit}
+\def\build#1{\expandafter\def\csname entry#1\endcsname##1{\textbf{##1}}}
+\begin{document}
+\frozen, \copy, \late.
+
+\build{One}
+
+\csname entryOne\endcsname{Archive}.
+
+\begingroup\def\who{Local}\xdef\saved{\who}\who\endgroup, \who, \saved.
+
+\end{document}`;
+  const { nodes, issues, linked, rewrite, stats } = await readTexSample(source);
+  assert.deepEqual(issues, []);
+  assert.ok(stats.runtime > 0);
+  assert.deepEqual(nodes.map(n => n.textContent), ['Anna, Anna, Judit.', 'Archive.', 'Local, Judit, Local.']);
+  assert.match(linked, /\\textbf\{Archive\}/);
+  assert.equal(rewrite(linked.replace('Archive', 'Edited')), source.replace('Archive', 'Edited'));
+  assert.throws(() => rewrite(linked.replace('Anna, Anna', 'Other, Anna')), LatexError);
+});
+
+test('LaTeX preamble switches and counters work across repeated files without re-running earlier calls on writeback', async () => {
+  const files = [{ name: 'main.tex', source: String.raw`\usepackage{mydefs}
+\newif\ifdraft
+\drafttrue
+\ifdraft\def\mode{Draft}\else\def\mode{Final}\fi
+\begin{document}
+\mode.
+
+\input{part}
+\input{part}
+\edef\latest{\Roman{entry}}
+\stepcounter{entry}
+Last \latest, current \alph{entry}.
+\end{document}` }, { name: 'mydefs.sty', source: String.raw`\newcounter{entry}
+\setcounter{entry}{2}
+\newcommand{\itemname}[1]{\stepcounter{entry}\ifnum\value{entry}>3 Later\else First\fi: \textit{#1} (\arabic{entry})}` },
+    { name: 'part.tex', source: '\\itemname{Test}' }];
+  const { nodes, issues, linked, rewrite } = await projectSample(files);
+  assert.deepEqual(issues, []);
+  assert.deepEqual(nodes.map(n => n.textContent), ['Draft.', 'First: Test (3)', 'Later: Test (4)', 'Last IV, current e.']);
+  assert.deepEqual(rewrite(linked.replaceAll('Test', 'Sample').replace('Last IV', 'Prior IV')),
+    [{ ...files[0]!, source: files[0]!.source.replace('Last ', 'Prior ') }, files[1], { name: 'part.tex', source: '\\itemname{Sample}' }]);
+  assert.throws(() => rewrite(linked.replace('Test', 'Only once')), LatexError);
+  assert.throws(() => rewrite(linked.replace('(3)', '(8)')), LatexError);
+});
+
+test('LaTeX discards inactive definitions and rolls back failed expansions without touching literal code', async () => {
+  const source = String.raw`\newcounter{entry}
+\def\bad{\stepcounter{entry}\input{file}}
+\begin{document}
+\iftrue\def\active{Yes}\else\def\active{No}\fi
+\bad
+
+\ifdefined\active\active\else No\fi
+
+\ifnum\value{page}>4 Hidden\else Unknown\fi
+
+Total \arabic{entry}.
+\end{document}`;
+  const { nodes, preserved, linked, rewrite } = await readTexSample(source);
+  assert.deepEqual(nodes.map(n => n.textContent), ['Yes', 'Total 0.']);
+  assert.deepEqual(preserved.map(part => [part.before, part.raw]), [[0, '\\bad'], [1, '\\ifnum\\value{page}>4 Hidden\\else Unknown\\fi']]);
+  assert.equal(rewrite(linked.replace('Total', 'Count')), source.replace('Total', 'Count'));
+  assert.doesNotMatch(linked, /Hidden|Unknown|\\bad/);
+});
+
+test('LaTeX arbitrary environments, unknown inline syntax and opaque files survive native save and a linked edit', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const opaque = '\\begin{custom*}[a={b,c}]\r\n\\begin{tikzpicture}\n\\path (0,0) -- (1,1); % 🖋\r\n\n\\end{tikzpicture}\n\\end{custom*}';
+  const inline = 'A \\vendor[opt={a,b}]{outer{inner}\\%} B.';
+  const files = [{ name: 'main.tex', source: '\uFEFF% top\r\n\\begin{document}\n\\input{part}\n\\end{document}\r% tail' },
+    { name: 'part.tex', source: 'Before.\r\n\r\n' + opaque + '\n\n' + inline + '\r\n\r\nAfter.\r' },
+    { name: 'unused.tex', source: '\\catcode\\@=11\r\n\\unknown{untouched}' }];
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const review = importLatexProject(base, files, 'main.tex');
+  assert.deepEqual(review.preserved.map(p => [p.before, p.name, p.raw]), [[1, 'part.tex', opaque], [1, 'part.tex', inline]]);
+  for (const p of review.preserved) assert.equal(files[1]!.source.slice(p.from, p.to), p.raw);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const state = extractManuscriptState(createTestManuscript());
+  state.sections = projectContinuousManuscriptDocument(doc.toJSON(), []);
+  const pkg = await buildOmiContainer({ ...state, ...createInitialVersioningEnvelope(state,
+    { summary: 'Retained source', timestamp: state.updatedAt, completeness: 'complete' }) });
+  const parsed = await inspectOmiContainer(pkg.bytes);
+  assert.ok(parsed.validForImport, JSON.stringify(parsed.diagnostics));
+  const reopened = texSchema.nodeFromJSON(buildContinuousManuscriptDocument(parsed.manuscript!.sections));
+  const view = projectLatex(reopened);
+  assert.doesNotMatch(view.source, /vendor|tikzpicture|catcode/);
+  const index = reopened.childCount - 1;
+  assert.deepEqual(exportLatexProject(view, index, false), files);
+  const changes = planLatex(view, view.source.replace('Before.', 'First.').replace('After.', 'Last.'));
+  const edited = projectLatex(latexTransaction(EditorState.create({ doc: reopened }), view, changes)!.doc);
+  assert.deepEqual(exportLatexProject(edited, index, false), [files[0],
+    { ...files[1]!, source: files[1]!.source.replace('Before.', 'First.').replace('After.', 'Last.') }, files[2]]);
+  assert.deepEqual(exportLatexProject(edited, index, true), files);
+});
+
+test('LaTeX retains arbitrary source slices at the analysis limit and rejects overlapping bindings', async () => {
+  const { latexSlices } = await import('../src/editor/latexPreservation.ts');
+  const raw = '\uFEFF\\def\\deep{hidden}\r\n'.repeat(1025);
+  const { preserved, nodes } = await readTexSample(raw);
+  assert.equal(nodes.length, 0);
+  assert.equal(preserved[0]!.raw, raw);
+  assert.deepEqual(latexSlices(raw, []), [{ raw }]);
+  assert.throws(() => latexSlices(raw, [{ from: 1, to: 8 }, { from: 6, to: 22 }]));
+  assert.throws(() => latexSlices(raw, [{ from: 1, to: raw.length + 1 }]));
+});
+
+test('LaTeX literal listings keep language, options, comments and mixed line endings through an edit', async () => {
+  for (const [name, options] of [['minted', '[linenos]{python}'], ['lstlisting', '[caption={a,b}]'], ['verbatim*', '']] as const) {
+    const source = '\\def\\unsafe{Changed}\r\n\\begin{' + name + '}' + options + '\r\n% \\unsafe\nprint(1)\r\n  \\end{' + name + '}\n';
+    const { nodes, linked, issues, rewrite } = await readTexSample(source);
+    assert.deepEqual(issues, []);
+    assert.deepEqual(nodes.map(n => [n.type.name, n.textContent]), [['codeBlock', '% \\unsafe\nprint(1)']]);
+    assert.equal(rewrite(linked.replace('print(1)', 'print(2)')), source.replace('print(1)', 'print(2)'));
+    assert.throws(() => rewrite(linked.replace('print(1)', '\\end{' + name + '}')), /delimiter|protected/);
+  }
+});
+
+test('LaTeX local groups, preamble generators and numeric csnames retain their scope and source bytes', async () => {
+  const source = String.raw`\newcounter{row}
+\def\build#1{\expandafter\def\csname label\arabic{row}\endcsname{#1}}
+\build{Created}
+\def\person{Outer}
+\begin{document}
+{\def\person{Inner}\person} and \person.
+
+\begingroup
+\def\person{Local}
+\person
+\endgroup
+
+Row \csname label0\endcsname: \ifodd\value{row}odd\else even\fi.
+\end{document}`;
+  const { nodes, issues, linked, rewrite } = await readTexSample(source);
+  assert.deepEqual(issues, []);
+  assert.deepEqual(nodes.map(n => n.textContent), ['Inner and Outer.', 'Local', 'Row Created: even.']);
+  assert.equal(rewrite(linked.replace('Row Created', 'Item Created')), source.replace('Row ', 'Item '));
+});
+
+test('LaTeX runtime observation follows complete alias arguments and skips an unknown signature', async () => {
+  const { latexSites, suggestedMacros } = await import('../src/editor/latexObservation.ts');
+  const files = [{ name: 'main.tex', source: String.raw`\newcommand{\nextitem}[1]{\stepcounter{item}#1}
+\let\copy=\nextitem
+\let\unknown=\packageMacro
+\begin{document}
+\copy {A}. \unknown{B}.
+\end{document}` }];
+  assert.ok(suggestedMacros(files).includes('copy'));
+  assert.deepEqual(latexSites(files, ['copy', 'unknown']).map(s => s.call), ['\\copy {A}']);
+});
+
+test('LaTeX project analysis overflow keeps every accepted file without trusting a partial graph', async () => {
+  const files = [{ name: 'main.tex', source: '\\input{part}\n'.repeat(520) },
+    { name: 'part.tex', source: '\\newcommand{\\foo}{Bar}\n\\foo\n' }, { name: 'extra.bib', source: '% Unused\r\n' }];
+  const { nodes, dependencies, preserved } = await projectSample(files);
+  assert.deepEqual(nodes, []);
+  assert.equal(dependencies[0]?.reason, 'limit');
+  assert.deepEqual(preserved.map(part => ({ name: part.name, source: part.raw })), files);
+  await assert.rejects(() => projectSample([...files, { name: '../unsafe.tex', source: 'Bad' }]));
+});
+
+test('LaTeX measured output overrides text while subsequent unmeasured calls see one counter increment', async () => {
+  const { importLatexProject, exportLatexProject } = await import('../src/editor/latexSource.ts');
+  const source = '\\newcounter{row}\r\n\\def\\entry{\\stepcounter{row}\\arabic{row}}\r\n' +
+    '\\begin{document}\r\nValue \\entry.\r\n\r\nNext \\entry.\r\n\\end{document}';
+  const base = projectLatex(texSchema.node('doc', null, [texSchema.node('paragraph')]));
+  const files = [{ name: 'main.tex', source }];
+  const review = importLatexProject(base, files, 'main.tex', { observations: [
+    { name: 'main.tex', from: source.lastIndexOf('\\entry.', source.indexOf('Next')), call: '\\entry', value: 'I' },
+  ] });
+  assert.deepEqual(review.nodes.map(node => node.textContent), ['Value I.', 'Next 2.']);
+  const doc = latexTransaction(EditorState.create({ doc: base.doc }), base, review.plan)!.doc;
+  const view = projectLatex(doc);
+  const plan = planLatex(view, view.source.replace('Next 2.', 'Following 2.'));
+  const edited = latexTransaction(EditorState.create({ doc }), view, plan)!.doc;
+  assert.equal(exportLatexProject(projectLatex(edited), edited.childCount - 1, false)[0]!.source, source.replace('Next ', 'Following '));
+});
+
+test('LaTeX environment-local declarations expire while global definitions persist', async () => {
+  const { nodes, issues } = await readTexSample(String.raw`\def\who{Outer}
+\begin{document}
+\begin{quote}\def\who{Inside}\gdef\saved{Saved}\who\end{quote}
+\who, \saved.
+\end{document}`);
+  assert.deepEqual(issues, []);
+  assert.deepEqual(nodes.map(n => n.textContent), ['Inside', 'Outer, Saved.']);
+});

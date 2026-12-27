@@ -494,3 +494,32 @@ test('A code editor draft and the LaTeX source round trip changes before explici
   await expect(code).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('LaTeX runtime preview keeps opaque regions in order and reopens the full source without duplicating the import', async ({ page }) => {
+  const { dialog, button, input, cm, preview, apply, manuscript } = await open(page);
+  const raw = '\\begin{vendor}[x]\r\n\\private{Unconverted}\r\n\\end{vendor}';
+  const original = '\\newcounter{row}\r\n\\def\\nextrow{\\stepcounter{row}\\arabic{row}}\r\n' +
+    '\\begin{document}\r\nRow \\nextrow.\r\n\r\n' + raw + '\r\n\r\nRow \\nextrow.\r\n\\end{document}\r\n';
+  await input.setInputFiles({ name: 'paper.tex', mimeType: 'text/plain', buffer: Buffer.from(original) });
+  await expect(preview).toContainText('Row 2.');
+  await expect(preview).toContainText(/Row 1\.[\s\S]*Retained LaTeX[\s\S]*Row 2\./);
+  await preview.locator('.tex-retained summary').click();
+  await button('Edit in source').click();
+  await expect(cm).toBeVisible();
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('\\begin{vendor}[x]');
+  await apply.click();
+  await expect(manuscript).toContainText('Row 2.');
+  await manuscript.getByText('Original', { exact: true }).first().click();
+  await page.getByRole('button', { name: /^Workspace:/ }).click();
+  await page.getByRole('menuitem', { name: 'LaTeX source' }).click();
+  await expect(dialog.locator('aside')).not.toContainText('Unconverted');
+  page.once('dialog', confirm => confirm.accept());
+  await button('Edit full source copy').click();
+  await expect(cm).toContainText('Unconverted');
+  await expect(apply).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  await button('Save .tex').click();
+  expect(await readFile(await (await download).path(), 'utf8')).toBe(original);
+  await button('Back to manuscript').click();
+  await expect(apply).toBeVisible();
+});

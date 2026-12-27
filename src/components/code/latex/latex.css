@@ -115,3 +115,14 @@
 .omi-tex :is(.tex-code,.tex-draft)[data-expanded=true] .omi-code-editor { overflow: auto; }
 .omi-tex .omi-code-editor .code-title { overflow-x: auto; flex-shrink: 0; }
 .omi-tex .omi-code-editor .code-context { display: none; }
+
+.omi-tex .tex-retained {
+  margin-block: .6rem;
+  padding: .5rem .7rem;
+  border-inline-start: 3px solid #a4774d;
+  background: #fffaf3;
+  color: #4a3323;
+  overflow-wrap: anywhere;
+}
+.omi-tex .tex-retained summary { cursor: pointer; font-size: .86rem; }
+.omi-tex .tex-retained pre { max-height: 12rem; overflow: auto; white-space: pre-wrap; }

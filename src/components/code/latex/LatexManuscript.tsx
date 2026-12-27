@@ -197,7 +197,7 @@ function Block({ node, notes }: { node: Node; notes?: ReadonlyMap<string, Previe
       <div key={i}><sup>{entry.label}</sup> <NotePreview entry={entry} /></div>)}</div>}</>;
 }
 
-type Incoming = { initial: LatexInput; input: LatexInput; selected: string; editing: boolean; jump?: { line: number } };
+type Incoming = { exportCopy?: boolean; initial: LatexInput; input: LatexInput; selected: string; editing: boolean; jump?: { line: number } };
 function FilePreview({ value, line }: { value: string; line?: number }) {
   const marker = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -208,6 +208,30 @@ function FilePreview({ value, line }: { value: string; line?: number }) {
   const start = lines.slice(0, line - 1).join('\n');
   return <pre className="tex-code">{start}{line > 1 && '\n'}<mark ref={marker}>{lines[line - 1] || ' '}</mark>
     {line < lines.length && '\n' + lines.slice(line).join('\n')}</pre>;
+}
+
+// Keep unconverted regions in reading order in the private draft only.
+// Never inject their raw commands into manuscript text or a PDF build.
+function SourcePreview({ review, notes, lang, edit }: {
+  review: LatexReview; notes: ReturnType<typeof previewNotes>; lang: string; edit: (name: string, line: number) => void;
+}) {
+  const copy = latexCopy(lang);
+  const items = [];
+  let at = 0;
+  for (let i = 0; i <= review.data.nodes.length; i++) {
+    while (review.data.preserved[at]?.before === i) {
+      const part = review.data.preserved[at++]!;
+      const file = part.name ?? review.input.main;
+      items.push(<details key={'raw-' + at} className="tex-retained">
+        <summary>{copy.rawPart} · {file} · {copy.line} {part.line}</summary>
+        <pre dir="ltr">{part.raw.length > 4096 ? part.raw.slice(0, 4096) + '…' : part.raw}</pre>
+        <button type="button" onClick={() => edit(file, part.line)}>{copy.showRaw}</button>
+      </details>);
+    }
+    const node = review.data.nodes[i];
+    if (node) items.push(<Block key={i} node={node} notes={notes} />);
+  }
+  return <>{items}</>;
 }
 
 type Props = {
@@ -387,7 +411,7 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
   }
   function apply() {
     const plan = incoming ? checked?.data.plan : preview.plan;
-    if (conflict || !session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
+    if (incoming?.exportCopy || conflict || !session.current() || source !== view.current?.state.doc.toString() || !plan) return showError(copy.stale);
     if (plan.links && !useFormattingStore.getState().target?.canImportCrossReferences?.()) return showError(copy.linksUnavailable);
     if (plan.references && !useFormattingStore.getState().target?.canImportReferences?.()) return showError(copy.referencesUnavailable);
     if (plan.notes?.length && !useFormattingStore.getState().target?.canImportNotes?.()) return showError(copy.notesUnavailable);
@@ -442,7 +466,7 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
     } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) showError(copy.pictureError); }
     finally { setBusy(false); }
   }
-  async function saveLinked(index: number, original: boolean) {
+  async function saveLinked(index: number, original: boolean, editCopy = false) {
     if (busy || !window.confirm(copy.linkedWarning)) return;
     setBusy(true);
     showError('');
@@ -454,10 +478,12 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
           ? await (await import('../../../services/latexPdfFigures')).pdfEdits(project, index, () => window.confirm(copy.bitmap)) : undefined;
         if (!view.current || (!original && (!session.current() || view.current.state.doc.toString() !== base.source))) return showError(copy.stale);
         const output = exportLatexPackage(project, index, original, edits);
+        if (editCopy) return openCopy({ ...output, single: false, main: projectMain(base, index)! });
         await saveExportBlob(latexZip(output.files, output.assets), original ? 'PRIVATE-original.zip' : 'PRIVATE-updated.zip');
         return;
       }
       const value = original ? base.blocks[index]!.node.textContent : updateSource(base, index);
+      if (editCopy) return openCopy({ main: 'main.tex', single: true, files: [{ name: 'main.tex', source: value }], assets: [] });
       await saveExportText(value, original ? 'PRIVATE-original.tex' : 'PRIVATE-updated.tex', 'text/x-tex');
     } catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) showError(copy.conflict); }
     finally { setBusy(false); }
@@ -486,6 +512,11 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
     rendering.current = controller;
     const { renderPdfPages } = await import('../../../services/latexPdfFigures');
     return renderPdfPages(requests, assets, controller.signal);
+  }
+  function openCopy(input: LatexInput) {
+    if (!session.current() || view.current?.state.doc.toString() !== base.source) return showError(copy.stale);
+    review({ initial: input, input, selected: input.main, editing: true, exportCopy: true });
+    showEditor();
   }
   function startImport(input: LatexInput) {
     review({ initial: input, input, selected: input.main, editing: false });
@@ -603,10 +634,10 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
           <input hidden ref={input} type="file" multiple onChange={e => {
             const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) void append(files);
           }} />
-          {incoming ? <button type="button" disabled={!current || busy} aria-label={copy.cancel} onClick={() => {
+          {incoming ? <button type="button" disabled={!current || busy} aria-label={incoming.exportCopy ? copy.backToManuscript : copy.cancel} onClick={() => {
             if (seed) return exit();
             if (discardFiles()) { showError(''); review(undefined); showSide(false); }
-          }}>{compact ? copy.cancelShort : copy.cancel}</button> : compact ?
+          }}>{incoming.exportCopy ? copy.backToManuscript : compact ? copy.cancelShort : copy.cancel}</button> : compact ?
             <button type="button" aria-expanded={fileMenu} onClick={() => showFiles(!fileMenu)}>{copy.files}</button> :
             <>{fileActions}
               <button type="button" aria-pressed={pdf && showPreview}
@@ -617,8 +648,8 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
               onClick={() => expandSource(!sourceOnly)}>{sourceOnly ? <PanelRightOpen /> : <PanelRightClose />}</button>
             {helpButton}
           </>}
-          <button type="button" className="apply" aria-label={copy.apply} disabled={conflict || !current || busy || (incoming ? !checked : !changed.size || !!preview.error)}
-            onClick={apply}>{compact ? copy.applyShort : copy.apply}</button>
+          {!incoming?.exportCopy && <button type="button" className="apply" aria-label={copy.apply} disabled={conflict || !current || busy || (incoming ? !checked : !changed.size || !!preview.error)}
+            onClick={apply}>{compact ? copy.applyShort : copy.apply}</button>}
           <button type="button" aria-label={code.close} onClick={exit}>{compact ? <X /> : code.close}</button>
         </header>
         {compact && <div className="tex-views">
@@ -629,8 +660,9 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
         </div>}
       </div>
       {compact && fileMenu && fileActions}
+      {incoming?.exportCopy && <div className="tex-help">{copy.sourceCopy}</div>}
       {draft?.sourceIds && <div className="tex-help">{copy.convert}</div>}
-      {showHint && <div className="tex-help">{incoming?.editing ? copy.draftHint : incoming ? project ? copy.projectHint : copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>}
+      {showHint && !incoming?.exportCopy && <div className="tex-help">{incoming?.editing ? copy.draftHint : incoming ? project ? copy.projectHint : copy.importHint : copy.hint} {!incoming && locked > 0 && <strong>{copy.locked} · {locked}</strong>}</div>}
       {incoming && <div className={picking ? 'tex-files tex-project tex-picking' : 'tex-files tex-project'}>
         {!incoming.editing && <button type="button" onClick={() => {
           review({ ...incoming, editing: true }); showEditor();
@@ -658,6 +690,8 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
       <div hidden={!!incoming || (compact && !fileMenu)}>
         {archives.length > 0 && <div className="tex-help tex-files">{archives.map(({ i, main }, j) => <span key={i}>
           {main ?? j + 1} <button type="button" onClick={() => void saveLinked(i, true)}>{main ? copy.originalZip : copy.original}</button>
+          <button type="button" disabled={busy || !current || base.source !== source}
+            onClick={() => void saveLinked(i, false, true)}>{copy.fullSource}</button>
           <button type="button" aria-expanded={linksIndex === i} disabled={!current || base.source !== source}
             onClick={() => { manage(undefined); showLinks(linksIndex === i ? undefined : i); }}>{copy.linksPanel}</button>
           {main && <button type="button" disabled={!current || base.source !== source} onClick={() => {
@@ -705,8 +739,9 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
               <code>{record.identifiers.find(id => id.scheme === 'bibtex')?.value}</code> · {record.title}
             </li>)}</ul>
           </details>}
-          {!!checked.data.stats.definitions && <details>
+          {!!(checked.data.stats.definitions || checked.data.stats.runtime) && <details>
             <summary>{copy.definitions} · {checked.data.stats.definitions} · {copy.expansions} · {checked.data.stats.calls}</summary>
+            {!!checked.data.stats.runtime && <p>{copy.runtimeSteps} · {checked.data.stats.runtime}</p>}
             <code>{checked.data.stats.names.join(', ')}</code>
           </details>}
           {!!checked.dependencies.length && <details open={checked.dependencies.some(d => d.reason !== 'external' && d.reason !== 'excluded')}>
@@ -715,7 +750,7 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
               <li key={i}><button type="button" onClick={() => displayFile(name, line)}>{name} · {copy.line} {line}</button> {copy[reason]} {target}</li>)}</ul>
           </details>}
           {!!checked.data.issues.length && <details>
-            <summary>{copy.unresolved}</summary>
+            <summary>{copy.unresolved}</summary><p>{copy.rawHint}</p>
             <ul>{checked.data.issues.slice(0, 100).map(({ name, line, reason }, i) =>
               <li key={i}><button type="button" onClick={() => displayFile(name ?? checked.input.main, line)}>{name ?? checked.input.main} · {copy.line} {line}</button> · {reason === 'limit' ? copy.limit : copy.unknown}</li>)}</ul>
           </details>}
@@ -740,7 +775,11 @@ function Source({ session, id: editorId, lang, close, applied, seed, startExpand
             <ul>{checked.observations.map((sample, i) => <li key={i}>{sample.name} · <code>{sample.call}</code> → {sample.value}</li>)}</ul>
             <p>{copy.snapshot}</p><button type="button" onClick={() => observe([])}>{copy.reset}</button>
           </section>}
-          {checked.data.nodes.map((node, i) => <Block key={i} node={node} notes={notes} />)}</> :
+          <SourcePreview review={checked} notes={notes} lang={lang} edit={(name, line) => {
+            if (!incoming) return;
+            review({ ...incoming, editing: true, selected: name, jump: { line } });
+            showEditor();
+          }} /></> :
           pdf ? <ToolchainPanel latexImages={latexImages} liveLatex tools={tools} navigation={null} lang={lang} files={files} pair={value => { pair(value); enableLsp(false); }} selected={new Set()}
           busy={!current} include={() => {}} remember={() => {}} enable={enableLsp}
           cursor={() => view.current?.state.selection.main.head ?? 0} go={(_, offset) => go(offset)} /> :
