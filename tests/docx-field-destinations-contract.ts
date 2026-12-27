@@ -195,4 +195,75 @@ export function registerWordFieldDestinations(
     assert.equal(link.getAttribute('ref-type'), 'sec');
     assert.equal(link.getAttribute('rid'), article.getElementsByTagName('sec').item(0)!.getAttribute('id'));
   });
+
+  const target = paragraph('<w:bookmarkStart w:id="7" w:name="Target"/>' + text('Figure A')
+    + '<w:bookmarkEnd w:id="7"/>');
+  const jump = '<w:hyperlink w:anchor="Target">' + text('Jump here') + '</w:hyperlink>';
+  const page = '<w:fldSimple w:instr=" PAGEREF Target ">' + text('42') + '</w:fldSimple>';
+  const title = '<w:pPr><w:outlineLvl w:val="0"/></w:pPr>';
+  for (const [mode, mib] of [['regular', 0], ['large', 1], ['monograph', 4]] as const) {
+    test(mode + ': a standalone internal hyperlink stays bound without any REF field', async () => {
+      const { document, reopened } = await roundtrip(paragraph(text('See ') + jump) + target, mib);
+      assert.equal(reopened.crossReferences?.[0]?.wordField?.kind, 'HYPERLINK');
+      assert.equal(reopened.crossReferences?.[0]?.targetId, reopened.namedAnchors?.[0]?.id);
+      assert.equal(document.getElementsByTagName('w:hyperlink').item(0)?.getAttribute('w:anchor'), 'Target');
+      assert.equal(document.getElementsByTagName('w:hyperlink').item(0)?.textContent, 'Jump here');
+    });
+
+    test(mode + ': a missing internal hyperlink target retains text and reports the loss', async () => {
+      const { document, reopened, warnings } = await roundtrip(paragraph(jump), mib);
+      assert.equal(reopened.crossReferences?.length, 0);
+      assert.ok(warnings.includes('word-cross-reference-flattened'));
+      assert.equal(document.getElementsByTagName('w:hyperlink').length, 0);
+      assert.match(document.documentElement!.textContent ?? '', /Jump here/);
+    });
+
+    test(mode + ': a heading keeps its live page field and emits the title once', async () => {
+      const { document, reopened } = await roundtrip(paragraph(title + text('See ') + page) + target, mib);
+      const field = document.getElementsByTagName('w:fldSimple');
+      assert.equal(field.length, 1);
+      assert.equal(field.item(0)?.getAttribute('w:instr')?.trim(), 'PAGEREF Target');
+      assert.equal(reopened.sections[0]?.title, 'See 42');
+      assert.match(field.item(0)?.parentNode?.textContent ?? '', /See 42$/);
+      assert.equal((document.documentElement!.textContent?.match(/See 42/g) ?? []).length, 1);
+      const container = await buildOmiContainer(reopened);
+      assert.ok(container.validForExport);
+      const jats = readZipParts(container.bytes).get('publication/article.jats.xml')!.toString();
+      const article = new XmlDomParser().parseFromString(jats, 'application/xml');
+      const section = article.getElementsByTagName('sec').item(0)!;
+      const html = readZipParts(container.bytes).get('publication/article.html')!.toString();
+      assert.equal((html.match(/See /g) ?? []).length, 1);
+      const ref = /<span class="section-title"[^>]*>See <a class="xref" href="#([^"]+)">42<\/a><\/span>/.exec(html);
+      assert.ok(ref && html.includes('id="' + ref[1] + '"'));
+      const heading = section.getElementsByTagName('title').item(0)!;
+      assert.equal(heading.getElementsByTagName('xref').item(0)?.textContent, '42');
+      assert.equal((section.textContent?.match(/See 42/g) ?? []).length, 1);
+    });
+
+    test(mode + ': XE after a REF matches the reference label and not the next plain paragraph', async () => {
+      const ref = '<w:fldSimple w:instr=" REF Target ">' + text('Figure A') + '</w:fldSimple>';
+      for (const repeated of [false, true]) {
+        const { document, reopened } = await roundtrip(paragraph(text('See ') + ref + text(' ') + marked)
+          + (repeated ? paragraph(text('See Figure A Record here')) : '') + target, mib);
+        assert.equal(reopened.indexEntries?.[0]?.targetBlockId, reopened.crossReferences?.[0]?.sourceBlockId);
+        assert.deepEqual(fieldPositions(document), [{ container: 'w:body', count: 19 }]);
+        const p = document.getElementsByTagName('w:fldSimple').item(0)?.parentNode;
+        assert.match(p?.textContent ?? '', /XE\s+"Record"/);
+      }
+    });
+
+    test(mode + ': separate XE-only paragraphs keep their own positions after blank lines', async () => {
+      const { document, reopened } = await roundtrip(paragraph(text('Before')) + '<w:p/>'
+        + paragraph(marker('Record')) + paragraph(text('Between'))
+        + paragraph('<w:fldSimple w:instr=" XE &quot;Record&quot; "/>') + paragraph(text('After')), mib);
+      const targets = reopened.indexEntries?.map(item => item.targetBlockId) ?? [];
+      assert.ok(targets.every(Boolean));
+      assert.equal(new Set(targets).size, 2);
+      assert.deepEqual(fieldPositions(document), Array.from({ length: 2 }, () => ({ container: 'w:body', count: 0 })));
+      const paragraphs = Array.from(document.getElementsByTagName('w:p'));
+      const between = paragraphs.findIndex(p => p.textContent === 'Between');
+      assert.match(paragraphs[between - 1]?.textContent ?? '', /XE\s+"Record"/);
+      assert.match(paragraphs[between + 1]?.getElementsByTagName('w:fldSimple').item(0)?.getAttribute('w:instr') ?? '', /XE\s+"Record"/);
+    });
+  }
 }

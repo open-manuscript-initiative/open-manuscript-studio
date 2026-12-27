@@ -1153,6 +1153,7 @@ function parseStructuredContent(content: string): JsonNode | undefined {
 
 function textContent(node: JsonNode): string {
   if (node.type === 'text') return node.text ?? '';
+  if (node.type === 'omiCrossReference' && typeof node.attrs?.label === 'string') return node.attrs.label;
   return (node.content ?? []).map(textContent).join('');
 }
 

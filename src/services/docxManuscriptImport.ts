@@ -1,4 +1,5 @@
 import { wordBreakNode, wordHeadingLabel } from './docxBreaks';
+import { hasWordIndexEntry, hasWordReference } from './docxIndexImport';
 import { generatedWordRows } from './docxGeneratedRows';
 import { readWordComments, WordCommentImporter, importWordParagraphRevision } from './docxReviewImport';
 import { createSectionHeadingBlock } from '../model/atomicTextBlocks';
@@ -144,6 +145,8 @@ interface FieldState {
 export interface DocxManuscriptImportPlan {
   /** Import-only lookup, consumed before handing the plan to the editor. */
   wordTableParagraphs?: Map<number, TableParagraphTarget>;
+  /** A paragraph containing only XE fields has no visible text to match. */
+  wordIndexOnlyParagraphs?: Map<number, string>;
   proofing?: OmiProofingState;
   namedAnchors?:OmiNamedAnchor[];
   crossReferences?:OmiCrossReference[];
@@ -239,6 +242,7 @@ export async function parseDocxManuscript(
 
   const sections: OmiSection[] = [];
   const tableParagraphs = new Map<Element, TableParagraphTarget>();
+  const indexOnlyParagraphs = new Map<Element, string>();
   const { namedAnchors, wordReferences, captureBookmarks, resolveReferences } = createWordReferenceImport(warnings);
   const annotations: OmiAnnotation[] = [];
   const noteIndexFields: WordNoteIndexField[] = [];
@@ -396,12 +400,13 @@ export async function parseDocxManuscript(
     const hasPageBreak = descendantsByLocalName(child, 'br').some(br => attributeByLocalName(br, 'type') === 'page');
 
     if (headingLevel !== undefined && plainText && !hasNoteReference) {
+      const hasReference = hasWordReference(serializeXml(child));
       if (
         sections.length === 0 &&
         headingStack.length === 0 &&
         titleSource !== 'filename' &&
         isDuplicateDocumentTitleHeading(plainText, title)
-        && !hasPageBreak
+        && !hasPageBreak && !hasReference
         && !commentImporter.hasActiveRanges
         && !['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length)
       ) {
@@ -427,12 +432,12 @@ export async function parseDocxManuscript(
         },
         parentId,
       );
-      if (hasPageBreak || commentImporter.hasActiveRanges || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length)) {
+      if (hasPageBreak || hasReference || commentImporter.hasActiveRanges || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length)) {
         // Match materializeSectionHeadingBlocks even when Word skips outline levels.
         // Keep the original Word level on the stack for comparing later siblings.
         const level = Math.min(6, headingStack.length + 1);
         const heading = createSectionHeadingBlock(plainText, level);
-        const content = parseParagraphInline(child, relationships, { blockId: heading.id, footnotes, endnotes, bibliographyByTag, annotations, noteIndexFields, citations, citationClusters, warnings, stats });
+        const content = parseParagraphInline(child, relationships, { blockId: heading.id, wordReferences, footnotes, endnotes, bibliographyByTag, annotations, noteIndexFields, citations, citationClusters, warnings, stats });
         if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
         section.blocks.push(heading);
@@ -576,7 +581,10 @@ export async function parseDocxManuscript(
     if (generated.tocStart && children[index + 1] === generated.tocStart && inline.at(-1)?.attrs?.omiBreakType === 'page') {
       wordTocAfterBlockId = blockId;
     }
-    const hasInlineContent = hasMeaningfulInlineContent(inline);
+    const meaningful = hasMeaningfulInlineContent(inline);
+    const indexOnly = !meaningful && hasWordIndexEntry(serializeXml(child));
+    if (indexOnly) indexOnlyParagraphs.set(child, blockId);
+    const hasInlineContent = meaningful || indexOnly;
 
     const hasRevision = ['ins', 'del', 'rPrChange'].some(name => descendantsByLocalName(child, name).length);
     const hasComment = commentImporter.hasActiveRanges || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length);
@@ -661,8 +669,11 @@ export async function parseDocxManuscript(
   // Use the physical paragraph order, never cell text. A cell can have the
   // same wording as a later body paragraph or another cell.
   const wordTableParagraphs = new Map<number, TableParagraphTarget>();
-  if (tableParagraphs.size) {
+  const wordIndexOnlyParagraphs = new Map<number, string>();
+  if (tableParagraphs.size || indexOnlyParagraphs.size) {
     Array.from(document.getElementsByTagName('w:p')).forEach((paragraph, ordinal) => {
+      const blockId = indexOnlyParagraphs.get(paragraph);
+      if (blockId) wordIndexOnlyParagraphs.set(ordinal, blockId);
       const target = tableParagraphs.get(paragraph);
       if (target) wordTableParagraphs.set(ordinal, target);
     });
@@ -701,6 +712,7 @@ export async function parseDocxManuscript(
     sections,
     annotations,
     ...(wordTableParagraphs.size ? { wordTableParagraphs } : {}),
+    ...(wordIndexOnlyParagraphs.size ? { wordIndexOnlyParagraphs } : {}),
     ...(noteIndexFields.length ? { noteIndexFields } : {}),
     bibliographicRecords,
     citations,

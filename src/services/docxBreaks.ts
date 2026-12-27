@@ -6,6 +6,10 @@ export function wordBreakNode(type?: string) {
     : { type: 'hardBreak' };
 }
 
-export function wordHeadingLabel(nodes: readonly { type: string; text?: string }[]): string {
-  return nodes.map(node => node.type === 'hardBreak' ? ' ' : node.text ?? '').join('').replace(/\s+/g, ' ').trim();
+export function wordHeadingLabel(nodes: readonly { type: string; text?: string; attrs?: Record<string, unknown> }[]): string {
+  return nodes.map(node => {
+    if (node.type === 'hardBreak') return ' ';
+    if (node.type === 'omiCrossReference' && typeof node.attrs?.label === 'string') return node.attrs.label;
+    return node.text ?? '';
+  }).join('').replace(/\s+/g, ' ').trim();
 }

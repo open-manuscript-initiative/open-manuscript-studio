@@ -128,6 +128,20 @@ export function collectWordFields(xml: string, withText = false) {
   return { fields, text };
 }
 
+/** Exclude generated rows before deciding which paragraphs need a full inline parse. */
+export function hasWordReference(xml: string): boolean {
+  return /<w:hyperlink\b[^>]*\bw:anchor\s*=/i.test(xml)
+    || (/<w:(?:fldSimple|instrText)\b/i.test(xml)
+      && collectWordFields(xml).fields.some(({ instruction }) => /^\s*(?:REF|PAGEREF|NOTEREF)\b/i.test(instruction)));
+}
+
+export function hasWordIndexEntry(xml: string): boolean {
+  return collectWordFields(xml).fields.some(({ instruction }) => {
+    const field = instruction.trim();
+    return /^XE\b/i.test(field) && Boolean(parseXeInstruction(field));
+  });
+}
+
 export function parseXeInstruction(instruction: string): { terms: string[]; sortKey?: string } | null {
   const payload = instruction.replace(/^XE\b/i, '').trim();
   if (!payload) return null;
