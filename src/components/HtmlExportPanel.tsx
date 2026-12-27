@@ -63,7 +63,7 @@ export function HtmlExportPanel() {
 
   async function downloadHtml(): Promise<void> {
     if (!supported || busy) return;
-    if (!await beforePublication(locale)) return;
+    if (!await beforePublication(locale, false, 'html')) return;
     setBusy(true);
     setPackageDiagnostics([]);
     setWebDownload(null);

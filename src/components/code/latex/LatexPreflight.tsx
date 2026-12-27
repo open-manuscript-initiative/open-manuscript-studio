@@ -29,8 +29,7 @@ function Review({ lang, findings, finish }: {
   </dialog>;
 }
 
-export function reviewLatexExport(sections: readonly OmiSection[], lang: string, format?: string) {
-  const findings = forDestination(latexPreflight(sections), format);
+export function reviewLatexFindings(findings: TexFinding[], lang: string) {
   if (!findings.length) return true;
   return new Promise<boolean>((resolve, reject) => {
     const host = document.createElement('div');

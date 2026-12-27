@@ -62,7 +62,7 @@ export function IssuePdfRangeReviewPanel({ style, active, scope, onApproved, onB
   }
   async function prepare() {
     if (lock.current || !latest.current.active || !canStartVerification()) return;
-    if (!await beforePublication(locale)) return;
+    if (!await beforePublication(locale, false, 'pdf')) return;
     lock.current = true; onBusyChange?.(true);
     setBusy('prepare'); setError(''); setPlan(undefined); setRows([]); setOutputs([]); onApproved?.(null);
     try {

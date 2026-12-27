@@ -1,4 +1,6 @@
-import { walkManuscriptStructure } from '../../model/manuscriptTreeTraversal';
+import type { OmiManuscriptState } from '../../types/omi';
+import type { TexFinding } from '../../editor/latexPreflight';
+import { ExportExchangeSession } from '../../services/exchangeSession';
 import type { DataVisual } from '../../model/refreshVisualData';
 import { useStudioStore } from '../../app/useStudioStore';
 import { stageContinuousDocumentChange } from '../../app/continuousDocumentActions';
@@ -51,8 +53,27 @@ export async function restoreSharedResult(id: string, data: DataVisual, index: n
   } finally { watch.dispose(); }
 }
 
+export function publicationSnapshotGuard(manuscript: OmiManuscriptState) {
+  const initial = owner;
+  return () => {
+    const state = useStudioStore.getState();
+    return state.hasOpenDocument && state.manuscript.id === manuscript.id && initial === owner &&
+      (!initial?.shared || !sharedRefreshPending(initial.shared)) &&
+      (state.manuscript.sections === manuscript.sections || JSON.stringify(state.manuscript.sections) === JSON.stringify(manuscript.sections));
+  };
+}
+let latexDialogOpen = false;
+export async function showLatexFindings(findings: TexFinding[], locale: string) {
+  if (latexDialogOpen) return false;
+  latexDialogOpen = true;
+  try {
+    const { reviewLatexFindings } = await import('./latex/LatexPreflight');
+    return await reviewLatexFindings(findings, locale);
+  } finally { latexDialogOpen = false; }
+}
+
 let reviewing = false;
-export async function beforePublication(locale: string, restartAfterUpdate = false, format?: string) {
+export async function beforePublication(locale: string, restartAfterUpdate = false, format?: string, deferLatex = false) {
   if (reviewing) return false;
   const { manuscript } = useStudioStore.getState();
   const initial = owner;
@@ -70,25 +91,24 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
     const { sections } = useStudioStore.getState().manuscript;
     return sections === manuscript.sections || JSON.stringify(sections) === JSON.stringify(manuscript.sections);
   };
-  // Keep the normal export path synchronous until a linked archive is found.
-  if (!format || ['pdf', 'html', 'jats', 'docx'].includes(format)) {
-    for (const entry of walkManuscriptStructure(manuscript.sections)) {
-      if (entry.kind !== 'block' || !entry.block.content?.includes('omiLatexMap')) continue;
-      reviewing = true;
-      try {
-        const { reviewLatexExport } = await import('./latex/LatexPreflight');
-        if (!await reviewLatexExport(manuscript.sections, locale, format)) return false;
-        if (!sameDocument() || (shared && sharedRefreshPending(shared)) || !sameSections()) return false;
-      } catch {
-        const { latexReviewCopy } = await import('../../i18n/latexReview');
-        window.alert(latexReviewCopy(locale).unverified);
-        return false;
-      } finally { reviewing = false; }
-      break;
+  async function checkLatex(target: OmiManuscriptState): Promise<boolean> {
+    if (deferLatex) return true;
+    try {
+      const result = await ExportExchangeSession.reviewPublicationLatex(target.sections, format,
+        findings => showLatexFindings(findings, locale), publicationSnapshotGuard(target));
+      return result.accepted;
+    } catch {
+      const { latexReviewCopy } = await import('../../i18n/latexReview');
+      window.alert(latexReviewCopy(locale).unverified);
+      return false;
     }
   }
   const results = checkResults(manuscript.sections, manuscript.documentStructure?.kind === 'project');
-  if (!results.some(item => item.status !== 'current')) return true;
+  if (!results.some(item => item.status !== 'current')) {
+    reviewing = true;
+    try { return await checkLatex(manuscript); }
+    finally { reviewing = false; }
+  }
 
   const watch = shared && watchSharedResults(shared);
   const valid = () => sameDocument() && (!watch || watch.current()) && sameSections();
@@ -125,7 +145,11 @@ export async function beforePublication(locale: string, restartAfterUpdate = fal
   try {
     const { reviewPublicationResults } = await import('./PublicationResultsDialog');
     if (!valid()) return false;
-    return await reviewPublicationResults({ locale, results, valid, editable, commit, shared: !!shared, restartAfterUpdate });
+    if (!await reviewPublicationResults({ locale, results, valid, editable, commit, shared: !!shared, restartAfterUpdate })) return false;
+    if (!sameDocument() || (shared && sharedRefreshPending(shared))) return false;
+    // The result review may have applied changes. Check LaTeX against the
+    // resulting snapshot, not the snapshot before that reviewed acceptance.
+    return await checkLatex(useStudioStore.getState().manuscript);
   } catch {
     window.alert(locale.startsWith('hu') ? 'Az eredmények ellenőrzése megszakadt.' :
       locale.startsWith('de') ? 'Ergebnisprüfung abgebrochen.' : 'The result check was interrupted.');

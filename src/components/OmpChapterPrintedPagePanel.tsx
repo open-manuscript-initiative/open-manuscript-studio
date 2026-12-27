@@ -56,7 +56,7 @@ export function OmpChapterPrintedPagePanel({ connections, disabled }: { connecti
   const fail = (cause: unknown) => setError(publicationErrorMessage(locale, cause, String(cause)));
   async function inspect() {
     if (lock.current || disabled || uncertain || !connection) return;
-    if (!await beforePublication(locale)) return;
+    if (!await beforePublication(locale, false, 'pdf')) return;
     try { publicationProvenanceBudget.assertAvailable(); }
     catch (cause) { fail(cause); return; }
     lock.current = true; setBusy(true); setError(''); setInspection(undefined); setConfirmed(false); setReceipts([]);
