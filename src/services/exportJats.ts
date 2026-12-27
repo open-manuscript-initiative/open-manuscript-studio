@@ -1,3 +1,4 @@
+import { matchesLinkedHeading } from '../model/atomicTextBlocks';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { readPlot } from '../model/functionPlot';
 import { indent } from './indentPublicationMarkup';
@@ -471,9 +472,14 @@ function renderSection(section: OmiRenderedSection, state: RenderState): string 
   const first = section.blocks[0];
   const doc = first?.type === 'heading' && !first.visual && !first.children?.length ? parseStructuredContent(first.content) : undefined;
   const titleNode = doc?.type === 'doc' && doc.content?.length === 1 ? doc.content[0] : doc;
-  const useFirstTitle = titleNode?.type === 'heading' && textContent(titleNode) === section.title;
+  const inline = titleNode?.content ?? [];
+  const useFirstTitle = titleNode?.type === 'heading' && (
+    inline.some(node => node.type === 'omiCrossReference')
+      ? matchesLinkedHeading(inline, section.title)
+      : textContent(titleNode) === section.title
+  );
   const heading = useFirstTitle
-    ? `<title id="${xmlId('block', first!.id)}">${renderInlineChildren(titleNode.content ?? [], state)}</title>`
+    ? `<title id="${xmlId('block', first!.id)}">${renderInlineChildren(inline, state)}</title>`
     : `<title>${escapeXml(section.title)}</title>`;
   const blocks = (useFirstTitle ? section.blocks.slice(1) : section.blocks)
     .map((block) => renderBlockTree(block, state))
@@ -1153,7 +1159,6 @@ function parseStructuredContent(content: string): JsonNode | undefined {
 
 function textContent(node: JsonNode): string {
   if (node.type === 'text') return node.text ?? '';
-  if (node.type === 'omiCrossReference' && typeof node.attrs?.label === 'string') return node.attrs.label;
   return (node.content ?? []).map(textContent).join('');
 }
 

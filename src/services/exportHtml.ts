@@ -1,3 +1,4 @@
+import { matchesLinkedHeading } from '../model/atomicTextBlocks';
 import { indent } from './indentPublicationMarkup';
 import { importedOjsIssueFields } from '../model/ojsIssuePublication';
 import { publicationDoi, publicationDoiUrl } from '../model/publicationDoi';
@@ -479,11 +480,8 @@ function renderSection(section: OmiRenderedSection, state: RenderState): string 
   const doc = first?.type === 'heading' && !first.visual && !first.children?.length
     ? parseStructuredContent(first.content) : null;
   const titleNode = doc?.type === 'doc' && doc.content?.length === 1 ? doc.content[0] : doc;
-  const inline = titleNode?.type === 'heading' ? titleNode.content : undefined;
-  const useFirstTitle = inline?.some(node => node.type === 'omiCrossReference')
-    && inline.every(node => ['text', 'hardBreak', 'omiCrossReference'].includes(node.type ?? ''))
-    && inline.map(node => node.type === 'hardBreak' ? ' ' : node.type === 'omiCrossReference'
-      ? node.attrs?.label ?? '' : node.text ?? '').join('').replace(/\s+/g, ' ').trim() === section.title;
+  const inline = titleNode?.type === 'heading' ? titleNode.content ?? [] : [];
+  const useFirstTitle = matchesLinkedHeading(inline, section.title);
   const title = useFirstTitle
     ? `<span class="section-title" id="${htmlId('block', first!.id)}" data-omi-block-id="${escapeAttribute(first!.id)}">${inline.map(node => renderJsonNode(node, state)).join('')}</span>`
     : `<span class="section-title">${escapeHtml(section.title)}</span>`;

@@ -221,7 +221,9 @@ export async function parseDocxMonograph(
         const level = Math.min(6, headingStack.length + 1);
         const heading = createSectionHeadingBlock(plainText, level);
         const content = readInline(heading.id);
-        if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
+        if (hasPageBreak || (hasReference && content.some(node => node.type === 'hardBreak'))) {
+          section.title = wordHeadingLabel(content) || plainText;
+        }
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
         section.blocks.push(heading);
         if (reviewParagraph) reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, heading.id, importedAt));

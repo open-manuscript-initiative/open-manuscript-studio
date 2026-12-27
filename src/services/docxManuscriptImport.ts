@@ -438,7 +438,9 @@ export async function parseDocxManuscript(
         const level = Math.min(6, headingStack.length + 1);
         const heading = createSectionHeadingBlock(plainText, level);
         const content = parseParagraphInline(child, relationships, { blockId: heading.id, wordReferences, footnotes, endnotes, bibliographyByTag, annotations, noteIndexFields, citations, citationClusters, warnings, stats });
-        if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
+        if (hasPageBreak || (hasReference && content.some(node => node.type === 'hardBreak'))) {
+          section.title = wordHeadingLabel(content) || plainText;
+        }
         heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
         section.blocks.push(heading);
         reviewAnnotations.push(...commentImporter.importParagraph(child, heading.id, importedAt));

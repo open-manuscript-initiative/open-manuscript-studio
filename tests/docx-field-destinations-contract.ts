@@ -240,6 +240,28 @@ export function registerWordFieldDestinations(
       assert.equal((section.textContent?.match(/See 42/g) ?? []).length, 1);
     });
 
+    test(mode + ': a page break before a live field does not duplicate the section title', async () => {
+      const breakRun = '<w:r><w:br w:type="page"/></w:r>';
+      const { document, reopened } = await roundtrip(paragraph(title + text('See') + breakRun + page) + target, mib);
+      assert.equal(reopened.sections[0]?.title, 'See 42');
+      const paragraphWithField = document.getElementsByTagName('w:fldSimple').item(0)?.parentNode;
+      assert.equal(paragraphWithField?.nodeName, 'w:p');
+      assert.equal(document.getElementsByTagName('w:br').item(0)?.parentNode?.parentNode, paragraphWithField);
+      assert.equal((document.documentElement!.textContent?.match(/See/g) ?? []).length, 1);
+      const container = await buildOmiContainer(reopened);
+      assert.ok(container.validForExport);
+      const parts = readZipParts(container.bytes);
+      const jats = parts.get('publication/article.jats.xml')!.toString();
+      const article = new XmlDomParser().parseFromString(jats, 'application/xml');
+      const section = article.getElementsByTagName('sec').item(0)!;
+      const heading = section.getElementsByTagName('title').item(0)!;
+      assert.equal(heading.getElementsByTagName('xref').item(0)?.textContent, '42');
+      assert.equal((section.textContent?.match(/See/g) ?? []).length, 1);
+      const html = parts.get('publication/article.html')!.toString();
+      assert.equal((html.match(/>See/g) ?? []).length, 1);
+      assert.match(html, /<span class="section-title"[^>]*>See<br><a class="xref"[^>]*>42<\/a><\/span>/);
+    });
+
     test(mode + ': XE after a REF matches the reference label and not the next plain paragraph', async () => {
       const ref = '<w:fldSimple w:instr=" REF Target ">' + text('Figure A') + '</w:fldSimple>';
       for (const repeated of [false, true]) {
