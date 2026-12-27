@@ -76,3 +76,24 @@ test('private LaTeX recovery wrappers cannot enter generic GitHub source transfe
     assert.equal(requests,0);
   } finally { globalThis.fetch = old; }
 });
+
+test('LaTeX profile 2 validates rich notes, grouped references and literal numbers without resolving stale bindings', () => {
+  const state = {
+    sections: [{id:'s',blocks:[{id:'b',type:'paragraph',content:JSON.stringify({type:'doc',content:[
+      {type:'omiCrossReference',attrs:{omiLatexCommand:'Cref',omiLatexMembers:[{crossReferenceId:'stale',anchorId:'missing'}]}},
+      {type:'omiCitation',attrs:{omiLatexCommand:'textcite'}},
+    ]})}]}],
+    annotations:[{noteExplicitNumber:0,bodyContent:JSON.stringify({type:'doc',content:[
+      {type:'omiNestedFootnote',attrs:{number:0},content:[
+        {type:'text',text:'key',marks:[{type:'omiLatexCitation',attrs:{index:0,omiLatexTargets:[null,{key:'key',id:'missing'}]}}]},
+        {type:'text',text:'x',marks:[{type:'omiNoteDisplayMath',attrs:{index:1}}]},
+      ]},
+    ]})}],
+  } as unknown as OmiManuscriptState;
+  assert.deepEqual(invalidCodeAuthoringFields(state), []);
+  const broken = structuredClone(state);
+  broken.sections[0].blocks[0].content = broken.sections[0].blocks[0].content.replace('"Cref"','"invalid"');
+  broken.annotations[0].noteCustomMark = '*';
+  broken.annotations[0].bodyContent = broken.annotations[0].bodyContent!.replace('"number":0','"number":-1').replace('"index":1','"index":256');
+  assert.deepEqual(new Set(invalidCodeAuthoringFields(broken)), new Set(['omiLatexCommand','noteExplicitNumber','omiNestedFootnote','omiNoteDisplayMath']));
+});

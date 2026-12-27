@@ -479,6 +479,14 @@
         "targetBlockId": {
           "$ref": "#/$defs/identifier"
         },
+        "noteExplicitNumber": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "noteCustomMark": {
+          "const": "*"
+        },
         "creatorAgentId": {
           "$ref": "#/$defs/identifier"
         },
@@ -491,6 +499,11 @@
         "extensions": {
           "$ref": "#/$defs/extensions"
         }
+      },
+      "not": {
+        "type": "object",
+        "properties": {"noteExplicitNumber": true, "noteCustomMark": true},
+        "required": ["noteExplicitNumber", "noteCustomMark"]
       },
       "additionalProperties": true
     },

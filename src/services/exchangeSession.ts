@@ -1,3 +1,6 @@
+import type { OmiManuscriptState, OmiSection } from '../types/omi';
+import type { TexFinding } from '../editor/latexPreflight';
+import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import type { DocxManuscriptImportPlan } from './docxManuscriptImport';
 import { createExchangeReport, digestBytes, exchangeProfile, finishExchangeReceipt, type ExchangeFormat, type ExchangeReport } from '../model/exchange';
 import { buildArtifactValidationEvidence } from '../model/artifactValidationEvidence';
@@ -150,14 +153,65 @@ export async function beginExportReport(format: ExchangeFormat, source: string):
   return report;
 }
 
+type LatexReview = (findings: TexFinding[]) => boolean | Promise<boolean>;
+type LatexReviewResult = { accepted: boolean; findings: TexFinding[]; changed: boolean };
+
 /** Application-owned report lifecycle; UI adapters own notices and file delivery. */
 export class ExportExchangeSession {
   private report: ExchangeReport;
-  private phase: 'preparing' | 'inspecting' | 'ready' | 'delivering' | 'terminal' = 'preparing';
+  private phase: 'preparing' | 'reviewing' | 'inspecting' | 'ready' | 'delivering' | 'terminal' = 'preparing';
   private candidate: Blob | null = null;
   private constructor(report: ExchangeReport) { this.report = report; }
   static async begin(format: ExchangeFormat, source: string): Promise<ExportExchangeSession> {
     return new ExportExchangeSession(await beginExportReport(format, source));
+  }
+  /** Shared by the dedicated publication surfaces and the generic exchange.
+   * Only a linked source in a covered destination needs the expensive check.
+   * Unknown destinations conservatively include destination-specific findings.
+   */
+  static async reviewPublicationLatex(sections: readonly OmiSection[], format: string | undefined,
+    review: LatexReview, current: () => boolean): Promise<LatexReviewResult> {
+    if (format && !['pdf', 'html', 'jats', 'docx'].includes(format)) return { accepted: true, findings: [], changed: false };
+    let linked = false;
+    for (const entry of walkManuscriptStructure(sections)) {
+      if (entry.kind === 'block' && entry.block.content?.includes('omiLatexMap')) { linked = true; break; }
+    }
+    if (!linked) return { accepted: true, findings: [], changed: false };
+    const sourceDigest = digestReviewValue(sections);
+    const { forDestination, latexPreflight } = await import('../editor/latexPreflight');
+    if (!current() || digestReviewValue(sections) !== sourceDigest) return { accepted: false, findings: [], changed: true };
+    const findings = forDestination(latexPreflight(sections), format);
+    const allowed = !findings.length || await review(structuredClone(findings));
+    const changed = !current() || digestReviewValue(sections) !== sourceDigest;
+    return { accepted: allowed && !changed, findings, changed };
+  }
+  async reviewLatexPreflight(source: OmiManuscriptState, review: LatexReview, current: () => boolean): Promise<boolean> {
+    if (this.phase !== 'preparing') throw new Error('EXPORT_SESSION_CLOSED');
+    this.phase = 'reviewing';
+    try {
+      if (digestReviewValue(source) !== this.report.source.digest) throw new Error('EXPORT_SESSION_SOURCE_CHANGED');
+      const result = await ExportExchangeSession.reviewPublicationLatex(source.sections, this.report.mapping.target, review, current);
+      if (this.phase !== 'reviewing') throw new Error('EXPORT_SESSION_CLOSED');
+      // Keep filenames, source fragments and source coordinates in the local dialog.
+      const reasons = new Set(result.findings.map(item => item.reason));
+      for (const reason of reasons) this.report.events.push({
+        code: 'LATEX_PREFLIGHT_' + reason.toUpperCase(), severity: 'warning', disposition: 'unverifiable',
+        sourceLocator: '/', feature: 'latex-coverage', consequence: 'The linked LaTeX source contains a publication coverage warning.',
+      });
+      const changed = result.changed || digestReviewValue(source) !== this.report.source.digest;
+      if (!result.accepted || changed) {
+        this.report.events.push({ code: changed ? 'LATEX_PREFLIGHT_SOURCE_CHANGED' : 'LATEX_PREFLIGHT_DECLINED',
+          severity: 'warning', disposition: 'unknown', sourceLocator: '/', feature: 'latex-coverage',
+          consequence: 'Preparation was cancelled; the source remains available.' });
+        this.cancel();
+        return false;
+      }
+      this.phase = 'preparing';
+      return true;
+    } catch (error) {
+      this.fail();
+      throw error;
+    }
   }
   recordAdapterDiagnostics(result: unknown): void {
     if (this.phase !== 'preparing') throw new Error('EXPORT_SESSION_CLOSED');
@@ -218,6 +272,15 @@ export class ExportExchangeSession {
       this.fail();
       throw error;
     }
+  }
+
+  cancel(): ExchangeReport {
+    if (this.phase !== 'terminal') {
+      this.phase = 'terminal';
+      this.candidate = null;
+      this.report = { ...this.report, status: 'cancelled' };
+    }
+    return structuredClone(this.report);
   }
 
   fail(): ExchangeReport {

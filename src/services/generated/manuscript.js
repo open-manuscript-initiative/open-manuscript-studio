@@ -7,7 +7,7 @@ const equal = equalModule.default ?? equalModule;
 "use strict";
 export const validate = validate20;
 export default validate20;
-const schema31 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://openmanuscript.org/schemas/omi-manuscript-0.3.schema.json","title":"Open Manuscript Initiative manuscript file format 0.3","description":"Normative structural schema for OMI-SPEC-320@0.3.0 including semantic source-attribution relationships.","$comment":"Status: Draft. Unknown members are permitted for forward-compatible preservation and require semantic unknown-field handling.","type":"object","required":["schema","omi","id","locale","title","sections","createdAt","updatedAt","sourceAttributions"],"properties":{"schema":{"const":"https://openmanuscript.org/schemas/omi-manuscript-0.3.schema.json"},"omi":{"$ref":"#/$defs/omiEnvelope"},"id":{"$ref":"#/$defs/identifier"},"version":{"type":"string","minLength":1,"description":"Optional manuscript revision or application-defined state label; never the file-format version."},"locale":{"$ref":"#/$defs/languageTag"},"title":{"$ref":"#/$defs/nonEmptyString"},"subtitle":{"type":"string"},"abstract":{"oneOf":[{"type":"string"},{"type":"object"},{"type":"array"}]},"keywords":{"type":"array","items":{"type":"string","minLength":1}},"sections":{"type":"array","items":{"$ref":"#/$defs/section"}},"agents":{"$ref":"#/$defs/addressableCollection"},"contributions":{"$ref":"#/$defs/addressableCollection"},"tombstones":{"$ref":"#/$defs/addressableCollection"},"annotations":{"type":"array","items":{"$ref":"#/$defs/annotation"}},"bibliographicRecords":{"$ref":"#/$defs/addressableCollection"},"citations":{"type":"array","items":{"$ref":"#/$defs/citation"}},"citationClusters":{"type":"array","items":{"$ref":"#/$defs/citationCluster"}},"crossReferences":{"type":"array","items":{"$ref":"#/$defs/crossReference"}},"assets":{"type":"array","items":{"$ref":"#/$defs/asset"}},"identityModelVersion":{"$ref":"#/$defs/specificationReference"},"versioningModelVersion":{"$ref":"#/$defs/specificationReference"},"headRevisionId":{"$ref":"#/$defs/identifier"},"revisionHistory":{"$ref":"#/$defs/revisionHistory"},"createdAt":{"$ref":"#/$defs/timestamp"},"updatedAt":{"$ref":"#/$defs/timestamp"},"extensions":{"$ref":"#/$defs/extensions"},"sourceAttributions":{"type":"array","items":{"$ref":"#/$defs/sourceAttribution"}}},"additionalProperties":true,"allOf":[{"if":{"properties":{"omi":{"type":"object","properties":{"profiles":{"type":"array","contains":{"const":"history-exchange"}}},"required":["profiles"]}},"required":["omi"]},"then":{"type":"object","required":["versioningModelVersion","headRevisionId","revisionHistory"],"properties":{"versioningModelVersion":true,"headRevisionId":true,"revisionHistory":true,"omi":{"type":"object","properties":{"specifications":{"type":"object","properties":{"OMI-SPEC-160":true},"required":["OMI-SPEC-160"]}}}}}},{"if":{"type":"object","properties":{"revisionHistory":true},"required":["revisionHistory"]},"then":{"properties":{"omi":{"type":"object","properties":{"profiles":{"type":"array","contains":{"const":"history-exchange"}}}}}}}],"$defs":{"nonEmptyString":{"type":"string","minLength":1},"identifier":{"type":"string","minLength":1,"maxLength":2048},"semanticVersion":{"type":"string","pattern":"^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"},"specificationReference":{"type":"string","pattern":"^OMI-SPEC-[0-9]{3}@(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"},"timestamp":{"type":"string","format":"date-time","pattern":"[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"},"languageTag":{"type":"string","minLength":2,"maxLength":255,"pattern":"^(?:[A-Za-z]{2,8}|(?:[A-Za-z]{1,8}|[xX])(?:-[A-Za-z0-9]{1,8})+)$"},"extensions":{"type":"object","propertyNames":{"pattern":"^(?:https://|urn:)[^\\s]+$"},"additionalProperties":true},"generator":{"type":"object","required":["name","version"],"properties":{"name":{"$ref":"#/$defs/nonEmptyString"},"version":{"$ref":"#/$defs/nonEmptyString"},"uri":{"type":"string","format":"uri"}},"additionalProperties":true},"omiEnvelope":{"type":"object","required":["format","version","profiles","specifications"],"properties":{"format":{"const":"manuscript"},"version":{"const":"0.3.0"},"profiles":{"type":"array","minItems":1,"uniqueItems":true,"contains":{"const":"core-snapshot"},"items":{"type":"string","pattern":"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"}},"specifications":{"type":"object","required":["OMI-SPEC-100","OMI-SPEC-120","OMI-SPEC-140"],"properties":{"OMI-SPEC-100":{"$ref":"#/$defs/semanticVersion"},"OMI-SPEC-120":{"$ref":"#/$defs/semanticVersion"},"OMI-SPEC-140":{"$ref":"#/$defs/semanticVersion"}},"propertyNames":{"pattern":"^OMI-SPEC-[0-9]{3}$"},"additionalProperties":{"$ref":"#/$defs/semanticVersion"}},"generator":{"$ref":"#/$defs/generator"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"addressableObject":{"type":"object","required":["id"],"properties":{"id":{"$ref":"#/$defs/identifier"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"addressableCollection":{"type":"array","items":{"$ref":"#/$defs/addressableObject"}},"section":{"type":"object","required":["id","title","blocks"],"properties":{"id":{"$ref":"#/$defs/identifier"},"title":{"type":"string"},"role":{"type":"string","minLength":1},"language":{"$ref":"#/$defs/languageTag"},"blocks":{"type":"array","items":{"$ref":"#/$defs/block"}},"children":{"type":"array","items":{"$ref":"#/$defs/section"}},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"block":{"type":"object","required":["id","type"],"properties":{"id":{"$ref":"#/$defs/identifier"},"type":{"$ref":"#/$defs/nonEmptyString"},"content":true,"data":true,"language":{"$ref":"#/$defs/languageTag"},"children":{"type":"array","items":{"$ref":"#/$defs/block"}},"extensions":{"$ref":"#/$defs/extensions"},"visual":{"type":"object","properties":{"kind":{"type":"string"},"textBoxes":{"type":"array","items":{"$ref":"#/$defs/textBox"}},"textBox":{"$ref":"#/$defs/textBox"}},"allOf":[{"if":{"properties":{"kind":{"const":"text-box"}},"required":["kind"]},"then":{"required":["textBox"],"properties":{"textBox":true}}}],"additionalProperties":true}},"additionalProperties":true},"annotation":{"type":"object","required":["id","targetBlockId"],"properties":{"id":{"$ref":"#/$defs/identifier"},"type":{"type":"string","minLength":1},"targetBlockId":{"$ref":"#/$defs/identifier"},"creatorAgentId":{"$ref":"#/$defs/identifier"},"createdAt":{"$ref":"#/$defs/timestamp"},"modifiedAt":{"$ref":"#/$defs/timestamp"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"citation":{"type":"object","required":["id","target","anchorId","targetBlockId"],"properties":{"id":{"$ref":"#/$defs/identifier"},"target":{"$ref":"#/$defs/identifier"},"anchorId":{"$ref":"#/$defs/identifier"},"targetBlockId":{"$ref":"#/$defs/identifier"},"clusterId":{"$ref":"#/$defs/identifier"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"citationCluster":{"type":"object","required":["id","anchorId","targetBlockId","citationIds"],"properties":{"id":{"$ref":"#/$defs/identifier"},"anchorId":{"$ref":"#/$defs/identifier"},"targetBlockId":{"$ref":"#/$defs/identifier"},"citationIds":{"type":"array","minItems":1,"uniqueItems":true,"items":{"$ref":"#/$defs/identifier"}},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"crossReference":{"type":"object","required":["id","sourceBlockId","targetId"],"properties":{"id":{"$ref":"#/$defs/identifier"},"sourceBlockId":{"$ref":"#/$defs/identifier"},"targetId":{"$ref":"#/$defs/identifier"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"asset":{"type":"object","required":["id","mediaType"],"properties":{"id":{"$ref":"#/$defs/identifier"},"mediaType":{"type":"string","pattern":"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(?:;.*)?$"},"role":{"type":"string","minLength":1},"size":{"type":"integer","minimum":0,"maximum":9007199254740991},"uri":{"type":"string","format":"uri-reference"},"checksum":{"type":"object","required":["algorithm","value"],"properties":{"algorithm":{"type":"string","minLength":1},"value":{"type":"string","minLength":1}},"additionalProperties":true},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"revision":{"type":"object","required":["id","parentRevisionIds","createdAt"],"properties":{"id":{"$ref":"#/$defs/identifier"},"parentRevisionIds":{"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/identifier"}},"createdAt":{"$ref":"#/$defs/timestamp"},"actorAgentId":{"$ref":"#/$defs/identifier"},"summary":{"type":"string"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"revisionHistory":{"type":"object","required":["completeness","rootRevisionId","headRevisionId","revisions"],"properties":{"profile":{"type":"string","minLength":1},"completeness":{"enum":["complete","partial","shallow"]},"rootRevisionId":{"$ref":"#/$defs/identifier"},"headRevisionId":{"$ref":"#/$defs/identifier"},"revisions":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/revision"}},"omissionNotice":{"type":"string","minLength":1},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true,"allOf":[{"if":{"type":"object","properties":{"completeness":{"enum":["partial","shallow"]}},"required":["completeness"]},"then":{"type":"object","properties":{"omissionNotice":true},"required":["omissionNotice"]}}]},"sourceAttribution":{"type":"object","required":["id","sourceObjectId","targetBibliographicRecordId","predicate","assertionStatus"],"properties":{"id":{"$ref":"#/$defs/identifier"},"sourceObjectId":{"$ref":"#/$defs/identifier"},"targetBibliographicRecordId":{"$ref":"#/$defs/identifier"},"predicate":{"const":"prov:wasDerivedFrom"},"role":{"type":"string","minLength":1},"locator":{"type":"object","required":["type","value"],"properties":{"type":{"type":"string","minLength":1},"value":{"type":"string","minLength":1}},"additionalProperties":true},"assertionStatus":{"enum":["machine-inferred","author-declared","author-confirmed"]},"createdAt":{"$ref":"#/$defs/timestamp"},"modifiedAt":{"$ref":"#/$defs/timestamp"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"textBox":{"type":"object","description":"Semantic rich text with graphical coordinates in CSS pixels.","required":["id","content","x","y","width","height"],"properties":{"id":{"$ref":"#/$defs/identifier"},"content":{"type":"string"},"x":{"type":"number","minimum":-100000,"maximum":100000},"y":{"type":"number","minimum":-100000,"maximum":100000},"width":{"type":"number","minimum":1,"maximum":100000},"height":{"type":"number","minimum":1,"maximum":100000},"rotation":{"type":"number"},"background":{"type":"string","pattern":"^(?:#[0-9A-Fa-f]{6}|transparent)$"},"padding":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number","minimum":0,"maximum":1000}},"verticalAlign":{"enum":["top","center","bottom"]},"contentProfile":{"type":"string","format":"uri","description":"Explicit experimental content profile. Absence is the legacy unprofiled Studio import representation; unknown profiles remain opaque."},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true}}};
+const schema31 = {"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"https://openmanuscript.org/schemas/omi-manuscript-0.3.schema.json","title":"Open Manuscript Initiative manuscript file format 0.3","description":"Normative structural schema for OMI-SPEC-320@0.3.0 including semantic source-attribution relationships.","$comment":"Status: Draft. Unknown members are permitted for forward-compatible preservation and require semantic unknown-field handling.","type":"object","required":["schema","omi","id","locale","title","sections","createdAt","updatedAt","sourceAttributions"],"properties":{"schema":{"const":"https://openmanuscript.org/schemas/omi-manuscript-0.3.schema.json"},"omi":{"$ref":"#/$defs/omiEnvelope"},"id":{"$ref":"#/$defs/identifier"},"version":{"type":"string","minLength":1,"description":"Optional manuscript revision or application-defined state label; never the file-format version."},"locale":{"$ref":"#/$defs/languageTag"},"title":{"$ref":"#/$defs/nonEmptyString"},"subtitle":{"type":"string"},"abstract":{"oneOf":[{"type":"string"},{"type":"object"},{"type":"array"}]},"keywords":{"type":"array","items":{"type":"string","minLength":1}},"sections":{"type":"array","items":{"$ref":"#/$defs/section"}},"agents":{"$ref":"#/$defs/addressableCollection"},"contributions":{"$ref":"#/$defs/addressableCollection"},"tombstones":{"$ref":"#/$defs/addressableCollection"},"annotations":{"type":"array","items":{"$ref":"#/$defs/annotation"}},"bibliographicRecords":{"$ref":"#/$defs/addressableCollection"},"citations":{"type":"array","items":{"$ref":"#/$defs/citation"}},"citationClusters":{"type":"array","items":{"$ref":"#/$defs/citationCluster"}},"crossReferences":{"type":"array","items":{"$ref":"#/$defs/crossReference"}},"assets":{"type":"array","items":{"$ref":"#/$defs/asset"}},"identityModelVersion":{"$ref":"#/$defs/specificationReference"},"versioningModelVersion":{"$ref":"#/$defs/specificationReference"},"headRevisionId":{"$ref":"#/$defs/identifier"},"revisionHistory":{"$ref":"#/$defs/revisionHistory"},"createdAt":{"$ref":"#/$defs/timestamp"},"updatedAt":{"$ref":"#/$defs/timestamp"},"extensions":{"$ref":"#/$defs/extensions"},"sourceAttributions":{"type":"array","items":{"$ref":"#/$defs/sourceAttribution"}}},"additionalProperties":true,"allOf":[{"if":{"properties":{"omi":{"type":"object","properties":{"profiles":{"type":"array","contains":{"const":"history-exchange"}}},"required":["profiles"]}},"required":["omi"]},"then":{"type":"object","required":["versioningModelVersion","headRevisionId","revisionHistory"],"properties":{"versioningModelVersion":true,"headRevisionId":true,"revisionHistory":true,"omi":{"type":"object","properties":{"specifications":{"type":"object","properties":{"OMI-SPEC-160":true},"required":["OMI-SPEC-160"]}}}}}},{"if":{"type":"object","properties":{"revisionHistory":true},"required":["revisionHistory"]},"then":{"properties":{"omi":{"type":"object","properties":{"profiles":{"type":"array","contains":{"const":"history-exchange"}}}}}}}],"$defs":{"nonEmptyString":{"type":"string","minLength":1},"identifier":{"type":"string","minLength":1,"maxLength":2048},"semanticVersion":{"type":"string","pattern":"^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"},"specificationReference":{"type":"string","pattern":"^OMI-SPEC-[0-9]{3}@(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"},"timestamp":{"type":"string","format":"date-time","pattern":"[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"},"languageTag":{"type":"string","minLength":2,"maxLength":255,"pattern":"^(?:[A-Za-z]{2,8}|(?:[A-Za-z]{1,8}|[xX])(?:-[A-Za-z0-9]{1,8})+)$"},"extensions":{"type":"object","propertyNames":{"pattern":"^(?:https://|urn:)[^\\s]+$"},"additionalProperties":true},"generator":{"type":"object","required":["name","version"],"properties":{"name":{"$ref":"#/$defs/nonEmptyString"},"version":{"$ref":"#/$defs/nonEmptyString"},"uri":{"type":"string","format":"uri"}},"additionalProperties":true},"omiEnvelope":{"type":"object","required":["format","version","profiles","specifications"],"properties":{"format":{"const":"manuscript"},"version":{"const":"0.3.0"},"profiles":{"type":"array","minItems":1,"uniqueItems":true,"contains":{"const":"core-snapshot"},"items":{"type":"string","pattern":"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"}},"specifications":{"type":"object","required":["OMI-SPEC-100","OMI-SPEC-120","OMI-SPEC-140"],"properties":{"OMI-SPEC-100":{"$ref":"#/$defs/semanticVersion"},"OMI-SPEC-120":{"$ref":"#/$defs/semanticVersion"},"OMI-SPEC-140":{"$ref":"#/$defs/semanticVersion"}},"propertyNames":{"pattern":"^OMI-SPEC-[0-9]{3}$"},"additionalProperties":{"$ref":"#/$defs/semanticVersion"}},"generator":{"$ref":"#/$defs/generator"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"addressableObject":{"type":"object","required":["id"],"properties":{"id":{"$ref":"#/$defs/identifier"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"addressableCollection":{"type":"array","items":{"$ref":"#/$defs/addressableObject"}},"section":{"type":"object","required":["id","title","blocks"],"properties":{"id":{"$ref":"#/$defs/identifier"},"title":{"type":"string"},"role":{"type":"string","minLength":1},"language":{"$ref":"#/$defs/languageTag"},"blocks":{"type":"array","items":{"$ref":"#/$defs/block"}},"children":{"type":"array","items":{"$ref":"#/$defs/section"}},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"block":{"type":"object","required":["id","type"],"properties":{"id":{"$ref":"#/$defs/identifier"},"type":{"$ref":"#/$defs/nonEmptyString"},"content":true,"data":true,"language":{"$ref":"#/$defs/languageTag"},"children":{"type":"array","items":{"$ref":"#/$defs/block"}},"extensions":{"$ref":"#/$defs/extensions"},"visual":{"type":"object","properties":{"kind":{"type":"string"},"textBoxes":{"type":"array","items":{"$ref":"#/$defs/textBox"}},"textBox":{"$ref":"#/$defs/textBox"}},"allOf":[{"if":{"properties":{"kind":{"const":"text-box"}},"required":["kind"]},"then":{"required":["textBox"],"properties":{"textBox":true}}}],"additionalProperties":true}},"additionalProperties":true},"annotation":{"type":"object","required":["id","targetBlockId"],"properties":{"id":{"$ref":"#/$defs/identifier"},"type":{"type":"string","minLength":1},"targetBlockId":{"$ref":"#/$defs/identifier"},"noteExplicitNumber":{"type":"integer","minimum":0,"maximum":2147483647},"noteCustomMark":{"const":"*"},"creatorAgentId":{"$ref":"#/$defs/identifier"},"createdAt":{"$ref":"#/$defs/timestamp"},"modifiedAt":{"$ref":"#/$defs/timestamp"},"extensions":{"$ref":"#/$defs/extensions"}},"not":{"type":"object","properties":{"noteExplicitNumber":true,"noteCustomMark":true},"required":["noteExplicitNumber","noteCustomMark"]},"additionalProperties":true},"citation":{"type":"object","required":["id","target","anchorId","targetBlockId"],"properties":{"id":{"$ref":"#/$defs/identifier"},"target":{"$ref":"#/$defs/identifier"},"anchorId":{"$ref":"#/$defs/identifier"},"targetBlockId":{"$ref":"#/$defs/identifier"},"clusterId":{"$ref":"#/$defs/identifier"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"citationCluster":{"type":"object","required":["id","anchorId","targetBlockId","citationIds"],"properties":{"id":{"$ref":"#/$defs/identifier"},"anchorId":{"$ref":"#/$defs/identifier"},"targetBlockId":{"$ref":"#/$defs/identifier"},"citationIds":{"type":"array","minItems":1,"uniqueItems":true,"items":{"$ref":"#/$defs/identifier"}},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"crossReference":{"type":"object","required":["id","sourceBlockId","targetId"],"properties":{"id":{"$ref":"#/$defs/identifier"},"sourceBlockId":{"$ref":"#/$defs/identifier"},"targetId":{"$ref":"#/$defs/identifier"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"asset":{"type":"object","required":["id","mediaType"],"properties":{"id":{"$ref":"#/$defs/identifier"},"mediaType":{"type":"string","pattern":"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(?:;.*)?$"},"role":{"type":"string","minLength":1},"size":{"type":"integer","minimum":0,"maximum":9007199254740991},"uri":{"type":"string","format":"uri-reference"},"checksum":{"type":"object","required":["algorithm","value"],"properties":{"algorithm":{"type":"string","minLength":1},"value":{"type":"string","minLength":1}},"additionalProperties":true},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"revision":{"type":"object","required":["id","parentRevisionIds","createdAt"],"properties":{"id":{"$ref":"#/$defs/identifier"},"parentRevisionIds":{"type":"array","uniqueItems":true,"items":{"$ref":"#/$defs/identifier"}},"createdAt":{"$ref":"#/$defs/timestamp"},"actorAgentId":{"$ref":"#/$defs/identifier"},"summary":{"type":"string"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"revisionHistory":{"type":"object","required":["completeness","rootRevisionId","headRevisionId","revisions"],"properties":{"profile":{"type":"string","minLength":1},"completeness":{"enum":["complete","partial","shallow"]},"rootRevisionId":{"$ref":"#/$defs/identifier"},"headRevisionId":{"$ref":"#/$defs/identifier"},"revisions":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/revision"}},"omissionNotice":{"type":"string","minLength":1},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true,"allOf":[{"if":{"type":"object","properties":{"completeness":{"enum":["partial","shallow"]}},"required":["completeness"]},"then":{"type":"object","properties":{"omissionNotice":true},"required":["omissionNotice"]}}]},"sourceAttribution":{"type":"object","required":["id","sourceObjectId","targetBibliographicRecordId","predicate","assertionStatus"],"properties":{"id":{"$ref":"#/$defs/identifier"},"sourceObjectId":{"$ref":"#/$defs/identifier"},"targetBibliographicRecordId":{"$ref":"#/$defs/identifier"},"predicate":{"const":"prov:wasDerivedFrom"},"role":{"type":"string","minLength":1},"locator":{"type":"object","required":["type","value"],"properties":{"type":{"type":"string","minLength":1},"value":{"type":"string","minLength":1}},"additionalProperties":true},"assertionStatus":{"enum":["machine-inferred","author-declared","author-confirmed"]},"createdAt":{"$ref":"#/$defs/timestamp"},"modifiedAt":{"$ref":"#/$defs/timestamp"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true},"textBox":{"type":"object","description":"Semantic rich text with graphical coordinates in CSS pixels.","required":["id","content","x","y","width","height"],"properties":{"id":{"$ref":"#/$defs/identifier"},"content":{"type":"string"},"x":{"type":"number","minimum":-100000,"maximum":100000},"y":{"type":"number","minimum":-100000,"maximum":100000},"width":{"type":"number","minimum":1,"maximum":100000},"height":{"type":"number","minimum":1,"maximum":100000},"rotation":{"type":"number"},"background":{"type":"string","pattern":"^(?:#[0-9A-Fa-f]{6}|transparent)$"},"padding":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number","minimum":0,"maximum":1000}},"verticalAlign":{"enum":["top","center","bottom"]},"contentProfile":{"type":"string","format":"uri","description":"Explicit experimental content profile. Absence is the legacy unprofiled Studio import representation; unknown profiles remain opaque."},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true}}};
 const schema41 = {"type":"string","minLength":1,"maxLength":2048};
 const schema42 = {"type":"string","minLength":2,"maxLength":255,"pattern":"^(?:[A-Za-z]{2,8}|(?:[A-Za-z]{1,8}|[xX])(?:-[A-Za-z0-9]{1,8})+)$"};
 const schema38 = {"type":"string","minLength":1};
@@ -1797,7 +1797,7 @@ return errors === 0;
 }
 validate32.evaluated = {"items":true,"dynamicProps":false,"dynamicItems":false};
 
-const schema60 = {"type":"object","required":["id","targetBlockId"],"properties":{"id":{"$ref":"#/$defs/identifier"},"type":{"type":"string","minLength":1},"targetBlockId":{"$ref":"#/$defs/identifier"},"creatorAgentId":{"$ref":"#/$defs/identifier"},"createdAt":{"$ref":"#/$defs/timestamp"},"modifiedAt":{"$ref":"#/$defs/timestamp"},"extensions":{"$ref":"#/$defs/extensions"}},"additionalProperties":true};
+const schema60 = {"type":"object","required":["id","targetBlockId"],"properties":{"id":{"$ref":"#/$defs/identifier"},"type":{"type":"string","minLength":1},"targetBlockId":{"$ref":"#/$defs/identifier"},"noteExplicitNumber":{"type":"integer","minimum":0,"maximum":2147483647},"noteCustomMark":{"const":"*"},"creatorAgentId":{"$ref":"#/$defs/identifier"},"createdAt":{"$ref":"#/$defs/timestamp"},"modifiedAt":{"$ref":"#/$defs/timestamp"},"extensions":{"$ref":"#/$defs/extensions"}},"not":{"type":"object","properties":{"noteExplicitNumber":true,"noteCustomMark":true},"required":["noteExplicitNumber","noteCustomMark"]},"additionalProperties":true};
 const formats4 = formats["date-time"];
 const pattern19 = new RegExp("[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$", "u");
 
@@ -1811,9 +1811,13 @@ evaluated0.props = undefined;
 if(evaluated0.dynamicItems){
 evaluated0.items = undefined;
 }
+const _errs1 = errors;
+const _errs2 = errors;
+if(errors === _errs2){
 if(data && typeof data == "object" && !Array.isArray(data)){
-if(data.id === undefined){
-const err0 = {instancePath,schemaPath:"#/required",keyword:"required",params:{missingProperty: "id"},message:"must have required property '"+"id"+"'"};
+let missing0;
+if(((data.noteExplicitNumber === undefined) && (missing0 = "noteExplicitNumber")) || ((data.noteCustomMark === undefined) && (missing0 = "noteCustomMark"))){
+const err0 = {};
 if(vErrors === null){
 vErrors = [err0];
 }
@@ -1822,8 +1826,9 @@ vErrors.push(err0);
 }
 errors++;
 }
-if(data.targetBlockId === undefined){
-const err1 = {instancePath,schemaPath:"#/required",keyword:"required",params:{missingProperty: "targetBlockId"},message:"must have required property '"+"targetBlockId"+"'"};
+}
+else {
+const err1 = {};
 if(vErrors === null){
 vErrors = [err1];
 }
@@ -1832,11 +1837,10 @@ vErrors.push(err1);
 }
 errors++;
 }
-if(data.id !== undefined){
-let data0 = data.id;
-if(typeof data0 === "string"){
-if(func1(data0) > 2048){
-const err2 = {instancePath:instancePath+"/id",schemaPath:"#/$defs/identifier/maxLength",keyword:"maxLength",params:{limit: 2048},message:"must NOT have more than 2048 characters"};
+}
+var valid0 = _errs2 === errors;
+if(valid0){
+const err2 = {instancePath,schemaPath:"#/not",keyword:"not",params:{},message:"must NOT be valid"};
 if(vErrors === null){
 vErrors = [err2];
 }
@@ -1845,8 +1849,20 @@ vErrors.push(err2);
 }
 errors++;
 }
-if(func1(data0) < 1){
-const err3 = {instancePath:instancePath+"/id",schemaPath:"#/$defs/identifier/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"};
+else {
+errors = _errs1;
+if(vErrors !== null){
+if(_errs1){
+vErrors.length = _errs1;
+}
+else {
+vErrors = null;
+}
+}
+}
+if(data && typeof data == "object" && !Array.isArray(data)){
+if(data.id === undefined){
+const err3 = {instancePath,schemaPath:"#/required",keyword:"required",params:{missingProperty: "id"},message:"must have required property '"+"id"+"'"};
 if(vErrors === null){
 vErrors = [err3];
 }
@@ -1855,9 +1871,8 @@ vErrors.push(err3);
 }
 errors++;
 }
-}
-else {
-const err4 = {instancePath:instancePath+"/id",schemaPath:"#/$defs/identifier/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(data.targetBlockId === undefined){
+const err4 = {instancePath,schemaPath:"#/required",keyword:"required",params:{missingProperty: "targetBlockId"},message:"must have required property '"+"targetBlockId"+"'"};
 if(vErrors === null){
 vErrors = [err4];
 }
@@ -1866,12 +1881,11 @@ vErrors.push(err4);
 }
 errors++;
 }
-}
-if(data.type !== undefined){
-let data1 = data.type;
-if(typeof data1 === "string"){
-if(func1(data1) < 1){
-const err5 = {instancePath:instancePath+"/type",schemaPath:"#/properties/type/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"};
+if(data.id !== undefined){
+let data0 = data.id;
+if(typeof data0 === "string"){
+if(func1(data0) > 2048){
+const err5 = {instancePath:instancePath+"/id",schemaPath:"#/$defs/identifier/maxLength",keyword:"maxLength",params:{limit: 2048},message:"must NOT have more than 2048 characters"};
 if(vErrors === null){
 vErrors = [err5];
 }
@@ -1880,9 +1894,8 @@ vErrors.push(err5);
 }
 errors++;
 }
-}
-else {
-const err6 = {instancePath:instancePath+"/type",schemaPath:"#/properties/type/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(func1(data0) < 1){
+const err6 = {instancePath:instancePath+"/id",schemaPath:"#/$defs/identifier/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"};
 if(vErrors === null){
 vErrors = [err6];
 }
@@ -1892,11 +1905,8 @@ vErrors.push(err6);
 errors++;
 }
 }
-if(data.targetBlockId !== undefined){
-let data2 = data.targetBlockId;
-if(typeof data2 === "string"){
-if(func1(data2) > 2048){
-const err7 = {instancePath:instancePath+"/targetBlockId",schemaPath:"#/$defs/identifier/maxLength",keyword:"maxLength",params:{limit: 2048},message:"must NOT have more than 2048 characters"};
+else {
+const err7 = {instancePath:instancePath+"/id",schemaPath:"#/$defs/identifier/type",keyword:"type",params:{type: "string"},message:"must be string"};
 if(vErrors === null){
 vErrors = [err7];
 }
@@ -1905,8 +1915,12 @@ vErrors.push(err7);
 }
 errors++;
 }
-if(func1(data2) < 1){
-const err8 = {instancePath:instancePath+"/targetBlockId",schemaPath:"#/$defs/identifier/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"};
+}
+if(data.type !== undefined){
+let data1 = data.type;
+if(typeof data1 === "string"){
+if(func1(data1) < 1){
+const err8 = {instancePath:instancePath+"/type",schemaPath:"#/properties/type/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"};
 if(vErrors === null){
 vErrors = [err8];
 }
@@ -1917,7 +1931,7 @@ errors++;
 }
 }
 else {
-const err9 = {instancePath:instancePath+"/targetBlockId",schemaPath:"#/$defs/identifier/type",keyword:"type",params:{type: "string"},message:"must be string"};
+const err9 = {instancePath:instancePath+"/type",schemaPath:"#/properties/type/type",keyword:"type",params:{type: "string"},message:"must be string"};
 if(vErrors === null){
 vErrors = [err9];
 }
@@ -1927,11 +1941,11 @@ vErrors.push(err9);
 errors++;
 }
 }
-if(data.creatorAgentId !== undefined){
-let data3 = data.creatorAgentId;
-if(typeof data3 === "string"){
-if(func1(data3) > 2048){
-const err10 = {instancePath:instancePath+"/creatorAgentId",schemaPath:"#/$defs/identifier/maxLength",keyword:"maxLength",params:{limit: 2048},message:"must NOT have more than 2048 characters"};
+if(data.targetBlockId !== undefined){
+let data2 = data.targetBlockId;
+if(typeof data2 === "string"){
+if(func1(data2) > 2048){
+const err10 = {instancePath:instancePath+"/targetBlockId",schemaPath:"#/$defs/identifier/maxLength",keyword:"maxLength",params:{limit: 2048},message:"must NOT have more than 2048 characters"};
 if(vErrors === null){
 vErrors = [err10];
 }
@@ -1940,8 +1954,8 @@ vErrors.push(err10);
 }
 errors++;
 }
-if(func1(data3) < 1){
-const err11 = {instancePath:instancePath+"/creatorAgentId",schemaPath:"#/$defs/identifier/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"};
+if(func1(data2) < 1){
+const err11 = {instancePath:instancePath+"/targetBlockId",schemaPath:"#/$defs/identifier/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"};
 if(vErrors === null){
 vErrors = [err11];
 }
@@ -1952,7 +1966,7 @@ errors++;
 }
 }
 else {
-const err12 = {instancePath:instancePath+"/creatorAgentId",schemaPath:"#/$defs/identifier/type",keyword:"type",params:{type: "string"},message:"must be string"};
+const err12 = {instancePath:instancePath+"/targetBlockId",schemaPath:"#/$defs/identifier/type",keyword:"type",params:{type: "string"},message:"must be string"};
 if(vErrors === null){
 vErrors = [err12];
 }
@@ -1962,11 +1976,10 @@ vErrors.push(err12);
 errors++;
 }
 }
-if(data.createdAt !== undefined){
-let data4 = data.createdAt;
-if(typeof data4 === "string"){
-if(!pattern19.test(data4)){
-const err13 = {instancePath:instancePath+"/createdAt",schemaPath:"#/$defs/timestamp/pattern",keyword:"pattern",params:{pattern: "[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"},message:"must match pattern \""+"[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"+"\""};
+if(data.noteExplicitNumber !== undefined){
+let data3 = data.noteExplicitNumber;
+if(!(((typeof data3 == "number") && (!(data3 % 1) && !isNaN(data3))) && (isFinite(data3)))){
+const err13 = {instancePath:instancePath+"/noteExplicitNumber",schemaPath:"#/properties/noteExplicitNumber/type",keyword:"type",params:{type: "integer"},message:"must be integer"};
 if(vErrors === null){
 vErrors = [err13];
 }
@@ -1975,8 +1988,9 @@ vErrors.push(err13);
 }
 errors++;
 }
-if(!(formats4(data4))){
-const err14 = {instancePath:instancePath+"/createdAt",schemaPath:"#/$defs/timestamp/format",keyword:"format",params:{format: "date-time"},message:"must match format \""+"date-time"+"\""};
+if((typeof data3 == "number") && (isFinite(data3))){
+if(data3 > 2147483647 || isNaN(data3)){
+const err14 = {instancePath:instancePath+"/noteExplicitNumber",schemaPath:"#/properties/noteExplicitNumber/maximum",keyword:"maximum",params:{comparison: "<=", limit: 2147483647},message:"must be <= 2147483647"};
 if(vErrors === null){
 vErrors = [err14];
 }
@@ -1985,9 +1999,8 @@ vErrors.push(err14);
 }
 errors++;
 }
-}
-else {
-const err15 = {instancePath:instancePath+"/createdAt",schemaPath:"#/$defs/timestamp/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(data3 < 0 || isNaN(data3)){
+const err15 = {instancePath:instancePath+"/noteExplicitNumber",schemaPath:"#/properties/noteExplicitNumber/minimum",keyword:"minimum",params:{comparison: ">=", limit: 0},message:"must be >= 0"};
 if(vErrors === null){
 vErrors = [err15];
 }
@@ -1997,11 +2010,10 @@ vErrors.push(err15);
 errors++;
 }
 }
-if(data.modifiedAt !== undefined){
-let data5 = data.modifiedAt;
-if(typeof data5 === "string"){
-if(!pattern19.test(data5)){
-const err16 = {instancePath:instancePath+"/modifiedAt",schemaPath:"#/$defs/timestamp/pattern",keyword:"pattern",params:{pattern: "[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"},message:"must match pattern \""+"[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"+"\""};
+}
+if(data.noteCustomMark !== undefined){
+if("*" !== data.noteCustomMark){
+const err16 = {instancePath:instancePath+"/noteCustomMark",schemaPath:"#/properties/noteCustomMark/const",keyword:"const",params:{allowedValue: "*"},message:"must be equal to constant"};
 if(vErrors === null){
 vErrors = [err16];
 }
@@ -2010,8 +2022,12 @@ vErrors.push(err16);
 }
 errors++;
 }
-if(!(formats4(data5))){
-const err17 = {instancePath:instancePath+"/modifiedAt",schemaPath:"#/$defs/timestamp/format",keyword:"format",params:{format: "date-time"},message:"must match format \""+"date-time"+"\""};
+}
+if(data.creatorAgentId !== undefined){
+let data5 = data.creatorAgentId;
+if(typeof data5 === "string"){
+if(func1(data5) > 2048){
+const err17 = {instancePath:instancePath+"/creatorAgentId",schemaPath:"#/$defs/identifier/maxLength",keyword:"maxLength",params:{limit: 2048},message:"must NOT have more than 2048 characters"};
 if(vErrors === null){
 vErrors = [err17];
 }
@@ -2020,9 +2036,8 @@ vErrors.push(err17);
 }
 errors++;
 }
-}
-else {
-const err18 = {instancePath:instancePath+"/modifiedAt",schemaPath:"#/$defs/timestamp/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(func1(data5) < 1){
+const err18 = {instancePath:instancePath+"/creatorAgentId",schemaPath:"#/$defs/identifier/minLength",keyword:"minLength",params:{limit: 1},message:"must NOT have fewer than 1 characters"};
 if(vErrors === null){
 vErrors = [err18];
 }
@@ -2032,14 +2047,8 @@ vErrors.push(err18);
 errors++;
 }
 }
-if(data.extensions !== undefined){
-let data6 = data.extensions;
-if(data6 && typeof data6 == "object" && !Array.isArray(data6)){
-for(const key0 in data6){
-const _errs22 = errors;
-if(typeof key0 === "string"){
-if(!pattern10.test(key0)){
-const err19 = {instancePath:instancePath+"/extensions",schemaPath:"#/$defs/extensions/propertyNames/pattern",keyword:"pattern",params:{pattern: "^(?:https://|urn:)[^\\s]+$"},message:"must match pattern \""+"^(?:https://|urn:)[^\\s]+$"+"\"",propertyName:key0};
+else {
+const err19 = {instancePath:instancePath+"/creatorAgentId",schemaPath:"#/$defs/identifier/type",keyword:"type",params:{type: "string"},message:"must be string"};
 if(vErrors === null){
 vErrors = [err19];
 }
@@ -2049,9 +2058,11 @@ vErrors.push(err19);
 errors++;
 }
 }
-var valid7 = _errs22 === errors;
-if(!valid7){
-const err20 = {instancePath:instancePath+"/extensions",schemaPath:"#/$defs/extensions/propertyNames",keyword:"propertyNames",params:{propertyName: key0},message:"property name must be valid"};
+if(data.createdAt !== undefined){
+let data6 = data.createdAt;
+if(typeof data6 === "string"){
+if(!pattern19.test(data6)){
+const err20 = {instancePath:instancePath+"/createdAt",schemaPath:"#/$defs/timestamp/pattern",keyword:"pattern",params:{pattern: "[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"},message:"must match pattern \""+"[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"+"\""};
 if(vErrors === null){
 vErrors = [err20];
 }
@@ -2060,10 +2071,8 @@ vErrors.push(err20);
 }
 errors++;
 }
-}
-}
-else {
-const err21 = {instancePath:instancePath+"/extensions",schemaPath:"#/$defs/extensions/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(!(formats4(data6))){
+const err21 = {instancePath:instancePath+"/createdAt",schemaPath:"#/$defs/timestamp/format",keyword:"format",params:{format: "date-time"},message:"must match format \""+"date-time"+"\""};
 if(vErrors === null){
 vErrors = [err21];
 }
@@ -2073,14 +2082,101 @@ vErrors.push(err21);
 errors++;
 }
 }
-}
 else {
-const err22 = {instancePath,schemaPath:"#/type",keyword:"type",params:{type: "object"},message:"must be object"};
+const err22 = {instancePath:instancePath+"/createdAt",schemaPath:"#/$defs/timestamp/type",keyword:"type",params:{type: "string"},message:"must be string"};
 if(vErrors === null){
 vErrors = [err22];
 }
 else {
 vErrors.push(err22);
+}
+errors++;
+}
+}
+if(data.modifiedAt !== undefined){
+let data7 = data.modifiedAt;
+if(typeof data7 === "string"){
+if(!pattern19.test(data7)){
+const err23 = {instancePath:instancePath+"/modifiedAt",schemaPath:"#/$defs/timestamp/pattern",keyword:"pattern",params:{pattern: "[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"},message:"must match pattern \""+"[Tt].*(?:[Zz]|[+-][0-9]{2}:[0-9]{2})$"+"\""};
+if(vErrors === null){
+vErrors = [err23];
+}
+else {
+vErrors.push(err23);
+}
+errors++;
+}
+if(!(formats4(data7))){
+const err24 = {instancePath:instancePath+"/modifiedAt",schemaPath:"#/$defs/timestamp/format",keyword:"format",params:{format: "date-time"},message:"must match format \""+"date-time"+"\""};
+if(vErrors === null){
+vErrors = [err24];
+}
+else {
+vErrors.push(err24);
+}
+errors++;
+}
+}
+else {
+const err25 = {instancePath:instancePath+"/modifiedAt",schemaPath:"#/$defs/timestamp/type",keyword:"type",params:{type: "string"},message:"must be string"};
+if(vErrors === null){
+vErrors = [err25];
+}
+else {
+vErrors.push(err25);
+}
+errors++;
+}
+}
+if(data.extensions !== undefined){
+let data8 = data.extensions;
+if(data8 && typeof data8 == "object" && !Array.isArray(data8)){
+for(const key0 in data8){
+const _errs28 = errors;
+if(typeof key0 === "string"){
+if(!pattern10.test(key0)){
+const err26 = {instancePath:instancePath+"/extensions",schemaPath:"#/$defs/extensions/propertyNames/pattern",keyword:"pattern",params:{pattern: "^(?:https://|urn:)[^\\s]+$"},message:"must match pattern \""+"^(?:https://|urn:)[^\\s]+$"+"\"",propertyName:key0};
+if(vErrors === null){
+vErrors = [err26];
+}
+else {
+vErrors.push(err26);
+}
+errors++;
+}
+}
+var valid8 = _errs28 === errors;
+if(!valid8){
+const err27 = {instancePath:instancePath+"/extensions",schemaPath:"#/$defs/extensions/propertyNames",keyword:"propertyNames",params:{propertyName: key0},message:"property name must be valid"};
+if(vErrors === null){
+vErrors = [err27];
+}
+else {
+vErrors.push(err27);
+}
+errors++;
+}
+}
+}
+else {
+const err28 = {instancePath:instancePath+"/extensions",schemaPath:"#/$defs/extensions/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err28];
+}
+else {
+vErrors.push(err28);
+}
+errors++;
+}
+}
+}
+else {
+const err29 = {instancePath,schemaPath:"#/type",keyword:"type",params:{type: "object"},message:"must be object"};
+if(vErrors === null){
+vErrors = [err29];
+}
+else {
+vErrors.push(err29);
 }
 errors++;
 }

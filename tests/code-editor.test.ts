@@ -3660,6 +3660,39 @@ test('LaTeX preflight locates source-only regions in older projects, distinguish
   assert.deepEqual(report.filter(row => row.reason === 'retained'), [{ file: 'part.tex', line: 4, reason: 'retained' }]);
   assert.ok(report.some(row => row.reason === 'dependency' && row.file === 'main.tex'));
   assert.ok(forDestination(report, 'docx').some(row => row.reason === 'wordEquation'));
+  assert.deepEqual(forDestination(report), report);
+  const { ExportExchangeSession } = await import('../src/services/exchangeSession.ts');
+  const source = { sections } as Parameters<ExportExchangeSession['reviewLatexPreflight']>[0];
+  const unknown = await ExportExchangeSession.reviewPublicationLatex(sections, undefined, rows => {
+    assert.ok(rows.some(row => row.reason === 'wordEquation')); return true;
+  }, () => true);
+  assert.ok(unknown.accepted);
+  const job = await ExportExchangeSession.begin('docx', JSON.stringify(source));
+  assert.equal(await job.reviewLatexPreflight(source, () => false, () => true), false);
+  const cancelled = job.cancel();
+  assert.equal(cancelled.status, 'cancelled');
+  assert.ok(cancelled.events.some(event => event.code === 'LATEX_PREFLIGHT_DECLINED'));
+  assert.doesNotMatch(JSON.stringify(cancelled), /part\.tex|Secret|private/);
+  await assert.rejects(job.inspectArtifact(new Blob(['any'])), /EXPORT_SESSION_CLOSED/);
+  let current = true;
+  const stale = await ExportExchangeSession.reviewPublicationLatex(sections, 'pdf', () => {
+    current = false; return true;
+  }, () => current);
+  assert.equal(stale.accepted, false);
+  assert.equal(stale.changed, true);
+  const mutated = structuredClone(source);
+  const changedJob = await ExportExchangeSession.begin('pdf', JSON.stringify(mutated));
+  assert.equal(await changedJob.reviewLatexPreflight(mutated, () => {
+    mutated.sections[0].title += ' changed'; return true;
+  }, () => true), false);
+  assert.ok(changedJob.cancel().events.some(event => event.code === 'LATEX_PREFLIGHT_SOURCE_CHANGED'));
+  const confirmed = await ExportExchangeSession.begin('pdf', JSON.stringify(source));
+  assert.equal(await confirmed.reviewLatexPreflight(source, () => true, () => true), true);
+  await confirmed.inspectArtifact(new Blob(['%PDF-1.7\n%%EOF']));
+  const delivered = await confirmed.deliverArtifact(() => ({ saved: true }));
+  assert.ok(delivered.report.events.some(event => event.code === 'LATEX_PREFLIGHT_RETAINED'));
+  assert.doesNotMatch(JSON.stringify(delivered.report), /part\.tex|Secret|private/);
+
   for (const format of ['pdf', 'html', 'jats']) assert.equal(forDestination(report, format).length, 2);
   assert.doesNotMatch(JSON.stringify(report), /Secret|private/);
   const damaged = JSON.parse(JSON.stringify(sections).replace('Secret','Damaged'));

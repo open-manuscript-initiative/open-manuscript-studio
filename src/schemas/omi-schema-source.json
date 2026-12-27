@@ -1,11 +1,11 @@
 {
   "repository": "open-manuscript-initiative/omi",
-  "revision": "1546671809e5e6fd76dc4380c465046ba5180101",
+  "revision": "7452883e56202b8d2decc62949306201ee090d36",
   "schemas": [
     {
       "path": "src/schemas/omi-manuscript-0.3.schema.json",
       "sourcePath": "static/schemas/omi-manuscript-0.3.schema.json",
-      "sha256": "0961f6f3cc67c331696b74f2e4a47fc3f4eb4004e423d3e8e360b8eab5fea5d6"
+      "sha256": "8077a00ca348cff81d20cffb3cf3802a23fe3539c600474bea8f2293e4166651"
     },
     {
       "path": "src/schemas/text-box-content-0.1.schema.json",
@@ -86,6 +86,16 @@
       "path": "src/schemas/fixtures/studio-latex-authoring-1.json",
       "sourcePath": "static/examples/studio-latex-authoring/1.json",
       "sha256": "d8aeabe8a8e0acefb1c7f5a98d044b0d7f9628dcb95db20673fda49babe5133e"
+    },
+    {
+      "path": "src/schemas/studio-latex-authoring-2.schema.json",
+      "sourcePath": "static/schemas/studio-latex-authoring-2.schema.json",
+      "sha256": "a9c3250099280ddb27c12f3d168f9332bf263114b9f3bf9c0f547049405b729e"
+    },
+    {
+      "path": "src/schemas/fixtures/studio-latex-authoring-2.json",
+      "sourcePath": "static/examples/studio-latex-authoring/2.json",
+      "sha256": "81a83c769b67ceaaf236c657286525d179b86e4e3a643c6b0ad1063fab220208"
     }
   ]
 }
