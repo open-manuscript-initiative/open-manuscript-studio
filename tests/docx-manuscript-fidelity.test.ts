@@ -1,3 +1,4 @@
+import { getParentSectionId } from '../src/model/sectionStructure.ts';
 import { buildIdmlExport } from '../src/services/exportIdml.ts';
 import assert from 'node:assert/strict';
 import { MANUSCRIPT_IMPORT_ORIGIN } from '../src/model/manuscriptImportOrigin.ts';
@@ -2375,4 +2376,36 @@ for (const large of [false, true]) {
       assert.deepEqual(fallback.match(/ TOC |First chapter/g), [' TOC ', 'First chapter']);
     }
   });
+}
+
+for (const large of [false, true]) {
+  for (const extra of ['break', 'comment'] as const) {
+    test(`Skipped Word heading levels keep sibling and root ownership on editor projection (${large ? 'monograph' : 'regular'}, ${extra})`, async () => {
+      const heading = (level: number, label: string, marked = false) => {
+        const comment = marked && extra === 'comment';
+        return '<w:p><w:pPr><w:pStyle w:val="Heading' + level + '"/></w:pPr>'
+          + (comment ? '<w:commentRangeStart w:id="1"/>' : '')
+          + '<w:r><w:t>' + label + '</w:t>' + (marked && extra === 'break' ? '<w:br w:type="page"/>' : '') + '</w:r>'
+          + (comment ? '<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>' : '') + '</w:p>';
+      };
+      const body = heading(2, 'First') + heading(3, 'Left') + heading(3, 'Right', true)
+        + heading(2, 'Next', extra === 'break');
+      const file = makeDocx(body, extra === 'comment' ? { entries: [textZipEntry('word/comments.xml',
+        '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="1"><w:p><w:r><w:t>Reviewer</w:t></w:r></w:p></w:comment></w:comments>')] } : {});
+      if (large) Object.defineProperty(file, 'size', { value: 4 * 1024 * 1024 });
+      const { sections, annotations } = await parseDocxForStudio(file);
+      const document = buildContinuousManuscriptDocument(sections);
+      const projected = projectContinuousManuscriptDocument(document, sections);
+      assert.deepEqual(sections.map(s => s.title), ['First', 'Left', 'Right', 'Next']);
+      assert.deepEqual(sections.map(getParentSectionId), [undefined, sections[0]!.id, sections[0]!.id, undefined]);
+      assert.deepEqual(projected.map(getParentSectionId), sections.map(getParentSectionId));
+      assert.deepEqual(projected.map(s => s.id), sections.map(s => s.id));
+      assert.deepEqual(document.content?.filter(n => n.type === 'heading').map(n => n.attrs?.level), [1, 2, 2, 1]);
+      if (extra === 'comment') {
+        assert.equal(annotations.find(a => a.type === 'comment')?.targetBlockId, projected[2]!.blocks[0]!.id);
+      } else {
+        for (const i of [2, 3]) assert.match(projected[i]!.blocks[0]!.content, /"omiBreakType":"page"/);
+      }
+    });
+  }
 }

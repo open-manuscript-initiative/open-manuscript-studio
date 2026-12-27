@@ -447,10 +447,13 @@ export async function parseDocxManuscript(
         parentId,
       );
       if (hasPageBreak || commentImporter.hasActiveRanges || ['commentRangeStart', 'commentRangeEnd', 'commentReference'].some(name => descendantsByLocalName(child, name).length)) {
-        const heading = createSectionHeadingBlock(plainText, headingLevel);
+        // Match materializeSectionHeadingBlocks even when Word skips outline levels.
+        // Keep the original Word level on the stack for comparing later siblings.
+        const level = Math.min(6, headingStack.length + 1);
+        const heading = createSectionHeadingBlock(plainText, level);
         const content = parseParagraphInline(child, relationships, { blockId: heading.id, footnotes, endnotes, bibliographyByTag, annotations, noteIndexFields, citations, citationClusters, warnings, stats });
         if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
-        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel }, content }] });
+        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
         section.blocks.push(heading);
         reviewAnnotations.push(...commentImporter.importParagraph(child, heading.id, importedAt));
       }

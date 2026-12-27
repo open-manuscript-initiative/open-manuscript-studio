@@ -199,10 +199,13 @@ export async function parseDocxMonograph(
         headingStack.at(-1)?.id,
       );
       if (hasPageBreak || reviewParagraph) {
-        const heading = createSectionHeadingBlock(plainText, headingLevel);
+        // Match materializeSectionHeadingBlocks even when Word skips outline levels.
+        // Keep the original Word level on the stack for comparing later siblings.
+        const level = Math.min(6, headingStack.length + 1);
+        const heading = createSectionHeadingBlock(plainText, level);
         const content = parseInline(paragraphXml, heading.id, footnotes, endnotes, annotations, relationships, stats, noteIndexFields);
         if (hasPageBreak) section.title = wordHeadingLabel(content) || plainText;
-        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level: headingLevel }, content }] });
+        heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', attrs: { level }, content }] });
         section.blocks.push(heading);
         if (reviewParagraph) reviewAnnotations.push(...commentImporter.importParagraph(reviewParagraph, heading.id, importedAt));
       }
