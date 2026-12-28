@@ -65,6 +65,9 @@
     "typescript": "^5.9.0"
   },
   "overrides": {
+    "@prisma/config@7.10.1": {
+      "effect": "3.22.6"
+    },
     "deepmerge-ts": "8.0.2",
     "mysql2": "3.25.0"
   }
