@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   getSchema,
@@ -370,7 +371,34 @@ function collectJsonMetrics(value: unknown, metrics: SectionMetrics): void {
   }
 }
 
-function semanticSectionDigest(sections: readonly OmiSection[]): string {
+// ProseMirror serializes empty nodes without a content array and joins adjacent
+// text with identical markup. Only normalize the freshly parsed editor tree.
+// Attributes, marks, visual data and the manuscript itself stay untouched.
+function normalizeEditorChildren(node: JSONContent): void {
+  if (!Array.isArray(node.content)) return;
+  if (node.content.length === 0) {
+    delete node.content;
+    return;
+  }
+  const children: JSONContent[] = [];
+  for (const child of node.content) {
+    if (child && typeof child.type === 'string') normalizeEditorChildren(child);
+    const previous = children.at(-1);
+    if (previous?.type === 'text' && child?.type === 'text'
+      && typeof previous.text === 'string' && typeof child.text === 'string') {
+      const { text: left, ...leftMarkup } = previous;
+      const { text: right, ...rightMarkup } = child;
+      if (isDeepStrictEqual(leftMarkup, rightMarkup)) {
+        previous.text = left + right;
+        continue;
+      }
+    }
+    children.push(child);
+  }
+  node.content = children;
+}
+
+export function semanticSectionDigest(sections: readonly OmiSection[]): string {
   const hash = createHash('sha256');
   for (const section of sections) {
     updateCanonical(hash, {
@@ -384,6 +412,9 @@ function semanticSectionDigest(sections: readonly OmiSection[]): string {
         content = JSON.parse(block.content) as unknown;
       } catch {
         // Legacy plain text remains a string in the semantic digest.
+      }
+      if (content && typeof content === 'object' && 'type' in content && content.type === 'doc') {
+        normalizeEditorChildren(content as JSONContent);
       }
       updateCanonical(hash, {
         id: block.id,
