@@ -23,3 +23,31 @@ titkot beállítani. Az azonnali indításhoz opcionálisan megadható a Stúdi�
 `OMI_SPEC_DISPATCH_TOKEN` titka, kizárólag az OMI tár Actions írási jogával.
 Ezt csak a főág sikeres ellenőrzését követő értesítés használja.
 Az ütemezett ellenőrzés akkor is lefut, ha az értesítés kimaradt.
+
+## Helyi rekordok és hozzáférés
+
+A két kibővített csomag a tár gyökeréből, Node.js 24 alatt futtatható.
+
+```sh
+npm ci
+npm ci --prefix server --ignore-scripts
+npm run i18n:po:compile
+npm run i18n:returned:generate
+node scripts/run-omi-spec-observation.mjs bibliographic-lookup omi-spec-220-local-records
+node scripts/run-omi-spec-observation.mjs studio-api-transport omi-spec-310-authorization
+```
+
+Az **OMI-SPEC-220** próbái a DOI-egyezés, az azonos helyi azonosító és a
+hasonló cím eltérő kezelését vizsgálják. A mentett kézirat újranyitásakor
+az idézések célpontját, oldalszámát és a forráshivatkozásokat is ellenőrzik.
+Az importnál a kihagyott rekordok száma figyelhető meg. Az azonosítóállítások
+egyenkénti elutasítását és a teljes veszteségjelentést ez nem igazolja.
+
+Az **OMI-SPEC-310** próbái a kliens mellett a közös szerkesztés üzenetkezelő
+végpontjait és a kapcsolódási jegyek jogosultságvizsgálatát is lefedik.
+A helyi HTTP-szerver mesterséges munkameneteket és memóriabeli adattárat
+használ. A próbákból nem következik az éles hitelesítés, az adatbázis-műveletek
+atomi végrehajtása vagy az összes API-végpont megfelelősége.
+
+A futtató a pontos fájllistát és az eredményeket a
+`.generated/spec-observations/` könyvtárba írja.

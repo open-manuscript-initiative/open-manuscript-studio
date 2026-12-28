@@ -78,9 +78,9 @@ jobs:
       - name: 'OMI-SPEC-210 | citation-model'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.runner_check.outcome == 'success' }}
         run: node scripts/run-omi-spec-observation.mjs citation-model
-      - name: 'OMI-SPEC-220 | bibliographic-lookup'
+      - name: 'OMI-SPEC-220 | bibliographic-lookup,omi-spec-220-local-records'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.runner_check.outcome == 'success' }}
-        run: node scripts/run-omi-spec-observation.mjs bibliographic-lookup
+        run: node scripts/run-omi-spec-observation.mjs bibliographic-lookup omi-spec-220-local-records
       - name: 'OMI-SPEC-221 | reference-manager-integrations'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.runner_check.outcome == 'success' }}
         run: node scripts/run-omi-spec-observation.mjs reference-manager-integrations
@@ -96,9 +96,11 @@ jobs:
       - name: 'OMI-SPEC-300 | studio-module-framework'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.runner_check.outcome == 'success' }}
         run: node scripts/run-omi-spec-observation.mjs studio-module-framework
-      - name: 'OMI-SPEC-310 | studio-api-transport'
+      - name: 'OMI-SPEC-310 | studio-api-transport,omi-spec-310-authorization'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.runner_check.outcome == 'success' }}
-        run: node scripts/run-omi-spec-observation.mjs studio-api-transport
+        run: |
+          npm ci --prefix server --ignore-scripts --no-audit --no-fund
+          node scripts/run-omi-spec-observation.mjs studio-api-transport omi-spec-310-authorization
       - name: 'OMI-SPEC-311 | pdf-compute-provider'
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.runner_check.outcome == 'success' }}
         run: node scripts/run-omi-spec-observation.mjs pdf-compute-provider
