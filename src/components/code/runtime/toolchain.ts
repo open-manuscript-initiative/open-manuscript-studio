@@ -11,7 +11,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
+export type Pairing = { workspaceTools?: boolean; latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -34,7 +34,7 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, imageId, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
+  const { version, imageId, workspaceTools, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
   if (!valid(latex) || version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
@@ -45,7 +45,7 @@ export async function connectTools(key: string, signal: AbortSignal): Promise<Pa
       !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, imageId, ...(latexMeasurements === true && { latexMeasurements }), ...(latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, imageId, ...(workspaceTools === true && { workspaceTools }), ...(latexMeasurements === true && { latexMeasurements }), ...(latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 // All results must belong to the image admitted by the source-free probe.
@@ -298,4 +298,43 @@ export async function measureLatex(pairing: Pairing, engine: string, project: { 
   const { renderedSamples } = await import('../../../services/latexRenderedText');
   const samples = await renderedSamples(result.pdf, measure, sites.length, signal);
   return { ...result, observations: readMeasurements(sites, samples) };
+}
+
+export type WorkspaceRequest = { action: 'terminal'; command: string; packages: boolean }
+  | { action: 'task'; task: string } | { action: 'packages' } | { action: 'debug'; line: number; steps: number };
+
+export async function workspaceTools(tools: Toolchain, job: WorkspaceRequest, signal: AbortSignal) {
+  const files = sources(tools.files);
+  if (!tools.pairing.workspaceTools || !files) throw Error('Workspace unavailable');
+  const reply = await pairedRequest(tools.pairing, { ...job, language: tools.files[0]!.language, files }, signal);
+  if (reply.status === 'timeout' || reply.status === 'unavailable') return { status: reply.status, output: '' };
+  const result = decodeResult(reply);
+  if (!result) throw Error('Invalid workspace result');
+  return result;
+}
+
+export type ProjectDiagnostic = { index: number; received: boolean; truncated: boolean;
+  findings: { offset: number; line: number; message: string }[] };
+export async function diagnoseTools(tools: Toolchain, signal: AbortSignal): Promise<ProjectDiagnostic[]> {
+  const files = sources(tools.files), language = tools.files[0]?.language;
+  if (!tools.pairing.workspaceTools || !files || !language || !tools.pairing.servers.includes(language))
+    throw Error('Project analysis unavailable');
+  const data = await pairedRequest(tools.pairing, { action: 'diagnose', language, files, position: 0 }, signal);
+  if (data.status !== 'done' || !Array.isArray(data.reports) || data.reports.length > files.length)
+    throw Error('Project analysis unavailable');
+  const seen = new Set<number>();
+  let total = 0;
+  return data.reports.map(report => {
+    const index = report?.index;
+    if (!Number.isSafeInteger(index) || !files[index] || seen.has(index) || typeof report.received !== 'boolean' ||
+        typeof report.truncated !== 'boolean' || !Array.isArray(report.diagnostics) || report.diagnostics.length > 16 ||
+        (total += report.diagnostics.length) > 128 || (!report.received && report.diagnostics.length)) throw Error('Invalid diagnostics');
+    seen.add(index);
+    const findings = report.diagnostics.map((row: { position: { line: number; character: number }; message: string }) => {
+      const offset = lspOffset(files[index]!.source, row?.position);
+      if (offset === undefined || typeof row.message !== 'string' || row.message.length > 512) throw Error('Invalid diagnostic');
+      return { offset, line: row.position.line + 1, message: row.message };
+    });
+    return { index, received: report.received, truncated: report.truncated, findings };
+  });
 }

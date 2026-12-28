@@ -8,6 +8,7 @@ const index = await createIndex(language);
 const connection = createConnection(process.stdin, process.stdout);
 let failed = false;
 let uri;
+const opened = [];
 connection.onInitialize(() => ({
   serverInfo: { name: 'OMI Project LSP' },
   capabilities: {
@@ -19,6 +20,7 @@ connection.onDidOpenTextDocument(({ textDocument }) => {
   if (failed) return;
   try {
     index.open(textDocument);
+    opened.push(textDocument.uri);
     uri ??= textDocument.uri;
   } catch { failed = true; }
 });
@@ -37,4 +39,11 @@ connection.onHover(query(index.hover));
 connection.onDefinition(query(index.definitions));
 connection.onReferences(query(index.references));
 connection.onRenameRequest(query(index.rename));
+connection.onRequest('omi/projectDiagnostics', () => {
+  if (failed) throw Error('Project indexing failed');
+  return opened.map(uri => {
+    const rows = index.diagnostics(uri);
+    return { uri, diagnostics: rows.slice(0, 16), truncated: rows.length >= 16 };
+  });
+});
 connection.listen();

@@ -1,3 +1,4 @@
+import { WorkspaceTools } from './WorkspaceTools';
 import { LatexBuild } from './latex/LatexBuild';
 import { type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { packageLanguages, typePackages } from '../../../scripts/code-tools/project-lsp/packages.mjs';
@@ -112,6 +113,7 @@ export function ToolchainPanel({ latexImages, liveLatex, navigation, tools, file
         </label>)}
       </fieldset>}
       {!valid && <p role="alert">{copy.invalid}</p>}
+      {tools.pairing.workspaceTools && <WorkspaceTools tools={tools} lang={lang} busy={busy || !!current?.pending} go={go} />}
       {tools.pairing.projectServers?.includes(language) && <p>
         <strong>OMI Project LSP</strong>{' · '}
         {!tools.pairing.typeServers?.includes(language) ? copy.updateTypes :

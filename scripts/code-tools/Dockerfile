@@ -13,7 +13,7 @@ RUN dotnet tool install --tool-path /opt/ps PowerShell --version 7.6.11
 FROM julia:1.10-bookworm AS julia
 FROM node:24-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ clangd \
-    openjdk-17-jdk-headless php-cli ruby bash python3 r-base-core lua5.4 libicu72 libgssapi-krb5-2 libssl3 \
+    openjdk-17-jdk-headless php-cli ruby bash python3 python3-debugpy r-base-core lua5.4 libicu72 libgssapi-krb5-2 libssl3 \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global typescript@5.9.3 typescript-language-server@4.3.4 bash-language-server@5.8.1 \
     && npm install --prefix /opt/omi esbuild@0.28.2 react@19.2.8 react-dom@19.2.8
@@ -38,7 +38,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/*
 COPY --from=texlab /usr/local/cargo/bin/texlab /usr/local/bin/texlab
 RUN texlab --version && pdflatex --version && lualatex --version && xelatex --version
-COPY guest.mjs latex.mjs privateArchive.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs servers.json /opt/omi/
+COPY guest.mjs latex.mjs privateArchive.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs workspace-plan.mjs workspace.mjs dap.mjs servers.json /opt/omi/
 RUN node /opt/omi/project-lsp/compiler/build.mjs
 WORKDIR /work
 USER 10001:10001

@@ -1173,3 +1173,35 @@ test('LaTeX measurements require a current guest capability and only accept site
     [{ name: 'x.tex', from: 6, call: '\\result', value: 'OK' }]);
   await assert.rejects(() => measureLatex(pairing, 'pdflatex', files, assets, sites, signal));
 });
+
+test('workspace requests require the new capability and validate selected diagnostic locations', async t => {
+  const { connectTools, workspaceTools, diagnoseTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const signal = new AbortController().signal;
+  const files = [{ name: 'main.py', source: 'x = 1', language: 'python' as const },
+    { name: 'helper.py', source: 'bad(', language: 'python' as const }];
+  let enabled = false, calls = 0, wrongImage = false, wrongIndex = false;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const job = JSON.parse(String(init?.body));
+    if (job.action === 'probe') return Response.json({ version: 1, imageId: toolImage, servers: ['python'],
+      compilers: [], workspaceTools: enabled });
+    calls++;
+    assert.deepEqual(job.files, files.map(({ name, source }) => ({ name, source })));
+    if (job.action === 'diagnose') return Response.json({ imageId: toolImage, status: 'done',
+      reports: [{ index: wrongIndex ? 9 : 1, received: true, truncated: false,
+        diagnostics: [{ position: { line: 0, character: 3 }, message: 'Unexpected syntax' }] }] });
+    return Response.json({ imageId: wrongImage ? 'sha256:' + 'b'.repeat(64) : toolImage, status: 'done', output: '42' });
+  });
+  const old = { pairing: await connectTools('a'.repeat(64), signal), files, lsp: false };
+  await assert.rejects(() => workspaceTools(old, { action: 'terminal', command: 'echo 42', packages: false }, signal));
+  await assert.rejects(() => diagnoseTools(old, signal));
+  assert.equal(calls, 0);
+  enabled = true;
+  const tools = { ...old, pairing: await connectTools('a'.repeat(64), signal) };
+  assert.equal((await workspaceTools(tools, { action: 'terminal', command: 'echo 42', packages: false }, signal)).output, '42');
+  const rows = await diagnoseTools(tools, signal);
+  assert.deepEqual(rows[0]?.findings, [{ offset: 3, line: 1, message: 'Unexpected syntax' }]);
+  wrongIndex = true;
+  await assert.rejects(() => diagnoseTools(tools, signal), /Invalid diagnostics/);
+  wrongImage = true;
+  await assert.rejects(() => workspaceTools(tools, { action: 'packages' }, signal), /identity/);
+});

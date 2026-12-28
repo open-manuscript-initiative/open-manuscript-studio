@@ -130,7 +130,7 @@ export function broker(origin, key, execute = localRunner()) {
       }
       const body = Buffer.concat(chunks);
       const job = JSON.parse(body.toString());
-      if (!['probe', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports'].includes(job?.action)) return reject(400);
+      if (!['probe', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports', 'packages', 'terminal', 'task', 'debug', 'diagnose'].includes(job?.action)) return reject(400);
       if (Array.isArray(job.files) && job.files.some(file => typeof file?.name === 'string' &&
           typeof file.source === 'string' && privateLatexSource(file.name, file.source))) return reject(400);
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(['run', 'observe', 'imports'].includes(job.action) ? 30000 : 45000)]);

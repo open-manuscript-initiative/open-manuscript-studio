@@ -79,7 +79,7 @@ Rebuild the image, restart the bridge and pair again. Select every affected sour
 | R, Lua and SQL | Existing in-browser engines | OMI Project LSP |
 | JavaScript and TypeScript | Existing in-browser engines | typescript-language-server |
 
-Use a source file with an appropriate extension as the entry point. The bridge has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
+Use a source file with an appropriate extension as the entry point. The original Run locally action has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. The optional Isolated workspace adds bounded separate operations described below. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
 
 ## Entry files and selection
 
@@ -324,3 +324,61 @@ Run the optional trusted host regression with Node 24, dependencies installed an
 ```sh
 OMI_NATIVE_LATEX_TESTS=1 node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/latex-native.test.ts
 ```
+
+## Isolated development workspace (first increment)
+
+After rebuilding the image and reconnecting, expand **Local tools → Isolated
+workspace**. The source-free probe advertises `workspaceTools`; older images
+cannot receive these new operations. The existing immutable image binding,
+loopback origin/key check, size limits, no network/host mounts, non-root UID,
+process/memory limits, cancellation and disposable job directory still apply.
+Only selected project buffers are sent; no source is uploaded to an OMI server.
+Only run trusted commands and dependencies: container isolation is not a
+guarantee that arbitrary code is safe.
+
+- **Offline npm packages:** add a root `package.json` with exact numeric
+  versions in `dependencies`. Add each dependency's text sources and
+  `package.json` under `vendor/npm/<name>/<version>/` (scoped names use
+  `vendor/npm/@scope/name/version/`). Select all relevant files. The dependency
+  check resolves transitive pins and blocks missing/mismatched sources,
+  conflicting versions, ranges, unsupported optional/peer dependencies, and
+  native artifacts. Staging copies reviewed sources into the guest's
+  `node_modules`; no registry, archive extraction, install hook, automatic
+  download or permanent host install is supported. Existing OMI type pins are
+  unchanged. This first increment covers source-only npm packages, not every
+  language's package manager.
+- **Command terminal:** enter a shell command, explicitly execute it, and
+  inspect text output or stop the job. It is an offline, one-shot Bash guest
+  (not a stateful PTY or host shell). A new request starts a new container.
+  Check the package staging option to make local npm dependencies available.
+- **Build/run tasks:** select an `omi.tasks.json` buffer, for example:
+
+  ```json
+  {"version":1,"tasks":[{"id":"build","packages":true,"commands":["node main.cjs > answer.txt","cat answer.txt"]}]}
+  ```
+
+  Review the commands and explicitly run a selected task. Commands execute
+  sequentially in one container; the first failure stops the sequence.
+  Changes persist only for that job; build artifacts are not exported or
+  applied to the manuscript. A task may invoke toolchains installed in the
+  image (for example GCC, Node or Python).
+- **Python DAP:** select the entry Python file and its dependencies, choose a
+  line and zero to five step-over operations. The guest speaks DAP over
+  stdio to debugpy and returns bounded stack/locals snapshots at the
+  breakpoint and successive stops. It terminates the debuggee on completion
+  or cancellation. No attach, remote debugging, arbitrary evaluation or
+  interactive persistent debug session is implemented yet.
+- **Project LSP diagnostics:** manually check selected files or explicitly
+  enable refresh after editing (debounced). Closing the workspace or changing
+  the file selection revokes automatic refresh; edits abort stale requests.
+  The OMI project LSP reports syntax and supported semantic findings for all
+  opened matching buffers; external servers' asynchronous push diagnostics
+  are collected with a deadline. Unsupported files, missing notifications and
+  truncated findings remain marked partial rather than clean. Each refresh
+  uses a fresh snapshot in a disposable guest, not a persistent LSP process.
+
+The real container regression suite covers staged packages, sequential tasks,
+disposable terminal state, a debugpy breakpoint and step, and sibling
+diagnostics. Local unit tests exercise the broker, task and dependency
+validation, failure handling and the optional real debugpy fixture. The
+browser tests exercise capability negotiation and explicit opt-in.
