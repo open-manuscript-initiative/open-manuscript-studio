@@ -1,7 +1,7 @@
 # Temporary recovery branch only. Do not merge this workflow into main.
 # The workflow path and dispatch inputs match main so it can be selected in Actions.
 name: Tauri Builds and Releases
-run-name: Complete v1.0.0 from approved build 52279513922
+run-name: Resume v1.0.0 from verified build 52279513922
 
 on:
   workflow_dispatch:
@@ -120,7 +120,6 @@ jobs:
           const repository = 'open-manuscript-initiative/open-manuscript-studio';
           const sha = '43a6f6363984c995edee4d226112ac8c0cc394f7';
           const build = 52279513922;
-          const publication = 52292269137;
           const token = process.env.GITHUB_TOKEN;
           assert.equal(process.env.GITHUB_REPOSITORY, repository);
           assert.ok(token);
@@ -132,28 +131,57 @@ jobs:
             assert.equal(response.status, 200, path + ' unavailable');
             return response.json();
           }
-          const prior = await get('actions/runs/' + publication);
-          assert.equal(prior.id, publication);
-          assert.equal(prior.path, '.github/workflows/tauri-desktop.yml');
-          assert.equal(prior.head_repository.full_name, repository);
-          assert.equal(prior.head_sha, sha);
-          assert.equal(prior.head_branch, 'main');
-          assert.equal(prior.event, 'workflow_dispatch');
-          assert.equal(prior.status, 'completed');
-          assert.equal(prior.conclusion, 'failure');
-          assert.equal(prior.run_attempt, 2);
-          const { jobs, total_count } = await get('actions/runs/' + publication + '/jobs?per_page=100');
-          assert.equal(jobs.length, total_count);
-          assert.equal(jobs.filter(j => j.conclusion === 'failure').length, 1);
-          const publish = jobs.find(j => j.id === 161719791284);
-          assert.equal(publish.name, 'Publish immutable downloadable builds');
-          assert.equal(publish.conclusion, 'failure');
-          assert.ok(jobs.some(j => j.name === 'Select build-only or requested publication' && j.conclusion === 'success'));
-          assert.deepEqual(publish.steps.filter(s => s.conclusion === 'failure').map(s => s.name),
-            ['Create immutable GitHub Release']);
-          for (const name of ['Verify selected prior candidate build', 'Download build artifacts',
-                              'Prepare stable download filenames', 'Resolve immutable release target']) {
-            assert.ok(publish.steps.some(step => step.name === name && step.conclusion === 'success'), name);
+          async function loadRunFiles(id, kind) {
+            const page = await get('actions/runs/' + id + '/' + kind + '?per_page=100');
+            assert.ok(Array.isArray(page[kind]));
+            assert.equal(page[kind].length, page.total_count, 'Incomplete ' + kind + ' for ' + id);
+            return page[kind];
+          }
+
+          // Only these two recorded attempts may be classified as publication-only.
+          // #2894 failed creating the release. #2895 tried to assess #2894 as a build.
+          const resolveTarget = 'Resolve immutable release target';
+          const createRelease = 'Create immutable GitHub Release';
+          const publications = [
+            { id: 52292269137, number: 2894, attempt: 2, job: 161719791284, failed: createRelease },
+            { id: 52297959278, number: 2895, attempt: 1, job: 161737590613, failed: resolveTarget },
+          ];
+          async function verifyPublicationOnly(entry) {
+            const { id, number, attempt, job, failed } = entry;
+            const [run, jobs, artifacts] = await Promise.all([
+              get('actions/runs/' + id), loadRunFiles(id, 'jobs'), loadRunFiles(id, 'artifacts'),
+            ]);
+            assert.equal(run.id, id);
+            assert.equal(run.run_number, number);
+            assert.equal(run.run_attempt, attempt);
+            assert.equal(run.path, '.github/workflows/tauri-desktop.yml');
+            assert.equal(run.head_repository.full_name, repository);
+            assert.equal(run.head_sha, sha);
+            assert.equal(run.head_branch, 'main');
+            assert.equal(run.event, 'workflow_dispatch');
+            assert.equal(run.status, 'completed');
+            assert.equal(run.conclusion, 'failure');
+            assert.equal(artifacts.length, 0, 'Unexpected build archives in #' + number);
+            assert.equal(jobs.length, 5);
+            assert.ok(jobs.every(j => j.run_id === id && j.run_attempt === attempt &&
+              j.head_sha === sha && j.status === 'completed'));
+            assert.ok(jobs.some(j => j.name === 'Select build-only or requested publication' && j.conclusion === 'success'));
+            for (const prefix of ['Desktop (', 'Android universal APK', 'Interrupted working-file Save (']) {
+              assert.ok(jobs.some(j => j.name.startsWith(prefix) && j.conclusion === 'skipped'),
+                'Unexpected build job in #' + number);
+            }
+            const publish = jobs.find(j => j.id === job);
+            assert.equal(publish?.name, 'Publish immutable downloadable builds');
+            assert.equal(publish.conclusion, 'failure');
+            assert.deepEqual(publish.steps.filter(s => s.conclusion === 'failure').map(s => s.name), [failed]);
+            const outcome = name => publish.steps.find(s => s.name === name)?.conclusion;
+            for (const name of ['Verify selected prior candidate build', 'Download build artifacts',
+                                'Prepare stable download filenames']) {
+              assert.equal(outcome(name), 'success', name);
+            }
+            assert.equal(outcome(resolveTarget), failed === resolveTarget ? 'failure' : 'success');
+            assert.equal(outcome(createRelease), failed === createRelease ? 'failure' : 'skipped');
+            console.log('Verified publication-only attempt #' + number + ' with no builds or archives.');
           }
           // Read from the event so the private evidence never appears in the command or its environment.
           const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'));
@@ -176,11 +204,35 @@ jobs:
             'da9fd6ede1d0e2fa6f90802e484d7c8b625c2717c8a1658bff0044052642d01f');
           validateRcEvidence(evidence, sha, expected);
           await verifyBuild(build, sha);
-          // Resume only the verified publish-only operation above. Every other main run
-          // remains eligible, including failed, newer, or incomplete candidate builds.
-          const workflows = await collectRcWorkflowEvidence(repository, sha, token, { publishingRunId: publication });
+          // The stock collector pairs jobs/archives with the latest run, which can
+          // be a publication request. Rebind all three together, never just the ID.
+          const workflows = await collectRcWorkflowEvidence(repository, sha, token);
+          const native = workflows['tauri-desktop.yml'];
+          const runs = native.runs.filter(r => r.head_sha === sha && r.head_branch === 'main'
+            && ['push', 'workflow_dispatch'].includes(r.event));
+          for (const entry of publications) {
+            const listed = runs.find(r => r.id === entry.id);
+            assert.ok(listed && listed.run_attempt === entry.attempt && listed.conclusion === 'failure',
+              'Unexpected publication history for #' + entry.number);
+            await verifyPublicationOnly(entry);
+          }
+          const builds = runs.filter(r => !publications.some(entry => entry.id === r.id));
+          assert.deepEqual(builds.map(r => r.id), [build], 'The main build history changed. Review it before publishing.');
+          assert.equal(builds[0].event, 'push');
+          assert.equal(builds[0].run_attempt, 1);
+          const [jobs, artifacts] = await Promise.all([loadRunFiles(build, 'jobs'), loadRunFiles(build, 'artifacts')]);
+          assert.ok(jobs.every(j => j.run_id === build && j.run_attempt === 1 && j.head_sha === sha));
+          assert.ok(artifacts.every(a => a.workflow_run?.id === build && a.workflow_run.head_sha === sha));
+          workflows['tauri-desktop.yml'] = { runs: builds, jobs, artifacts };
           const report = assessRcEvidence({ repository, sha, workflows });
-          assert.equal(report.status, 'ready-for-manual-review');
+          if (report.status !== 'ready-for-manual-review') {
+            for (const failure of report.failures) {
+              const id = report.workflows.find(r => r.workflow === failure.workflow)?.runId;
+              console.error(failure.workflow, id, failure.code, failure.detail);
+            }
+            throw Error('E02 verification failed. No release was created.');
+          }
+          console.log('E02 checks passed for build ' + build, report.counts);
           assert.equal(report.workflows.find(r => r.workflow === 'tauri-desktop.yml').runId, build);
           for (const item of evidence.workflows) {
             assert.ok(report.workflows.some(r => '.github/workflows/' + r.workflow === item.path && r.runId === item.runId));
