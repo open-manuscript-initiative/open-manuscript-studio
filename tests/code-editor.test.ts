@@ -3871,3 +3871,84 @@ test('GitHub historical file lookup traverses immutable trees and rejects symlin
   await assert.rejects(() => api.readRevision(listing, file, sha('c')));
   assert.equal(urls.length, 7);
 });
+
+import { apiDocumentation, apiFile, documentationFile, evidenceFile, linkStatus, readDocumentation, releaseSnapshot, releaseZip, reviewLink, sourceOffset, testDocumentation, testSnapshot } from '../src/components/code/documentation.ts';
+const docUnit = (name: string, language: SourceUnit['language'], source: string): SourceUnit => ({ id: name, name, language, source });
+const docFixture = () => [
+  docUnit('README.md', 'markdown', '# Add\n```javascript omi-test\nconsole.log(2 + 3)\n```\n```omi-output\n5\n```\n'),
+  docUnit('add.ts', 'typescript', 'export function add(a: number, b: number) { return a + b; }'),
+  docUnit('test.js', 'javascript', 'console.log(5)'),
+  docUnit('unit.test.json', 'json', '[{"name":"add","entry":"test.js","expected":"5"}]'),
+];
+const docManifest = (files: SourceUnit[]) => reviewLink(files, readDocumentation(files), { doc: 'README.md', source: 'add.ts', symbol: JSON.stringify(['function','add']) });
+
+test('versioned documentation links track declaration and both reviewed texts, not offsets', () => {
+  const files = docFixture();
+  const manifest = docManifest(files);
+  const link = manifest.links[0]!;
+  assert.equal(linkStatus(files, link), 'current');
+  assert.equal(sourceOffset(files[1]!, link.symbol), files[1]!.source.indexOf('add'));
+  const saved = [...files, docUnit(documentationFile, 'json', JSON.stringify(manifest))];
+  assert.deepEqual(readDocumentation(saved), manifest);
+  assert.equal(linkStatus([{ ...files[0]!, source: '# updated' }, ...files.slice(1)], link), 'changed');
+  assert.equal(linkStatus([files[0]!, { ...files[1]!, source: 'export function different() {}' }, ...files.slice(2)], link), 'ambiguous');
+  assert.equal(linkStatus([files[0]!, ...files.slice(2)], link), 'missing');
+  assert.equal(linkStatus([...files, { ...files[1]!, name: 'ADD.ts' }], link), 'missing');
+  assert.throws(() => readDocumentation([...saved, docUnit('OMI.documentation.json', 'json', '{}')]));
+  assert.throws(() => reviewLink(files, manifest, { doc:'README.md', source:'add.ts', symbol:'invented' }));
+});
+
+test('API declaration index is deterministic, syntax-based and fails on partial files', () => {
+  const files = docFixture();
+  const api = apiDocumentation(files);
+  assert.match(api, /add \(line 1\)/);
+  assert.match(api, /SHA-256: [a-f0-9]{64}/);
+  assert.equal(api, apiDocumentation([...files].reverse()));
+  assert.notEqual(api, apiDocumentation(files.map(f => f.name === 'add.ts' ? { ...f, source: f.source + '\nexport class More {}' } : f)));
+  assert.throws(() => apiDocumentation([docUnit('bad.ts', 'typescript', 'function broken(')]));
+  assert.doesNotMatch(apiDocumentation([docUnit('comment.ts','typescript','// function ghost() {}\nconst word = "class Ghost {}";')]), /ghost \(line/);
+});
+
+test('only marked documentation examples execute and expected output is compared', async () => {
+  const files = docFixture();
+  files[0]!.source += '\n````markdown\n```javascript omi-test\nthrow Error("not executed")\n```\n````\n```js\nthrow Error("not executed")\n```\n';
+  const executions: string[] = [];
+  const evidence = await testDocumentation(files, new AbortController().signal, async project => {
+    executions.push(project[0]!.source);
+    return { status: 'done', output: '5\n' };
+  });
+  assert.equal(executions.length, 2);
+  assert.ok(executions.every(source => !source.includes('not executed')));
+  assert.deepEqual(evidence.rows.map(row => row.status), ['pass', 'pass']);
+  assert.equal(evidence.digest, testSnapshot(files).digest);
+  const fail = await testDocumentation(files, new AbortController().signal, async () => ({ status: 'done', output: 'bad' }));
+  assert.deepEqual(fail.rows.map(row => row.status), ['mismatch', 'mismatch']);
+  await assert.rejects(testDocumentation([docUnit('bad.md','markdown','```python omi-test\nprint(1)\n```')], new AbortController().signal, async () => {
+    throw Error('Must not execute');
+  }), /Missing example expected output/);
+  const cancel = new AbortController();
+  cancel.abort();
+  await assert.rejects(testDocumentation(files,cancel.signal,async () => { throw Error('Must not execute'); }), { name: 'AbortError' });
+});
+
+test('coordinated release requires exact reviewed docs and current successful tests and contains matching bytes', async () => {
+  const files = docFixture();
+  const manifest = docManifest(files);
+  files.push(docUnit(documentationFile, 'json', JSON.stringify(manifest)), docUnit(apiFile, 'markdown', apiDocumentation(files)));
+  const evidence = await testDocumentation(files,new AbortController().signal,async () => ({ status:'done',output:'5' }));
+  const entries = releaseSnapshot(files, manifest, '1.2.3', evidence);
+  const decoder = new TextDecoder();
+  const descriptor = JSON.parse(decoder.decode(entries.find(e => e.name === 'omi-release.json')!.bytes));
+  assert.equal(descriptor.version, '1.2.3');
+  assert.equal(descriptor.snapshot, evidence.digest);
+  assert.ok(entries.some(e => e.name === evidenceFile));
+  assert.ok(entries.some(e => e.name === 'README.md'));
+  assert.ok(entries.some(e => e.name === 'add.ts'));
+  assert.equal(new DataView(releaseZip(entries).buffer).getUint32(0,true),0x04034b50);
+  assert.throws(() => releaseSnapshot(files,manifest,'../invalid',evidence));
+  assert.throws(() => releaseSnapshot(files.map(f => f.name === 'test.js' ? {...f,source:'console.log(7)'} : f),manifest,'1.2.3',evidence));
+  assert.throws(() => releaseSnapshot(files.map(f => f.name === apiFile ? {...f,source:'old'} : f),manifest,'1.2.3',evidence));
+  assert.throws(() => releaseSnapshot(files,manifest,'1.2.3',{...evidence,rows:[]}));
+  assert.throws(() => releaseSnapshot(files,manifest,'1.2.3',{...evidence,rows:evidence.rows.map(r => ({...r,status:'failed'}))}));
+  assert.throws(() => testSnapshot([...files,docUnit('private.omi.tex','latex','private')]));
+});

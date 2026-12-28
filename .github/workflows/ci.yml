@@ -425,6 +425,10 @@ jobs:
       - run: npm run i18n:po:compile
       - run: npx playwright install chromium
 
+      - name: Verify coordinated development documentation release without retries
+        if: matrix.suite == 'editor'
+        run: npx playwright test e2e/code-editor.spec.ts --grep 'development documentation links' --project=desktop-chromium --workers=1 --retries=0
+
       - name: Verify native OJS/OMP SVG JATS transfer and PNG fallback
         if: matrix.suite == 'provenance'
         run: npm run test:jats-svg-transfer:e2e -- --workers=1 --retries=0

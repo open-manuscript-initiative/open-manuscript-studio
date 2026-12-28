@@ -490,3 +490,65 @@ rendering is supported. The container and kernel are disposable.
 The pure notebook input contract runs before image build; the Docker
 regression checks a real Python Jupyter kernel with state shared across
 cells, no execution of Markdown, and the extension task dispatch.
+
+### Living development documentation
+
+In a local editable Project, open **Development documentation** from the Project
+sources toolbar. Markdown source files and the versioned
+`omi.documentation.json` manifest live in the same OMI Project and use the
+same source editor, undo history, native .omi persistence and reviewed GitHub
+source exchange. Keep the manifest and Markdown with the corresponding source
+files. The GitHub interface still commits one selected repository folder at a
+time; the private whole-project backup and local release archive cover a whole
+project. Nothing uploads or releases automatically.
+
+- Create or import Markdown. Link it to an entire source module or an unambiguous
+  parsed declaration (Python, JS/TS/JSX/TSX). Links use paths and qualified
+  declaration names rather than transient line numbers. Open either endpoint
+  from the link list. Both reviewed text hashes are stored. Any change to either
+  file requires explicit re-review; a renamed/missing file or ambiguous
+  declaration is not silently rebound.
+- Generate `omi-api.md` on demand. It is an index of parsed declarations with
+  source lines, first-line signatures and per-file digests, not a complete
+  language-specific API documentation engine or public-export analysis. The
+  old and proposed generated file are shown before replacement. Partial parses
+  fail closed.
+- Explicitly run ordinary `.test.json` cases and executable Markdown
+  examples. A top-level fenced block labelled `javascript omi-test`,
+  `typescript omi-test`, `python omi-test`, `lua omi-test`,
+  `sql omi-test` or `r omi-test` must be immediately followed by an
+  `omi-output` fence (blank lines allowed). Ordinary code fences, nested
+  blocks and HTML comments are not executed. The virtual entry is beside the
+  Markdown file and can import the project modules. Each example uses a fresh
+  bounded local worker. The existing project limits apply; at most 32 Markdown
+  examples in addition to the existing test-suite limit.
+
+      ```javascript omi-test
+      console.log(6 * 7)
+      ```
+      ```omi-output
+      42
+      ```
+
+- The exact test-input snapshot includes Markdown and source files, excluding
+  generated documentation metadata, the API index, report and release
+  descriptor. Results can be persisted as `omi-test-report.md` after review
+  or inserted as a semantic table with its snapshot digest in the manuscript.
+  These are historical local evidence, not signed attestations or live tests.
+  A new session must rerun tests before release. Project/owner changes abort a
+  pending run; saved Markdown is never executed on import.
+- Prepare a versioned local release candidate containing source and
+  documentation, current test evidence and `omi-release.json` with SHA-256
+  hashes of each packaged file. Requires at least one current reviewed link,
+  all defined tests/examples passing on the exact current snapshot, and a fresh
+  generated API index if one exists. Review the file list and confirm before
+  downloading the ZIP. Private LaTeX recovery sources, duplicate or unsafe paths
+  and path collisions are rejected. The archive is not a compiled installer,
+  Git tag, published GitHub release or OJS/OMP publication; publishing remains
+  an explicit subsequent action. The existing native GitHub workflow can
+  review Markdown and manifest changes together within one folder.
+
+Current scope: Markdown documents stored as semantic project source blocks, not
+arbitrary rich-text paragraph bindings; local editable projects only. No
+automatic rewriting of prose, unrestricted extensions, remote test execution,
+or automatic code/document synchronization to external repositories.

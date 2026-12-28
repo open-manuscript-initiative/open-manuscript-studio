@@ -1010,3 +1010,36 @@ test('workspace controls fit one file row and stack tools above the code at 320p
   await dialog.getByRole('button', { name: 'Close tool panel' }).click();
   await expect(dialog.locator('.cm-content')).toBeInViewport();
 });
+
+test('development documentation links, tests and a reviewed coordinated release in a local project', async ({ page }) => {
+  await page.getByRole('button', { name: /^New project/ }).click();
+  const form = page.locator('.omi-project-form');
+  await form.getByLabel('Project name').fill('Documented development');
+  await form.getByLabel('First code block').selectOption('javascript');
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  const toolbar = page.getByRole('group', { name: 'Project sources' });
+  const panel = page.getByRole('dialog', { name: 'Development documentation' });
+  await toolbar.getByRole('button', { name: 'Development documentation' }).click();
+  await panel.getByText('New Markdown file', { exact: true }).click();
+  await panel.getByLabel('Documentation text').fill('# Verified example\n```javascript omi-test\nconsole.log(42)\n```\n```omi-output\n42\n```\n');
+  await panel.getByRole('button', { name: 'Create Markdown file' }).click();
+  await panel.getByRole('button', { name: 'Review and save link', exact: true }).click();
+  await expect(panel.getByText('Reviewed', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Run project tests and documentation examples' }).click();
+  await expect(panel.locator('pre').filter({ hasText: ': pass' })).toBeVisible({ timeout: 30_000 });
+  await panel.getByRole('button', { name: 'Insert test evidence into manuscript' }).click();
+  await panel.getByLabel('Release version').fill('1.2.3');
+  await panel.getByRole('button', { name: 'Prepare coordinated release' }).click();
+  const downloadButton = panel.getByRole('button', { name: 'Download source + documentation ZIP' });
+  await expect(downloadButton).toBeDisabled();
+  await panel.getByLabel(/I reviewed all listed release contents/).check();
+  const download = page.waitForEvent('download');
+  await downloadButton.click();
+  const artifact = await download;
+  expect(artifact.suggestedFilename()).toBe('project-1.2.3.zip');
+  await panel.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('.omi-visual-block--table td textarea').last()).toHaveValue('pass');
+  await toolbar.getByRole('button', { name: 'Development documentation' }).click();
+  await expect(panel.getByText('Reviewed', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Prepare coordinated release' })).toBeDisabled();
+});

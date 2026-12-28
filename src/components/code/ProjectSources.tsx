@@ -8,6 +8,7 @@ import { useFormattingStore } from '../../editor/useFormattingEditor';
 import { projectPage, projectPageCopy, projectPageSize } from './projectPage';
 import './ProjectSources.css';
 
+const DocumentationPanel = lazy(() => import('./DocumentationPanel'));
 const ProjectGitHub = lazy(() => import('./ProjectGitHub'));
 
 export function ProjectSources({ editor, locale, open, check, append }: {
@@ -15,6 +16,7 @@ export function ProjectSources({ editor, locale, open, check, append }: {
 }) {
   const copy = projectCopy(locale);
   const [github, setGithub] = useState(false);
+  const [documentation, setDocumentation] = useState(false);
   const [selected, select] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
@@ -65,6 +67,8 @@ export function ProjectSources({ editor, locale, open, check, append }: {
     </>}
     <button type="button" onClick={() => launch(true)}><Plus size={16} aria-hidden />{copy.add}</button>
     <button type="button" onClick={() => setGithub(true)}><GitBranch size={16} aria-hidden />GitHub</button>
+    <button type="button" onClick={() => setDocumentation(true)}>{locale.startsWith('hu') ? 'Fejlesztési dokumentáció' : locale.startsWith('de') ? 'Entwicklungsdokumentation' : 'Development documentation'}</button>
+    {documentation && <Suspense fallback={null}><DocumentationPanel editor={editor} locale={locale} activeName={active?.name} open={open} close={() => setDocumentation(false)} /></Suspense>}
     {github && <Suspense fallback={null}><ProjectGitHub editor={editor} locale={locale} close={() => setGithub(false)} /></Suspense>}
   </div>;
 }

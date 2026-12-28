@@ -1231,3 +1231,22 @@ test('remote workspace pairing requires explicit matching SSH transport and disa
   transport = undefined;
   await assert.rejects(() => connectTools('a'.repeat(64), signal, 'ssh-tunnel'), /transport mismatch/);
 });
+
+import { testDocumentation, reviewLink, readDocumentation, documentationFile, releaseSnapshot } from '../src/components/code/documentation.ts';
+import type { SourceUnit } from '../src/editor/codeDocument.ts';
+
+test('documented code examples run in the real isolated guest against project modules and certify the same release snapshot', async () => {
+  const files: SourceUnit[] = [
+    { id: 'a', name: 'add.js', language: 'javascript', source: 'export function add(a, b) { return a + b; }' },
+    { id: 'b', name: 'README.md', language: 'markdown', source: '# Add\n```javascript omi-test\nimport { add } from "./add.js";\nconsole.log(add(20, 22));\n```\n```omi-output\n42\n```\n<!--\n```javascript omi-test\nthrow Error("hidden comment");\n```\n-->\n' },
+  ];
+  const manifest = reviewLink(files, readDocumentation(files), { doc: 'README.md', source: 'add.js', symbol: '["function","add"]' });
+  files.push({ id: 'c', name: documentationFile, language: 'json', source: JSON.stringify(manifest) });
+  const module = await load('quickjs');
+  const evidence = await testDocumentation(files, new AbortController().signal, project => {
+    assert.equal(project[0]!.language, 'javascript');
+    return execute({ language: 'javascript', source: project[0]!.source, project, module });
+  });
+  assert.deepEqual(evidence.rows.map(row => row.status), ['pass']);
+  assert.ok(releaseSnapshot(files, manifest, '1.2.3', evidence).some(entry => entry.name === 'omi-release.json'));
+});
