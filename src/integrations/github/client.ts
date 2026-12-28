@@ -1,6 +1,7 @@
 import { privateLatexSource } from '../../../scripts/code-tools/privateArchive.mjs';
 import { assembled, reconcile, type Answers, type MergeFile } from './threeWay';
 import { readBoundedResponseBlob } from '../../services/boundedResponseBlob';
+import { sha256HexSync } from '../../model/stateDigest';
 import { codeLimit, languages } from '../../model/codeFiles';
 
 export const batchLimit = 8 * 1024 * 1024;
@@ -53,6 +54,7 @@ export type RemoteFile = { name: string; sha: string; size: number; executable: 
 export type Listing = { repo: Repository; branch: string; folder: string; head: string; refId: string;
   files: RemoteFile[]; folders: string[]; blocked: string[]; newFolder: boolean };
 
+export type CoordinatedDraft = { repo: Repository; tag: string; commit: string; id: number; version: string };
 export type BranchPlan = { listing: Listing; incoming: string; head: string; refId: string; ancestor: string;
   tree: string; files: MergeFile[] };
 
@@ -477,5 +479,138 @@ export function github(token: string, signal: AbortSignal) {
     requireValue(result.ref === 'refs/heads/' + branch && record(result.object).sha === commit.sha, 'unknown');
     return commit.sha;
   }
-  return { repository, list, read, history, readRevision, lineHistory, branchDistance, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, authenticated: !!token };
+  // The release tree contains only the reviewed snapshot. No default branch,
+  // working branch, existing tag or pre-existing release is ever overwritten.
+  type ReleaseEntry = { name: string; bytes: Uint8Array };
+  const draftHandles = new WeakSet<CoordinatedDraft>();
+  const releaseBody = 'Source and documentation are in the same immutable snapshot. See omi-release.json for the file SHA-256 manifest and omi-test-report.md for local test evidence.';
+  function releaseVersion(version: string) {
+    requireValue(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(version) && version.length <= 64);
+    return 'omi-v' + version;
+  }
+  async function releaseRepository(repo: Repository) {
+    const info = record(await request('/repos/' + parseRepo(repo.name)));
+    requireValue(info.id === repo.id && info.private === repo.private && typeof info.full_name === 'string' &&
+      info.full_name.toLowerCase() === repo.name.toLowerCase(), 'changed');
+  }
+  async function releaseTag(repo: Repository, tag: string) {
+    try {
+      const row = record(await request('/repos/' + parseRepo(repo.name) + '/git/ref/tags/' + encodeURIComponent(tag)));
+      const object = record(row.object);
+      requireValue(row.ref === 'refs/tags/' + tag && object.type === 'commit' && oid(object.sha), 'changed');
+      return object.sha;
+    } catch (error) {
+      if (error instanceof GitHubError && error.code === 'missing') return undefined;
+      throw error;
+    }
+  }
+  function validateRelease(entries: ReleaseEntry[], version: string, repo: Repository) {
+    requireValue(entries.length >= 2 && entries.length <= 260 && entries.reduce((sum,e)=>sum+e.bytes.length,0) <= batchLimit, 'limit');
+    const paths = new Set<string>();
+    const decoded = entries.map(({name,bytes}) => {
+      const segments = name.split('/');
+      const key = name.normalize('NFC').toLowerCase();
+      requireValue(segments.length <= 9 && segments.every(safePart) && sourceFile(segments.at(-1)!) && !paths.has(key) &&
+        bytes.length <= codeLimit, 'invalid');
+      paths.add(key);
+      let content: string;
+      try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw new GitHubError('binary'); }
+      requireValue(!content.includes('\0') && !privateLatexSource(name,content), 'denied');
+      return { name, bytes, content };
+    });
+    for (const path of paths) {
+      const segments = path.split('/');
+      for (let i=1;i<segments.length;i++) requireValue(!paths.has(segments.slice(0,i).join('/')));
+    }
+    const manifest = decoded.find(e=>e.name==='omi-release.json');
+    requireValue(manifest);
+    let descriptor: Json;
+    try { descriptor = record(JSON.parse(manifest.content)); } catch { throw new GitHubError('invalid'); }
+    requireValue(descriptor.version===version && descriptor.format==='omi-development-release/1' &&
+      typeof descriptor.snapshot==='string' && /^[a-f0-9]{64}$/.test(descriptor.snapshot) && Array.isArray(descriptor.files) &&
+      descriptor.files.length===decoded.length-1);
+    const expected = new Map(decoded.filter(e=>e!==manifest).map(e=>[e.name,sha256HexSync(e.bytes)]));
+    for (const item of descriptor.files) {
+      const row = record(item);
+      requireValue(typeof row.path==='string' && expected.has(row.path) && expected.get(row.path)===row.sha256);
+      expected.delete(row.path);
+    }
+    requireValue(!expected.size && (repo.private || !paths.has('omi-manuscript-paragraphs.json')), 'denied');
+    return decoded;
+  }
+  async function blobOid(bytes: Uint8Array) {
+    const prefix = new TextEncoder().encode('blob ' + bytes.length + '\0');
+    const joined = new Uint8Array(prefix.length + bytes.length);
+    joined.set(prefix); joined.set(bytes,prefix.length);
+    const result = await crypto.subtle.digest('SHA-1',joined);
+    return [...new Uint8Array(result)].map(value=>value.toString(16).padStart(2,'0')).join('');
+  }
+  async function prepareCoordinatedRelease(repo: Repository, version: string, entries: ReleaseEntry[], check: () => void): Promise<CoordinatedDraft> {
+    requireValue(token,'denied');
+    const tag = releaseVersion(version);
+    const decoded = validateRelease(entries,version,repo);
+    await releaseRepository(repo);
+    requireValue(!await releaseTag(repo,tag),'changed');
+    const prefix = '/repos/' + parseRepo(repo.name);
+    const expected = new Map(await Promise.all(decoded.map(async e=>[e.name,await blobOid(e.bytes)] as const)));
+    check();
+    const tree = record(await request(prefix+'/git/trees', 8*1024*1024, JSON.stringify({
+      tree: decoded.map(e=>({path:e.name,mode:'100644',type:'blob',content:e.content})),
+    })));
+    requireValue(oid(tree.sha),'unknown');
+    const readback = record(await request(prefix+'/git/trees/'+tree.sha+'?recursive=1',8*1024*1024));
+    requireValue(readback.sha===tree.sha && readback.truncated===false && Array.isArray(readback.tree),'unknown');
+    const directories = new Set(decoded.flatMap(e=>e.name.split('/').slice(0,-1).map((_,i)=>e.name.split('/').slice(0,i+1).join('/'))));
+    for (const item of readback.tree) {
+      const entry = record(item);
+      if (entry.type==='tree' && entry.mode==='040000') { requireValue(typeof entry.path==='string' && directories.delete(entry.path),'unknown'); continue; }
+      requireValue(entry.type==='blob' && entry.mode==='100644' && typeof entry.path==='string' &&
+        expected.has(entry.path) && expected.get(entry.path)===entry.sha,'unknown');
+      expected.delete(entry.path);
+    }
+    requireValue(!expected.size && !directories.size,'unknown');
+    await releaseRepository(repo);
+    check();
+    const commit = record(await request(prefix+'/git/commits',1024*1024,JSON.stringify({
+      message:'OMI coordinated release '+version,tree:tree.sha,parents:[],
+    })));
+    requireValue(oid(commit.sha) && record(commit.tree).sha===tree.sha && Array.isArray(commit.parents) && !commit.parents.length,'unknown');
+    await releaseRepository(repo);
+    requireValue(!await releaseTag(repo,tag),'changed');
+    check();
+    const release = record(await request(prefix+'/releases',1024*1024,JSON.stringify({
+      tag_name:tag,target_commitish:commit.sha,name:'OMI coordinated release '+version,
+      body:releaseBody,
+      draft:true,prerelease:version.includes('-'),
+    })));
+    requireValue(typeof release.id==='number' && Number.isSafeInteger(release.id) && release.id>0 &&
+      release.draft===true && release.tag_name===tag && release.target_commitish===commit.sha,'unknown');
+    const draft: CoordinatedDraft = { repo:{...repo},tag,commit:commit.sha,id:release.id,version };
+    Object.freeze(draft.repo); Object.freeze(draft); draftHandles.add(draft);
+    return draft;
+  }
+  async function publishCoordinatedRelease(draft: CoordinatedDraft, check: () => void) {
+    requireValue(token && draftHandles.has(draft),'denied');
+    const {repo,tag,commit,id,version}=draft;
+    requireValue(tag===releaseVersion(version) && oid(commit));
+    const prefix = '/repos/' + parseRepo(repo.name);
+    await releaseRepository(repo);
+    const remote = record(await request(prefix+'/releases/'+id));
+    requireValue(remote.id===id && remote.draft===true && remote.tag_name===tag && remote.target_commitish===commit && remote.name==='OMI coordinated release '+version && remote.body===releaseBody && Array.isArray(remote.assets) && !remote.assets.length,'changed');
+    const existing = await releaseTag(repo,tag);
+    requireValue(!existing || existing===commit,'changed');
+    check();
+    if (!existing) {
+      const ref = record(await request(prefix+'/git/refs',256*1024,JSON.stringify({ref:'refs/tags/'+tag,sha:commit})));
+      requireValue(ref.ref==='refs/tags/'+tag && record(ref.object).type==='commit' && record(ref.object).sha===commit,'unknown');
+    }
+    await releaseRepository(repo);
+    requireValue(await releaseTag(repo,tag)===commit,'changed');
+    check();
+    const result = record(await request(prefix+'/releases/'+id,1024*1024,JSON.stringify({draft:false,tag_name:tag,target_commitish:commit}),'PATCH'));
+    requireValue(result.id===id && result.draft===false && result.tag_name===tag,'unknown');
+    requireValue(await releaseTag(repo,tag)===commit,'unknown');
+    return 'https://github.com/'+repo.name+'/releases/tag/'+encodeURIComponent(tag);
+  }
+  return { repository, list, read, history, readRevision, lineHistory, branchDistance, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, prepareCoordinatedRelease, publishCoordinatedRelease, authenticated: !!token };
 }

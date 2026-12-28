@@ -13,6 +13,8 @@ import { hasLocalResultsOwner } from './beforePublication';
 import { canRun } from './runtime/protocol';
 import { runLocalSource, type ModuleCache } from './runtime/localRun';
 import { apiDocumentation, apiFile, documentationFile, documentationSources, docSymbols, evidenceFile, evidenceMarkdown, evidenceTable, linkKey, linkStatus, readDocumentation, releaseSnapshot, releaseZip, reviewLink, sourceOffset, testDocumentation, testSnapshot, uniqueFile, type Evidence } from './documentation';
+import { nativeParagraphs, nativeDocumentationFile } from './nativeDocumentation';
+import { RemoteDocumentationRelease } from './RemoteDocumentationRelease';
 import './ProjectGitHub.css';
 
 const labels = {
@@ -48,9 +50,14 @@ export default function DocumentationPanel({ editor, locale, open, close, active
   const [owner] = useState({ id, user, editor });
   const doc = useEditorState({ editor, selector: ({ editor }) => editor.state.doc });
   const files = useMemo(() => projectFiles(doc), [doc]);
+  const paragraphs = useMemo(() => nativeParagraphs(doc), [doc]);
+  const [paragraphId, chooseParagraph] = useState(() => { const pos = editor.state.selection.from; return nativeParagraphs(editor.state.doc).find(row => row.pos < pos && row.pos + (editor.state.doc.nodeAt(row.pos)?.nodeSize ?? 0) > pos)?.id ?? ''; });
+  const [paragraphMode, chooseMode] = useState(false);
+  const paragraph = paragraphs.find(row => row.id === paragraphId) ?? paragraphs[0];
   const manifest = useMemo(() => { try { return readDocumentation(files); } catch { return undefined; } }, [files]);
   const inputs = documentationSources(files);
   const docs = inputs.filter(f => f.language === 'markdown');
+  const nativeCopy = locale.startsWith('hu') ? { mode: 'Natív kéziratbekezdés', choose: 'Bekezdés kiválasztása', open: 'Bekezdés megnyitása', private: 'A kapcsolt bekezdések gazdag szemantikus tartalma is bekerül a csomagba; távolra csak privát tárba küldhető.', lexical: 'Lexikai deklarációk – nem teljes szemantikus feloldás' } : locale.startsWith('de') ? { mode: 'Nativer Manuskriptabsatz', choose: 'Absatz auswählen', open: 'Absatz öffnen', private: 'Verknüpfte Absätze mit semantischen Inhalten sind im Paket enthalten; remote nur in private Repositories.', lexical: 'Lexikalische Deklarationen – keine vollständige semantische Auflösung' } : { mode: 'Native manuscript paragraph', choose: 'Select paragraph', open: 'Open paragraph', private: 'Linked rich semantic paragraphs are included in the package; remote transfer requires a private repository.', lexical: 'Lexical declarations – not full semantic resolution' };
   const [docName, chooseDoc] = useState(activeName ?? '');
   const [sourceName, chooseSource] = useState(activeName ?? '');
   const [symbol, chooseSymbol] = useState('');
@@ -121,6 +128,14 @@ export default function DocumentationPanel({ editor, locale, open, close, active
       if (useFormattingStore.getState().target?.editor === editor && editor.commands.setTextSelection(current.pos + 1 + offset)) open();
     });
   }
+  function navigateParagraph(id: string) {
+    action(() => {
+      const target = nativeParagraphs(editor.state.doc).find(row => row.id === id);
+      if (!target) throw Error('Missing paragraph');
+      dialog.current?.close(); close(); editor.view.focus();
+      editor.chain().setTextSelection(target.pos + 1).scrollIntoView().run();
+    });
+  }
   function propose(name: string, text: string) {
     setReviewed(false);
     setPreview({ doc, name, text, existing: uniqueFile(files, name)?.source });
@@ -136,15 +151,15 @@ export default function DocumentationPanel({ editor, locale, open, close, active
         const entry = project[0]!;
         if (!canRun(entry.language)) return Promise.resolve({ status: 'unavailable' });
         return runLocalSource(entry.language, entry.source, signal, cache, undefined, project);
-      });
+      }, paragraphs);
       check();
       if (!active.signal.aborted) setEvidence(result);
     } catch { if (!active.signal.aborted) { setFailed(true); setMessage(copy.error); } }
     finally { if (controller.current === active) { controller.current = null; setBusy(false); } }
   }
   const freshEvidence = useMemo(() => {
-    try { return evidence && testSnapshot(files).digest === evidence.digest ? evidence : undefined; } catch { return undefined; }
-  }, [files, evidence]);
+    try { return evidence && testSnapshot(files, paragraphs).digest === evidence.digest ? evidence : undefined; } catch { return undefined; }
+  }, [files, evidence, paragraphs]);
   return createPortal(<dialog ref={dialog} className="omi-github" onCancel={event => { event.preventDefault(); close(); }} aria-label={copy.title}>
     <header><strong>{copy.title}</strong><button type="button" onClick={close}>{copy.close}</button></header>
     <fieldset disabled={busy || !local}>
@@ -158,29 +173,32 @@ export default function DocumentationPanel({ editor, locale, open, close, active
           save(newName, newText, 'markdown');
         })}>{copy.create}</button>
       </details>
-      {!docs.length && <p>{copy.noDocs}</p>}
+      <label><input type="checkbox" checked={paragraphMode} onChange={event => { chooseMode(event.target.checked); chooseSymbol(''); }} />{nativeCopy.mode}</label>
+      {!paragraphMode && !docs.length && <p>{copy.noDocs}</p>}
+      {paragraphMode && <p>{nativeCopy.private}</p>}
       {!manifest && <p role="alert">{copy.error}</p>}
-      {manifest && targetDoc && source && <>
-        <label>{copy.doc}<select value={targetDoc.name} onChange={event => { chooseDoc(event.target.value); chooseSymbol(''); }}>
-          {docs.map(f => <option key={f.id}>{f.name}</option>)}</select></label>
+      {manifest && (paragraphMode ? paragraph : targetDoc) && source && <>
+        {paragraphMode ? <label>{nativeCopy.choose}<select value={paragraph?.id} onChange={event => chooseParagraph(event.target.value)}>{paragraphs.map(row => <option key={row.id} value={row.id}>{row.text.slice(0,120) || row.id}</option>)}</select></label> : targetDoc && <label>{copy.doc}<select value={targetDoc.name} onChange={event => { chooseDoc(event.target.value); chooseSymbol(''); }}>
+          {docs.map(f => <option key={f.id}>{f.name}</option>)}</select></label>}
         <label>{copy.source}<select value={source.name} onChange={event => { chooseSource(event.target.value); chooseSymbol(''); }}>
           {sources.map(f => <option key={f.id}>{f.name}</option>)}</select></label>
         <label>{copy.symbol}<select value={symbol} onChange={event => chooseSymbol(event.target.value)}>
           <option value="">{copy.module}</option>{!symbols.partial && uniqueSymbols.map(row =>
             <option key={row.key} value={row.key}>{row.name} · {row.line}</option>)}</select></label>
         {symbols.partial && <p>{copy.partial}</p>}
-        <details><summary>{copy.preview}</summary><p>{targetDoc.name}</p><pre>{targetDoc.source.slice(0, 16384)}</pre><p>{source.name}</p><pre>{source.source.slice(0, 16384)}</pre></details>
-        <div className="row"><button type="button" onClick={() => navigate(targetDoc)}>{copy.open} · {targetDoc.name}</button>
+        {'coverage' in symbols && symbols.coverage === 'lexical' && <p>{nativeCopy.lexical}</p>}
+        <details><summary>{copy.preview}</summary><p>{paragraphMode ? paragraph?.id : targetDoc?.name}</p><pre>{paragraphMode ? paragraph?.content : targetDoc?.source.slice(0, 16384)}</pre><p>{source.name}</p><pre>{source.source.slice(0, 16384)}</pre></details>
+        <div className="row"><button type="button" onClick={() => paragraphMode ? paragraph && navigateParagraph(paragraph.id) : targetDoc && navigate(targetDoc)}>{paragraphMode ? nativeCopy.open : copy.open + ' · ' + targetDoc?.name}</button>
           <button type="button" onClick={() => navigate(source, symbol)}>{copy.open} · {source.name}</button>
-          <button type="button" onClick={() => action(() => saveManifest(reviewLink(files, manifest, { doc: targetDoc.name, source: source.name, symbol })))}>{copy.link}</button></div>
+          <button type="button" onClick={() => action(() => saveManifest(reviewLink(files, manifest, { doc: paragraphMode ? paragraph!.id : targetDoc!.name, source: source.name, symbol, ...(paragraphMode ? { kind: 'paragraph' as const } : {}) }, paragraphs)))}>{copy.link}</button></div>
       </>}
       <section><strong>{copy.links}</strong>
         {manifest?.links.map(link => {
-          const status = linkStatus(files, link), left = uniqueFile(files, link.doc), right = uniqueFile(files, link.source);
-          return <div key={linkKey(link)} className="github-conflict"><p>{link.doc} ↔ {link.source} {link.symbol} · <strong>{copy[status]}</strong></p>
-            <div className="row"><button type="button" disabled={!left} onClick={() => left && navigate(left)}>{copy.open} · {copy.doc}</button>
+          const status = linkStatus(files, link, paragraphs), native = link.kind === 'paragraph' ? paragraphs.find(row => row.id === link.doc) : undefined, left = link.kind === 'paragraph' ? undefined : uniqueFile(files, link.doc), right = uniqueFile(files, link.source);
+          return <div key={linkKey(link)} className="github-conflict"><p>{native ? native.text.slice(0,120) || native.id : link.doc} ↔ {link.source} {link.symbol} · <strong>{copy[status]}</strong></p>
+            <div className="row"><button type="button" disabled={!left && !native} onClick={() => native ? navigateParagraph(native.id) : left && navigate(left)}>{native ? nativeCopy.open : copy.open + ' · ' + copy.doc}</button>
               <button type="button" disabled={!right || status === 'ambiguous'} onClick={() => right && navigate(right, link.symbol)}>{copy.open} · {copy.source}</button>
-              <button type="button" disabled={status === 'missing' || status === 'ambiguous'} onClick={() => action(() => saveManifest(reviewLink(files, manifest, link)))}>{copy.link}</button>
+              <button type="button" disabled={status === 'missing' || status === 'ambiguous'} onClick={() => action(() => saveManifest(reviewLink(files, manifest, link, paragraphs)))}>{copy.link}</button>
               <button type="button" onClick={() => action(() => saveManifest({ version: 1, links: manifest.links.filter(row => linkKey(row) !== linkKey(link)) }))}>{copy.remove}</button></div>
           </div>;
         })}
@@ -205,15 +223,16 @@ export default function DocumentationPanel({ editor, locale, open, close, active
       <section><p>{copy.releaseHint}</p><label>{copy.version}<input value={version} onChange={event => { setVersion(event.target.value); setRelease(undefined); approve(false); }} /></label>
         <button type="button" disabled={!freshEvidence || !manifest} onClick={() => action(() => {
           if (!freshEvidence || !manifest) return;
-          setRelease({ doc, version, entries: releaseSnapshot(files, manifest, version, freshEvidence) }); approve(false);
+          setRelease({ doc, version, entries: releaseSnapshot(files, manifest, version, freshEvidence, paragraphs) }); approve(false);
         })}>{copy.release}</button>
-        {release && <><pre>{release.entries.map(entry => entry.name + ' · ' + entry.bytes.length + ' B').join('\n')}</pre>
+        {release && <>{release.entries.some(entry => entry.name === nativeDocumentationFile) && <details><summary>{nativeCopy.private}</summary><pre>{new TextDecoder().decode(release.entries.find(entry => entry.name === nativeDocumentationFile)!.bytes)}</pre></details>}<pre>{release.entries.map(entry => entry.name + ' · ' + entry.bytes.length + ' B').join('\n')}</pre>
           <label><input type="checkbox" checked={approved} onChange={event => approve(event.target.checked)} />{copy.approval}</label>
           <button type="button" disabled={!approved} onClick={async () => {
             try { check(release.doc); await saveExportBlob(new Blob([new Uint8Array(releaseZip(release.entries))], { type: 'application/zip' }),
               'project-' + release.version + '.zip', () => check(release.doc)); }
             catch { setFailed(true); setMessage(copy.error); }
-          }}>{copy.download}</button></>}
+          }}>{copy.download}</button>
+          <RemoteDocumentationRelease locale={locale} entries={release.entries} version={release.version} approved={approved} check={() => check(release.doc)} /></>}
       </section>
     </fieldset>
     {busy && <button type="button" onClick={() => controller.current?.abort()}>{copy.cancel}</button>}

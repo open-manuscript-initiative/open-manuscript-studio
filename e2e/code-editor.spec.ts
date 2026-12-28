@@ -1015,6 +1015,7 @@ test('development documentation links, tests and a reviewed coordinated release 
   await page.getByRole('button', { name: /^New project/ }).click();
   const form = page.locator('.omi-project-form');
   await form.getByLabel('Project name').fill('Documented development');
+  await form.getByLabel('Initial notes').fill('Native algorithm description');
   await form.getByLabel('First code block').selectOption('javascript');
   await form.getByRole('button', { name: 'Create', exact: true }).click();
   const toolbar = page.getByRole('group', { name: 'Project sources' });
@@ -1025,6 +1026,10 @@ test('development documentation links, tests and a reviewed coordinated release 
   await panel.getByRole('button', { name: 'Create Markdown file' }).click();
   await panel.getByRole('button', { name: 'Review and save link', exact: true }).click();
   await expect(panel.getByText('Reviewed', { exact: true })).toBeVisible();
+  await panel.getByLabel('Native manuscript paragraph', { exact: true }).check();
+  await panel.getByLabel('Select paragraph').selectOption({ label: 'Native algorithm description' });
+  await panel.getByRole('button', { name: 'Review and save link', exact: true }).click();
+  await expect(panel.getByText('Reviewed', { exact: true })).toHaveCount(2);
   await panel.getByRole('button', { name: 'Run project tests and documentation examples' }).click();
   await expect(panel.locator('pre').filter({ hasText: ': pass' })).toBeVisible({ timeout: 30_000 });
   await panel.getByRole('button', { name: 'Insert test evidence into manuscript' }).click();
@@ -1033,6 +1038,21 @@ test('development documentation links, tests and a reviewed coordinated release 
   const downloadButton = panel.getByRole('button', { name: 'Download source + documentation ZIP' });
   await expect(downloadButton).toBeDisabled();
   await panel.getByLabel(/I reviewed all listed release contents/).check();
+  // A native paragraph package may never be sent into a public repo.
+  await page.route('https://api.github.com/**', async route => {
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(route.request().method()).toBe('GET');
+    const path = new URL(route.request().url()).pathname;
+    const json = path.endsWith('/branches') ? [{ name: 'main' }] : { id: 8, full_name: 'team/code', default_branch: 'main', private: false };
+    return route.fulfill({ json, headers });
+  });
+  const remote = panel.getByRole('button', { name: 'Create release draft' });
+  await panel.getByLabel('Existing GitHub repository').fill('team/code');
+  await panel.getByLabel('Access token (this session only)').fill('example_access_token');
+  await panel.getByRole('button', { name: 'Verify target' }).click();
+  await panel.getByLabel('I approve all listed file contents for this remote repository.').check();
+  await expect(remote).toBeDisabled();
   const download = page.waitForEvent('download');
   await downloadButton.click();
   const artifact = await download;
@@ -1040,6 +1060,6 @@ test('development documentation links, tests and a reviewed coordinated release 
   await panel.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('.omi-visual-block--table td textarea').last()).toHaveValue('pass');
   await toolbar.getByRole('button', { name: 'Development documentation' }).click();
-  await expect(panel.getByText('Reviewed', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Reviewed', { exact: true })).toHaveCount(2);
   await expect(panel.getByRole('button', { name: 'Prepare coordinated release' })).toBeDisabled();
 });

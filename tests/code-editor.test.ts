@@ -3952,3 +3952,168 @@ test('coordinated release requires exact reviewed docs and current successful te
   assert.throws(() => releaseSnapshot(files,manifest,'1.2.3',{...evidence,rows:evidence.rows.map(r => ({...r,status:'failed'}))}));
   assert.throws(() => testSnapshot([...files,docUnit('private.omi.tex','latex','private')]));
 });
+
+import { nativeParagraphs, nativeDocumentationFile } from '../src/components/code/nativeDocumentation.ts';
+import { analyzeApi } from '../src/components/code/apiSymbols.ts';
+import { createHash } from 'node:crypto';
+
+test('native manuscript links survive movement, invalidate rich content edits, and bind release evidence', async () => {
+  const richSchema = new Schema({ nodes: {
+    doc:{content:'block+'}, paragraph:{group:'block',content:'inline*',attrs:{omiBlockId:{default:null}}},
+    text:{group:'inline'},
+  }, marks:{ strong:{} } });
+  const first = richSchema.node('paragraph',{omiBlockId:'p1'},richSchema.text('Algorithm notes'));
+  const other = richSchema.node('paragraph',{omiBlockId:'p2'},richSchema.text('Unrelated'));
+  const native = nativeParagraphs(richSchema.node('doc',null,[first,other]));
+  const files = docFixture();
+  const manifest = reviewLink(files,readDocumentation(files),{kind:'paragraph',doc:'p1',source:'add.ts',symbol:'["function","add"]'},native);
+  files.push(docUnit(documentationFile,'json',JSON.stringify(manifest)));
+  assert.deepEqual(readDocumentation(files),manifest);
+  assert.equal(linkStatus(files,manifest.links[0]!,native),'current');
+  const reordered = nativeParagraphs(richSchema.node('doc',null,[other,first]));
+  assert.equal(linkStatus(files,manifest.links[0]!,reordered),'current');
+  assert.equal(testSnapshot(files,native).digest,testSnapshot(files,reordered).digest);
+  const formatted = richSchema.node('paragraph',{omiBlockId:'p1'},richSchema.text('Algorithm notes',[richSchema.mark('strong')]));
+  const changed = nativeParagraphs(richSchema.node('doc',null,[formatted,other]));
+  assert.equal(linkStatus(files,manifest.links[0]!,changed),'changed');
+  assert.notEqual(testSnapshot(files,native).digest,testSnapshot(files,changed).digest);
+  const duplicate = nativeParagraphs(richSchema.node('doc',null,[first,first]));
+  assert.equal(linkStatus(files,manifest.links[0]!,duplicate),'missing');
+  assert.throws(()=>testSnapshot(files,duplicate));
+  const evidence = await testDocumentation(files,new AbortController().signal,async()=>({status:'done',output:'5'}),native);
+  const entries = releaseSnapshot(files,manifest,'2.1.0',evidence,native);
+  const bundle = JSON.parse(new TextDecoder().decode(entries.find(e=>e.name===nativeDocumentationFile)!.bytes));
+  assert.deepEqual(bundle.paragraphs.map((p:{id:string})=>p.id),['p1']);
+  assert.equal(bundle.paragraphs[0].text,'Algorithm notes');
+  assert.equal(bundle.paragraphs[0].sha256,native[0]!.digest);
+  assert.throws(()=>releaseSnapshot(files,manifest,'2.1.0',evidence,changed));
+});
+
+test('API documentation covers every declared Studio editor mode and classifies lexical coverage', () => {
+  const fixtures: Record<string,[string,string]> = {
+    python:['def add(x: int) -> int:\n    """Add docs."""\n    return x','add'],
+    javascript:['/** Add docs */\nexport function add(x) { return x; }','add'],
+    typescript:['export interface Shape { size: number; }\nexport function add(x:number):number {return x;}','add'],
+    jsx:['export function Add(){return <div/>}','Add'],tsx:['export function Add(): JSX.Element{return <div/>}','Add'],
+    c:['int add(int x) {return x;}','add'],cpp:['struct Foo {int get() {return 1;}};','Foo.get'],
+    java:['public class Foo { public int add(int x) {return x;} }','Foo.add'],go:['package foo\nfunc Add(x int) int {return x}','Add'],
+    rust:['pub fn add(x:i32)->i32 {x}','add'],php:['<?php function add(int $x):int{return $x;}','add'],
+    csharp:['public class Foo { public int Add(int x) { return x; } }','Add'],
+    r:['add <- function(x) x+1','add'],julia:['function add(x)\n x+1\nend','add'],lua:['function add(x) return x end','add'],
+    ruby:['def add(x)\n x\nend','add'],shell:['add() { echo hi; }','add'],powershell:['function Add { param($x) };','Add'],
+    sql:['CREATE TABLE sample (id int);','sample'],latex:['\\newcommand{\\test}[1]{#1}','\\test'],css:['.foo { color: red; }','.foo'],
+    html:['<div id="foo"></div>','div'],xml:['<root><item/></root>','root.item'],json:['{"name":"foo"}','"name"'],yaml:['name: foo','name'],
+    markdown:['# heading','# heading'],text:['plain',''],
+  };
+  assert.deepEqual(Object.keys(fixtures).sort(),[...codeLanguages].sort());
+  const files = codeLanguages.map(language=>{
+    const [source,name] = fixtures[language]!;
+    const file = docUnit('example.'+languages[language][0],language,source);
+    const result = analyzeApi(file);
+    assert.equal(result.partial,false,language);
+    if(name) assert.ok(result.entries.some(entry=>entry.name===name),language);
+    else assert.equal(result.entries.length,0);
+    return file;
+  });
+  assert.equal(analyzeApi(files.find(f=>f.language==='r')!).coverage,'lexical');
+  assert.equal(analyzeApi(files.find(f=>f.language==='python')!).entries[0]?.documentation,'Add docs.');
+  const js = analyzeApi(files.find(f=>f.language==='javascript')!).entries[0]!;
+  assert.match(js.signature,/export function add/);
+  assert.equal(js.documentation,'Add docs');
+  assert.equal(js.parameters,'(x)');
+  const ts=analyzeApi(files.find(f=>f.language==='typescript')!).entries.find(e=>e.name==='add')!;
+  assert.equal(ts.parameters,'(x:number)'); assert.equal(ts.result,'number');
+  assert.ok(!analyzeApi(docUnit('demo.rb','ruby','# def ghost()\ntext = "def ghost()"\ndef real(x)\n x\nend')).entries.some(e=>e.name==='ghost'));
+  const api = apiDocumentation(files);
+  for(const file of files.filter(f=>!['text','markdown'].includes(f.language))) assert.ok(api.includes(file.name),file.language);
+  assert.match(api,/Coverage: lexical/);
+  const overloaded=docUnit('overloads.ts','typescript','export function pick(x:string):string;\nexport function pick(x:number):number;');
+  const declarations=analyzeApi(overloaded).entries;
+  assert.equal(declarations.length,2);
+  assert.notEqual(declarations[0]!.key,declarations[1]!.key);
+  assert.equal(sourceOffset(overloaded,declarations[0]!.key),declarations[0]!.offset);
+});
+
+test('remote coordinated release verifies an exact orphan tree, requires a new tag and explicit publication', async t => {
+  const files=docFixture(), manifest=docManifest(files);
+  files.push(docUnit(documentationFile,'json',JSON.stringify(manifest)));
+  const evidence=await testDocumentation(files,new AbortController().signal,async()=>({status:'done',output:'5'}));
+  const entries=releaseSnapshot(files,manifest,'2.1.0',evidence);
+  const repo={...ghRepo,private:false}, tree='a'.repeat(40), commit='b'.repeat(40);
+  const calls:string[]=[];let tag:string|undefined, published=false, corrupt=false;
+  let remoteDraft: Record<string,unknown> | undefined;
+  const response=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
+  const blobHash=(bytes:Uint8Array)=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+  t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{
+    assert.ok(url.startsWith('https://api.github.com/'));
+    assert.equal(init.redirect,'error');
+    const path=new URL(url).pathname.replace('/repos/'+repo.name,'');
+    const method=String(init.method);
+    calls.push(method+' '+path);
+    const data=init.body?JSON.parse(String(init.body)):undefined;
+    if(path==='') return response({id:repo.id,private:repo.private,full_name:repo.name});
+    if(path==='/git/ref/tags/omi-v2.1.0') return tag?response({ref:'refs/tags/omi-v2.1.0',object:{type:'commit',sha:tag}}):response({},404);
+    if(path==='/git/trees' && method==='POST'){
+      assert.ok(!('base_tree' in data)); assert.deepEqual(data.tree.map((row:{path:string})=>row.path),entries.map(e=>e.name));return response({sha:tree});
+    }
+    if(path==='/git/trees/'+tree)return response({sha:tree,truncated:false,tree:entries.map((e,i)=>({path:e.name,mode:'100644',type:'blob',sha:corrupt&&i===0?'c'.repeat(40):blobHash(e.bytes)}))});
+    if(path==='/git/commits'){assert.deepEqual(data.parents,[]);return response({sha:commit,tree:{sha:tree},parents:[]});}
+    if(path==='/releases' && method==='POST'){assert.equal(data.draft,true);assert.equal(data.target_commitish,commit);remoteDraft={...data,id:7,assets:[]};return response(remoteDraft);}
+    if(path==='/releases/7' && method==='GET')return response(remoteDraft);
+    if(path==='/git/refs'){assert.equal(data.ref,'refs/tags/omi-v2.1.0');assert.equal(data.sha,commit);tag=commit;return response({ref:data.ref,object:{type:'commit',sha:commit}});}
+    if(path==='/releases/7'&&method==='PATCH'){assert.equal(tag,commit);assert.equal(data.draft,false);published=true;return response({id:7,draft:false,tag_name:'omi-v2.1.0'});}
+    assert.fail(path);
+  });
+  const api=github('example_12345',new AbortController().signal);
+  corrupt=true;
+  await assert.rejects(api.prepareCoordinatedRelease(repo,'2.1.0',entries,()=>{}),{code:'unknown'});
+  assert.ok(!calls.includes('POST /git/commits'));
+  corrupt=false;
+  const draft=await api.prepareCoordinatedRelease(repo,'2.1.0',entries,()=>{});
+  assert.equal(draft.commit,commit);
+  assert.equal(tag,undefined);assert.equal(published,false);
+  await assert.rejects(api.publishCoordinatedRelease(draft,()=>{throw new GitHubError('stale');}),{code:'stale'});
+  assert.equal(tag,undefined);
+  tag='e'.repeat(40);
+  await assert.rejects(api.publishCoordinatedRelease(draft,()=>{}),{code:'changed'});
+  tag=undefined;
+  const url=await api.publishCoordinatedRelease(draft,()=>{});
+  assert.equal(url,'https://github.com/'+repo.name+'/releases/tag/omi-v2.1.0');
+  assert.ok(published);
+  assert.ok(calls.every(call=>!call.includes('/heads/')));
+});
+
+test('remote release rejects tampered content and public native paragraph export before any request', async t => {
+  const files=docFixture(), native=nativeParagraphs(schema.node('doc',null,[schema.node('paragraph',{omiBlockId:'private-p'},schema.text('Private paragraph'))]));
+  const manifest=reviewLink(files,readDocumentation(files),{kind:'paragraph',doc:'private-p',source:'add.ts',symbol:''},native);
+  files.push(docUnit(documentationFile,'json',JSON.stringify(manifest)));
+  const evidence=await testDocumentation(files,new AbortController().signal,async()=>({status:'done',output:'5'}),native);
+  const entries=releaseSnapshot(files,manifest,'2.1.0',evidence,native);
+  const fetch=t.mock.method(globalThis,'fetch',()=>assert.fail('Must not contact GitHub'));
+  const api=github('example_12345',new AbortController().signal);
+  await assert.rejects(api.prepareCoordinatedRelease({...ghRepo,private:false},'2.1.0',entries,()=>{}),{code:'denied'});
+  await assert.rejects(api.prepareCoordinatedRelease({...ghRepo,private:true},'2.1.0',entries.map((e,i)=>i===0?{...e,bytes:new TextEncoder().encode('changed')}:e),()=>{}),{code:'invalid'});
+  assert.equal(fetch.mock.callCount(),0);
+});
+
+test('native paragraph documentation link and reviewed hash survive the OMI archive round trip', async () => {
+  const block = schema.node('paragraph',{omiBlockId:'native-doc',omiSectionId:'section'},schema.text('Native technical explanation'));
+  const code = schema.node('codeBlock',{omiBlockId:'code',omiSectionId:'section',omiSourceName:'add.ts',language:'typescript',omiHideFromPublication:true},schema.text('export function add(x: number) { return x+1; }'));
+  const doc = schema.node('doc',null,[block,code]);
+  const files = [docUnit('add.ts','typescript',code.textContent)];
+  const manifest = reviewLink(files,readDocumentation(files),{kind:'paragraph',doc:'native-doc',source:'add.ts',symbol:'["function","add"]'},nativeParagraphs(doc));
+  const state = EditorState.create({doc});
+  const inserted = state.apply(codeTransaction(state,{kind:'source',appendId:'links',text:JSON.stringify(manifest),language:'json',sourceName:documentationFile,hideFromPublication:true},undefined,true)!);
+  const manuscript=createTestManuscript();
+  manuscript.sections=projectContinuousManuscriptDocument(inserted.doc.toJSON(),[]);
+  const snapshot=extractManuscriptState(manuscript);
+  const envelope=createInitialVersioningEnvelope(snapshot,{summary:'Native documentation',timestamp:snapshot.updatedAt,completeness:'complete'});
+  const archive=await buildOmiContainer({...snapshot,...envelope});
+  assert.equal(archive.validForExport,true,JSON.stringify(archive.diagnostics));
+  const imported=await inspectOmiContainer(archive.bytes);
+  assert.equal(imported.validForImport,true,JSON.stringify(imported.diagnostics));
+  const restored=schema.nodeFromJSON(buildContinuousManuscriptDocument(imported.manuscript!.sections));
+  assert.equal(nativeParagraphs(restored)[0]?.id,'native-doc');
+  const sources = restored.children.filter(node=>node.type.name==='codeBlock').map(node=>docUnit(node.attrs.omiSourceName,node.attrs.language,node.textContent));
+  assert.equal(linkStatus(sources,readDocumentation(sources).links[0]!,nativeParagraphs(restored)),'current');
+});

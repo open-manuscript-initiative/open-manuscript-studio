@@ -3,12 +3,13 @@ import { sha256HexSync } from '../../model/stateDigest';
 import { validProjectPath, languages, type CodeLanguage } from '../../model/codeFiles';
 import { manuscriptOutput, sourceDigest, type SourceUnit } from '../../editor/codeDocument';
 import { privateLatexSource } from '../../../scripts/code-tools/privateArchive.mjs';
-import { outline, grammars } from './checks/outline';
+import { analyzeApi, type ApiSymbols } from './apiSymbols';
 import { withinBudget } from './checks/project';
 import { readCases, caseFiles, matchesOutput } from './checks/projectCases';
 import type { LocalOutcome } from './runtime/localRun';
 import { canRun, maxOutput, maxSource } from './runtime/protocol';
 import type { OmiTableBlockData } from '../../types/omi';
+import { nativeDocumentationFile, nativeDocumentationBundle, type NativeParagraph } from './nativeDocumentation';
 import { createStoreZip, textZipEntry } from '../../services/simpleZip';
 
 export const documentationFile = 'omi.documentation.json';
@@ -19,7 +20,8 @@ const maxLinks = 256;
 const utf8 = new TextEncoder();
 const hash = (value: string) => sha256HexSync(utf8.encode(value));
 const digest = /^[a-f0-9]{64}$/;
-export type DocLink = { doc: string; source: string; symbol: string; sourceDigest: string; docDigest: string };
+export type DocLink = { doc: string; source: string; symbol: string; sourceDigest: string; docDigest: string; kind?: 'paragraph' };
+export type DocTarget = Pick<DocLink, 'doc'|'source'|'symbol'|'kind'>;
 export type DocManifest = { version: 1; links: DocLink[] };
 export type DocStatus = 'current' | 'changed' | 'missing' | 'ambiguous';
 const normalized = (name: string) => name.normalize('NFC').toLowerCase();
@@ -28,7 +30,7 @@ export function uniqueFile(files: readonly SourceUnit[], path: string) {
   const found = files.filter(file => samePath(file.name, path));
   return found.length === 1 && found[0]!.name === path ? found[0] : undefined;
 }
-function generated(name: string) { return [documentationFile, apiFile, evidenceFile, releaseFile].some(path => samePath(path, name)); }
+function generated(name: string) { return [documentationFile, apiFile, evidenceFile, releaseFile, nativeDocumentationFile].some(path => samePath(path, name)); }
 export function documentationSources(files: SourceUnit[]) {
   return files.filter(file => !generated(file.name));
 }
@@ -46,7 +48,7 @@ export function readDocumentation(files: SourceUnit[]): DocManifest {
   if (!data || data.version !== 1 || Object.keys(data).length !== 2 || !Array.isArray(data.links) || data.links.length > maxLinks) throw Error('Invalid documentation manifest');
   const seen = new Set<string>();
   for (const link of data.links) {
-    if (!link || Object.keys(link).length !== 5 || !safePath(link.doc) || !safePath(link.source) || samePath(link.doc, link.source) ||
+    if (!link || (link.kind === 'paragraph' ? Object.keys(link).length !== 6 || typeof link.doc !== 'string' || !link.doc || link.doc.length > 256 || /[\p{Cc}\p{Cf}]/u.test(link.doc) : link.kind !== undefined || Object.keys(link).length !== 5 || !safePath(link.doc) || samePath(link.doc, link.source)) || !safePath(link.source) ||
         typeof link.symbol !== 'string' || link.symbol.length > 1284 || /[\p{Cc}]/u.test(link.symbol) ||
         typeof link.sourceDigest !== 'string' || !digest.test(link.sourceDigest) ||
         typeof link.docDigest !== 'string' || !digest.test(link.docDigest)) throw Error('Invalid documentation link');
@@ -56,22 +58,12 @@ export function readDocumentation(files: SourceUnit[]): DocManifest {
   }
   return data;
 }
-export const linkKey = (link: Pick<DocLink,'doc'|'source'|'symbol'>) => JSON.stringify([link.doc, link.source, link.symbol]);
-export type DocSymbol = { key: string; name: string; line: number; offset: number; signature: string };
-const symbolCache = new WeakMap<SourceUnit, { source: string; language: string; report: { entries: DocSymbol[]; partial: boolean } }>();
-export function docSymbols(file: SourceUnit): { entries: DocSymbol[]; partial: boolean } {
+export const linkKey = (link: DocTarget) => JSON.stringify([link.kind ?? 'markdown', link.doc, link.source, link.symbol]);
+const symbolCache = new WeakMap<SourceUnit, { source: string; language: string; report: ApiSymbols }>();
+export function docSymbols(file: SourceUnit): ApiSymbols {
   const cached = symbolCache.get(file);
   if (cached?.source === file.source && cached.language === file.language) return cached.report;
-  if (!Object.hasOwn(grammars, file.language) || !safeFile(file)) return { entries: [], partial: true };
-  const result = outline([file]);
-  const entries = (result?.items ?? []).map(item => {
-    const name = [item.owner, file.source.slice(item.from, item.to)].filter(Boolean).join('.');
-    const lineStart = file.source.lastIndexOf('\n', item.from - 1) + 1;
-    const lineEnd = file.source.indexOf('\n', item.to);
-    return { key: JSON.stringify([item.kind, name]), name, line: item.line, offset: item.from,
-      signature: file.source.slice(lineStart, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 400) };
-  });
-  const report = { entries, partial: !result || result.partial };
+  const report: ApiSymbols = safeFile(file) ? analyzeApi(file) : { entries: [], partial: true, coverage: 'document' };
   symbolCache.set(file, { source: file.source, language: file.language, report });
   return report;
 }
@@ -81,18 +73,27 @@ function resolveSymbol(file: SourceUnit, symbol: string) {
   const matches = entries.filter(entry => entry.key === symbol);
   return !partial && matches.length === 1 ? matches[0] : undefined;
 }
-export function linkStatus(files: SourceUnit[], link: DocLink): DocStatus {
-  const doc = uniqueFile(files, link.doc), source = uniqueFile(files, link.source);
-  if (!doc || !source || doc.language !== 'markdown' || !safeFile(doc) || !safeFile(source)) return 'missing';
+function resolveDocumentation(files: SourceUnit[], target: DocTarget, paragraphs: NativeParagraph[]) {
+  if (target.kind === 'paragraph') {
+    const matches = paragraphs.filter(row => row.id === target.doc);
+    return matches.length === 1 ? matches[0]!.digest : undefined;
+  }
+  const doc = uniqueFile(files, target.doc);
+  return doc && doc.language === 'markdown' && safePath(doc.name) && safeFile(doc) ? sourceDigest(doc.language, doc.source) : undefined;
+}
+export function linkStatus(files: SourceUnit[], link: DocLink, paragraphs: NativeParagraph[] = []): DocStatus {
+  const docDigest = resolveDocumentation(files, link, paragraphs), source = uniqueFile(files, link.source);
+  if (!docDigest || !source || !safeFile(source)) return 'missing';
   if (!resolveSymbol(source, link.symbol)) return 'ambiguous';
   return sourceDigest(source.language, source.source) === link.sourceDigest &&
-    sourceDigest(doc.language, doc.source) === link.docDigest ? 'current' : 'changed';
+    docDigest === link.docDigest ? 'current' : 'changed';
 }
-export function reviewLink(files: SourceUnit[], manifest: DocManifest, target: Pick<DocLink,'doc'|'source'|'symbol'>): DocManifest {
-  const doc = uniqueFile(files, target.doc), source = uniqueFile(files, target.source);
-  if (!doc || !source || doc.language !== 'markdown' || !safePath(doc.name) || !safePath(source.name) ||
-      samePath(doc.name, source.name) || !safeFile(doc) || !safeFile(source) || !resolveSymbol(source, target.symbol)) throw Error('Missing or ambiguous target');
-  const link: DocLink = { ...target, sourceDigest: sourceDigest(source.language, source.source), docDigest: sourceDigest(doc.language, doc.source) };
+export function reviewLink(files: SourceUnit[], manifest: DocManifest, target: DocTarget, paragraphs: NativeParagraph[] = []): DocManifest {
+  const docDigest = resolveDocumentation(files, target, paragraphs), source = uniqueFile(files, target.source);
+  if (!docDigest || !source || !safePath(source.name) || (target.kind !== 'paragraph' && samePath(target.doc, source.name)) ||
+      !safeFile(source) || !resolveSymbol(source, target.symbol)) throw Error('Missing or ambiguous target');
+  const link: DocLink = { doc: target.doc, source: target.source, symbol: target.symbol,
+    ...(target.kind === 'paragraph' ? { kind: 'paragraph' } : {}), sourceDigest: sourceDigest(source.language, source.source), docDigest };
   const links = [...manifest.links.filter(row => linkKey(row) !== linkKey(link)), link];
   if (links.length > maxLinks) throw Error('Too many links');
   return { version: 1, links };
@@ -101,24 +102,33 @@ export function sourceOffset(file: SourceUnit, symbol: string) { return resolveS
 
 function literal(text: string) { return text.replace(/[\r\n]/g, ' ').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]!)).replace(/[\\`*_{}[\]#|!]/g, '\\$&'); }
 export function apiDocumentation(files: SourceUnit[]) {
-  const inputs = documentationSources(files).filter(file => Object.hasOwn(grammars, file.language));
+  const inputs = documentationSources(files).filter(file => file.language !== 'markdown' && file.language !== 'text');
   if (!inputs.length || !withinBudget(inputs) || inputs.some(file => !safeFile(file) || !uniqueFile(files, file.name))) throw Error('API generation unavailable');
-  const lines = ['# API declaration index', '', 'Generated from syntax declarations; not a public-export or type-contract guarantee.'];
+  const lines = ['# API declaration index', '', 'Generated from language-specific declarations and documentation comments. Syntax/lexical/document coverage is reported per file; runtime reflection, external dependencies and public-export/type-contract completeness are not guaranteed.'];
   for (const file of inputs.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-    const { entries, partial } = docSymbols(file);
+    const { entries, partial, coverage } = docSymbols(file);
     if (partial) throw Error('Partial declaration index');
-    lines.push('', '## ' + literal(file.name), '', 'SHA-256: ' + sourceDigest(file.language, file.source));
-    for (const row of entries) lines.push('- ' + literal(row.name) + ' (line ' + row.line + '): ' + literal(row.signature));
+    lines.push('', '## ' + literal(file.name), '', 'SHA-256: ' + sourceDigest(file.language, file.source), 'Coverage: ' + coverage);
+    for (const row of entries) {
+      lines.push('- ' + literal(row.name) + ' (line ' + row.line + '): ' + literal(row.signature) + (row.visibility ? ' [' + literal(row.visibility) + ']' : ''));
+      if (row.parameters) lines.push('  - Parameters: ' + literal(row.parameters));
+      if (row.result) lines.push('  - Declared return: ' + literal(row.result));
+      if (row.documentation) lines.push('  - ' + literal(row.documentation));
+      for (const tag of row.tags ?? []) lines.push('  - @' + tag.name + ': ' + literal(tag.text));
+    }
   }
   const text = lines.join('\n') + '\n';
   if (utf8.encode(text).length > 256 * 1024) throw Error('API index too large');
   return text;
 }
-export function testSnapshot(files: SourceUnit[]) {
+export function testSnapshot(files: SourceUnit[], paragraphs: NativeParagraph[] = []) {
   const inputs = documentationSources(files);
   if (!withinBudget(inputs) || inputs.some(file => !safeFile(file) || !uniqueFile(files, file.name))) throw Error('Invalid test snapshot');
   const sorted = [...inputs].sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  return { files: sorted, digest: hash(JSON.stringify(sorted.map(file => [file.name, file.language, sourceDigest(file.language, file.source)]))) };
+  const linked = readDocumentation(files).links.filter(link => link.kind === 'paragraph').map(link => link.doc);
+  const native = linked.length ? nativeDocumentationBundle(paragraphs, linked) : '';
+  const descriptors = sorted.map(file => [file.name, file.language, sourceDigest(file.language, file.source)]);
+  return { files: sorted, native, digest: hash(JSON.stringify(native ? [descriptors, hash(native)] : descriptors)) };
 }
 export type Evidence = { digest: string; rows: { name: string; entry: string; status: string }[] };
 type PlannedTest = { name: string; project: SourceUnit[]; expected: string };
@@ -171,8 +181,8 @@ function planTests(files: SourceUnit[]): PlannedTest[] {
   return tests;
 }
 export async function testDocumentation(files: SourceUnit[], signal: AbortSignal,
-  run: (project: SourceUnit[], signal: AbortSignal) => Promise<LocalOutcome>): Promise<Evidence> {
-  const snapshot = testSnapshot(files);
+  run: (project: SourceUnit[], signal: AbortSignal) => Promise<LocalOutcome>, paragraphs: NativeParagraph[] = []): Promise<Evidence> {
+  const snapshot = testSnapshot(files, paragraphs);
   const tests = planTests(snapshot.files);
   const rows: Evidence['rows'] = [];
   for (const item of tests) {
@@ -192,21 +202,22 @@ export function evidenceTable(evidence: Evidence, labels: readonly [string, stri
   return { kind: 'table', headerRows: 1, caption: labels[3] + ' · SHA-256: ' + evidence.digest,
     cells: [[...labels.slice(0, 3)], ...evidence.rows.map(row => [row.name, row.entry, row.status].map(manuscriptOutput))] };
 }
-export function releaseSnapshot(files: SourceUnit[], manifest: DocManifest, version: string, evidence: Evidence) {
-  if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(version) || version.length > 64 ||
-      !manifest.links.length || manifest.links.some(link => linkStatus(files, link) !== 'current')) throw Error('Release requires reviewed documentation');
-  const snapshot = testSnapshot(files);
+export function releaseSnapshot(files: SourceUnit[], manifest: DocManifest, version: string, evidence: Evidence, paragraphs: NativeParagraph[] = []) {
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(version) || version.length > 64 ||
+      !manifest.links.length || manifest.links.some(link => linkStatus(files, link, paragraphs) !== 'current')) throw Error('Release requires reviewed documentation');
+  const snapshot = testSnapshot(files, paragraphs);
   const tests = planTests(snapshot.files);
   if (evidence.digest !== snapshot.digest || tests.length !== evidence.rows.length || evidence.rows.some((row, i) => row.status !== 'pass' ||
         row.name !== tests[i]!.name || row.entry !== tests[i]!.project[0]!.name)) throw Error('Release requires current successful tests');
   const api = uniqueFile(files, apiFile);
   if (files.some(file => samePath(file.name, apiFile)) && (!api || api.source !== apiDocumentation(files))) throw Error('Stale API documentation');
-  if (files.some(file => samePath(file.name, releaseFile)) || !withinBudget(files) ||
+  if (files.some(file => samePath(file.name, releaseFile) || samePath(file.name, nativeDocumentationFile)) || !withinBudget(files) ||
       files.some(file => !safeFile(file) || !uniqueFile(files, file.name)) ||
       JSON.stringify(readDocumentation(files)) !== JSON.stringify(manifest)) throw Error('Invalid release files');
   // Reject file/directory collisions, including case-folded paths.
   const entries = files.filter(file => !samePath(file.name, evidenceFile)).map(file => textZipEntry(file.name, file.source));
   entries.push(textZipEntry(evidenceFile, evidenceMarkdown(evidence)));
+  if (snapshot.native) entries.push(textZipEntry(nativeDocumentationFile, snapshot.native));
   const paths = new Set([...entries.map(entry => normalized(entry.name)), releaseFile]);
   for (const path of paths) {
     const parts = path.split('/');

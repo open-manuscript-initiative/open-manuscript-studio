@@ -503,14 +503,14 @@ time; the private whole-project backup and local release archive cover a whole
 project. Nothing uploads or releases automatically.
 
 - Create or import Markdown. Link it to an entire source module or an unambiguous
-  parsed declaration (Python, JS/TS/JSX/TSX). Links use paths and qualified
+  declaration (syntax-backed or explicitly lexical, depending on language). Links use paths and qualified
   declaration names rather than transient line numbers. Open either endpoint
   from the link list. Both reviewed text hashes are stored. Any change to either
   file requires explicit re-review; a renamed/missing file or ambiguous
   declaration is not silently rebound.
 - Generate `omi-api.md` on demand. It is an index of parsed declarations with
-  source lines, first-line signatures and per-file digests, not a complete
-  language-specific API documentation engine or public-export analysis. The
+  source locations, signatures, declared parameters/return types, visibility,
+  documentation comments/tags and per-file digests. The
   old and proposed generated file are shown before replacement. Partial parses
   fail closed.
 - Explicitly run ordinary `.test.json` cases and executable Markdown
@@ -548,7 +548,56 @@ project. Nothing uploads or releases automatically.
   an explicit subsequent action. The existing native GitHub workflow can
   review Markdown and manifest changes together within one folder.
 
-Current scope: Markdown documents stored as semantic project source blocks, not
-arbitrary rich-text paragraph bindings; local editable projects only. No
-automatic rewriting of prose, unrestricted extensions, remote test execution,
-or automatic code/document synchronization to external repositories.
+#### Native paragraphs and multilingual API documentation
+
+Choose **Native manuscript paragraph** in the documentation panel to bind a
+top-level, nonempty paragraph to a module or unique declaration. The native
+OMI block ID is the stable endpoint, not its position. Both source and inline
+semantic content hashes are recorded; moving the paragraph does not stale the
+link, but editing its content or marks does. Duplicate/deleted IDs and
+missing/ambiguous declarations are refused instead of rebound. Navigate from
+the link to the native paragraph or code editor. The existing hidden manifest
+is backward-compatible with Markdown-only links. Test snapshots include the
+linked native paragraphs. A release contains their selected rich inline
+content and hashes in `omi-manuscript-paragraphs.json`; this is not a full
+manuscript, note/asset bundle or OMI recovery archive. The remote release path
+requires a private repository if this file is present.
+
+The API analyzer recognizes all current editor modes. Python, JS/TS/JSX/TSX,
+C/C++, Java, Go, Rust and PHP use bundled syntax grammars; C#, Julia, Lua,
+PowerShell, R, Ruby, shell, SQL and LaTeX use token-aware declaration rules.
+HTML/XML/CSS/JSON/YAML are structural indices; Markdown and text are prose
+rather than program APIs. The generated index includes coverage classification,
+source positions, static signatures, explicit parameter/return information,
+visibility where detectable, documentation comments and documentation tags.
+Unresolved runtime-generated symbols, conditional compilation, complex
+macros, dynamic metaprogramming, inherited/external API contracts and lexical
+scope/overload resolution are not asserted complete. A syntax error or
+analysis budget truncation blocks generation; lexical coverage is always
+identified rather than presented as fully semantic. No source is evaluated
+to discover declarations.
+
+#### Coordinated remote GitHub release
+
+After preparing a current local release snapshot and reviewing its contents,
+choose an existing GitHub repository. A session-only personal access token
+with repository Contents write permission is required for the draft and
+publication. The Studio verifies identity and visibility, checks that
+`omi-v<version>` is unused, validates every path and SHA-256 descriptor, then
+creates a standalone root Git commit containing exactly the reviewed files
+(no existing repository content is copied). It reads the recursive tree
+back and verifies every Git blob hash before creating a draft release.
+No branch is created, changed or merged. Existing tags/releases are never
+overwritten. The GitHub-generated source archive for the tag contains that
+exact tree, not a compiled binary or the full branch history.
+
+Publication has a separate explicit confirmation: the Studio revalidates the
+repository, draft and tag, creates the exact lightweight tag if missing,
+and publishes the draft. It verifies the tag after publication. A failed
+or interrupted operation may leave a draft, tag or unattached Git objects;
+inspect the repository before retrying. No automatic retries or cleanup of
+remote objects, no automatic GitHub workflow trigger beyond normal release/tag
+events, and no store/OJS/OMP publication. Public repositories cannot receive
+native paragraph bundles. The remote flow is optional; the local ZIP remains
+available. Local editable projects only; no automatic prose rewriting,
+remote test execution or background synchronization.
