@@ -1,5 +1,6 @@
 import { collectReferencedManuscriptAssetIds, sha256Hex, stripAuthoringAssetPayloads } from '../model/assets';
 import { isValidLinearRevisionHistory } from '../model/versioning';
+import { assertNoInvalidRevisionStateDigests } from '../model/revisionIntegrity';
 import { OMI_MANUSCRIPT_SCHEMA_URI } from '../model/omiFormatConstants';
 import {
   MAX_OMI_IMPORT_BYTES, MAX_OMI_IMPORT_ENTRIES,
@@ -13,7 +14,7 @@ import {
   type OmiContainerDiagnostic,
   type OmiContainerManifest,
 } from './omiContainer';
-import { parsePortableOmiState } from './omiPortableFormat';
+import { parsePortableOmiSnapshot, readLegacySnapshotEnvelope } from './omiPortableFormat';
 import { inspectSvgImage } from './svgImageEditing';
 import type { OmiAsset } from '../types/assets';
 import type {
@@ -149,10 +150,10 @@ export async function inspectOmiContainer(
     'manuscript/document.json',
     diagnostics,
   );
-  let documentState: OmiManuscriptState | undefined;
+  let document: ReturnType<typeof parsePortableOmiSnapshot> | undefined;
   if (portableDocumentState !== undefined) {
     try {
-      documentState = parsePortableOmiState(portableDocumentState);
+      document = parsePortableOmiSnapshot(portableDocumentState);
     } catch (error) {
       diagnostics.push(errorDiagnostic(
         'invalid-manuscript-document',
@@ -176,16 +177,31 @@ export async function inspectOmiContainer(
   summary.verifiedChecksums = verifiedChecksums;
 
   let manuscript: OmiManuscript | undefined;
-  if (documentState && historyEnvelope) {
+  if (document && historyEnvelope) {
+    // History supplies only versioning fields. It must not be able to
+    // overwrite the document being compared with the committed snapshot.
     manuscript = {
-      ...documentState,
-      ...historyEnvelope,
+      ...document.state,
+      omi: document.omi,
+      versioningModelVersion: historyEnvelope.versioningModelVersion,
+      headRevisionId: historyEnvelope.headRevisionId,
+      revisionHistory: historyEnvelope.revisionHistory,
     };
     summary.manuscriptId = manuscript.id;
     summary.title = manuscript.title;
     summary.headRevisionId = manuscript.headRevisionId;
     summary.revisionCount = manuscript.revisionHistory?.revisions?.length ?? 0;
     validateManuscriptEnvelope(manuscript, manifest, diagnostics);
+    // Study imports and restore previews also consume this plan. Verify the
+    // unmodified revision states before any caller can accept a recovered file.
+    if (!diagnostics.some(item => item.severity === 'error')) {
+      try {
+        assertNoInvalidRevisionStateDigests(manuscript);
+      } catch (error) {
+        diagnostics.push(errorDiagnostic('invalid-revision-digest',
+          error instanceof Error ? error.message : 'Revision integrity verification failed.'));
+      }
+    }
   }
 
   const importedAssets = manuscript && manifest
@@ -558,6 +574,7 @@ function validateManuscriptEnvelope(
     }
   } catch {
     diagnostics.push(errorDiagnostic('invalid-revision-history', 'The packaged revision history cannot be validated safely.'));
+    return;
   }
 
   if (manuscript.headRevisionId !== manuscript.revisionHistory.headRevisionId) {
@@ -575,16 +592,27 @@ function validateManuscriptEnvelope(
   const head = manuscript.revisionHistory.revisions.find(
     (revision) => revision.id === manuscript.headRevisionId,
   );
-  if (!head || head.snapshot?.manuscriptId !== manuscript.id) {
+  if (!head || head.snapshot?.manuscriptId !== manuscript.id || !Array.isArray(head.snapshot.state?.sections)) {
     diagnostics.push(errorDiagnostic('head-snapshot-missing', 'The declared head revision does not contain this manuscript snapshot.'));
-  } else if (
-    stableComparableState(head.snapshot.state) !==
-    stableComparableState(stripEnvelope(manuscript))
-  ) {
+    return;
+  }
+
+  // The old JSON -> edit -> package path copied the file envelope into
+  // snapshot.state. Compare a shallow projection only. The original state
+  // must still verify against its original digest, including that envelope.
+  const { omi, ...snapshot } = head.snapshot.state as OmiManuscriptState & { omi?: unknown };
+  if (stableComparableState(snapshot) !== stableComparableState(stripEnvelope(manuscript))) {
     diagnostics.push(errorDiagnostic(
       'document-history-head-mismatch',
       'Portable document.json does not represent the same semantic state as the committed head snapshot.',
     ));
+  } else if (omi !== undefined) {
+    try {
+      manuscript.omi = readLegacySnapshotEnvelope(manuscript, omi);
+    } catch (error) {
+      diagnostics.push(errorDiagnostic('invalid-snapshot-envelope',
+        error instanceof Error ? error.message : 'Invalid legacy snapshot file envelope.'));
+    }
   }
 }
 
@@ -669,6 +697,7 @@ function validatePackagedProfile(
 
 function stripEnvelope(manuscript: OmiManuscript): OmiManuscriptState {
   const {
+    omi: _omi,
     versioningModelVersion: _versioningModelVersion,
     headRevisionId: _headRevisionId,
     revisionHistory: _revisionHistory,

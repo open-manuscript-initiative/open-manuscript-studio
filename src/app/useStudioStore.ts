@@ -1041,6 +1041,8 @@ function restoreCommittedHead(
 
   return {
     ...structuredClone(headRevision.snapshot.state),
+    // Discard edits without reverting the current file's producer metadata.
+    omi: manuscript.omi,
     versioningModelVersion: manuscript.versioningModelVersion,
     headRevisionId: manuscript.headRevisionId,
     revisionHistory: manuscript.revisionHistory,
