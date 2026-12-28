@@ -1,28 +1,26 @@
+# Temporary dispatch branch only. Do not merge this over the normal Android workflow.
+# Keep the registered workflow path and the three input names from main.
 name: Android Release
+run-name: "${{ inputs.publish_to_play && 'Publish to production' || 'Verify only' }} · Studio 1.0.0 (7901) · original build 401"
 
 on:
-  workflow_run:
-    workflows: ['OMI Studio CI/CD']
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       publish_to_play:
-        description: Upload the signed AAB to Google Play after building
+        description: 'I checked Play Publishing overview and approve 7901 for 100% of production, including any pending changes.'
         required: true
         type: boolean
         default: false
       play_track:
-        description: Google Play testing track
+        description: 'Choose production only for the approved release. No testing tracks on this branch.'
         required: true
         type: choice
-        default: internal
+        default: verify_only
         options:
-          - internal
-          - alpha
-          - beta
+          - verify_only
+          - production
       play_review:
-        description: For uploads, explicitly choose automatic (may submit pending changes) or play_console (defer if permitted)
+        description: 'For production, choose automatic to request review, or play_console to defer only where permitted.'
         required: true
         type: choice
         default: choose_if_uploading
@@ -40,16 +38,73 @@ env:
   ANDROID_NDK_VERSION: '27.3.13750724'
 
 jobs:
+  release_7901:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/android-production-7901'
+    permissions:
+      contents: read
+      actions: read
+    # Serialize Play edits with the normal Android Release job on main.
+    concurrency:
+      group: ${{ inputs.publish_to_play && 'android-release-refs/heads/main' || 'verify-play-7901' }}
+      cancel-in-progress: false
+    name: Verify the original AAB and honor the selected release mode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Require this branch and a fresh manual dispatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = open-manuscript-initiative/open-manuscript-studio
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/release/android-production-7901
+          test "$GITHUB_RUN_ATTEMPT" = 1 || { echo 'Start a fresh dispatch after checking Play. Do not retry jobs.'; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/android-production-7901.mjs
+            /scripts/verify_android_assetlinks.py
+            /tests/android-production-7901.test.mjs
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Verify v1.0.0, run 401 and the original signed bundle
+        id: verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/android-production-7901.mjs verify
+
+      - name: Test upload safeguards with simulated Play responses
+        env:
+          STUDIO_TEST_AAB: ${{ runner.temp }}/studio-7901.aab
+        run: node --test tests/android-production-7901.test.mjs
+
+      - name: Verify published Android App Links
+        run: python3 scripts/verify_android_assetlinks.py
+
+      - name: Confirm verification without Play access
+        if: ${{ !inputs.publish_to_play }}
+        run: echo 'Verification only. No Play credentials accessed, no upload or rollout.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Submit only the verified 7901 AAB to Google Play production
+        if: >-
+          success() && inputs.publish_to_play && inputs.play_track == 'production' &&
+          steps.verified.outputs.production == 'true'
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/android-production-7901.mjs publish
+
+  # The normal builder and its signing credentials must stay off this release branch.
   select:
     name: Select a tested Android version
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.path == '.github/workflows/ci.yml' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.head_sha == github.sha)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:
