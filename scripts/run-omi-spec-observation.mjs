@@ -25,8 +25,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const names = process.argv.slice(2);
   if (!names.length || !names.every(name => /^[a-z0-9-]+$/.test(name))) throw new Error('Invalid bounded suite');
   const files = names.map(name => 'tests/' + name + '.test.ts');
+  // Only the isolated server cases substitute storage and session lookup.
+  const flags = names.includes('omi-spec-310-authorization')
+    ? ['--experimental-test-module-mocks', '--experimental-transform-types']
+    : ['--experimental-strip-types'];
   const run = spawnSync(process.execPath, [
-    '--test', '--experimental-strip-types', '--import', './tests/register-ts-extension-loader.mjs',
+    '--test', ...flags, '--import', './tests/register-ts-extension-loader.mjs',
     '--test-reporter=tap', ...files,
   ], { encoding: 'utf8', timeout: 180_000, maxBuffer: 16 * 1024 * 1024 });
   process.stdout.write(run.stdout || '');
