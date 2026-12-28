@@ -1,959 +1,271 @@
+# Temporary recovery branch only. Do not merge this workflow into main.
+# The workflow path and dispatch inputs match main so it can be selected in Actions.
 name: Tauri Builds and Releases
+run-name: Complete v1.0.0 from approved build 52279513922
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional new release tag, e.g. v0.1.0-beta.4. Must match package.json; existing releases are immutable.'
-        required: false
+        description: 'Existing stable tag'
+        default: 'v1.0.0'
+        required: true
         type: string
       release_reviewed_sha:
-        description: 'For 1.0 RC/stable only: exact 40-char reviewed main commit SHA'
-        required: false
+        description: 'Reviewed source commit on main'
+        default: '43a6f6363984c995edee4d226112ac8c0cc394f7'
+        required: true
         type: string
       release_approval:
-        description: 'For 1.0 RC/stable only: enter APPROVE_1_0_RELEASE after final manual Go/No-Go'
-        required: false
+        description: 'Enter APPROVE_1_0_RELEASE to confirm the existing release decision'
+        required: true
         type: string
       candidate_only:
-        description: 'Build/test artifacts without publishing (required first step for 1.0 evidence review)'
-        required: false
+        description: 'Verify only, without publishing'
         default: false
         type: boolean
       release_build_run_id:
-        description: '1.0 only: prior exact-SHA Tauri run whose successful build artifacts were reviewed'
-        required: false
+        description: 'Approved Tauri build run'
+        default: '52279513922'
+        required: true
         type: string
       release_evidence_json:
-        description: '1.0 only: content-free omi-studio-rc-evidence v1 JSON with exact artifact hashes and manual sign-offs'
-        required: false
+        description: 'Paste the original approved 15-gate JSON for 43a6f63'
+        required: true
         type: string
-  pull_request:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/ci.yml'
-      - 'package.json'
-      - 'app-link-site/**'
-      - 'public/android-chrome-512x512.png'
-      - 'public/studio-icon.svg'
-      - 'src-tauri/installer/**'
-      - 'scripts/installer-assets.mjs'
-      - 'src/i18n/platformLocales.ts'
-      - 'src/i18n/uiSetupCopy.ts'
-      - 'tests/installer-language-page.nsi'
-      - 'tests/windows-installer.py'
-      - 'tests/windows-upgrade-wizard-test.py'
-      - 'tests/windows-installed-ui.mjs'
-      - 'tests/windows-studio-page.mjs'
-      - 'tests/windows-studio-page.test.mjs'
-      - 'tests/windows-login-heading.ps1'
-      - 'tests/windows-upgrade.py'
-      - 'tests/windows-upgrade-ui.mjs'
-      - 'tests/research-upgrade.mjs'
-      - 'tests/fixtures/research-upgrade-rc13.json'
-      - 'tests/windows-msi-transition.py'
-      - 'tests/windows-exe-to-msi.py'
-      - 'tests/windows-exe-to-msi-test.py'
-      - 'tests/windows-msi-acl.ps1'
-      - 'tests/windows-msi-template.test.mjs'
-      - 'src/i18n/storage.ts'
-      - 'src/main.tsx'
-      - 'src/languages/languagePreferences.ts'
-      - 'src/services/deviceStorageMode.ts'
-      - 'src/app/lastSessionPersistence.ts'
-      - 'src/app/documentCloseState.ts'
-      - 'src/services/omiPortableFormat.ts'
-      - 'src/i18n/nativeUiPacks.ts'
-      - 'src/components/UiLanguageSetup.*'
-      - 'e2e/ui-language-installation.spec.ts'
-      - 'tests/native-orcid-handoff.test.ts'
-      - 'src-tauri/icons/icon.svg'
-      - 'src-tauri/Cargo.toml'
-      - 'src-tauri/Cargo.lock'
-      - 'src-tauri/src/atomic_manuscript_write.rs'
-      - 'src-tauri/src/atomic_new_copy*.rs'
-      - 'src-tauri/src/native_existing_write*.rs'
-      - 'src-tauri/src/native_manuscript_save.rs'
-      - 'src-tauri/src/native_workstation.rs'
-      - 'src-tauri/src/native_workstation_package.rs'
-      - 'src-tauri/src/native_workstation_catalog.rs'
-      - 'scripts/workstation-package-catalog.mjs'
-      - 'tests/fixtures/native-workstation-package.mjs'
-      - 'scripts/workstation-package-store.mjs'
-      - 'src/services/nativeWorkstation.ts'
-      - 'src/components/PublicationProcessorDialog.tsx'
-      - 'tests/native-safe-save/**'
-      - 'src-tauri/build.rs'
-      - 'src-tauri/src/lib.rs'
-      - 'src-tauri/capabilities/**'
-      - 'src/services/nativeManuscriptWrite.ts'
-      - 'src/services/nativeManuscriptFile.ts'
-      - 'tests/native-file-session.test.ts'
-      - 'src/components/PublicationWorkspaceEntry.tsx'
-      - 'e2e/uws-mobile-workspaces.spec.ts'
-      - 'docs/uws-volume-and-shared-layout-acceptance.md'
-      - 'scripts/check-tauri-glib-risk.mjs'
-      - 'tests/tauri-glib-risk.test.mjs'
-      - 'src-tauri/tauri.conf.json'
-      - 'src-tauri/tauri.android.conf.json'
-      - 'scripts/configure-android-modern-ui.mjs'
-      - 'tests/android-modern-ui.test.mjs'
-      - 'scripts/bundle-macos-dmg.sh'
-      - 'tests/macos-dmg-bundling.test.mjs'
-      - 'scripts/tauri-build-with-download-retry.sh'
-      - 'tests/tauri-download-retry.test.mjs'
-      - 'scripts/download-github-release-asset.mjs'
-      - 'scripts/prepare-native-ci-downloads.mjs'
-      - 'tests/native-ci-downloads.test.mjs'
-      - '.github/workflows/tauri-desktop.yml'
-      - '.github/workflows/promote-current-release.yml'
-      - 'scripts/release-publication-policy.mjs'
-      - 'tests/release-publication-policy.test.mjs'
-      - 'scripts/prepare-release-assets.mjs'
-      - 'scripts/prepare-rc-acceptance.mjs'
-      - 'tests/rc-acceptance-preparation.test.mjs'
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
 
+permissions: {}
 concurrency:
-  group: tauri-release-${{ github.ref }}-${{ inputs.release_build_run_id != '' && !inputs.candidate_only && 'reviewed' || 'build' }}
-  cancel-in-progress: ${{ inputs.release_build_run_id == '' || inputs.candidate_only == true }}
+  group: studio-1-0-0-release-recovery
+  cancel-in-progress: false
 
 jobs:
-  publication-policy:
-    name: Select build-only or requested publication
+  resume:
+    name: Verify the original publication and complete v1.0.0
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     permissions:
-      contents: read
-    outputs:
-      publish: ${{ steps.policy.outputs.publish }}
+      contents: write
+      actions: read
+      issues: read
     steps:
-      - uses: actions/checkout@v7
+      - name: Require this manual recovery and the approved inputs
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+          REVIEWED_SHA: ${{ inputs.release_reviewed_sha }}
+          APPROVAL: ${{ inputs.release_approval }}
+          BUILD_RUN: ${{ inputs.release_build_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = open-manuscript-initiative/open-manuscript-studio
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/release/v1.0.0-notes
+          test "$REQUESTED_TAG" = v1.0.0
+          test "$REVIEWED_SHA" = 43a6f6363984c995edee4d226112ac8c0cc394f7
+          test "$APPROVAL" = APPROVE_1_0_RELEASE
+          test "$BUILD_RUN" = 52279513922
+
+      - name: Check out the reviewed source, including its original release checks
+        uses: actions/checkout@v7
+        with:
+          ref: '43a6f6363984c995edee4d226112ac8c0cc394f7'
+          persist-credentials: false
+
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Test publication boundaries
-        run: node --test tests/release-publication-policy.test.mjs tests/rc-acceptance-preparation.test.mjs
-      - name: Select publication attempt without approving release
-        id: policy
-        env:
-          INPUT_TAG: ${{ inputs.release_tag }}
-          INPUT_CANDIDATE_ONLY: ${{ inputs.candidate_only }}
-        run: node scripts/release-publication-policy.mjs
+          package-manager-cache: false
 
-  safe-working-file-save:
-    # A release dispatch with reviewed artifacts verifies their original run below.
-    if: &build-current >-
-      ${{ !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-            inputs.release_approval == 'APPROVE_1_0_RELEASE' && inputs.release_reviewed_sha == github.sha &&
-            inputs.release_tag != '' && inputs.release_build_run_id != '' && !inputs.candidate_only) }}
-    name: Interrupted working-file Save (${{ matrix.platform }})
-    runs-on: ${{ matrix.platform }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        # macOS runs on the Apple Silicon build host below. Do not request
-        # a second concurrent ARM64 machine for this short test.
-        platform: [ubuntu-22.04, windows-latest]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Terminate actual production writer and reopen in a fresh process
-        env:
-          OMI_SAVE_TEST_REQUIRE_ACL: ${{ startsWith(matrix.platform, 'ubuntu') && '1' || '0' }}
-        run: cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml
-
-      - name: Verify the last confirmed manuscript on a full filesystem
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          export OMI_SAVE_SMALL_FILESYSTEM="$(mktemp -d)"
-          sudo mount -t tmpfs -o "size=2M,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$OMI_SAVE_SMALL_FILESYSTEM"
-          trap 'sudo umount "$OMI_SAVE_SMALL_FILESYSTEM" && rmdir "$OMI_SAVE_SMALL_FILESYSTEM"' EXIT
-          for attempt in {1..6}; do
-            cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml full_filesystem_keeps_last_acknowledged_version -- --ignored
-          done
-
-  build-desktop:
-    if: *build-current
-    name: Desktop (${{ matrix.artifact }})
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ubuntu-22.04
-            args: '--bundles appimage,deb'
-            artifact: linux-x86_64
-            # Keep bundler tools and the unpacked AppDir out of the installer archive.
-            installers: |
-              src-tauri/target/release/bundle/appimage/*.AppImage
-              src-tauri/target/release/bundle/deb/*.deb
-          - platform: windows-latest
-            args: '--bundles msi,nsis'
-            artifact: windows-x86_64
-          - platform: macos-latest
-            args: '--target aarch64-apple-darwin --bundles app'
-            target: aarch64-apple-darwin
-            artifact: macos-aarch64
-          # Use the native Intel pool; macos-latest schedules an arm64 host.
-          - platform: macos-26-intel
-            args: '--target x86_64-apple-darwin --bundles app'
-            target: x86_64-apple-darwin
-            artifact: macos-x86_64
-
-    runs-on: ${{ matrix.platform }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
-      - name: Interrupted working-file Save (macos-latest)
-        if: matrix.artifact == 'macos-aarch64'
-        shell: bash
-        env:
-          OMI_SAVE_TEST_REQUIRE_ACL: '0'
-        run: |
-          set -euo pipefail
-          test "$(uname -s)" = Darwin
-          test "$(uname -m)" = arm64
-          cargo test --locked --manifest-path tests/native-safe-save/Cargo.toml
-
-      - name: Test isolated atomic manuscript staging
-        shell: bash
-        run: |
-          rustc --edition=2021 --test src-tauri/src/atomic_manuscript_write.rs -o "$RUNNER_TEMP/omi-atomic-stage-tests.exe"
-          "$RUNNER_TEMP/omi-atomic-stage-tests.exe"
-
-      - name: Test Windows startup document admission
-        if: matrix.artifact == 'windows-x86_64'
-        shell: bash
-        run: |
-          rustc --edition=2021 --test src-tauri/src/windows_opened_document.rs -o "$RUNNER_TEMP/omi-windows-activation-tests.exe"
-          "$RUNNER_TEMP/omi-windows-activation-tests.exe"
-
-      - name: Cache Rust build
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - name: Install Linux desktop dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Test macOS DMG retry handling
-        if: startsWith(matrix.platform, 'macos')
-        run: node --test tests/macos-dmg-bundling.test.mjs
-
-      - name: Verify locked Rust dependency graph
-        run: cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1
-
-      - name: Fetch locked Rust dependencies
-        run: cargo fetch --manifest-path src-tauri/Cargo.toml --locked
-
-      - name: Trace inherited Linux GTK/glib advisory (issue 271)
-        if: matrix.artifact == 'linux-x86_64'
-        shell: bash
-        run: |
-          set -euo pipefail
-          node scripts/check-tauri-glib-risk.mjs
-          cargo tree --manifest-path src-tauri/Cargo.toml --locked --target x86_64-unknown-linux-gnu --invert glib
-      - name: Generate Tauri application icons
-        run: npm run icons:generate
-
-      - name: Run frontend tests
-        run: npm test
-
-      - name: Test Windows bundler ZIP extraction
-        if: matrix.artifact == 'windows-x86_64'
-        shell: pwsh
-        run: node --test --test-name-pattern="bundler ZIP" tests/native-ci-downloads.test.mjs
-
-      - name: Prepare verified official bundler tools
-        if: matrix.artifact == 'linux-x86_64' || matrix.artifact == 'windows-x86_64'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/prepare-native-ci-downloads.mjs bundler
-
-      - name: Test Windows interface language selection
-        if: matrix.artifact == 'windows-x86_64'
-        shell: pwsh
-        working-directory: tests
-        run: |
-          $compiler = Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'
-          & $compiler /WX /V2 installer-language-page.nsi
-          if ($LASTEXITCODE) { throw 'NSIS language test failed to compile.' }
-          $test = Start-Process -FilePath '.\installer-language-test.exe' -PassThru
-          if (-not $test.WaitForExit(30000)) {
-            $test.Kill()
-            throw 'NSIS language test did not exit.'
-          }
-          if ($test.ExitCode) { throw "NSIS language test failed at stage $($test.ExitCode)." }
-
-      - name: Verify pinned WiX template and machine install ACL guard
-        if: matrix.artifact == 'windows-x86_64'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          node --test tests/windows-msi-template.test.mjs
-          if ($LASTEXITCODE) { throw 'WiX template security checks failed.' }
-          & './tests/windows-msi-acl.ps1' -SelfTest
-
-      - name: Build Tauri bundles
-        shell: bash
-        env:
-          TAURI_BUILD_ARGS: ${{ matrix.args }}
-        run: |
-          set -euo pipefail
-          read -r -a build_args <<< "$TAURI_BUILD_ARGS"
-          bash scripts/tauri-build-with-download-retry.sh npm run tauri -- build "${build_args[@]}"
-
-      - name: Test native atomic manuscript publication
-        # Exercise the native host architecture, including the Intel Mac job.
-        run: |
-          cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib atomic_new_copy::
-
-      - name: Test native workstation runtime pin, readiness and owned child lifecycle
-        run: |
-          cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib native_workstation
-
-
-      - name: Package macOS DMG with bounded contention retries
-        if: startsWith(matrix.platform, 'macos')
-        shell: bash
-        env:
-          TAURI_TARGET: ${{ matrix.target }}
-        run: bash scripts/bundle-macos-dmg.sh "$TAURI_TARGET"
-
-      - name: Verify Linux installer round trip
-        if: matrix.artifact == 'linux-x86_64'
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          shopt -s nullglob
-          bundle="$GITHUB_WORKSPACE/src-tauri/target/release/bundle"
-          debs=("$bundle"/deb/*.deb)
-          appimages=("$bundle"/appimage/*.AppImage)
-          if (( ${#debs[@]} != 1 || ${#appimages[@]} != 1 )); then
-            echo 'Expected exactly one Linux DEB and one Studio AppImage.' >&2
-            exit 1
-          fi
-          deb="${debs[0]}"
-          appimage="${appimages[0]}"
-          [[ -f "$deb" && ! -L "$deb" && -f "$appimage" && ! -L "$appimage" ]]
-
-          package="$(dpkg-deb -f "$deb" Package)"
-          test -n "$package"
-          dpkg-deb --info "$deb" >/dev/null
-          dpkg-deb --contents "$deb" >/dev/null
-
-          sudo dpkg -i "$deb"
-          dpkg-query -W -f='${Status}\n' "$package" | grep -Fx 'install ok installed'
-          dpkg -L "$package" | tee "$RUNNER_TEMP/linux-installed-files.txt"
-          sudo dpkg -r "$package"
-          if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -Fq 'install ok installed'; then
-            echo "Linux package remained installed after uninstall: $package" >&2
-            exit 1
-          fi
-
-          chmod +x "$appimage"
-          extract_dir="$(mktemp -d)"
-          (
-            cd "$extract_dir"
-            "$appimage" --appimage-extract >/dev/null
-          )
-          test -x "$extract_dir/squashfs-root/AppRun"
-
-      - name: Test installed WebView2 document selection
-        if: matrix.artifact == 'windows-x86_64'
-        run: node --test tests/windows-studio-page.test.mjs
-
-      - name: Test Windows upgrade wizard selection guards
-        if: matrix.artifact == 'windows-x86_64'
-        run: python tests/windows-upgrade-wizard-test.py
-
-      - name: Verify upgrade from the pinned public Windows EXE
-        if: matrix.artifact == 'windows-x86_64'
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
-          if ($nsis.Count -ne 1) { throw 'Expected a single candidate Windows setup EXE.' }
-          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-Setup.exe'
-          curl.exe --fail --location --retry 3 --retry-max-time 180 --connect-timeout 20 --max-time 150 `
-            --output $previous 'https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/download/v0.3.0-beta.13/Open-Manuscript-Studio-Windows-x64-Setup.exe'
-          if ($LASTEXITCODE) { throw 'Could not download the pinned public installer.' }
-          if ((Get-FileHash -Algorithm SHA256 $previous).Hash.ToLowerInvariant() -ne '3b36fa8fb356c62ee2a282102908d214319ba004f656728ae5764f53f3d0d3e7') {
-            throw 'Pinned public installer digest mismatch.'
-          }
-          git fetch --no-tags --depth=1 origin refs/tags/v0.3.0-beta.13
-          if ($LASTEXITCODE) { throw 'Could not fetch the historical fixture commit.' }
-          if ((git rev-parse FETCH_HEAD) -ne 'df3366ea6c1f916b4b74f16ee33ca00494345a8f') { throw 'Pinned release tag changed.' }
-          python -u tests/windows-upgrade.py $previous $nsis[0].FullName
-          if ($LASTEXITCODE) { throw 'Windows version-upgrade regression failed.' }
-
-      - name: Verify interactive in-place upgrade from the pinned public Windows EXE
-        if: matrix.artifact == 'windows-x86_64'
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
-          if ($nsis.Count -ne 1) { throw 'Expected a single candidate Windows setup EXE.' }
-          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-Setup.exe'
-          python -u tests/windows-upgrade.py $previous $nsis[0].FullName --mode interactive
-          if ($LASTEXITCODE) { throw 'Interactive Windows version-upgrade regression failed.' }
-
-      - name: Verify interactive uninstall-first upgrade retaining user data
-        if: matrix.artifact == 'windows-x86_64'
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
-          if ($nsis.Count -ne 1) { throw 'Expected a single candidate Windows setup EXE.' }
-          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-Setup.exe'
-          python -u tests/windows-upgrade.py $previous $nsis[0].FullName --mode uninstall-first
-          if ($LASTEXITCODE) { throw 'Windows uninstall-first upgrade regression failed.' }
-
-      - name: Verify Windows MSI install round trip
-        if: matrix.artifact == 'windows-x86_64'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $msi = Get-ChildItem -Path "$env:GITHUB_WORKSPACE\src-tauri\target" -Recurse -Filter '*.msi' |
-            Select-Object -First 1
-          if (-not $msi) { throw 'No MSI installer was produced.' }
-
-          $quotedMsi = '"' + $msi.FullName + '"'
-          $install = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $quotedMsi, '/qn', '/norestart') -Wait -PassThru
-          if ($install.ExitCode -notin @(0, 3010)) {
-            throw "MSI installation failed with exit code $($install.ExitCode)."
-          }
-
-          try {
-            $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
-            & './tests/windows-msi-acl.ps1' -InstallDirectory (Join-Path $programFiles 'Open Manuscript Studio')
-          } finally {
-            $uninstall = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x', $quotedMsi, '/qn', '/norestart') -Wait -PassThru
-            if ($uninstall.ExitCode -notin @(0, 3010)) {
-              throw "MSI uninstall failed with exit code $($uninstall.ExitCode)."
-            }
-          }
-
-      - name: Verify migration from the pinned public MSI to the candidate EXE
-        if: matrix.artifact == 'windows-x86_64'
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
-          if ($nsis.Count -ne 1) { throw 'Expected a single candidate Windows setup EXE.' }
-          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-x64.msi'
-          curl.exe --fail --location --retry 3 --retry-max-time 180 --connect-timeout 20 --max-time 150 `
-            --output $previous 'https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/download/v0.3.0-beta.13/Open-Manuscript-Studio-Windows-x64.msi'
-          if ($LASTEXITCODE) { throw 'Could not download the pinned public MSI.' }
-          if ((Get-FileHash -Algorithm SHA256 $previous).Hash.ToLowerInvariant() -ne '2974f792b0317bd9f4415da464cd03873bab50544cf16822ad43f98899d1a724') {
-            throw 'Pinned public MSI digest mismatch.'
-          }
-          python -u tests/windows-msi-transition.py $previous $nsis[0].FullName
-          if ($LASTEXITCODE) { throw 'MSI-to-EXE migration regression failed.' }
-
-      - name: Verify upgrade from the pinned public MSI to the candidate MSI
-        if: matrix.artifact == 'windows-x86_64'
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $msi = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi' -File)
-          if ($msi.Count -ne 1) { throw 'Expected a single candidate MSI.' }
-          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-x64.msi'
-          python -u tests/windows-msi-transition.py $previous $msi[0].FullName
-          if ($LASTEXITCODE) { throw 'MSI-to-MSI version-upgrade regression failed.' }
-
-      - name: Verify migration from the pinned public EXE to the candidate MSI
-        if: matrix.artifact == 'windows-x86_64'
-        timeout-minutes: 20
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python tests/windows-exe-to-msi-test.py
-          if ($LASTEXITCODE) { throw 'MSI registration guard tests failed.' }
-          $msi = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi' -File)
-          if ($msi.Count -ne 1) { throw 'Expected a single candidate MSI.' }
-          $previous = Join-Path $env:RUNNER_TEMP 'Studio-v0.3.0-beta.13-Setup.exe'
-          python -u tests/windows-exe-to-msi.py $previous $msi[0].FullName
-          if ($LASTEXITCODE) { throw 'EXE-to-MSI migration regression failed.' }
-
-      - name: Verify Windows EXE, language handoff, silent update and removal
-        if: matrix.artifact == 'windows-x86_64'
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          $nsis = @(Get-ChildItem -Path 'src-tauri\target\release\bundle\nsis\*-setup.exe' -File)
-          if ($nsis.Count -ne 1) { throw 'Expected a single Windows setup EXE.' }
-          python -u tests/windows-installer.py $nsis[0].FullName
-
-      - name: Upload desktop installers
-        id: installers
-        uses: actions/upload-artifact@v7
-        env:
-          DEFAULT_BUNDLES: |
-            src-tauri/target/**/release/bundle/**
-            src-tauri/target/release/bundle/**
-        with:
-          name: open-manuscript-studio-${{ matrix.artifact }}
-          path: ${{ matrix.installers || env.DEFAULT_BUNDLES }}
-          if-no-files-found: error
-
-      - name: Link this platform's tested build
-        shell: bash
-        env:
-          PLATFORM: ${{ matrix.artifact }}
-          DOWNLOAD_URL: ${{ steps.installers.outputs.artifact-url }}
-        run: printf '[Download %s build](%s)\n' "$PLATFORM" "$DOWNLOAD_URL" >> "$GITHUB_STEP_SUMMARY"
-
-  build-android:
-    if: *build-current
-    name: Android universal APK
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-    env:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Setup Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Install Rust with Android targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-
-      - name: Cache Rust build
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Verify locked Rust dependency graph
-        run: cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1
-
-      - name: Fetch locked Rust dependencies
-        run: cargo fetch --manifest-path src-tauri/Cargo.toml --locked
-
-      - name: Run frontend tests
-        run: npm test
-
-      - name: Configure Android SDK and NDK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          ndk_home="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK:-}}}"
-
-          if [[ -z "$android_home" || ! -d "$android_home" ]]; then
-            echo 'Android SDK not found on the runner.' >&2
-            exit 1
-          fi
-
-          if [[ -z "$ndk_home" || ! -f "$ndk_home/source.properties" ]]; then
-            if [[ -d "$android_home/ndk" ]]; then
-              ndk_home="$(find "$android_home/ndk" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
-            fi
-          fi
-
-          if [[ -z "$ndk_home" || ! -f "$ndk_home/source.properties" ]]; then
-            echo 'Android NDK not found on the runner.' >&2
-            find "$android_home" -maxdepth 3 -type f -name source.properties -print || true
-            exit 1
-          fi
-
-          echo "ANDROID_HOME=$android_home" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$android_home" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$ndk_home" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ndk_home" >> "$GITHUB_ENV"
-
-          echo "Using Android SDK: $android_home"
-          echo "Using Android NDK: $ndk_home"
-          grep '^Pkg.Revision' "$ndk_home/source.properties"
-
-      - name: Initialize Android project
-        env:
-          CI: 'true'
-        run: npm run tauri -- android init --ci
-
-      # Mobile icons can only be written after gen/android exists.
-      - name: Configure Android modern UI
-        run: node scripts/configure-android-modern-ui.mjs
-
-      - name: Generate Android launcher icons
-        run: npm run icons:generate
-
-      - name: Verify generated Android launcher icons
-        shell: bash
-        run: |
-          set -euo pipefail
-          res='src-tauri/gen/android/app/src/main/res'
-          required=(
-            "$res/mipmap-mdpi/ic_launcher.png"
-            "$res/mipmap-hdpi/ic_launcher.png"
-            "$res/mipmap-xhdpi/ic_launcher.png"
-            "$res/mipmap-xxhdpi/ic_launcher.png"
-            "$res/mipmap-xxxhdpi/ic_launcher.png"
-            "$res/mipmap-mdpi/ic_launcher_foreground.png"
-          )
-          for icon in "${required[@]}"; do
-            if [[ ! -s "$icon" ]]; then
-              echo "Missing generated launcher icon: $icon" >&2
-              exit 1
-            fi
-          done
-          echo 'Generated Android launcher icons:'
-          find "$res" -type f \( -name 'ic_launcher*.png' -o -name 'ic_launcher*.xml' \) -print | sort
-          sha256sum "$res"/mipmap-*/ic_launcher*.png
-
-      - name: Prepare Android release signing key
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          missing=0
-          for name in \
-            ANDROID_KEYSTORE_BASE64 \
-            ANDROID_KEYSTORE_PASSWORD \
-            ANDROID_KEY_ALIAS \
-            ANDROID_KEY_PASSWORD
-          do
-            if [[ -z "${!name:-}" ]]; then
-              echo "Required GitHub Actions secret is missing: $name" >&2
-              missing=1
-            fi
-          done
-          if [[ "$missing" -ne 0 ]]; then
-            echo 'Android release signing is mandatory for published builds.' >&2
-            exit 1
-          fi
-
-          keystore="$RUNNER_TEMP/omi-android-release.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          chmod 600 "$keystore"
-          test -s "$keystore"
-          echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
-
-          keytool -list \
-            -keystore "$keystore" \
-            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
-            -alias "$ANDROID_KEY_ALIAS" \
-            >/dev/null
-
-          echo 'Android release signing key loaded successfully.'
-
-      - name: Prepare verified Gradle distribution
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/prepare-native-ci-downloads.mjs gradle
-
-      - name: Build Android APK for pull request
-        if: github.event_name == 'pull_request'
-        env:
-          CI: 'true'
-        run: npm run tauri -- android build --debug --apk --ci
-
-      - name: Build Android release APK
-        if: github.event_name != 'pull_request'
-        env:
-          CI: 'true'
-        run: npm run tauri -- android build --apk --ci
-
-      - name: Collect Android APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p android-artifact
-          apk="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
-          if [[ -z "$apk" ]]; then
-            echo 'No Android APK was produced.' >&2
-            find src-tauri/gen/android/app/build/outputs -maxdepth 6 -type f -print || true
-            exit 1
-          fi
-          cp "$apk" android-artifact/Open-Manuscript-Studio-Android-universal.apk
-          ls -lh android-artifact
-
-      - name: Sign and verify Android release APK
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          apk="$GITHUB_WORKSPACE/android-artifact/Open-Manuscript-Studio-Android-universal.apk"
-          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
-          apksigner="$build_tools/apksigner"
-
-          if [[ ! -x "$apksigner" ]]; then
-            echo "apksigner not found under $ANDROID_HOME/build-tools" >&2
-            exit 1
-          fi
-
-          "$apksigner" sign \
-            --ks "$ANDROID_KEYSTORE_PATH" \
-            --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-            --key-pass env:ANDROID_KEY_PASSWORD \
-            "$apk"
-
-          "$apksigner" verify \
-            --verbose \
-            --print-certs \
-            "$apk"
-
-      - name: Verify Android install package contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          apk="$GITHUB_WORKSPACE/android-artifact/Open-Manuscript-Studio-Android-universal.apk"
-          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
-          aapt="$build_tools/aapt"
-          apksigner="$build_tools/apksigner"
-
-          test -x "$aapt"
-          test -x "$apksigner"
-          "$aapt" dump badging "$apk" | tee "$RUNNER_TEMP/android-badging.txt"
-          grep -Fq "package: name='org.openmanuscript.studio'" "$RUNNER_TEMP/android-badging.txt"
-          grep -Fq "sdkVersion:'24'" "$RUNNER_TEMP/android-badging.txt"
-          "$apksigner" verify --verbose "$apk"
-
-      - name: Upload Android APK
-        id: installers
-        uses: actions/upload-artifact@v7
-        with:
-          name: open-manuscript-studio-android
-          path: android-artifact/Open-Manuscript-Studio-Android-universal.apk
-          if-no-files-found: error
-
-      - name: Link this platform's tested build
-        shell: bash
-        env:
-          PLATFORM: Android
-          DOWNLOAD_URL: ${{ steps.installers.outputs.artifact-url }}
-        run: printf '[Download %s build](%s)\n' "$PLATFORM" "$DOWNLOAD_URL" >> "$GITHUB_STEP_SUMMARY"
-
-  publish-release:
-    name: Publish immutable downloadable builds
-    needs:
-      - publication-policy
-      - build-desktop
-      - build-android
-    if: >-
-      ${{ !cancelled() && needs.publication-policy.result == 'success' &&
-          needs.publication-policy.outputs.publish == 'true' &&
-          ((needs.build-desktop.result == 'success' && needs.build-android.result == 'success') ||
-           (github.event_name == 'workflow_dispatch' && inputs.release_build_run_id != '' &&
-            !inputs.candidate_only && needs.build-desktop.result == 'skipped' && needs.build-android.result == 'skipped')) }}
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-      issues: read
-      actions: read
-
-    steps:
-      - name: Checkout exact release source
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Verify selected prior candidate build
-        if: ${{ inputs.release_build_run_id != '' }}
+      - name: Check the prior build and run the original strict release gates
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          INPUT_BUILD_RUN_ID: ${{ inputs.release_build_run_id }}
-        run: node scripts/rc-evidence.mjs --build "$INPUT_BUILD_RUN_ID"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 43a6f6363984c995edee4d226112ac8c0cc394f7
+          test "$(node -p "require('./package.json').version")" = 1.0.0
+          node --test tests/release-publication-policy.test.mjs tests/rc-acceptance-preparation.test.mjs tests/rc-evidence.test.mjs
+          node --input-type=module <<'JS'
+          import { verifyBuild } from './scripts/rc-evidence.mjs';
+          await verifyBuild(52279513922, '43a6f6363984c995edee4d226112ac8c0cc394f7');
+          JS
+          env -u GITHUB_SHA -u GITHUB_REF_NAME node scripts/release-readiness.mjs --strict-local --strict-release
 
-      - name: Download build artifacts
+      - name: Retrieve the original installer archives without rebuilding
         uses: actions/download-artifact@v8
         with:
+          run-id: '52279513922'
+          github-token: ${{ github.token }}
           pattern: open-manuscript-studio-*
           path: release-input
-          run-id: ${{ inputs.release_build_run_id || github.run_id }}
-          github-token: ${{ github.token }}
+          merge-multiple: false
+          digest-mismatch: error
 
-      - name: Prepare stable download filenames
-        run: node scripts/prepare-release-assets.mjs release-input release-assets
-
-      - name: Resolve immutable release target
-        id: release
+      - name: Validate the failed publication, the receipt, E02 and every installer
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.release_tag }}
-          INPUT_RELEASE_APPROVAL: ${{ inputs.release_approval }}
-          INPUT_REVIEWED_SHA: ${{ inputs.release_reviewed_sha }}
-          INPUT_BUILD_RUN_ID: ${{ inputs.release_build_run_id }}
-          INPUT_RC_EVIDENCE: ${{ inputs.release_evidence_json }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          node scripts/prepare-release-assets.mjs release-input release-assets
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { readFile } from 'node:fs/promises';
+          import { verifyBuild, validateRcEvidence } from './scripts/rc-evidence.mjs';
+          import { hashReleaseAssets, checksumManifest } from './scripts/prepare-release-assets.mjs';
+          import { assessRcEvidence, collectRcWorkflowEvidence } from './scripts/aggregate-rc-evidence.mjs';
 
-          sanitize_tag() {
-            local value="$1"
-            value="$(printf '%s' "$value" | tr -d '\r\n\t ' )"
-            printf '%s' "$value"
+          const repository = 'open-manuscript-initiative/open-manuscript-studio';
+          const sha = '43a6f6363984c995edee4d226112ac8c0cc394f7';
+          const build = 52279513922;
+          const publication = 52292269137;
+          const token = process.env.GITHUB_TOKEN;
+          assert.equal(process.env.GITHUB_REPOSITORY, repository);
+          assert.ok(token);
+          async function get(path) {
+            const response = await fetch('https://api.github.com/repos/' + repository + '/' + path, {
+              headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' },
+              signal: AbortSignal.timeout(30000),
+            });
+            assert.equal(response.status, 200, path + ' unavailable');
+            return response.json();
           }
+          const prior = await get('actions/runs/' + publication);
+          assert.equal(prior.id, publication);
+          assert.equal(prior.path, '.github/workflows/tauri-desktop.yml');
+          assert.equal(prior.head_repository.full_name, repository);
+          assert.equal(prior.head_sha, sha);
+          assert.equal(prior.head_branch, 'main');
+          assert.equal(prior.event, 'workflow_dispatch');
+          assert.equal(prior.status, 'completed');
+          assert.equal(prior.conclusion, 'failure');
+          assert.equal(prior.run_attempt, 2);
+          const { jobs, total_count } = await get('actions/runs/' + publication + '/jobs?per_page=100');
+          assert.equal(jobs.length, total_count);
+          assert.equal(jobs.filter(j => j.conclusion === 'failure').length, 1);
+          const publish = jobs.find(j => j.id === 161719791284);
+          assert.equal(publish.name, 'Publish immutable downloadable builds');
+          assert.equal(publish.conclusion, 'failure');
+          assert.ok(jobs.some(j => j.name === 'Select build-only or requested publication' && j.conclusion === 'success'));
+          assert.deepEqual(publish.steps.filter(s => s.conclusion === 'failure').map(s => s.name),
+            ['Create immutable GitHub Release']);
+          for (const name of ['Verify selected prior candidate build', 'Download build artifacts',
+                              'Prepare stable download filenames', 'Resolve immutable release target']) {
+            assert.ok(publish.steps.some(step => step.name === name && step.conclusion === 'success'), name);
+          }
+          // Read from the event so the private evidence never appears in the command or its environment.
+          const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          let evidence;
+          try {
+            evidence = JSON.parse(event.inputs.release_evidence_json);
+          } catch {
+            throw Error('Expected the complete JSON approval record for 43a6f63.');
+          }
+          const sorted = (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+            ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v;
+          const fingerprint = createHash('sha256').update(JSON.stringify(evidence, sorted)).digest('hex');
+          assert.ok(fingerprint === '49ebb27495f5bb560bdcc7ebdb9f693968d20feca3171f12d282528fbae5468c',
+            'The supplied approval differs from the original 15-gate receipt.');
+          assert.equal(evidence.buildRunId, build);
+          const expected = await hashReleaseAssets('release-assets');
+          const manifest = await readFile('release-assets/SHA256SUMS.txt', 'utf8');
+          assert.equal(manifest, checksumManifest(expected));
+          assert.equal(createHash('sha256').update(manifest).digest('hex'),
+            'da9fd6ede1d0e2fa6f90802e484d7c8b625c2717c8a1658bff0044052642d01f');
+          validateRcEvidence(evidence, sha, expected);
+          await verifyBuild(build, sha);
+          // Resume only the verified publish-only operation above. Every other main run
+          // remains eligible, including failed, newer, or incomplete candidate builds.
+          const workflows = await collectRcWorkflowEvidence(repository, sha, token, { publishingRunId: publication });
+          const report = assessRcEvidence({ repository, sha, workflows });
+          assert.equal(report.status, 'ready-for-manual-review');
+          assert.equal(report.workflows.find(r => r.workflow === 'tauri-desktop.yml').runId, build);
+          for (const item of evidence.workflows) {
+            assert.ok(report.workflows.some(r => '.github/workflows/' + r.workflow === item.path && r.runId === item.runId));
+          }
+          assert.equal((await get('commits/main')).sha, sha);
+          const tag = await get('git/ref/tags/v1.0.0');
+          assert.equal(tag.ref, 'refs/tags/v1.0.0');
+          assert.equal(tag.object.type, 'commit');
+          assert.equal(tag.object.sha, sha);
+          for (let page = 1; ; page++) {
+            const releases = await get('releases?per_page=100&page=' + page);
+            assert.ok(Array.isArray(releases));
+            assert.ok(!releases.some(r => r.tag_name === 'v1.0.0'), 'A release or draft already exists');
+            if (releases.length < 100) break;
+          }
+          console.log('Verified existing v1.0.0 tag, original approval, current E02, seven installers and manifest.');
+          JS
 
-          version="$(node -p "require('./package.json').version")"
-          version="$(sanitize_tag "$version")"
-          expected_tag="v${version}"
-
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            tag="$(sanitize_tag "${GITHUB_REF#refs/tags/}")"
-          elif [[ -n "${INPUT_TAG:-}" ]]; then
-            tag="$(sanitize_tag "$INPUT_TAG")"
-          else
-            tag="$expected_tag"
-          fi
-
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
-            echo "Invalid release tag resolved: '$tag'" >&2
-            exit 1
-          fi
-
-          if [[ "$tag" != "$expected_tag" ]]; then
-            echo "Release tag $tag does not match package.json version $version ($expected_tag)." >&2
-            exit 1
-          fi
-
-          # The normal beta channel can publish automatically, but Route A
-          # 1.0 RC/stable must not publish from a main push or tag alone.
-          # The owner must explicitly approve the exact SHA and the GitHub
-          # issue/local strict release gate must pass before any tag is created.
-          if [[ "$version" =~ ^1\.0\.0(-rc\.[0-9]+)?$ ]]; then
-            if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" || \
-                  "${INPUT_RELEASE_APPROVAL:-}" != "APPROVE_1_0_RELEASE" || \
-                  "${INPUT_REVIEWED_SHA:-}" != "$GITHUB_SHA" ]]; then
-              echo "::error::1.0 RC/stable release requires manual Go/No-Go, reviewed SHA and explicit dispatch. No tag was created." >&2
-              exit 1
-            fi
-            if [[ -z "${INPUT_BUILD_RUN_ID:-}" || -z "${INPUT_RC_EVIDENCE:-}" ]]; then
-              echo "::error::Exact candidate artifact evidence is required. No tag was created." >&2
-              exit 1
-            fi
-            # Treat dispatch JSON as data, never interpolate it as shell code.
-            evidence_file="$(mktemp)"
-            printf '%s' "$INPUT_RC_EVIDENCE" > "$evidence_file"
-            GITHUB_TOKEN="$GH_TOKEN" node scripts/rc-evidence.mjs "$evidence_file" release-assets
-            rm -f "$evidence_file"
-            GITHUB_TOKEN="$GH_TOKEN" node scripts/release-readiness.mjs \
-              --strict-local --strict-release
-          fi
-
-          prerelease=false
-          if [[ "$version" == *-* ]]; then
-            prerelease=true
-          fi
-
-          git fetch --tags --force
-          tag_sha="$(git rev-list -n 1 "$tag" 2>/dev/null || true)"
-
-          if [[ -n "$tag_sha" && "$tag_sha" != "$GITHUB_SHA" ]]; then
-            echo "Skipping publication: immutable tag $tag already points to $tag_sha, not this build commit $GITHUB_SHA."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Skipping publication: release $tag already exists and is immutable."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [[ -z "$tag_sha" ]]; then
-            echo "Creating release tag $tag at exact build commit $GITHUB_SHA"
-            git tag "$tag" "$GITHUB_SHA"
-            git push origin "refs/tags/$tag"
-            tag_sha="$GITHUB_SHA"
-          fi
-
-          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
-            echo "Refusing release: tag/build SHA mismatch after tag creation." >&2
-            exit 1
-          fi
-
-          title="Open Manuscript Studio $tag"
-          echo "Resolved immutable release tag: $tag -> $tag_sha"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "title=$title" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-          echo "publish=true" >> "$GITHUB_OUTPUT"
-
-      - name: Create immutable GitHub Release
-        if: steps.release.outputs.publish == 'true'
+      - name: Prepare bounded release notes
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          RELEASE_TITLE: ${{ steps.release.outputs.title }}
-          PRERELEASE: ${{ steps.release.outputs.prerelease }}
         run: |
           set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Open Manuscript Studio 1.0.0 is now available.
 
-          args=(
-            release create "$RELEASE_TAG"
-            release-assets/*
-            --repo "$GITHUB_REPOSITORY"
-            --verify-tag
-            --title "$RELEASE_TITLE"
-            --generate-notes
-          )
-          if [[ "$PRERELEASE" == "true" ]]; then
-            args+=(--prerelease)
-          else
-            args+=(--latest)
-          fi
+          ## Changes since RC15
 
-          # New releases are created once. Existing releases are never patched,
-          # retargeted, or uploaded with --clobber.
-          gh "${args[@]}"
+          - Word import and export preserve supported bookmarks, internal links, index entries and note selections across paragraphs. Refresh fields in Word to update numbering and page references.
+          - Merged and nested table cells retain supported notes, equations, pictures and controls. Public Word exports omit deleted text, comments and original attachments.
+          - Studio can reopen affected OMI files saved by older versions and still detects damaged revision history.
+
+          ## Downloads
+
+          Windows 11 x64 and Android 10+ are stable targets. Ubuntu x64 and macOS packages remain Preview. The Windows installers below do not carry embedded Authenticode signatures. Compare your download with SHA256SUMS.txt.
+
+          [Release scope](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/v1.0.0/docs/release/1.0-scope.md) · [Changelog](https://github.com/open-manuscript-initiative/open-manuscript-studio/blob/v1.0.0/CHANGELOG.md)
+          NOTES
+          test -s "$RUNNER_TEMP/notes.md"
+          test "$(wc -c < "$RUNNER_TEMP/notes.md")" -lt 5000
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish once against the existing tag and verify all eight files
+        if: ${{ success() && !inputs.candidate_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          sha=43a6f6363984c995edee4d226112ac8c0cc394f7
+          test "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$sha"
+          test "$(gh api "repos/$repo/git/ref/tags/v1.0.0" --jq .object.sha)" = "$sha"
+          # Do not edit an existing release or draft. No tag push, update or deletion.
+          test "$(sha256sum release-assets/SHA256SUMS.txt | cut -d " " -f1)" = da9fd6ede1d0e2fa6f90802e484d7c8b625c2717c8a1658bff0044052642d01f
+          (cd release-assets && sha256sum --strict -c SHA256SUMS.txt)
+          gh release create v1.0.0 release-assets/* --repo "$repo" --verify-tag \
+            --target "$sha" --title 'Open Manuscript Studio v1.0.0' --latest \
+            --notes-file "$RUNNER_TEMP/notes.md"
+
+          node --input-type=module <<'JS'
+          import { stat, readFile } from 'node:fs/promises';
+          import { createHash } from 'node:crypto';
+          import { setTimeout as sleep } from 'node:timers/promises';
+          import { hashReleaseAssets } from './scripts/prepare-release-assets.mjs';
+          const hashes = await hashReleaseAssets('release-assets');
+          hashes['SHA256SUMS.txt'] = createHash('sha256')
+            .update(await readFile('release-assets/SHA256SUMS.txt')).digest('hex');
+          const expected = await Promise.all(Object.entries(hashes).map(async ([name, hash]) => ({
+            name, digest: 'sha256:' + hash, size: (await stat('release-assets/' + name)).size,
+          })));
+          const base = 'https://api.github.com/repos/' + process.env.GITHUB_REPOSITORY;
+          const options = { headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN } };
+          let verified = false;
+          for (let attempt = 0; attempt < 8; attempt++) {
+            if (attempt) await sleep(5000);
+            const response = await fetch(base + '/releases/latest', options);
+            if (!response.ok) continue;
+            const r = await response.json();
+            if (r.tag_name !== 'v1.0.0' || !r.published_at || r.draft || r.prerelease) continue;
+            if (r.assets.length === 8 && expected.every(e => r.assets.some(a =>
+              a.state === 'uploaded' && a.name === e.name && a.size === e.size && a.digest === e.digest))) {
+              console.log('Verified all seven installers and SHA256SUMS.txt:', r.html_url);
+              verified = true;
+              break;
+            }
+          }
+          if (!verified) throw Error("Check the published release and its assets. Do not recreate it.");
+          JS
