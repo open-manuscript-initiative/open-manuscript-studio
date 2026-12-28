@@ -54,7 +54,6 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array, admit?: (manus
     throw new Error(plan.diagnostics.filter((item) => item.severity === 'error')
       .map((item) => item.message).join(' ') || 'The selected OMI container failed integrity validation.');
   }
-  assertNoInvalidRevisionStateDigests(plan.manuscript);
   admit?.(plan.manuscript);
   for (const asset of plan.assets) {
     await putAssetPayload(plan.manuscript.id, asset.metadata.id, asset.bytes);

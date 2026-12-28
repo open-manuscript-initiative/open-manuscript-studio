@@ -145,6 +145,13 @@ export interface CommitRevisionInput {
   revertsRevisionId?: RevisionId;
 }
 
+// A portable file can carry producer metadata outside the revision model.
+// Older snapshots can also carry it, so strip it on the way into a new
+// revision, including when reverting. Never edit an existing snapshot.
+function snapshotState({ omi: _omi, ...state }: OmiManuscriptState & Pick<OmiManuscript, 'omi'>): OmiManuscriptState {
+  return state;
+}
+
 export function createInitialVersioningEnvelope(
   state: OmiManuscriptState,
   input: CreateInitialHistoryInput,
@@ -152,7 +159,7 @@ export function createInitialVersioningEnvelope(
   const timestamp = input.timestamp ?? new Date().toISOString();
   const revisionId = crypto.randomUUID();
   const normalizedState = cloneManuscriptState({
-    ...state,
+    ...snapshotState(state),
     tombstones: state.tombstones ?? [],
     updatedAt: timestamp,
   });
@@ -235,7 +242,7 @@ export function commitManuscriptRevision(
     timestamp,
   );
   const stateWithRetainedTombstones: OmiManuscriptState = {
-    ...nextState,
+    ...snapshotState(nextState),
     tombstones: mergeTombstones(
       manuscript.tombstones ?? [],
       nextState.tombstones ?? [],
@@ -272,6 +279,7 @@ export function commitManuscriptRevision(
 
   return {
     ...normalizedState,
+    ...(manuscript.omi && { omi: manuscript.omi }),
     versioningModelVersion: OMI_VERSIONING_MODEL_VERSION,
     headRevisionId: revisionId,
     revisionHistory: {
@@ -351,6 +359,7 @@ export function extractManuscriptState(
  * to the editor. Persistent snapshots must use extractManuscriptState. */
 export function manuscriptStateView(manuscript: OmiManuscript): Readonly<OmiManuscriptState> {
   const {
+    omi: _omi,
     versioningModelVersion: _versioningModelVersion,
     headRevisionId: _headRevisionId,
     revisionHistory: _revisionHistory,

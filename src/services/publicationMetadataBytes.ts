@@ -12,6 +12,15 @@ interface CanonicalText {
   byteLength: number;
 }
 
+// Historical digests include the file envelope when the old editor saved
+// it in snapshot.state. Match that shape with the current working values,
+// never by substituting committed data for a pending edit.
+export function publicationWorkingState(
+  working: OmiManuscriptState, manuscript: OmiManuscript, committed: OmiManuscriptState,
+): OmiManuscriptState & Pick<OmiManuscript, 'omi'> {
+  return Object.hasOwn(committed, 'omi') ? { ...working, omi: manuscript.omi } : working;
+}
+
 /**
  * Capture both states independently, including all portable JSON conversions.
  * Only byte-identical canonical inputs can share JS storage. Both reservations
@@ -22,7 +31,8 @@ export function capturePublicationMetadataBytes(
   reservation: PublicationProvenanceReservation,
 ) {
   const head = captureCanonicalText(committed, 'committed', reservation);
-  const working = captureCanonicalText(manuscriptStateView(manuscript), 'working', reservation, head);
+  const state = publicationWorkingState(manuscriptStateView(manuscript), manuscript, committed);
+  const working = captureCanonicalText(state, 'working', reservation, head);
   const settings = captureCanonicalText(profile, 'profile', reservation);
   // No contiguous UTF-8 allocations until all three sources fit.
   const committedBytes = encodeCanonicalText(head);

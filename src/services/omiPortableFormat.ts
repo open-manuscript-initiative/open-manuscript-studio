@@ -88,11 +88,12 @@ export function createOmiFileFormatEnvelope(
  */
 export function toPortableOmiState(
   state: OmiManuscriptState,
+  sourceEnvelope?: OmiFileFormatEnvelope,
 ): PortableOmiState {
   const portable = {
     ...state,
     schema: OMI_MANUSCRIPT_SCHEMA_URI,
-    omi: createOmiFileFormatEnvelope(false),
+    omi: mergeOmiFileFormatEnvelope(sourceEnvelope, false),
     sourceAttributions: state.sourceAttributions ?? [],
     tombstones: (state.tombstones ?? []).map((tombstone) => ({
       ...tombstone,
@@ -111,8 +112,25 @@ export function toPortableOmiState(
 export function toPortableOmiManuscript(
   manuscript: OmiManuscript,
 ): PortableOmiManuscript {
+  return checkedPortableManuscript(manuscript, mergeOmiFileFormatEnvelope(manuscript.omi, true));
+}
+
+// Old JSON edits could place the original file envelope inside the head
+// snapshot. Validate it as supplied, without repairing missing or invalid
+// fields with the defaults used by the writer. Keep history immutable.
+export function readLegacySnapshotEnvelope(
+  manuscript: OmiManuscript,
+  candidate: unknown,
+): OmiFileFormatEnvelope {
+  return structuredClone(checkedPortableManuscript(manuscript, candidate).omi);
+}
+
+function checkedPortableManuscript(
+  manuscript: OmiManuscript,
+  envelope: unknown,
+): PortableOmiManuscript {
   const {
-    omi: sourceEnvelope,
+    omi: _omi,
     versioningModelVersion,
     headRevisionId,
     revisionHistory,
@@ -120,11 +138,11 @@ export function toPortableOmiManuscript(
   } = manuscript;
   const portable = {
     ...toPortableOmiState(state),
-    omi: mergeOmiFileFormatEnvelope(sourceEnvelope, true),
+    omi: envelope,
     versioningModelVersion,
     headRevisionId,
     revisionHistory: portableRevisionHistory(manuscript, revisionHistory),
-  } as PortableOmiManuscript;
+  };
 
   assertPortableOmiManuscript(portable);
   return portable;
@@ -142,7 +160,10 @@ function mergeOmiFileFormatEnvelope(
     ...source,
     format: canonical.format,
     version: canonical.version,
-    profiles: [...new Set([...source.profiles, ...canonical.profiles])],
+    // The container stores history in a separate member. Its document.json
+    // must not claim to contain an inline history.
+    profiles: [...new Set([...source.profiles, ...canonical.profiles])]
+      .filter(profile => includeHistory || profile !== 'history-exchange'),
     specifications: {
       ...canonical.specifications,
       ...source.specifications,
@@ -173,10 +194,17 @@ export function parseOmiJson(raw: string): OmiManuscript {
  * Studio build. Earlier experimental JSON layouts are not auto-migrated.
  */
 export function parsePortableOmiState(value: unknown): OmiManuscriptState {
+  return parsePortableOmiSnapshot(value).state;
+}
+
+export function parsePortableOmiSnapshot(value: unknown): {
+  state: OmiManuscriptState;
+  omi: OmiFileFormatEnvelope;
+} {
   assertPortableOmiManuscript(value);
   const record = value as PortableOmiState & Record<string, unknown>;
   const {
-    omi: _omi,
+    omi,
     publicationSignatures: _publicationSignatures,
     versioningModelVersion: _versioningModelVersion,
     headRevisionId: _headRevisionId,
@@ -184,7 +212,7 @@ export function parsePortableOmiState(value: unknown): OmiManuscriptState {
     ...state
   } = record;
 
-  return stripPortableTombstoneIds(state) as OmiManuscriptState;
+  return { state: stripPortableTombstoneIds(state) as OmiManuscriptState, omi };
 }
 
 export function parsePortableOmiManuscript(value: unknown): OmiManuscript {

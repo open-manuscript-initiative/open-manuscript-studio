@@ -202,7 +202,7 @@ export async function buildOmiContainer(
     textEntry('META-INF/mimetype', OMI_CONTAINER_MEDIA_TYPE, 'text/plain', 'container-mimetype'),
     textEntry(
       'manuscript/document.json',
-      stableJson(toPortableOmiState(packagedState)),
+      stableJson(toPortableOmiState(packagedState, manuscript.omi)),
       'application/json',
       'manuscript-document',
     ),

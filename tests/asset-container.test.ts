@@ -8,6 +8,13 @@ import { inspectMissingManuscriptAssets, restoreMissingAssetsFromVerifiedPackage
 import { applyOmiContainerImportPlan } from '../src/app/omiContainerImportActions.ts';
 import { readOmiStudyImportSource } from '../src/services/omiStudyImport.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
+import { createNoteAnnotation } from '../src/model/notes.ts';
+import { resolvePublicationProfile } from '../src/model/publicationProfile.ts';
+import { ensureManuscriptRevisionStateDigests, getRevisionStateDigest, inspectRevisionHistoryIntegrity } from '../src/model/revisionIntegrity.ts';
+import { serializeOmiJson } from '../src/services/exportOmi.ts';
+import { readLocalManuscriptBytes } from '../src/services/localManuscriptImport.ts';
+import { createOmiFileFormatEnvelope } from '../src/services/omiPortableFormat.ts';
+import { createPublicationBuildManifest, createPublicationBuildManifestAsync } from '../src/services/publicationBuildManifest.ts';
 import {
   createAssetMetadata,
   decodeDataUrl,
@@ -162,6 +169,156 @@ test('opens a verified package without creating a new manuscript or revision roo
   assert.equal(new TextDecoder().decode(await getAssetPayload(loaded.id, asset.id)), 'fake-png-payload');
 
   useStudioStore.getState().resetSample();
+});
+
+const producer = { name: 'Test editor', version: '1.0' };
+
+async function editedJsonManuscript() {
+  const original = createVersionedTestManuscript();
+  const encoded = new TextEncoder().encode(serializeOmiJson(original));
+  const { manuscript } = await readLocalManuscriptBytes(encoded);
+  assert.ok(manuscript.omi);
+  manuscript.omi.generator = producer;
+  manuscript.omi.extra = { future: [1, 2] };
+  const state = extractManuscriptState(manuscript);
+  const block = state.sections[0]!.blocks[0]!;
+  const paragraph = JSON.parse(block.content);
+  paragraph.content[0].content.push({
+    type: 'omiNote', attrs: { noteId: 'n1', anchorId: 'a1', noteType: 'footnote', label: '1' },
+  });
+  block.content = JSON.stringify(paragraph);
+  state.annotations.push(createNoteAnnotation({
+    id: 'n1', anchorId: 'a1', targetBlockId: block.id, body: 'Test footnote', timestamp: state.updatedAt,
+  }));
+  return commitManuscriptRevision(manuscript, { ...state, title: 'Revised title' }, {
+    summary: 'Edit imported manuscript', timestamp: '2026-08-07T12:01:00.000Z',
+    events: [
+      { operation: 'manuscript.title.set', targetId: manuscript.id, nextValue: 'Revised title' },
+      { operation: 'block.content.set', targetId: block.id, nextValue: block.content },
+      { operation: 'annotation.create', targetId: 'n1', nextValue: state.annotations[0] },
+    ],
+  });
+}
+
+// Recreate the old writer independently of today's state extraction. The
+// standalone file envelope survived only in the head, not in document.json.
+async function legacyJsonEdit() {
+  const { omi, ...document } = await editedJsonManuscript();
+  assert.ok(omi);
+  Object.assign(document.revisionHistory.revisions.at(-1)!.snapshot.state, { omi });
+  return document;
+}
+
+test('edited JSON reopens as JSON and OMI with a clean snapshot, notes and producer metadata', async () => {
+  const edited = await editedJsonManuscript();
+  assert.ok(!Object.hasOwn(extractManuscriptState(edited), 'omi'));
+  assert.ok(!Object.hasOwn(edited.revisionHistory.revisions.at(-1)!.snapshot.state, 'omi'));
+  const packed = await buildOmiContainer(edited);
+  assert.equal(packed.validForExport, true, JSON.stringify(packed.diagnostics));
+  for (const bytes of [packed.bytes, new TextEncoder().encode(serializeOmiJson(edited))]) {
+    const { manuscript } = await readLocalManuscriptBytes(bytes);
+    assert.equal(manuscript.title, 'Revised title');
+    assert.equal(manuscript.headRevisionId, edited.headRevisionId);
+    assert.deepEqual(manuscript.sections, edited.sections);
+    assert.deepEqual(manuscript.annotations, JSON.parse(JSON.stringify(edited.annotations)));
+    assert.deepEqual(manuscript.omi?.generator, producer);
+    assert.deepEqual(manuscript.omi?.extra, { future: [1, 2] });
+  }
+});
+
+test('legacy OMI reopens with exact snapshots and original digests, including after a second save', async () => {
+  const old = ensureManuscriptRevisionStateDigests(await legacyJsonEdit());
+  const history = JSON.parse(JSON.stringify(old.revisionHistory));
+  const { bytes } = await buildOmiContainer(old);
+  const { manuscript } = await readLocalManuscriptBytes(bytes);
+  assert.deepEqual(manuscript.revisionHistory, history);
+  assert.equal(inspectRevisionHistoryIntegrity(manuscript.revisionHistory).summary.verified, 2);
+  assert.deepEqual(manuscript.omi?.generator, producer);
+  assert.equal(manuscript.annotations[0]?.body, 'Test footnote');
+  assert.deepEqual(manuscript.sections, old.sections);
+  const study = await readOmiStudyImportSource(new File([bytes], 'renamed.omi'));
+  assert.equal(study.manuscript.title, old.title);
+  const saved = await buildOmiContainer(manuscript);
+  const reopened = await readLocalManuscriptBytes(saved.bytes);
+  assert.deepEqual(reopened.manuscript.revisionHistory, history);
+  assert.deepEqual(reopened.manuscript.omi, manuscript.omi);
+  manuscript.omi!.extra = 'changed outside history';
+  assert.deepEqual(manuscript.revisionHistory, history);
+});
+
+test('editor discard, checkpoint and revert preserve file metadata without copying it to new snapshots', async t => {
+  const legacy = await legacyJsonEdit();
+  const { manuscript } = await readLocalManuscriptBytes((await buildOmiContainer(legacy)).bytes);
+  const store = useStudioStore.getState;
+  t.after(() => store().resetSample());
+  store().loadManuscript(manuscript);
+  const history = structuredClone(store().manuscript.revisionHistory);
+  store().setTitle('Another edit');
+  store().checkpoint('manual');
+  assert.ok(!Object.hasOwn(store().manuscript.revisionHistory.revisions.at(-1)!.snapshot.state, 'omi'));
+  store().setTitle('Uncommitted');
+  store().discardWorkingChanges();
+  assert.equal(store().manuscript.title, 'Another edit');
+  assert.deepEqual(store().manuscript.omi, manuscript.omi);
+  store().revertRevision(manuscript.headRevisionId);
+  const reverted = store().manuscript;
+  assert.equal(reverted.title, manuscript.title);
+  assert.deepEqual(reverted.omi, manuscript.omi);
+  assert.deepEqual(reverted.revisionHistory.revisions.slice(0, 2), history.revisions);
+  assert.ok(!Object.hasOwn(reverted.revisionHistory.revisions.at(-1)!.snapshot.state, 'omi'));
+  const saved = await readLocalManuscriptBytes((await buildOmiContainer(reverted)).bytes);
+  assert.equal(saved.manuscript.headRevisionId, reverted.headRevisionId);
+  assert.deepEqual(saved.manuscript.omi?.generator, producer);
+});
+
+test('legacy envelope does not mask a real content mismatch in a checksummed package', async () => {
+  const old = ensureManuscriptRevisionStateDigests(await legacyJsonEdit());
+  old.annotations[0]!.body = 'Different footnote';
+  const { bytes } = await buildOmiContainer(old);
+  const plan = await inspectOmiContainer(bytes);
+  assert.equal(plan.summary.verifiedChecksums, plan.summary.declaredChecksums);
+  assert.ok(plan.diagnostics.some(item => item.code === 'document-history-head-mismatch'));
+  await assert.rejects(readLocalManuscriptBytes(bytes), /does not represent the same semantic state/);
+});
+
+test('legacy compatibility never replaces a stale revision digest', async () => {
+  const old = ensureManuscriptRevisionStateDigests(await legacyJsonEdit());
+  const snapshot = old.revisionHistory.revisions.at(-1)!.snapshot.state;
+  const envelope = (snapshot as OmiManuscript).omi!;
+  envelope.extra = 'edited after digest';
+  const { bytes } = await buildOmiContainer(old);
+  const plan = await inspectOmiContainer(bytes);
+  assert.equal(plan.validForImport, false);
+  assert.ok(plan.diagnostics.some(item => item.code === 'invalid-revision-digest'));
+  await assert.rejects(readOmiStudyImportSource(new File([bytes], 'stale.omi')), /integrity verification failed/);
+  await assert.rejects(readLocalManuscriptBytes(bytes), /integrity verification failed.*mismatch/);
+});
+
+test('malformed or unsupported legacy envelopes cannot be silently ignored', async () => {
+  for (const omi of [null, { format: 'manuscript', version: '0.3.0' }, { ...createOmiFileFormatEnvelope(), version: '99.0.0' }]) {
+    const old = await legacyJsonEdit();
+    Object.assign(old.revisionHistory.revisions.at(-1)!.snapshot.state, { omi });
+    const plan = await inspectOmiContainer((await buildOmiContainer(old)).bytes);
+    assert.equal(plan.validForImport, false);
+    assert.ok(plan.diagnostics.some(item => item.code === 'invalid-snapshot-envelope'));
+  }
+});
+
+test('legacy publication keeps the committed digest and still detects unsaved changes', async () => {
+  const old = ensureManuscriptRevisionStateDigests(await legacyJsonEdit());
+  const { manuscript } = await readLocalManuscriptBytes((await buildOmiContainer(old)).bytes);
+  const input = {
+    manuscript, profile: resolvePublicationProfile(manuscript), artifact: '<article/>',
+    generator: { applicationVersion: '1', renderer: 'test', rendererVersion: '1' },
+    output: { format: 'jats' as const, mediaType: 'application/xml', fileName: 'article.xml' },
+    createdAt: '2026-08-07T12:02:00.000Z',
+  };
+  const manifest = createPublicationBuildManifest(input);
+  assert.equal(manifest.manuscript.stateDigest.value, getRevisionStateDigest(old.revisionHistory.revisions.at(-1)!)!.value);
+  assert.deepEqual(await createPublicationBuildManifestAsync(input), manifest);
+  manuscript.title = 'Unsaved change';
+  assert.throws(() => createPublicationBuildManifest(input), /requires a checkpoint/);
+  await assert.rejects(createPublicationBuildManifestAsync(input), /requires a checkpoint/);
 });
 
 test('downloaded .omi file can be reopened through the browser File import reader', async () => {

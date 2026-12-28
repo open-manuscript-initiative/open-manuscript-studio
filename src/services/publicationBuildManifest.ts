@@ -21,7 +21,7 @@ import {
 import type { OmiPublicationProfile } from '../model/publicationProfile';
 import type { OmiManuscript } from '../types/omi';
 import { sha256Hex } from '../model/assets';
-import { capturePublicationMetadataBytes } from './publicationMetadataBytes';
+import { capturePublicationMetadataBytes, publicationWorkingState } from './publicationMetadataBytes';
 import {
   publicationProvenanceBudget,
   utf8ByteLength,
@@ -231,7 +231,7 @@ function prepareBuildMetadata(input: CreatePublicationBuildManifestInput): Build
     getRevisionStateDigest(head) ??
     createManuscriptStateDigest(head.snapshot.state, head.createdAt);
   const workingStateDigest = calculateManuscriptStateDigestValue(
-    extractManuscriptState(input.manuscript),
+    publicationWorkingState(extractManuscriptState(input.manuscript), input.manuscript, head.snapshot.state),
   );
   assertWorkingStateMatches(workingStateDigest, stateDigest.value);
   const profileDigest = calculatePublicationProfileDigest(input.profile);
