@@ -404,3 +404,52 @@ test('DAP Python fixture collects a real breakpoint and step when debugpy is ava
   assert.ok(snapshots[0].locals.some(v => v.name === 'x' && v.value === '41'));
   assert.ok(snapshots[1].locals.some(v => v.name === 'x' && v.value === '42'));
 });
+
+test('declarative SDK executes explicitly selected namespaced tasks only', async t => {
+  const { readExtensions } = await import('../scripts/code-tools/workspace-plan.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'omi-extension-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = [{ name: 'extensions/demo/omi.extension.json', source: JSON.stringify({
+    apiVersion: 1, id: 'demo', title: 'Demo tasks', version: '1.0.0', tasks: [{ id: 'answer', commands: ['printf 42'] }],
+  }) }];
+  assert.equal(readExtensions(files)[0].tasks[0].id, 'answer');
+  assert.throws(() => readExtensions([{ ...files[0], source: files[0].source.replace('"apiVersion":1', '"apiVersion":1,"activate":"true"') }]));
+  assert.throws(() => readExtensions([{ ...files[0], name: 'extensions/other/omi.extension.json' }]));
+  const result = await guest({ action: 'extension', extension: 'demo', task: 'answer', files }, root);
+  assert.equal(result.status, 'done', result.output);
+  assert.match(result.output, /42/);
+});
+
+test('SSH tunnel broker declares preview-only transport and rejects direct publication runs', async t => {
+  const origin = 'https://studio.example';
+  const key = 'b'.repeat(64);
+  const calls = [];
+  const server = broker(origin, key, async body => {
+    calls.push(JSON.parse(body));
+    return { version: 1 };
+  }, 'ssh-tunnel');
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/v1';
+  const post = action => fetch(url, { method: 'POST', headers: { origin, authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+    body: JSON.stringify({ action }) });
+  assert.deepEqual(await (await post('probe')).json(), { version: 1, transport: 'ssh-tunnel' });
+  assert.equal((await post('run')).status, 400);
+  assert.equal((await post('latex')).status, 400);
+  assert.equal((await post('task')).status, 200);
+  assert.deepEqual(calls, [{ action: 'probe' }, { action: 'task' }]);
+});
+
+test('real Jupyter kernel preserves cell state and never executes stored markdown or output', { skip: process.env.OMI_JUPYTER_TEST !== '1' }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omi-kernel-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = [{ name: 'main.ipynb', source: JSON.stringify({ nbformat: 4, metadata: { kernelspec: { language: 'python' } },
+    cells: [{ cell_type: 'code', source: 'n=41', outputs: [{ text: 'not executed' }] },
+      { cell_type: 'markdown', source: 'raise Exception("never")' },
+      { cell_type: 'code', source: 'print(n+1)' }] }) }];
+  const result = await guest({ action: 'notebook', files }, root);
+  assert.equal(result.status, 'done', result.output);
+  assert.match(result.output, /--- Cell 3 ---\s+42/);
+  assert.doesNotMatch(result.output, /never|not executed/);
+});

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { useStudioStore } from '../../app/useStudioStore';
 import { useAuthStore } from '../../store/authStore';
-import { linkedSource, projectFiles } from '../../editor/codeDocument';
+import { linkedSource, manuscriptOutput, projectFiles, readCodeFile } from '../../editor/codeDocument';
 import { isExplicitAcceptanceMutationBlocked } from '../../editor/publicationEditorActivity';
 import { development } from '../../i18n/development';
 import { githubCopy } from '../../i18n/projectGitHub';
@@ -30,6 +30,18 @@ export default function ProjectGitHub({ editor, locale, close }: {
   const [omitted, exclude] = useState(new Map<string, Set<number>>());
   const [compareTo, chooseBase] = useState('');
   const [distance, setDistance] = useState<Awaited<ReturnType<Connection['api']['branchDistance']>>>();
+  const [historical, setHistorical] = useState<{ item: Review; sha: string; text: string }>();
+  const [historyApproved, approveHistory] = useState(false);
+  const historyCopy = locale.startsWith('hu') ? {
+    preview: 'Verzió előnézete', restore: 'Korábbi verzió alkalmazása helyben', confirm: 'Átnéztem a visszaállítandó változatot',
+    help: 'Csak a helyi forrás módosul, egy lépésben visszavonható. A GitHub-ág változatlan marad.', current: 'Helyi forrás', old: 'Korábbi verzió',
+  } : locale.startsWith('de') ? {
+    preview: 'Revision ansehen', restore: 'Frühere Revision lokal anwenden', confirm: 'Ich habe die frühere Revision geprüft',
+    help: 'Nur die lokale Quelle wird geändert, in einem Schritt rückgängig. Der GitHub-Branch bleibt unverändert.', current: 'Lokale Quelle', old: 'Frühere Revision',
+  } : {
+    preview: 'Preview revision', restore: 'Apply historical revision locally', confirm: 'I reviewed the historical revision',
+    help: 'Only the local source changes, undoable in one step. The GitHub branch is unchanged.', current: 'Local source', old: 'Historical revision',
+  };
   const [logs, setLogs] = useState(new Map<string, Awaited<ReturnType<Connection['api']['history']>>>());
   const dialog = useRef<HTMLDialogElement>(null);
   const token = useRef<HTMLInputElement>(null);
@@ -83,7 +95,7 @@ export default function ProjectGitHub({ editor, locale, close }: {
   }, [owner, editor, id, user, close]);
 
   function resetReview() {
-    setPlan(undefined); setEdits(new Map());
+    setPlan(undefined); setEdits(new Map()); setHistorical(undefined); approveHistory(false);
     exclude(new Map()); setLogs(new Map());
     review(undefined); prepare(undefined); approve(false); describe(''); fail(undefined);
   }
@@ -187,6 +199,27 @@ export default function ProjectGitHub({ editor, locale, close }: {
       if (!actual || actual.textContent !== change.text ||
         actual.attrs.omiHideFromPublication !== node?.attrs.omiHideFromPublication) throw new GitHubError('stale');
     }
+    resetFiles(); report(copy.applied);
+  }
+  async function previewRevision(item: Review, sha: string) {
+    if (!api || !snapshot || edits.size || omitted.size || !item.remote || !item.local || !logs.get(item.name)?.some(row => row.sha === sha)) return;
+    snapshot.check();
+    const bytes = await api.readRevision(snapshot.target, item.remote, sha);
+    const file = readCodeFile(bytes.buffer);
+    if (manuscriptOutput(file.text) !== file.text || file.text.includes('\0')) throw new GitHubError('binary');
+    snapshot.check();
+    approve(false); approveHistory(false);
+    setHistorical({ item, sha, text: file.text });
+  }
+  async function restoreRevision() {
+    if (!api || !snapshot || edits.size || omitted.size || !historical || !historyApproved || !historical.item.local) return;
+    await api.ensureCurrent(snapshot.target);
+    snapshot.check();
+    const changes = resolveSources([historical.item], new Map([[historical.item.name, historical.text]]));
+    const tr = pullSources(editor.state, changes, localFolder);
+    editor.view.dispatch(tr);
+    const actual = linkedSource(editor.state.doc, historical.item.local.node.attrs.omiBlockId)?.node;
+    if (!actual || actual.textContent !== historical.text) throw new GitHubError('stale');
     resetFiles(); report(copy.applied);
   }
   async function prepareBackup() {
@@ -387,8 +420,18 @@ export default function ProjectGitHub({ editor, locale, close }: {
                   source={remote} locale={locale} check={snapshot.check} run={run} />}
                 {logs.has(item.name) && <ol>{logs.get(item.name)!.length ? logs.get(item.name)!.map(row =>
                   <li key={row.sha}><a href={row.url} target="_blank" rel="noopener noreferrer">{row.sha.slice(0, 7)} · {row.title}</a>
-                    {' · '}{row.author} · {new Date(row.date).toLocaleDateString(locale)}</li>) : <li>{dev.empty}</li>}</ol>}
+                    {' · '}{row.author} · {new Date(row.date).toLocaleDateString(locale)}
+                    {item.local && !item.remote?.executable && <button type="button" disabled={!!edits.size || !!omitted.size} onClick={() => void run(() => previewRevision(item, row.sha))}>{historyCopy.preview}</button>}</li>) : <li>{dev.empty}</li>}</ol>}
               </>}
+              {historical?.item === item && local !== undefined && <details open>
+                <summary>{historyCopy.old} · {historical.sha.slice(0, 10)}</summary>
+                <p>{historyCopy.help}</p>
+                <div className="diff">{[local, historical.text].map((value, i) => <div key={i}>
+                  <small>{i ? historyCopy.old : historyCopy.current}</small><pre>{value}</pre>
+                </div>)}</div>
+                <label className="choice"><input type="checkbox" checked={historyApproved} onChange={event => approveHistory(event.target.checked)} />{historyCopy.confirm}</label>
+                <button type="button" disabled={!historyApproved || !!edits.size || !!omitted.size || historical.text === local} onClick={() => void run(restoreRevision)}>{historyCopy.restore}</button>
+              </details>}
               {!item.same && local !== undefined && remote !== undefined && !edits.size && (item.changes ?
                 <details className="github-lines"><summary>{dev.lines} · {item.changes.length}</summary>
                   {item.changes.map((row, i) => <label className="choice" key={i}>

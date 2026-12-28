@@ -3818,3 +3818,56 @@ test('LaTeX sync retains existing note IDs when prose changes, refuses silently 
   invalid.content[2].attrs.omiLatexMap = invalid.content[2].attrs.omiLatexMap.replace('Author', 'Changed');
   assert.throws(() => originalFiles(projectLatex(texSchema.nodeFromJSON(invalid), notes), 2));
 });
+
+test('large project paging keeps stable file order and includes filtered final pages', async () => {
+  const { projectPage } = await import('../src/components/code/projectPage.ts');
+  const files = Array.from({ length: 1500 }, (_, i) => ({ name: 'section-' + (i % 3) + '/file-' + i + '.py' }));
+  assert.equal(projectPage(files, '', 0).items.length, 80);
+  const result = projectPage(files, 'section-2 .py', 99);
+  assert.equal(result.total, 500);
+  assert.equal(result.pages, 7);
+  assert.equal(result.items.length, 20);
+  assert.equal(result.items.at(-1)?.name, 'section-2/file-1499.py');
+  assert.equal(projectPage(files, 'absent', 4).items.length, 0);
+});
+
+test('Jupyter exchange keeps code, Markdown and raw cells while dropping stored output and arbitrary metadata', async () => {
+  const { readNotebook, notebookToPython, pythonToNotebook } = await import('../src/components/code/notebook.ts');
+  const cells = [{ cell_type: 'code', source: ['x = 41\n', 'x += 1'], outputs: [{ data: { 'text/html': '<script>bad()</script>' } }] },
+    { cell_type: 'markdown', source: '# heading\n\nText' },
+    { cell_type: 'raw', source: 'raw text\n' },
+    { cell_type: 'code', source: 'print(x)\n' }];
+  const raw = JSON.stringify({ nbformat: 4, metadata: { kernelspec: { language: 'python', name: 'foreign' } }, cells });
+  const clean = readNotebook(raw);
+  const python = notebookToPython(clean);
+  assert.match(python, /# %% \[markdown\]\n# # heading/);
+  assert.doesNotMatch(python, /script|bad\(\)/);
+  assert.deepEqual(readNotebook(pythonToNotebook(python)), clean);
+  assert.throws(() => readNotebook(raw.replace('"python"', '"julia"')));
+  assert.throws(() => notebookToPython([{ cell_type: 'code', source: '# %%\nprint(1)' }]));
+});
+
+test('GitHub historical file lookup traverses immutable trees and rejects symlinks', async t => {
+  const { github } = await import('../src/integrations/github/client.ts');
+  const sha = (c: string) => c.repeat(40);
+  const repo = { name: 'owner/repo', id: 1, branch: 'main', branches: ['main'], private: false };
+  const file = { name: 'main.py', sha: sha('a'), size: 2, executable: false };
+  const listing = { repo, branch: 'main', folder: 'src', head: sha('b'), refId: 'ref', files: [file], folders: [], blocked: [], newFolder: false };
+  let mode = '100644';
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(init.method, 'GET');
+    urls.push(url);
+    if (url.endsWith('/commits/' + sha('c'))) return Response.json({ sha: sha('c'), tree: { sha: sha('d') } });
+    if (url.endsWith('/trees/' + sha('d'))) return Response.json({ sha: sha('d'), truncated: false, tree: [{ path: 'src', type: 'tree', mode: '040000', sha: sha('e') }] });
+    if (url.endsWith('/trees/' + sha('e'))) return Response.json({ sha: sha('e'), truncated: false, tree: [{ path: 'main.py', type: 'blob', mode, sha: sha('f'), size: 2 }] });
+    if (url.endsWith('/blobs/' + sha('f'))) return Response.json({ sha: sha('f'), encoding: 'base64', size: 2, content: btoa('42') });
+    throw Error('Unexpected request');
+  });
+  const api = github('', new AbortController().signal);
+  assert.equal(new TextDecoder().decode(await api.readRevision(listing, file, sha('c'))), '42');
+  assert.equal(urls.length, 4);
+  mode = '120000';
+  await assert.rejects(() => api.readRevision(listing, file, sha('c')));
+  assert.equal(urls.length, 7);
+});

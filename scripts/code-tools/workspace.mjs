@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { packagePlan, readTasks, validCommand } from './workspace-plan.mjs';
+import { packagePlan, readExtensions, readTasks, validCommand } from './workspace-plan.mjs';
 
 export async function workspace(job, root, command) {
   try {
@@ -10,6 +10,11 @@ export async function workspace(job, root, command) {
       if (!validCommand(job.command) || typeof job.packages !== 'boolean') throw Error('Invalid command');
       commands = [job.command];
       packages = job.packages;
+    } else if (job.action === 'extension') {
+      const extension = readExtensions(job.files).find(e => e.id === job.extension);
+      const task = extension?.tasks.find(t => t.id === job.task);
+      if (!task) throw Error('Unknown extension task');
+      ({ commands, packages } = task);
     } else if (job.action === 'task') {
       const tasks = readTasks(job.files.find(f => f.name === 'omi.tasks.json')?.source);
       const task = tasks.find(t => t.id === job.task);

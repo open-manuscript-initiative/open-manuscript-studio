@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { packagePlan, readTasks, validCommand } from '../../../scripts/code-tools/workspace-plan.mjs';
+import { packagePlan, readExtensions, readTasks, validCommand } from '../../../scripts/code-tools/workspace-plan.mjs';
 import { diagnoseTools, sources, workspaceTools, type ProjectDiagnostic, type Toolchain, type WorkspaceRequest } from './runtime/toolchain';
+import { notebookCopy, readNotebook } from './notebook';
 import type { ProjectFile } from './checks/project';
 
 const en = {
@@ -49,6 +50,12 @@ export function WorkspaceTools({ tools, lang, busy, go }: { tools: Toolchain; la
   const [command, setCommand] = useState('');
   const [install, setInstall] = useState(false);
   const [task, setTask] = useState('');
+  const [contribution, setContribution] = useState('');
+  const nb = notebookCopy(lang);
+  const extensionLabel = lang === 'hu' ? 'Fejlesztői bővítmények (SDK v1)' : lang === 'de' ? 'Entwickler-Erweiterungen (SDK v1)' : 'Developer extensions (SDK v1)';
+  const extensionHelp = lang === 'hu' ? 'Kijelölt deklaratív extensions/<id>/omi.extension.json fájlok. Csak áttekintett feladatok; nincs automatikus aktiválás.' :
+    lang === 'de' ? 'Ausgewählte deklarative extensions/<id>/omi.extension.json-Dateien. Nur geprüfte Aufgaben, keine automatische Aktivierung.' :
+      'Selected declarative extensions/<id>/omi.extension.json files. Reviewed tasks only, no automatic activation.';
   const [line, setLine] = useState(1);
   const [steps, setSteps] = useState(0);
   const [result, setResult] = useState<{ snapshot: Toolchain; status: string; output: string }>();
@@ -66,6 +73,16 @@ export function WorkspaceTools({ tools, lang, busy, go }: { tools: Toolchain; la
     catch { return []; }
   }, [tools]);
   const chosen = tasks.find(item => item.id === task);
+  const extensions = useMemo(() => {
+    try { return readExtensions(tools.files).flatMap(extension => extension.tasks.map(task => ({ extension, task, key: extension.id + ':' + task.id }))); }
+    catch { return undefined; }
+  }, [tools]);
+  const selectedContribution = extensions?.find(item => item.key === contribution);
+  const notebook = useMemo(() => {
+    if (!tools.files[0]?.name.endsWith('.ipynb')) return;
+    try { return readNotebook(tools.files[0].source); }
+    catch { return null; }
+  }, [tools]);
   const pins = useMemo(() => {
     try { return packagePlan(tools.files).pins.map(pin => pin.name + '@' + pin.version); }
     catch { return undefined; }
@@ -130,6 +147,21 @@ export function WorkspaceTools({ tools, lang, busy, go }: { tools: Toolchain; la
       <button type="button" disabled={!chosen || (chosen.packages && !pins)}
         onClick={() => chosen && void execute({ action: 'task', task: chosen.id })}>{t.runTask}</button>
     </fieldset>
+    {tools.pairing.extensionTools && <fieldset disabled={disabled}>
+      <legend>{extensionLabel}</legend><p>{extensionHelp}</p>
+      <select aria-label={extensionLabel} value={selectedContribution?.key ?? ''} onChange={event => setContribution(event.target.value)}>
+        <option value="">{t.taskMissing}</option>
+        {extensions?.map(item => <option key={item.key} value={item.key}>{item.extension.title} {item.extension.version} · {item.task.id}</option>)}
+      </select>
+      {selectedContribution && <pre>{selectedContribution.task.commands.join('\n')}</pre>}
+      <button type="button" disabled={!selectedContribution || (selectedContribution.task.packages && !pins)}
+        onClick={() => selectedContribution && void execute({ action: 'extension', extension: selectedContribution.extension.id, task: selectedContribution.task.id })}>{t.runTask}</button>
+    </fieldset>}
+    {tools.pairing.notebookTools && notebook !== undefined && <fieldset disabled={disabled}>
+      <legend>Jupyter</legend><p>{nb.kernel}</p>
+      {notebook ? <p>{nb.cells}: {notebook.length} · Python: {notebook.filter(cell => cell.cell_type === 'code').length}</p> : <p role="alert">{nb.error}</p>}
+      <button type="button" disabled={!notebook?.some(cell => cell.cell_type === 'code')} onClick={() => void execute({ action: 'notebook' })}>{nb.run}</button>
+    </fieldset>}
     {tools.files[0]?.language === 'python' && <fieldset disabled={disabled}>
       <legend>{t.debug}</legend><p>{t.debugHelp}</p>
       <label>{t.line}<input type="number" min={1} max={tools.files[0].source.split('\n').length} value={line} onChange={event => setLine(Number(event.target.value))} /></label>

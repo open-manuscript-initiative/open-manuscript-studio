@@ -127,3 +127,12 @@ test('project diagnostics include syntax errors in selected sibling sources', as
   assert.equal(result.reports[1].received, true);
   assert.ok(result.reports[1].diagnostics.length);
 });
+
+test('selected extension task and real Python Jupyter kernel run inside disposable guest', async () => {
+  const extension = [{ name: 'extensions/demo/omi.extension.json', source: '{"apiVersion":1,"id":"demo","title":"Demo","version":"1.0.0","tasks":[{"id":"run","commands":["printf 42"]}]}' }];
+  assert.match((await request({ action: 'extension', extension: 'demo', task: 'run', files: extension }, 'done')).output, /42/);
+  const files = [{ name: 'main.ipynb', source: JSON.stringify({ nbformat: 4, metadata: { kernelspec: { language: 'python' } },
+    cells: [{ cell_type: 'code', source: 'n=41' }, { cell_type: 'markdown', source: 'raise Exception("never")' },
+      { cell_type: 'code', source: 'print(n+1)' }] }) }];
+  assert.match((await request({ action: 'notebook', files }, 'done')).output, /--- Cell 3 ---\s+42/);
+});

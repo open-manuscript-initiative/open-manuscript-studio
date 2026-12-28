@@ -1205,3 +1205,29 @@ test('workspace requests require the new capability and validate selected diagno
   wrongImage = true;
   await assert.rejects(() => workspaceTools(tools, { action: 'packages' }, signal), /identity/);
 });
+
+test('remote workspace pairing requires explicit matching SSH transport and disables publication runtimes', async t => {
+  const { connectTools, workspaceTools, runTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const signal = new AbortController().signal;
+  let transport: string | undefined = 'ssh-tunnel';
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const job = JSON.parse(String(init?.body));
+    if (job.action === 'probe') return Response.json({ version: 1, imageId: toolImage, servers: ['cpp'], compilers: ['cpp'],
+      latex: ['pdflatex'], workspaceTools: true, extensionTools: true, notebookTools: true, transport });
+    calls++;
+    assert.equal(job.action, 'extension');
+    return Response.json({ imageId: toolImage, status: 'done', output: '42' });
+  });
+  await assert.rejects(() => connectTools('a'.repeat(64), signal), /transport mismatch/);
+  const pairing = await connectTools('a'.repeat(64), signal, 'ssh-tunnel');
+  assert.equal(pairing.remote, true);
+  assert.deepEqual(pairing.compilers, []);
+  assert.equal(pairing.latex, undefined);
+  const tools = { pairing, files: [{ name: 'main.cpp', language: 'cpp' as const, source: 'int main(){}' }], lsp: false };
+  assert.equal((await runTools(tools, 'cpp', signal)).status, 'unavailable');
+  assert.equal(calls, 0);
+  assert.equal((await workspaceTools(tools, { action: 'extension', extension: 'demo', task: 'run' }, signal)).output, '42');
+  transport = undefined;
+  await assert.rejects(() => connectTools('a'.repeat(64), signal, 'ssh-tunnel'), /transport mismatch/);
+});

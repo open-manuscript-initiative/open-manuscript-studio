@@ -67,7 +67,9 @@ jobs:
           df -h /var/lib/docker "$GITHUB_WORKSPACE"
 
       - name: Check broker, input and response contracts
-        run: node --test tests/code-tools.test.mjs
+        run: |
+          node --test tests/code-tools.test.mjs
+          python3 -B scripts/code-tools/notebook-test.py
 
       - name: Build the local image without publishing it
         id: image

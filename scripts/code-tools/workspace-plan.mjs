@@ -64,3 +64,27 @@ export function packagePlan(files) {
   dependencies(manifest('package.json'));
   return { pins: [...pins].map(([name, version]) => ({ name, version })), copies };
 }
+
+// Declarative SDK v1. A contribution can only provide reviewable task
+// definitions. It cannot register JavaScript, events, hosts, permissions,
+// arbitrary UI or automatic activation.
+export function readExtensions(files) {
+  const manifests = files.filter(f => /^extensions\/[^/]+\/omi\.extension\.json$/.test(f.name));
+  if (manifests.length > 16) throw Error('Too many extensions');
+  const ids = new Set(), result = [];
+  for (const { name, source } of manifests) {
+    if (typeof source !== 'string' || source.length > 16384) throw Error('Invalid extension');
+    const data = JSON.parse(source);
+    if (!data || data.apiVersion !== 1 || typeof data.id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/.test(data.id) ||
+        name !== 'extensions/' + data.id + '/omi.extension.json' || ids.has(data.id) ||
+        typeof data.title !== 'string' || !data.title.trim() || data.title.length > 80 || /[\p{Cc}\p{Cf}]/u.test(data.title) ||
+        typeof data.version !== 'string' || !/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(data.version) ||
+        Object.keys(data).some(key => !['apiVersion', 'id', 'title', 'version', 'tasks'].includes(key))) throw Error('Invalid extension');
+    ids.add(data.id);
+    const tasks = readTasks(JSON.stringify({ version: 1, tasks: data.tasks }));
+    // Reject unknown task fields rather than silently accepting future hooks.
+    if (data.tasks.some(task => Object.keys(task).some(key => !['id', 'commands', 'packages'].includes(key)))) throw Error('Invalid contribution');
+    result.push({ id: data.id, title: data.title, version: data.version, tasks });
+  }
+  return result;
+}

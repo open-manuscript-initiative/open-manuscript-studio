@@ -11,7 +11,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { workspaceTools?: boolean; latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
+export type Pairing = { remote?: boolean; extensionTools?: boolean; notebookTools?: boolean; workspaceTools?: boolean; latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -33,8 +33,11 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
   return data;
 }
 
-export async function connectTools(key: string, signal: AbortSignal): Promise<Pairing> {
-  const { version, imageId, workspaceTools, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
+export async function connectTools(key: string, signal: AbortSignal, transport: 'local' | 'ssh-tunnel' = 'local'): Promise<Pairing> {
+  const { version, imageId, transport: reportedTransport, extensionTools, notebookTools, workspaceTools, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
+  const remote = transport === 'ssh-tunnel';
+  if (remote ? reportedTransport !== 'ssh-tunnel' || workspaceTools !== true : reportedTransport !== undefined && reportedTransport !== 'local')
+    throw Error('Tool transport mismatch');
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
   if (!valid(latex) || version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
@@ -45,7 +48,7 @@ export async function connectTools(key: string, signal: AbortSignal): Promise<Pa
       !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, imageId, ...(workspaceTools === true && { workspaceTools }), ...(latexMeasurements === true && { latexMeasurements }), ...(latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, imageId, ...(remote && { remote }), ...(extensionTools === true && { extensionTools }), ...(notebookTools === true && { notebookTools }), ...(workspaceTools === true && { workspaceTools }), ...(!remote && latexMeasurements === true && { latexMeasurements }), ...(!remote && latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: remote ? [] : compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 // All results must belong to the image admitted by the source-free probe.
@@ -301,11 +304,12 @@ export async function measureLatex(pairing: Pairing, engine: string, project: { 
 }
 
 export type WorkspaceRequest = { action: 'terminal'; command: string; packages: boolean }
-  | { action: 'task'; task: string } | { action: 'packages' } | { action: 'debug'; line: number; steps: number };
+  | { action: 'task'; task: string } | { action: 'extension'; extension: string; task: string } | { action: 'notebook' } | { action: 'packages' } | { action: 'debug'; line: number; steps: number };
 
 export async function workspaceTools(tools: Toolchain, job: WorkspaceRequest, signal: AbortSignal) {
   const files = sources(tools.files);
-  if (!tools.pairing.workspaceTools || !files) throw Error('Workspace unavailable');
+  if (!tools.pairing.workspaceTools || !files || (job.action === 'extension' && !tools.pairing.extensionTools) ||
+      (job.action === 'notebook' && (!tools.pairing.notebookTools || !files[0]?.name.endsWith('.ipynb')))) throw Error('Workspace unavailable');
   const reply = await pairedRequest(tools.pairing, { ...job, language: tools.files[0]!.language, files }, signal);
   if (reply.status === 'timeout' || reply.status === 'unavailable') return { status: reply.status, output: '' };
   const result = decodeResult(reply);

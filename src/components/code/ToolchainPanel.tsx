@@ -1,3 +1,4 @@
+import { projectPage, projectPageCopy, projectPageSize } from './projectPage';
 import { WorkspaceTools } from './WorkspaceTools';
 import { LatexBuild } from './latex/LatexBuild';
 import { type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -22,6 +23,15 @@ export function ToolchainPanel({ latexImages, liveLatex, navigation, tools, file
   const copy = codeTools(lang);
   const code = codeEditorCopy(lang);
   const input = useRef<HTMLInputElement>(null);
+  const [fileQuery, setFileQuery] = useState('');
+  const [filePage, setFilePage] = useState(0);
+  const [remote, setRemote] = useState(false);
+  const paging = projectPageCopy(lang);
+  const visible = useMemo(() => projectPage(files.slice(1), fileQuery, filePage), [files, fileQuery, filePage]);
+  const remoteText = lang === 'hu' ? 'Távoli munkagép (saját SSH-alagút)' : lang === 'de' ? 'Remote-Rechner (eigener SSH-Tunnel)' : 'Remote workstation (your SSH tunnel)';
+  const remoteHelp = lang === 'hu' ? 'A kijelölt források a saját távoli gépedre kerülnek. Csak előnézeti fejlesztői műveletek; a párosítás nem igazolja a gép személyazonosságát.' :
+    lang === 'de' ? 'Ausgewählte Quellen gehen an Ihren Remote-Rechner. Nur Vorschauoperationen; die Kopplung bestätigt nicht die Identität des Rechners.' :
+      'Selected sources go to your remote machine. Preview development operations only; pairing does not verify machine identity.';
   const active = useRef<AbortController | null>(null);
   const [last, show] = useState<{ tools?: Toolchain; pending?: boolean; failed?: boolean; unsupported?: boolean;
     references?: Awaited<ReturnType<typeof referenceTools>>;
@@ -63,7 +73,7 @@ export function ToolchainPanel({ latexImages, liveLatex, navigation, tools, file
       } else {
         const key = input.current!.value.trim();
         input.current!.value = '';
-        const pairing = await connectTools(key, signal);
+        const pairing = await connectTools(key, signal, remote ? 'ssh-tunnel' : 'local');
         if (!signal.aborted) { show(undefined); pair(pairing); }
       }
     } catch {
@@ -80,18 +90,21 @@ export function ToolchainPanel({ latexImages, liveLatex, navigation, tools, file
     ? typePackages(language, tools.files) : undefined, [tools, language, files]);
   const runtime = toolRuntimes.get(language);
   const supported = tools?.pairing.servers.includes(language);
-  const rebuild = runtime && tools && !tools.pairing.compilers.includes(language);
+  const rebuild = runtime && tools && !tools.pairing.remote && !tools.pairing.compilers.includes(language);
   const build = 'docker build -t omi-code-tools:1 scripts/code-tools';
   const valid = tools && !!sources(tools.files);
   return <section className="code-local" aria-label={copy.title}>
     {!tools ? <>
       <p>{copy.setup}</p>
-      <pre>{build}{'\n'}node scripts/code-tools/bridge.mjs {window.location.protocol === 'tauri:' ? 'tauri://localhost' : window.location.origin}</pre>
+      <label><input type="checkbox" checked={remote} disabled={busy || !!current?.pending} onChange={event => setRemote(event.target.checked)} />{remoteText}</label>
+      {remote && <p>{remoteHelp}</p>}
+      <pre>{build}{'\n'}node scripts/code-tools/bridge.mjs {window.location.protocol === 'tauri:' ? 'tauri://localhost' : window.location.origin}{remote ? ' --ssh-tunnel' : ''}{remote && '\nssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:39761:127.0.0.1:39761 user@host'}</pre>
       <label>{copy.key}<input type="password" autoComplete="off" ref={input} spellCheck={false} maxLength={64} /></label>
     </> : <>
       <strong>{copy.connected}</strong>
       <button type="button" onClick={() => pair()}>{copy.disconnect}</button>
-      <p>{copy.privacy}</p>
+      <p>{tools.pairing.remote ? remoteHelp : copy.privacy}</p>
+      {tools.pairing.remote && <strong>{remoteText}</strong>}
       <code className="code-run-inputs" title={tools.pairing.imageId}>{tools.pairing.imageId}</code>
       <code>{tools.files[0]!.name}</code>
       {rebuild ? <div role="alert"><p>{copy.rebuild}</p><pre>{build}</pre></div> : runtime && <>
@@ -104,7 +117,16 @@ export function ToolchainPanel({ latexImages, liveLatex, navigation, tools, file
       </>}
       {files.length > 1 && <fieldset disabled={busy}>
         <legend>{copy.files}</legend>
-        {files.slice(1).map(file => <label key={file.id}>
+        {files.length > projectPageSize && <>
+          <input aria-label={paging.search} placeholder={paging.search} value={fileQuery} onChange={event => { setFileQuery(event.target.value); setFilePage(0); }} />
+          <span>{paging.selected}: {selected.size} · {visible.total}/{files.length - 1} · {visible.page + 1}/{visible.pages}</span>
+          <button type="button" disabled={!visible.page} onClick={() => setFilePage(visible.page - 1)}>{paging.previous}</button>
+          <button type="button" disabled={visible.page + 1 >= visible.pages} onClick={() => setFilePage(visible.page + 1)}>{paging.next}</button>
+          <button type="button" disabled={!sources([files[0]!, ...files.slice(1).filter(file => selected.has(file.id) || visible.items.includes(file))])}
+            onClick={() => include(new Set([...selected, ...visible.items.map(file => file.id)]))}>{paging.selectPage}</button>
+          <button type="button" onClick={() => include(new Set())}>{paging.clear}</button><p>{paging.scope}</p>
+        </>}
+        {visible.items.map(file => <label key={file.id}>
           <input type="checkbox" checked={selected.has(file.id)} onChange={event => {
             const next = new Set(selected);
             if (event.target.checked) next.add(file.id); else next.delete(file.id);

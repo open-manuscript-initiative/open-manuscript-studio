@@ -1,10 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { checkCopy } from '../../i18n/codeChecks';
 import { ListChecks, CodeXml, GitBranch, Plus } from 'lucide-react';
 import { projectCopy } from '../../i18n/project';
 import { projectFileName, linkedSource, sourceLanguage } from '../../editor/codeDocument';
 import { useFormattingStore } from '../../editor/useFormattingEditor';
+import { projectPage, projectPageCopy, projectPageSize } from './projectPage';
 import './ProjectSources.css';
 
 const ProjectGitHub = lazy(() => import('./ProjectGitHub'));
@@ -15,6 +16,9 @@ export function ProjectSources({ editor, locale, open, check, append }: {
   const copy = projectCopy(locale);
   const [github, setGithub] = useState(false);
   const [selected, select] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const paging = projectPageCopy(locale);
   const sources = useEditorState({ editor, selector: ({ editor }) => {
     const entries: { id: string; name: string }[] = [];
     const doc = editor.state.doc;
@@ -26,13 +30,14 @@ export function ProjectSources({ editor, locale, open, check, append }: {
     });
     return entries;
   } });
+  const visible = useMemo(() => projectPage(sources, query, page), [sources, query, page]);
+  const active = sources.find(item => item.id === selected) ?? sources[0];
   const folders = new Map<string, React.ReactElement[]>();
-  sources.forEach(({ name, id }, index) => {
+  visible.items.forEach(({ name, id }, index) => {
     const folder = name.slice(0, name.lastIndexOf('/') + 1);
     if (!folders.has(folder)) folders.set(folder, []);
-    folders.get(folder)!.push(<option key={id} value={id}>{index + 1} · {name}</option>);
+    folders.get(folder)!.push(<option key={id} value={id}>{visible.page * projectPageSize + index + 1} · {name}</option>);
   });
-  const active = sources.find(item => item.id === selected) ?? sources[0];
 
   function launch(create: boolean, action = open) {
     if (editor.isDestroyed || !editor.isEditable) return;
@@ -46,7 +51,12 @@ export function ProjectSources({ editor, locale, open, check, append }: {
   return <div className="omi-project-sources" role="group" aria-label={copy.sources}>
     <strong>{copy.project}</strong>
     {active && <>
+      {sources.length > projectPageSize && <><input aria-label={paging.search} placeholder={paging.search} value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} />
+        <button type="button" disabled={visible.page === 0} onClick={() => setPage(visible.page - 1)}>{paging.previous}</button>
+        <span>{visible.total}/{sources.length} · {visible.page + 1}/{visible.pages}</span>
+        <button type="button" disabled={visible.page + 1 >= visible.pages} onClick={() => setPage(visible.page + 1)}>{paging.next}</button></>}
       <select aria-label={copy.sources} value={active.id} onChange={event => select(event.target.value)}>
+        {!visible.items.some(item => item.id === active.id) && <option value={active.id}>{active.name}</option>}
         {[...folders].map(([folder, items]) => folder
           ? <optgroup key={folder} label={folder}>{items}</optgroup> : items)}
       </select>

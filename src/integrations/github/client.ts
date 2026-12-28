@@ -185,6 +185,37 @@ export function github(token: string, signal: AbortSignal) {
     });
   }
 
+  // Read a historical text blob from the exact selected commit and path.
+  // Never follow symlinks, executable modes, submodules or redirects.
+  async function readRevision(listing: Listing, file: RemoteFile, revision: string) {
+    requireValue(listing.files.includes(file) && sourceFile(file.name) && !file.executable && oid(revision));
+    const base = '/repos/' + parseRepo(listing.repo.name) + '/git/';
+    const commit = record(await request(base + 'commits/' + revision));
+    requireValue(commit.sha === revision);
+    let tree = record(commit.tree).sha;
+    const path = [...parts(listing.folder), file.name];
+    for (let depth = 0; depth < path.length; depth++) {
+      requireValue(oid(tree));
+      const response = record(await request(base + 'trees/' + tree, 4 * 1024 * 1024));
+      requireValue(response.sha === tree && response.truncated === false && Array.isArray(response.tree) &&
+        response.tree.length <= 10000, 'limit');
+      const matches = response.tree.map(record).filter(row => row.path === path[depth]);
+      requireValue(matches.length === 1, 'missing');
+      const row = matches[0]!;
+      requireValue(oid(row.sha));
+      if (depth < path.length - 1) {
+        requireValue(row.type === 'tree' && row.mode === '040000');
+        tree = row.sha;
+      } else {
+        requireValue(row.type === 'blob' && row.mode === '100644' && typeof row.size === 'number' &&
+          Number.isSafeInteger(row.size) && row.size >= 0 && row.size <= codeLimit, 'invalid');
+        const historical = { name: file.name, sha: row.sha, size: row.size, executable: false };
+        return read({ ...listing, files: [historical] }, historical);
+      }
+    }
+    throw new GitHubError('missing');
+  }
+
   // Read only immutable revisions. Never send local source or a draft line.
   async function lineHistory(listing: Listing, file: RemoteFile, lines: number) {
     requireValue(token, 'denied');
@@ -446,5 +477,5 @@ export function github(token: string, signal: AbortSignal) {
     requireValue(result.ref === 'refs/heads/' + branch && record(result.object).sha === commit.sha, 'unknown');
     return commit.sha;
   }
-  return { repository, list, read, history, lineHistory, branchDistance, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, authenticated: !!token };
+  return { repository, list, read, history, readRevision, lineHistory, branchDistance, ensureCurrent, commit, createBranch, openPull, compareBranches, mergeBranches, authenticated: !!token };
 }

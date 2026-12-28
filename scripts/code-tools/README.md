@@ -382,3 +382,111 @@ disposable terminal state, a debugpy breakpoint and step, and sibling
 diagnostics. Local unit tests exercise the broker, task and dependency
 validation, failure handling and the optional real debugpy fixture. The
 browser tests exercise capability negotiation and explicit opt-in.
+
+## Larger projects, version recovery, extensions, remote work and notebooks
+
+These capabilities extend the first isolated workspace increment without
+expanding the host privileges or silently increasing execution budgets.
+
+### Large project navigation
+
+The project source selector and Local tools file-selection list now provide
+path search and pages of 80 entries. A selection survives filtering and page
+changes; selecting a whole visible page is permitted only when the combined
+selection fits the existing guest request bounds. Use the clear-selection
+action to start a new scope. The 256-file/4 MiB guest analysis and execution
+limits remain in force; this is scalable navigation, not unbounded whole-
+repository indexing or execution.
+
+### GitHub historical source recovery
+
+In the existing GitHub review dialog, fetch a selected file's history, then
+choose **Preview revision** for a listed commit. Studio resolves the file
+through the immutable commit tree, rejects symlinks/executable files and reads
+only the exact historical blob. Compare the stored version with the local
+source, confirm, then apply locally in one undoable transaction. Current
+branch and local document checks are repeated before applying. Existing code
+block identity, hidden flag and linked-result invalidation stay intact.
+The operation neither changes the GitHub branch nor pushes a commit. Review
+and explicitly commit the newly restored source separately if desired.
+
+### Declarative developer extension SDK (v1)
+
+Add an explicitly selected `extensions/<id>/omi.extension.json` source:
+
+```json
+{
+  "apiVersion": 1,
+  "id": "research-tools",
+  "title": "Research tasks",
+  "version": "1.0.0",
+  "tasks": [
+    {"id": "check", "commands": ["python3 analysis.py"], "packages": false}
+  ]
+}
+```
+
+Open **Local tools → Isolated workspace → Developer extensions**. The SDK
+allows versioned, namespaced task contributions, not arbitrary editor
+JavaScript, lifecycle hooks, third-party network access or automatic activation.
+Studio and the guest validate the manifest independently. Select the
+contribution and review the command list before running. The selected files
+and existing guest execution limits apply. Unknown fields or duplicate IDs
+fail closed. No extension marketplace or VS Code extension compatibility is
+implemented in this increment.
+
+### User-operated SSH remote workstation
+
+For a trusted remote Linux workstation under your control, build the code
+tools image and start the bridge **on that workstation** with the correct
+Studio origin and explicit SSH mode:
+
+```sh
+docker build -t omi-code-tools:1 scripts/code-tools
+node scripts/code-tools/bridge.mjs https://studio.openmanuscript.org --ssh-tunnel
+```
+
+Run the following command separately on the client device; replace
+`user@host` with your own SSH login (verify the host key using your usual SSH
+workflow). The bridge must remain bound to loopback; never expose its port on
+the network.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:39761:127.0.0.1:39761 user@host
+```
+
+Choose **Remote workstation (your SSH tunnel)** in Local tools and enter the
+bridge's temporary pairing key. The probe must advertise SSH mode; normal
+pairing rejects a remote probe and vice versa. The bridge denies ordinary
+published-result runs and LaTeX builds in SSH mode; use the explicit
+preview-only task, terminal, extension, debugger, notebook and diagnostics
+operations. Selected buffers go to the trusted remote machine, not through an
+OMI server. Pairing is not remote machine attestation; the SSH client handles
+authentication and host verification. No SSH credentials are stored in Studio.
+Disconnect and deliberately close the SSH tunnel after use. This is not a
+general remote filesystem mount or long-lived development server.
+
+### Jupyter notebook exchange and kernel execution
+
+The Python Workbook imports and exports format-4 `.ipynb` notebooks. Import
+first presents the converted Python percent-cell draft for review; applying
+it is undoable. Code, Markdown and raw cells are retained using code/comment
+boundaries. Ambiguous percent markers are rejected. Stored execution outputs,
+arbitrary metadata and rich attachments are not transferred or trusted.
+Export produces a clean Python notebook; it is not a lossless conversion of
+every Jupyter metadata field.
+
+To use an actual Jupyter kernel, open a Python `.ipynb` source (JSON file
+type), pair the local or trusted SSH guest, select dependencies, and use
+**Run notebook with Jupyter kernel** in Isolated workspace. The installed
+Python kernel is started once for the selected notebook and executes its
+code cells sequentially, sharing state between them; Markdown and raw cells
+are skipped. The guest uses private Unix-domain IPC rather than publishing
+a kernel port. Only bounded plain-text output is shown, stored outputs are
+ignored, and execution stops on error or deadline. No arbitrary kernel
+selection or URL, interactive stdin, persistent kernel session or rich HTML
+rendering is supported. The container and kernel are disposable.
+
+The pure notebook input contract runs before image build; the Docker
+regression checks a real Python Jupyter kernel with state shared across
+cells, no execution of Markdown, and the extension task dispatch.
