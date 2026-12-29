@@ -89,7 +89,9 @@ stub('cloud/security/connectionPinnedHttp.js', {
 const { githubAuthRouter } = await import('../server/dist/routes/githubAuthRoutes.js');
 const { githubConfig } = await import('../server/dist/integrations/githubOAuth.js');
 const app = express();
-app.use(express.json(), githubAuthRouter);
+app.use(express.json());
+const v1 = '/api/v1/auth/github', legacy = '/api/auth/github';
+app.use([v1, legacy], githubAuthRouter);
 if (pg) {
   const { linkedIdentityRouter } = await import('../server/dist/routes/linkedIdentityRoutes.js');
   const { federatedAuthRouter } = await import('../server/dist/routes/federatedAuthRoutes.js');
@@ -106,11 +108,11 @@ after(async () => {
   }
 });
 const base = 'http://127.0.0.1:' + server.address().port;
-const post = (path, body, headers = {}) => fetch(base + path, { method: 'POST', redirect: 'manual',
+const post = (path, body, headers = {}, prefix = v1) => fetch(base + prefix + path, { method: 'POST', redirect: 'manual',
   headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 const cookie = (response, name) => response.headers.getSetCookie().find(s => s.startsWith(name + '='))?.split(';')[0];
-async function start(params = {}, headers = {}) {
-  const response = await post('/start', { mode: 'login', locale: 'hu', ...params }, headers);
+async function start(params = {}, headers = {}, prefix = v1) {
+  const response = await post('/start', { mode: 'login', locale: 'hu', ...params }, headers, prefix);
   assert.equal(response.status, 200);
   const { authorizeUrl } = await response.json();
   assert.ok(!authorizeUrl.includes(env.GITHUB_OAUTH_CLIENT_SECRET));
@@ -139,7 +141,7 @@ async function start(params = {}, headers = {}) {
     binding,
     challenge: url.searchParams.get('code_challenge'),
     callback: (cookies = [binding, headers.cookie].filter(Boolean).join('; '), query = 'code=fixture-code') =>
-      fetch(base + '/callback?state=' + state + '&' + query, { redirect: 'manual', headers: { cookie: cookies } }),
+      fetch(base + new URL(env.GITHUB_OAUTH_REDIRECT_URI).pathname + '?state=' + state + '&' + query, { redirect: 'manual', headers: { cookie: cookies } }),
   };
 }
 const errorCode = response => new URL(response.headers.get('location')).searchParams.get('authError');
@@ -150,8 +152,13 @@ test('only configured HTTPS callbacks and registered app returns are accepted', 
     assert.equal(githubConfig(), undefined);
     assert.equal((await post('/start', { mode: 'login' })).status, 404);
   }
+  env.GITHUB_OAUTH_REDIRECT_URI = saved.replace('/api/auth/', '/api/v1/auth/');
+  assert.ok(githubConfig());
+  const denied = await start({}, {}, legacy);
+  assert.equal(errorCode(await denied.callback(undefined, 'error=access_denied')), 'oidc_callback_invalid');
   env.GITHUB_OAUTH_REDIRECT_URI = saved;
   assert.equal((await post('/start', { mode: 'link' })).status, 401);
+  assert.equal((await post('/start', { mode: 'link' }, {}, legacy)).status, 401);
   assert.equal((await post('/start', { mode: 'login', returnOrigin: 'https://other.example' },
     { 'X-OMI-Native-Client': '1' })).status, 400);
 });
@@ -212,7 +219,7 @@ test('profile connection requires the same session and rejects an identity owned
 
 test('native handoff requires proof from the initiating app and is consumed once', async () => {
   const proof = 'c'.repeat(64), headers = { 'X-OMI-Native-Client': '1' };
-  const flow = await start({ returnOrigin: 'openmanuscript://auth', proof }, headers);
+  const flow = await start({ returnOrigin: 'openmanuscript://auth', proof }, headers, legacy);
   const location = new URL((await flow.callback()).headers.get('location'));
   assert.equal(location.protocol, 'openmanuscript:');
   assert.equal(location.search, '');
@@ -221,7 +228,7 @@ test('native handoff requires proof from the initiating app and is consumed once
   assert.equal((await post('/native/exchange', { code, proof: 'a'.repeat(64) }, headers)).status, 401);
   const result = await post('/native/exchange', { code, proof }, headers);
   assert.ok((await result.json()).token);
-  assert.equal((await post('/native/exchange', { code, proof }, headers)).status, 401);
+  assert.equal((await post('/native/exchange', { code, proof }, headers, legacy)).status, 401);
 });
 
 async function localAccount(suffix) {

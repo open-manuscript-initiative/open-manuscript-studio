@@ -14,7 +14,7 @@ export function githubConfig(): Config | undefined {
   const url = new URL(redirectUri);
   const local = env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1'].includes(url.hostname);
   if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return;
-  if (url.username || url.password || url.search || url.hash || url.pathname !== '/api/auth/github/callback') return;
+  if (url.username || url.password || url.search || url.hash || !['/api/auth/github/callback', '/api/v1/auth/github/callback'].includes(url.pathname)) return;
   return { clientId, clientSecret, redirectUri };
 }
 

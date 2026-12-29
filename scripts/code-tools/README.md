@@ -715,7 +715,7 @@ remote objects, no automatic GitHub workflow trigger beyond normal release/tag
 events, and no store/OJS/OMP publication. Public repositories cannot receive
 native paragraph bundles. The remote flow is optional; the local ZIP remains
 available. Local editable projects only; no automatic prose rewriting,
-remote test execution or background synchronization.
+remote test execution or background synchronization. Preparing a new snapshot, even at the same version, clears the previous destination, credential and release approval and aborts its in-flight request. Inspect any previously created remote draft or tag before starting again; remote objects are not automatically deleted.
 
 #### Semantic API inspection
 
