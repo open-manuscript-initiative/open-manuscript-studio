@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { checkTerminal } from '../scripts/code-tools/terminal-check.mjs';
 import { broker, container, dockerArgs, localRunner } from '../scripts/code-tools/bridge.mjs';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -426,7 +429,7 @@ test('SSH tunnel broker declares preview-only transport and rejects direct publi
   const calls = [];
   const server = broker(origin, key, async body => {
     calls.push(JSON.parse(body));
-    return { version: 1 };
+    return { version: 1, interactiveTerminal: true };
   }, 'ssh-tunnel');
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -437,6 +440,7 @@ test('SSH tunnel broker declares preview-only transport and rejects direct publi
   assert.deepEqual(await (await post('probe')).json(), { version: 1, transport: 'ssh-tunnel' });
   assert.equal((await post('run')).status, 400);
   assert.equal((await post('latex')).status, 400);
+  assert.equal((await post('pty')).status, 400);
   assert.equal((await post('task')).status, 200);
   assert.deepEqual(calls, [{ action: 'probe' }, { action: 'task' }]);
 });
@@ -452,4 +456,84 @@ test('real Jupyter kernel preserves cell state and never executes stored markdow
   assert.equal(result.status, 'done', result.output);
   assert.match(result.output, /--- Cell 3 ---\s+42/);
   assert.doesNotMatch(result.output, /never|not executed/);
+});
+
+test('interactive terminal runs a real controlling PTY with fixed test inputs', { skip: process.platform !== 'linux' }, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'omi-pty-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const imageId = 'sha256:' + 'b'.repeat(64);
+  const run = localRunner(async () => imageId, (program, args, options) => {
+    assert.equal(program, 'docker');
+    if (args.includes('rm')) return new EventEmitter();
+    assert.deepEqual(args.slice(-6), ['--entrypoint', 'python3', imageId, '-I', '-u', '/opt/omi/terminal.py']);
+    for (const flag of ['--network=none', '--user=10001:10001', '--read-only', '--cap-drop=ALL', '--pull=never'])
+      assert.ok(args.includes(flag));
+    return spawn('python3', ['-I', '-u', fileURLToPath(new URL('../scripts/code-tools/terminal.py', import.meta.url))],
+      { ...options, cwd, env: { PATH: '/usr/bin:/bin', HOME: cwd } });
+  });
+  t.after(run.close);
+  await checkTerminal(run, imageId);
+});
+
+test('interactive broker pins the image, isolates terminals, orders bytes and cleans up on cancellation', async t => {
+  const imageId = 'sha256:' + 'f'.repeat(64), children = [], removed = [];
+  let delayReady = false;
+  const run = localRunner(async () => imageId, (_program, args) => {
+    const child = new EventEmitter();
+    if (args.includes('rm')) {
+      removed.push(args.at(-1));
+      return child;
+    }
+    child.name = args[args.indexOf('--name') + 1];
+    child.stdout = new PassThrough();
+    child.stdin = new PassThrough();
+    child.kill = () => { child.emit('close', 1); };
+    children.push(child);
+    if (!delayReady) queueMicrotask(() => {
+      child.stdout.write('OMI-P');
+      child.stdout.write('TY/1\nready');
+    });
+    return child;
+  });
+  t.after(run.close);
+  const size = { cols: 80, rows: 24 };
+  const submit = (body, signal = new AbortController().signal) =>
+    run(Buffer.from(JSON.stringify({ action: 'pty', imageId, ...body })), signal);
+  const start = { ...size, operation: 'open', files: [{ name: 'test.py', source: '42', id: 'private' }] };
+  for (const change of [{ cols: -1 }, { rows: 1.5 }, { imageId: 'omi-code-tools:1' },
+    { files: [{ name: '../host', source: 'x' }] }, { files: [{ name: 'x', source: '% OMI-ARCHIVE/1' }] }]) {
+    await assert.rejects(submit({ ...start, ...change }));
+  }
+  assert.equal(children.length, 0);
+  const first = await submit(start), second = await submit(start);
+  assert.notEqual(first.session, second.session);
+  await assert.rejects(submit(start), /Cannot open/);
+  const sync = { ...size, operation: 'sync', session: first.session, sequence: 0, data: 'Aw==' };
+  assert.deepEqual(JSON.parse(children[0].stdin.read().toString()), { files: [{ name: 'test.py', source: '42' }], ...size });
+  for (const change of [{ session: 'unknown' }, { sequence: 1 }, { data: '!!' }, { data: 'a'.repeat(21848) }])
+    await assert.rejects(submit({ ...sync, ...change }));
+  assert.equal(children[0].stdin.read(), null);
+  const reply = await submit(sync);
+  assert.equal(Buffer.from(reply.data, 'base64').toString(), 'ready');
+  assert.equal(JSON.parse(children[0].stdin.read().toString()).data, 'Aw==');
+  await assert.rejects(submit(sync), /Invalid terminal frame/);
+  children[0].stdout.write(Buffer.alloc(140000, 65));
+  assert.ok(children[0].stdout.isPaused());
+  assert.equal(Buffer.from((await submit({ ...sync, session: second.session })).data, 'base64').toString(), 'ready');
+  for (let sequence = 1; sequence <= 5; sequence++) {
+    const chunk = await submit({ ...sync, data: '', sequence });
+    assert.equal(Buffer.from(chunk.data, 'base64').length, Math.min(32768, 140000 - (sequence - 1) * 32768));
+  }
+  assert.equal(children[0].stdout.isPaused(), false);
+  await submit({ operation: 'close', session: first.session });
+  await submit({ operation: 'close', session: first.session });
+  assert.deepEqual(removed, [children[0].name]);
+  delayReady = true;
+  const abort = new AbortController();
+  const waiting = submit(start, abort.signal);
+  await new Promise(resolve => { setImmediate(resolve); });
+  abort.abort();
+  await assert.rejects(waiting, /unavailable/);
+  run.close();
+  assert.deepEqual(removed, [children[0].name, children[2].name, children[1].name]);
 });

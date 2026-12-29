@@ -1329,3 +1329,52 @@ test('API member inspection rejects language keywords before execution and previ
     assert.equal(memberTarget({ ...entry, source: 'x'.repeat(97) }, 50), undefined);
   }
 });
+
+test('interactive terminal gates local pairing and checks session, sequence and image on each reply', async t => {
+  const { connectTools, openTerminal } = await import('../src/components/code/runtime/toolchain.ts');
+  const controller = new AbortController();
+  const session = 'e'.repeat(64), key = 'f'.repeat(64), size = { cols: 90, rows: 35 };
+  const main = { name: 'index.py', source: 'print(42)', language: 'python' as const, id: 'private' };
+  let opens = 0, closes = 0, enabled = false, remote = false;
+  let override: object = {};
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, 'http://127.0.0.1:39761/v1');
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + key);
+    const job = JSON.parse(String(init.body));
+    if (job.action === 'probe') return Response.json({ version: 1, imageId: toolImage, servers: [], compilers: [],
+      workspaceTools: true, interactiveTerminal: enabled, ...(remote && { transport: 'ssh-tunnel' }) });
+    assert.equal(job.action, 'pty');
+    assert.equal(job.imageId, toolImage);
+    if (job.operation === 'open') {
+      opens++;
+      assert.deepEqual(job.files, [{ name: main.name, source: main.source }]);
+      return Response.json({ imageId: toolImage, session, status: 'running' });
+    }
+    assert.equal(job.files, undefined);
+    assert.equal(job.session, session);
+    if (job.operation === 'close') {
+      closes++;
+      assert.equal(init.keepalive, true);
+      return Response.json({ status: 'closed', imageId: toolImage });
+    }
+    assert.equal(job.data, 'Aw==');
+    return Response.json({ imageId: toolImage, session, status: 'running', sequence: job.sequence, data: 'w6E=', ...override });
+  });
+  const pair = async () => ({ files: [main], lsp: false,
+    pairing: await connectTools(key, controller.signal, remote ? 'ssh-tunnel' : 'local') });
+  await assert.rejects(openTerminal(await pair(), size, controller.signal));
+  remote = enabled = true;
+  await assert.rejects(openTerminal(await pair(), size, controller.signal));
+  remote = false;
+  const tools = await pair();
+  await assert.rejects(openTerminal({ ...tools, files: [{ ...main, source: '% OMI-ARCHIVE/1' }] }, size, controller.signal));
+  assert.equal(opens, 0);
+  const exchange = await openTerminal(tools, size, controller.signal);
+  const send = () => exchange(new Uint8Array([3]), size);
+  assert.equal(new TextDecoder().decode((await send()).output), 'á');
+  for (override of [{ session: 'a'.repeat(64) }, { sequence: 0 }, { data: '?bad' }, { imageId: 'sha256:' + 'd'.repeat(64) }])
+    await assert.rejects(send());
+  controller.abort();
+  await assert.rejects(send());
+  assert.equal(closes, 1);
+});

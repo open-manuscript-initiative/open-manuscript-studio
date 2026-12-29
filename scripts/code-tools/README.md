@@ -1,6 +1,6 @@
 # Studio local tools
 
-The optional bridge runs on the computer where you use Studio. Each request starts a new Linux container. The standard in-browser engines work independently.
+The optional bridge runs on the computer where you use Studio. Each job starts a new Linux container. An interactive terminal keeps one container for its entire session. The standard in-browser engines work independently.
 
 ## Start
 
@@ -23,6 +23,43 @@ Use the exact origin shown in **Local tools** for your installation, for example
 3. Choose **Run locally** or press Ctrl/⌘+Enter. **Stop** cancels the request. Successful output uses the editor's existing result controls. Selected siblings count as inputs even if the program never reads them. Linked visual results retain the image ID in the existing run record; older tag-only records remain readable but are marked outdated. The ID is local runtime provenance, not a signature, registry digest or proof of a trusted build.
 4. For a registered language, choose **Inspect at cursor** for symbol information, definitions in the selection and available diagnostics. Enable **Use LSP on Ctrl+Space** for explicit completion. Ordinary typing uses the built-in editor. Diagnostics are a snapshot of notifications received during the lookup. Some servers may still be analysing files when it finishes.
 5. **Disconnect** or close the editor to forget the key in Studio. Stop the bridge with Ctrl+C to invalidate the key. A restart prints a new one.
+
+## Interactive terminal
+
+After updating the checkout, rebuild `omi-code-tools:1`, restart the bridge and pair again.
+Choose **Interactive terminal** in the editor rail or press Ctrl + Backquote.
+Review the active file and the additional files checked in **Local tools**, then select **Start Bash**.
+Opening the panel or a project never starts a shell. Only a local bridge and image
+that both support the PTY protocol enable this button. The SSH tunnel and the
+existing one-shot **Command terminal** keep their previous behavior.
+
+Try these lines one at a time. Hide the panel and switch project files after the first line.
+
+```bash
+mkdir demo && cd demo && export ANSWER=42 && echo "$ANSWER" > result
+pwd
+cat result
+read -p "Name? " name
+echo "Hello $name"
+python3 -q
+```
+
+At the Python prompt, use Ctrl+D to return to Bash. Ctrl+C interrupts the foreground
+program. The terminal supports command history, tab completion, ANSI output, job
+control and size changes. **Hide terminal** preserves the process and scrollback.
+**Stop terminal**, exiting Bash, disconnecting or closing the editor ends the session.
+Starting again makes a fresh copy of the current selection. Changes inside the
+container are temporary and never written back to project files. Use the existing
+run controls to produce linked publication results.
+
+The local broker allows two terminal sessions alongside ordinary jobs. They use
+the same pinned image and Docker restrictions. A session expires after 20 minutes
+without input or 4 hours in total. Abandoned sessions are reaped after 90 seconds
+without contact. A suspended browser tab may exceed this limit. Keys, dimensions
+and terminal bytes travel through the same authenticated loopback POST endpoint.
+Only the open request sends files. Session tokens stay in memory. Ordered frames
+carry up to 16 KiB of input and 32 KiB of output. The broker pauses the guest
+output stream when the reader falls behind. The editor keeps 3,000 scrollback lines.
 
 ## Container CI
 
@@ -259,7 +296,7 @@ Set `OMI_NATIVE_TYPE_TESTS=1` for the additional runtime tests with the fixed fi
 
 Keep the pairing key private. Anyone with the key and local access can submit jobs while the bridge is running. Run code you trust. Containers share the Docker host's kernel and are not a guarantee against malicious programs. Use a current Docker installation, preferably rootless.
 
-The bridge accepts up to two concurrent jobs. Each uses the pinned local image ID with networking disabled, no host directory mount, a read-only root, temporary work and scratch space, a non-root user, dropped capabilities, 2 CPUs, 1 GiB memory and 128 processes. Allow 30 seconds for compilation and execution and 45 seconds for a language request. Output is capped at 64 KiB. Select up to 256 files, 256 KiB each, 4 MiB total, within the editor's path and request limits. Hidden paths and traversal are rejected. Only file names, text, language and the operation with any needed cursor position are sent to the local tools.
+The bridge accepts up to two concurrent one-shot jobs. Each uses the pinned local image ID with networking disabled, no host directory mount, a read-only root, temporary work and scratch space, a non-root user, dropped capabilities, 2 CPUs, 1 GiB memory and 128 processes. Allow 30 seconds for compilation and execution and 45 seconds for a language request. One-shot command output is capped at 64 KiB. Select up to 256 files, 256 KiB each, 4 MiB total, within the editor's path and request limits. Hidden paths and traversal are rejected. The interactive terminal sends its initial selection and subsequent terminal input as described above.
 
 ## Add or replace a language server
 
@@ -349,7 +386,7 @@ guarantee that arbitrary code is safe.
   language's package manager.
 - **Command terminal:** enter a shell command, explicitly execute it, and
   inspect text output or stop the job. It is an offline, one-shot Bash guest
-  (not a stateful PTY or host shell). A new request starts a new container.
+  with a fresh container for each request. Use **Interactive terminal** to keep a shell open.
   Check the package staging option to make local npm dependencies available.
 - **Build/run tasks:** select an `omi.tasks.json` buffer, for example:
 

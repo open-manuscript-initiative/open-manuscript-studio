@@ -1,3 +1,4 @@
+import { terminals } from './terminal.mjs';
 import { privateLatexSource } from './privateArchive.mjs';
 // Explicitly started, loopback-only broker. No host paths, tool commands,
 // Docker options or registry references are accepted from the editor.
@@ -91,13 +92,21 @@ export function localRunner(resolve = resolveImage, launch = spawn) {
   // takes effect only after restarting and pairing again. If the original
   // image is removed Docker fails closed; no fallback to the mutable tag.
   let pinned;
-  return async (body, signal) => {
+  const shell = terminals(launch, localDaemon, dockerArgs);
+  const run = async (body, signal) => {
     pinned ??= resolve(AbortSignal.timeout(5000)).catch(error => {
       pinned = undefined;
       throw error;
     });
-    return container(body, signal, launch, await pinned);
+    const imageId = await pinned;
+    const job = JSON.parse(body.toString());
+    if (job.action === 'pty') return { ...await shell.request(job, imageId, signal), imageId };
+    const result = await container(body, signal, launch, imageId);
+    if (job.action === 'probe' && result.terminalAdapter === 1) result.interactiveTerminal = true;
+    return result;
   };
+  run.close = shell.close;
+  return run;
 }
 
 export function broker(origin, key, execute = localRunner(), transport = 'local') {
@@ -105,7 +114,7 @@ export function broker(origin, key, execute = localRunner(), transport = 'local'
   if (!/^(?:https:\/\/[\w.-]+(?::\d+)?|http:\/\/(?:localhost|127\.0\.0\.1|tauri\.localhost)(?::\d+)?|tauri:\/\/localhost)$/.test(origin)) {
     throw Error('Provide exactly one Studio origin without a trailing slash');
   }
-  let pending = 0;
+  let pending = 0, terminalRequests = 0;
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
     const reject = code => { res.writeHead(code); res.end(); };
     if (req.headers.host !== host + ':' + server.address().port || req.headers.origin !== origin || req.url !== '/v1') return reject(403);
@@ -117,8 +126,7 @@ export function broker(origin, key, execute = localRunner(), transport = 'local'
     if (req.method === 'OPTIONS') return reject(204);
     if (req.method !== 'POST' || req.headers.authorization !== 'Bearer ' + key ||
         req.headers['content-type'] !== 'application/json') return reject(403);
-    if (pending >= 2) return reject(429);
-    pending++;
+    let slot;
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     try {
@@ -131,17 +139,35 @@ export function broker(origin, key, execute = localRunner(), transport = 'local'
       }
       const body = Buffer.concat(chunks);
       const job = JSON.parse(body.toString());
-      if (!['probe', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports', 'packages', 'terminal', 'task', 'extension', 'notebook', 'debug', 'diagnose'].includes(job?.action)) return reject(400);
-      if (transport === 'ssh-tunnel' && ['run', 'latex'].includes(job.action)) return reject(400);
+      if (!['probe', 'pty', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports', 'packages', 'terminal', 'task', 'extension', 'notebook', 'debug', 'diagnose'].includes(job?.action)) return reject(400);
+      if (transport === 'ssh-tunnel' && ['run', 'latex', 'pty'].includes(job.action)) return reject(400);
+      // A persistent terminal must not monopolize execution/LSP slots.
+      if (job.action === 'pty') {
+        if (terminalRequests >= 4) return reject(429);
+        terminalRequests++;
+        slot = 'pty';
+      } else {
+        if (pending >= 2) return reject(429);
+        pending++;
+        slot = 'job';
+      }
       if (Array.isArray(job.files) && job.files.some(file => typeof file?.name === 'string' &&
           typeof file.source === 'string' && privateLatexSource(file.name, file.source))) return reject(400);
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(['run', 'observe', 'imports'].includes(job.action) ? 30000 : 45000)]);
       const result = await execute(body, signal);
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(job.action === 'probe' && transport === 'ssh-tunnel' ? { ...result, transport } : result));
+      if (job.action === 'probe' && transport === 'ssh-tunnel') {
+        const remote = { ...result, transport };
+        delete remote.interactiveTerminal;
+        res.end(JSON.stringify(remote));
+      } else res.end(JSON.stringify(result));
     } catch { if (!res.destroyed) reject(400); }
-    finally { pending--; }
+    finally {
+      if (slot === 'job') pending--;
+      if (slot === 'pty') terminalRequests--;
+    }
   });
+  server.on('close', () => execute.close?.());
   server.maxConnections = 12;
   return server;
 }
@@ -152,7 +178,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   localDaemon();
   const transport = process.argv[3] === '--ssh-tunnel' ? 'ssh-tunnel' : 'local';
   if (process.argv[3] && process.argv[3] !== '--ssh-tunnel') throw Error('Unknown option');
-  broker(origin, key, undefined, transport).listen(port, host, () => {
+  const server = broker(origin, key, undefined, transport);
+  const shutdown = () => { server.close(); server.closeAllConnections(); };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+  server.listen(port, host, () => {
     console.log('OMI Code Tools · ' + origin + '\nPairing key (this session only)\n' + key + '\nCtrl+C to stop');
   });
 }

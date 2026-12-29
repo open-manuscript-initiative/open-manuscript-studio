@@ -1100,3 +1100,86 @@ test('development documentation links generated names and reviews a local API ob
   await panel.getByRole('button',{name:'Close',exact:true}).click();
   await expect(toolbar.locator('option').filter({hasText:'omi-api-observations.md'})).toHaveCount(1);
 });
+
+test('interactive terminal keeps the same running session across hiding and switching project files', async ({ page }) => {
+  const imageId = 'sha256:' + 'b'.repeat(64), session = 'd'.repeat(64);
+  let opens = 0, closes = 0, input = '', sequence = 0;
+  const sizes = new Set<string>();
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const job = route.request().postDataJSON();
+    const reply = (data: object) => route.fulfill({ json: { ...data, imageId }, headers: { 'Access-Control-Allow-Origin': '*' } });
+    if (job.action === 'probe') return reply({ version: 1, interactiveTerminal: true, servers: [], compilers: [] });
+    expect(job.action).toBe('pty');
+    if (job.operation === 'open') {
+      sequence = 0;
+      opens++;
+      if (opens === 1) expect(job.files).toEqual([{ name: 'report.py', source: 'print(42)' }]);
+      else expect(job.files.map((file: { name: string }) => file.name)).toEqual(['main.sql']);
+      return reply({ session, status: 'running' });
+    }
+    expect(job.session).toBe(session);
+    if (job.operation === 'close') {
+      closes++;
+      return reply({ status: 'closed' });
+    }
+    expect(job.sequence).toBe(sequence++);
+    expect(job.files).toBeUndefined();
+    sizes.add(job.cols + 'x' + job.rows);
+    const keys = Buffer.from(job.data, 'base64').toString();
+    input += keys;
+    const text = job.sequence === 0 ? '\x1b[32mready-42\x1b[0m\r\n$ ' : keys;
+    return reply({ session, sequence: job.sequence, status: 'running', data: Buffer.from(text).toString('base64') });
+  });
+  await page.getByRole('button', { name: /^New project/ }).click();
+  const form = page.locator('.omi-project-form');
+  await form.getByLabel('Project name').fill('PTY demo');
+  await form.getByLabel('First code block').selectOption('sql');
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  const toolbar = page.getByRole('group', { name: 'Project sources' });
+  await toolbar.getByRole('button', { name: 'Add source' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  await dialog.getByLabel('File name').fill('report.py');
+  await dialog.locator('.cm-content').click();
+  await page.keyboard.insertText('print(42)');
+  await button('Insert into manuscript').click();
+  await toolbar.getByRole('combobox').selectOption({ index: 1 });
+  await toolbar.getByRole('button', { name: 'Edit source' }).click();
+  await button('Interactive terminal').click();
+  await dialog.locator('.code-terminal').getByRole('button', { name: 'Local tools' }).click();
+  await dialog.getByLabel('Pairing key').fill('a'.repeat(64));
+  await button('Connect').click();
+  await expect(button('Start Bash')).toBeVisible();
+  expect(opens).toBe(0);
+  await button('Local tools').click();
+  await button('Start Bash').click();
+  const screen = dialog.locator('.terminal-screen .xterm-rows');
+  await expect(screen).toContainText('ready-42');
+  await page.keyboard.type('echo 42');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => input).toContain('echo 42\r');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => input).toContain('\x1b');
+  await page.keyboard.press('Control+Backquote');
+  await expect(screen).toHaveCount(0);
+  await button('Interactive terminal').click();
+  await expect(screen).toContainText('ready-42');
+  await button('Project files').click();
+  await dialog.locator('.code-files nav').getByRole('button', { name: 'main.sql' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('main.sql');
+  await expect(screen).toContainText('ready-42');
+  await button('Expand terminal').click();
+  await expect.poll(() => sizes.size).toBeGreaterThan(1);
+  await button('Interrupt (Ctrl+C)').click();
+  await expect.poll(() => input).toContain('\x03');
+  expect(opens).toBe(1);
+  expect(closes).toBe(0);
+  await button('Stop terminal').click();
+  await expect.poll(() => closes).toBe(1);
+  await button('Start Bash').click();
+  await expect(screen).toContainText('ready-42');
+  expect(opens).toBe(2);
+  await button('Hide terminal').click();
+  await button('Close').click();
+  await expect.poll(() => closes).toBe(2);
+});

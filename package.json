@@ -215,6 +215,8 @@
     "@wasm-fmt/gofmt": "0.8.0",
     "@wasm-fmt/shfmt": "0.3.0",
     "@xmldom/xmldom": "0.9.12",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "ajv2020": "npm:ajv@8.20.0",
     "clipper-lib": "6.4.2",
     "hyphen": "^1.14.1",

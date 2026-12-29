@@ -4,7 +4,8 @@ import { execFile, spawn } from 'node:child_process';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { container, resolveImage } from './bridge.mjs';
+import { checkTerminal } from './terminal-check.mjs';
+import { container, localRunner, resolveImage } from './bridge.mjs';
 
 const imageId = await resolveImage(AbortSignal.timeout(5000));
 const shell = source => ({ action: 'run', language: 'shell', files: [{ name: 'check.sh', source }] });
@@ -135,4 +136,10 @@ test('selected extension task and real Python Jupyter kernel run inside disposab
     cells: [{ cell_type: 'code', source: 'n=41' }, { cell_type: 'markdown', source: 'raise Exception("never")' },
       { cell_type: 'code', source: 'print(n+1)' }] }) }];
   assert.match((await request({ action: 'notebook', files }, 'done')).output, /--- Cell 3 ---\s+42/);
+});
+
+test('interactive Docker PTY preserves the shell, staged files, TTY size and interrupts', async t => {
+  const run = localRunner(async () => imageId);
+  t.after(run.close);
+  await checkTerminal(run, imageId);
 });

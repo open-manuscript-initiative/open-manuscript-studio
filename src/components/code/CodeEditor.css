@@ -764,3 +764,33 @@
 }
 .omi-code-editor .code-graph > .code-graph-node::before { right: calc(100% + .26rem); }
 .omi-code-editor .code-graph > .code-graph-node::after { left: calc(100% + .26rem); }
+
+.omi-code-editor .code-rail button[data-running=true] svg { color: #0c806e; }
+.omi-code-editor .code-terminal {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-height: 55%;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--code-border);
+  color: var(--omi-editor-text, #1d3346);
+  background: var(--code-paper);
+  font-size: .82rem;
+  overflow-y: auto;
+}
+.omi-code-editor .code-terminal[data-expanded=true] { max-height: 85%; height: 85%; }
+.omi-code-editor .code-terminal .code-tools { flex-wrap: wrap; flex-shrink: 0; }
+.omi-code-editor .code-terminal .code-tools strong { margin-inline-end: auto; }
+.omi-code-editor .terminal-info { padding: .3rem .65rem; overflow: auto; max-height: 7rem; flex-shrink: 0; overflow-wrap: anywhere; }
+.omi-code-editor .terminal-info p { margin: 0 0 .4rem; }
+.omi-code-editor .terminal-info summary { cursor: pointer; }
+.omi-code-editor .terminal-screen {
+  height: clamp(9rem, 27vh, 23rem);
+  min-height: 6rem;
+  flex: 1 1 auto;
+  padding: .35rem .5rem;
+  overflow: hidden;
+  background: #101923;
+}
+.omi-code-editor .terminal-screen .xterm { height: 100%; }
+.omi-code-editor .terminal-screen .xterm-helper-textarea:focus-visible { outline: none; }
