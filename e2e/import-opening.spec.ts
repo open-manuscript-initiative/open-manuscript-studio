@@ -7,8 +7,8 @@ import { buildOmiContainer } from '../src/services/omiContainer';
 import { createBlankManuscript } from '../src/document/createBlankManuscript';
 
 async function openDocumentMenu(page: Page) {
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Manuscript menu' })
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu', exact: true })
     .getByRole('button', { name: 'Document', exact: true }).click();
 }
 
@@ -56,7 +56,7 @@ for (const width of [1440, 393]) {
       // Cancelling preparation leaves the current document and menu in place.
       await review.getByRole('button', { name: 'Cancel', exact: true }).click();
       await expect(review).toHaveCount(0);
-      await expect(page.getByRole('dialog', { name: 'Manuscript menu' })).toBeVisible();
+      await expect(page.getByRole('dialog', { name: 'Menu', exact: true })).toBeVisible();
       await expect(page.getByRole('tab', { name: 'Test manuscript', exact: true })).toHaveCount(0);
       await input.setInputFiles(file);
       await expect(review.getByRole('heading')).toBeFocused();
@@ -67,7 +67,7 @@ for (const width of [1440, 393]) {
       }
       await expect(confirm).toBeEnabled();
       await confirm.click();
-      await expect(page.getByRole('dialog', { name: 'Manuscript menu' })).toHaveCount(0);
+      await expect(page.getByRole('dialog', { name: 'Menu', exact: true })).toHaveCount(0);
       await expect(page.locator('section.editor')).toContainText('Test paragraph.');
       await expect(page.getByRole('tab', { name: 'Test manuscript', exact: true })).toBeVisible();
     });
@@ -140,7 +140,7 @@ for (const width of [1440, 393]) {
     page.once('dialog', (dialog) => dialog.accept());
     await page.locator('[data-profile-saved-documents="true"]')
       .getByRole('button', { name: 'Open in Studio', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Manuscript menu' })).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Menu', exact: true })).toHaveCount(0);
     await expect(page.locator('section.editor')).toContainText('Test paragraph.');
   });
 }

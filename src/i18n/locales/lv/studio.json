@@ -17,8 +17,8 @@
     "settings": "Iestatījumi"
   },
   "studio": {
-    "menu": "Manuskripta izvēlne",
-    "closeMenu": "Aizvērt manuskripta izvēlni",
+    "menu": "Izvēlne",
+    "closeMenu": "Aizvērt izvēlni",
     "languageSwitcher": "Saskarnes valoda",
     "saved": "Saglabāts",
     "pending": "Saglabāšana…",
@@ -142,7 +142,7 @@
     "insertTitle": "Ievietot citējumu",
     "insertDescription": "Izvēlieties darbu no manuskripta atsauču bibliotēkas un pēc izvēles norādiet citēto vietu.",
     "noReferences": "Vēl nav pieejama neviena atsauce.",
-    "noReferencesHint": "Pievienojiet darbu sadaļā Manuskripta izvēlne → Atsauces un pēc tam atgriezieties šeit, lai to citētu.",
+    "noReferencesHint": "Pievienojiet darbu sadaļā Izvēlne → Atsauces un pēc tam atgriezieties šeit, lai to citētu.",
     "insert": "Ievietot citējumu",
     "citation": "Citējums",
     "reference": "Citētais darbs",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Manuskripta rediģēšana",
-          "body": "Rediģējiet manuskripta tekstu galvenajā redaktorā. Pārskatiet tā struktūru izvēlnē „Manuskripts“ → „Dokuments“.",
+          "body": "Rediģējiet manuskripta tekstu galvenajā redaktorā. Pārskatiet tā struktūru Izvēlne → „Dokuments“.",
           "tips": [
             "Izmantojiet īstus virsrakstu stilus nodaļu virsrakstiem.",
             "Struktūras izcelšanai nepaļaujieties tikai uz treknrakstu vai fontu izmēru."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Pierakstieties caur savu iestādi",
       "localTitle": "Vietējais studijas konts",
       "localHint": "Izmantojiet e-pasta adresi un paroli, kas reģistrēta tieši šajā Studio instalācijā.",
-      "otherProviders": "Citas saistītas identitātes"
+      "chooseProvider": "Izvēlieties pieteikšanās pakalpojumu"
     },
     "institutionAdmin": {
       "modeLabel": "Pierakstīšanās režīms",
@@ -6227,7 +6227,7 @@
       "title": "Saskarnes un izvēlnes fonta izmērs",
       "description": "Izvēlni un interfeisa tipogrāfiju var mērogot neatkarīgi šajā ierīcē. Manuskriptu un publikāciju satura tipogrāfija paliek nemainīga.",
       "menuLabel": "Izvēlnes fonta izmērs",
-      "menuDescription": "Manuskriptu-izvēlnes navigācijas etiķešu un to pogu rāmju izmērs.",
+      "menuDescription": "Izvēlnes navigācijas etiķešu un pogu apmaļu lielums.",
       "interfaceLabel": "Saskarnes teksta izmērs",
       "interfaceDescription": "Virsraksti, lauka uzlīmes, skaidrojošs teksts, pogas un veidlapu vadīklas visā studijā, ieskaitot publikāciju redaktora vadīklas.",
       "smaller": "Mazāks",

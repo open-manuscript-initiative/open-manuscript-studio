@@ -17,8 +17,8 @@
     "settings": "Indstillinger"
   },
   "studio": {
-    "menu": "Manuskriptmenu",
-    "closeMenu": "Luk manuskriptmenu",
+    "menu": "Menu",
+    "closeMenu": "Luk menuen",
     "languageSwitcher": "Grænsefladesprog",
     "saved": "Gemt",
     "pending": "Gemmer…",
@@ -142,7 +142,7 @@
     "insertTitle": "Indsæt citation",
     "insertDescription": "Vælg et værk fra manuskriptets referencebibliotek, og angiv eventuelt det citerede sted.",
     "noReferences": "Der er endnu ingen referencer.",
-    "noReferencesHint": "Tilføj værket via Manuskriptmenu → Referencer, og vend derefter tilbage hertil for at citere det.",
+    "noReferencesHint": "Tilføj værket via Menu → Referencer, og vend derefter tilbage hertil for at citere det.",
     "insert": "Indsæt citation",
     "citation": "Citation",
     "reference": "Citeret værk",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Redigering af manuskriptet",
-          "body": "Redigér manuskriptteksten i hovededitoren. Gennemse strukturen under Manuskriptmenu → Dokument.",
+          "body": "Redigér manuskriptteksten i hovededitoren. Gennemse strukturen under Menu → Dokument.",
           "tips": [
             "Brug rigtige overskriftstypografier til afsnitsoverskrifter.",
             "Brug ikke kun fed skrift eller skriftstørrelse til at udtrykke struktur."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Log ind gennem din institution",
       "localTitle": "Lokal Studio konto",
       "localHint": "Brug e-mail-adressen og adgangskoden, der er registreret direkte hos denne Studio-installation.",
-      "otherProviders": "Andre forbundne identiteter"
+      "chooseProvider": "Vælg loginudbyder"
     },
     "institutionAdmin": {
       "modeLabel": "Sign-in-tilstand",
@@ -6227,7 +6227,7 @@
       "title": "Grænseflade og menuskriftstypestørrelse",
       "description": "Menu og interface typografi kan skaleres uafhængigt på denne enhed. Manuskript og publikation indhold typografi forbliver uændret.",
       "menuLabel": "Menu skriftstørrelse",
-      "menuDescription": "Størrelse af manuskript-menu navigation etiketter og deres knap rammer.",
+      "menuDescription": "Størrelse på menutekster og knaprammer.",
       "interfaceLabel": "Grænseflade tekst størrelse",
       "interfaceDescription": "Overskrifter, feltetiketter, forklarende tekst, knapper og formularkontroller i hele Studio, herunder publiceringsredaktørkontroller.",
       "smaller": "Mindre",

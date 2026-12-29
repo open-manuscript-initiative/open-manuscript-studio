@@ -138,7 +138,7 @@ test('LaTeX project bibliography and native citation edits return to separate ZI
   await card.getByLabel('Locator', { exact: true }).fill('67');
   await expect(citation).toContainText('67');
   await card.getByRole('button', { name: 'Close citation editor' }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'References', exact: true }).click();
   await expect(page.locator('.omi-reference-item')).toHaveCount(1);
   await page.getByRole('button', { name: 'Edit reference', exact: true }).click();

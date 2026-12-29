@@ -46,8 +46,8 @@ async function openVolumePanel(page: Page, options: { unsupported?: boolean; sta
         contextExternalId: '1', submissionExternalId: '12', publicationExternalId: '13',
       } } });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await menu.getByRole('button', { name: 'Publication', exact: true }).click();
   await menu.getByRole('navigation', { name: 'Publication tasks' })
     .getByRole('button', { name: 'Submission and publishing', exact: true }).click();

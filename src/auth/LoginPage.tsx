@@ -21,7 +21,6 @@ import {
   tCatalog,
 } from '../i18n';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
-import { OrcidEnvironmentBadge } from '../components/OrcidEnvironmentBadge';
 import { ServerEndpointSettings } from '../components/ServerEndpointSettings';
 import {
   getAuthErrorCodeFromLocation,
@@ -30,6 +29,7 @@ import {
   startOidcAuthentication,
   startOrcidAuthentication,
   type OidcProviderKey,
+  type PersonalProviderKey,
 } from '../services/authApi';
 import {
   clearInstitutionAdminLoginPending,
@@ -40,6 +40,14 @@ import { useAuthStore } from '../store/authStore';
 import { PasswordRecoveryPage } from './PasswordRecoveryPage';
 import { useAuthProviders } from './useOrcidProvider';
 import '../styles/passkeys.css';
+
+interface SignInChoice {
+  key: OidcProviderKey | PersonalProviderKey | 'orcid';
+  label: string;
+  action: string;
+  start: () => Promise<void>;
+  hint?: string;
+}
 
 interface LoginPageProps {
   onShowRegister: () => void;
@@ -59,29 +67,13 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [federatedStartError, setFederatedStartError] = useState('');
+  const [providerKey, setProviderKey] = useState('');
+  const [startingProvider, setStartingProvider] = useState(false);
   const [adminMode, setAdminMode] = useState(false);
   const [institutionalDeployment, setInstitutionalDeployment] = useState(false);
   const [platformPasskeyAvailable, setPlatformPasskeyAvailable] = useState(false);
 
   const providers = useAuthProviders();
-  const orcidProvider = providers?.orcid ?? null;
-  const omiProvider = providers?.omi ?? null;
-  const institutionalProvider = providers?.oidc ?? null;
-  const auxiliaryOidcProviders = providers
-    ? (['google', 'microsoft'] as const)
-        .map((key) => ({ key, provider: providers[key] }))
-        .filter(({ provider }) => provider?.enabled)
-    : [];
-  const personalProviders = adminMode ? [] : personalProviderKeys.flatMap(key => {
-    const provider = providers?.[key];
-    return provider?.enabled ? [{ key, label: provider.label }] : [];
-  });
-  const linkFirst = personalProviders.filter(({ key }) => key === 'facebook' || key === 'x').map(({ label }) => label);
-  const showOmi = !adminMode && Boolean(omiProvider?.enabled);
-  const showInstitutional = Boolean(institutionalProvider?.enabled);
-  const showOrcid = !adminMode && Boolean(orcidProvider?.enabled);
-  const hasFederatedProvider =
-    showOmi || showInstitutional || showOrcid || personalProviders.length > 0 || auxiliaryOidcProviders.length > 0;
   const authErrorCode = getAuthErrorCodeFromLocation();
   const resetToken = new URLSearchParams(window.location.search).get('resetPassword')?.trim() ?? '';
   const heroCopy = getLoginHeroCopy(locale);
@@ -121,28 +113,86 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
     }
   };
 
-  const handleOrcidSignIn = async () => {
-    setFederatedStartError('');
-    try {
-      await startOrcidAuthentication();
-    } catch {
-      setFederatedStartError(providerOpenError('ORCID', locale));
-    }
-  };
-
-  const handleOidcSignIn = async (provider: OidcProviderKey, label: string) => {
-    setFederatedStartError('');
+  const handleOidcSignIn = async (provider: OidcProviderKey) => {
     if (adminMode) markInstitutionAdminLoginPending();
     try {
       await startOidcAuthentication(provider, locale);
-    } catch {
+    } catch (error) {
       if (adminMode) clearInstitutionAdminLoginPending();
-      setFederatedStartError(providerOpenError(label, locale));
+      throw error;
+    }
+  };
+
+  // Filter by deployment and login mode before deciding whether a picker is needed.
+  const choices: SignInChoice[] = [];
+  if (!adminMode && providers?.omi?.enabled) {
+    choices.push({
+      key: 'omi',
+      label: pathwayCopy.omiTitle,
+      action: pathwayCopy.omiAction,
+      hint: pathwayCopy.omiHint,
+      start: () => handleOidcSignIn('omi'),
+    });
+  }
+  if (providers?.oidc?.enabled) {
+    const { label } = providers.oidc;
+    choices.push({
+      key: 'oidc',
+      label: label && label !== 'Institutional sign-in' ? label : pathwayCopy.institutionTitle,
+      action: adminMode ? adminProviderButtonLabel(label, locale) : pathwayCopy.institutionAction,
+      hint: adminMode ? adminCopy.federatedHint : pathwayCopy.institutionHint,
+      start: () => handleOidcSignIn('oidc'),
+    });
+  }
+  if (!adminMode && providers?.orcid?.enabled) {
+    choices.push({
+      key: 'orcid',
+      label: 'ORCID',
+      action: providerButtonLabel('ORCID', locale),
+      start: () => startOrcidAuthentication(),
+    });
+  }
+  if (!adminMode) {
+    for (const key of personalProviderKeys) {
+      const provider = providers?.[key];
+      if (!provider?.enabled) continue;
+      choices.push({
+        key,
+        label: provider.label,
+        action: providerButtonLabel(provider.label, locale),
+        start: () => startPersonalAuthentication(key, 'login', locale),
+      });
+    }
+  }
+  for (const key of ['google', 'microsoft'] as const) {
+    const provider = providers?.[key];
+    if (!provider?.enabled) continue;
+    choices.push({
+      key,
+      label: provider.label,
+      action: adminMode ? adminProviderButtonLabel(provider.label, locale) : providerButtonLabel(provider.label, locale),
+      start: () => handleOidcSignIn(key),
+    });
+  }
+
+  const selected = choices.length === 1 ? choices[0] : choices.find(choice => choice.key === providerKey);
+
+  const startSignIn = async (choice: SignInChoice) => {
+    setFederatedStartError('');
+    setStartingProvider(true);
+    try {
+      await choice.start();
+    } catch {
+      setFederatedStartError(providerOpenError(choice.label, locale));
+    } finally {
+      setStartingProvider(false);
     }
   };
 
   const switchMode = (nextAdminMode: boolean) => {
+    if (adminMode === nextAdminMode) return;
     clearError();
+    setProviderKey('');
     setFederatedStartError('');
     if (!nextAdminMode) clearInstitutionAdminLoginPending();
     setAdminMode(nextAdminMode);
@@ -224,6 +274,7 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
               <button
                 type="button"
                 role="tab"
+                disabled={startingProvider}
                 aria-selected={!adminMode}
                 className={!adminMode ? 'auth-login-mode auth-login-mode--active' : 'auth-login-mode'}
                 onClick={() => switchMode(false)}
@@ -234,6 +285,7 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
               <button
                 type="button"
                 role="tab"
+                disabled={startingProvider}
                 aria-selected={adminMode}
                 className={adminMode ? 'auth-login-mode auth-login-mode--active' : 'auth-login-mode'}
                 onClick={() => switchMode(true)}
@@ -251,107 +303,57 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
             <p>{adminMode ? adminCopy.description : t('auth.login.description')}</p>
           </header>
 
-          {hasFederatedProvider ? (
-            <div className="auth-form auth-login-federated">
-              {showOmi && omiProvider ? (
-                <div className="auth-login-path auth-login-path--omi">
-                  <div className="auth-login-path-copy">
-                    <strong>{pathwayCopy.omiTitle}</strong>
-                    <span>{pathwayCopy.omiHint}</span>
-                  </div>
-                  <button
-                    className="auth-primary-button auth-provider-button auth-provider-button--omi"
-                    type="button"
-                    onClick={() => void handleOidcSignIn('omi', omiProvider.label)}
+          {choices.length > 0 && (
+            <>
+              <div className="auth-form auth-login-federated">
+                {choices.length > 1 && (
+                  <select
+                    className="auth-login-provider-select"
+                    aria-label={pathwayCopy.chooseProvider}
+                    value={selected?.key ?? ''}
+                    disabled={startingProvider}
+                    onChange={event => {
+                      setProviderKey(event.target.value);
+                      setFederatedStartError('');
+                    }}
                   >
-                    {pathwayCopy.omiAction}
-                  </button>
-                </div>
-              ) : null}
-
-              {showInstitutional && institutionalProvider ? (
-                <div className="auth-login-path auth-login-path--institutional">
-                  <div className="auth-login-path-copy">
-                    <strong>{pathwayCopy.institutionTitle}</strong>
-                    <span>{adminMode ? adminCopy.federatedHint : pathwayCopy.institutionHint}</span>
-                  </div>
-                  <button
-                    className="auth-primary-button auth-provider-button auth-provider-button--oidc"
-                    type="button"
-                    onClick={() => void handleOidcSignIn('oidc', institutionalProvider.label)}
-                  >
-                    {adminMode
-                      ? adminProviderButtonLabel(institutionalProvider.label, locale)
-                      : pathwayCopy.institutionAction}
-                  </button>
-                </div>
-              ) : null}
-
-              {showOrcid || personalProviders.length > 0 || auxiliaryOidcProviders.length > 0 ? (
-                <div className="auth-login-secondary-providers">
-                  <div className="auth-login-secondary-label">{pathwayCopy.otherProviders}</div>
-                  <div className="auth-login-provider-grid">
-                    {showOrcid ? (
-                      <button
-                        className="auth-primary-button auth-provider-button auth-orcid-button"
-                        type="button"
-                        onClick={() => void handleOrcidSignIn()}
-                      >
-                        {providerButtonLabel('ORCID', locale)}
-                      </button>
-                    ) : null}
-                    {personalProviders.map(({ key, label }) => (
-                      <button key={key} type="button" className={`auth-primary-button auth-provider-button auth-provider-button--${key}`}
-                        onClick={() => {
-                          setFederatedStartError('');
-                          void startPersonalAuthentication(key, 'login', locale)
-                            .catch(() => setFederatedStartError(providerOpenError(label, locale)));
-                        }}>
-                        {providerButtonLabel(label, locale)}
-                      </button>
-                    ))}
-                    {auxiliaryOidcProviders.map(({ key, provider }) => (
-                      <button
-                        className={`auth-primary-button auth-provider-button auth-provider-button--${key}`}
-                        type="button"
-                        key={key}
-                        onClick={() => void handleOidcSignIn(key, provider.label)}
-                      >
-                        {adminMode
-                          ? adminProviderButtonLabel(provider.label, locale)
-                          : providerButtonLabel(provider.label, locale)}
-                      </button>
-                    ))}
-                  </div>
-                  {linkFirst.length > 0 && (
-                    <div className="auth-field-hint">
-                      {linkFirst.join(', ')} — {locale === 'hu'
-                        ? 'Az első belépés előtt kapcsolja össze a Fiók → Kapcsolt azonosítók menüben.'
-                        : locale === 'de' ? 'Vor der ersten Anmeldung unter Konto → Verknüpfte Identitäten verbinden.'
-                          : 'Connect first under Account → Connected identities.'}
-                    </div>
-                  )}
-                </div>
-              ) : null}
-
-              {showOrcid && orcidProvider ? (
-                <div className="auth-login-orcid-meta">
-                  <OrcidEnvironmentBadge provider={orcidProvider} locale={locale} />
-                  <div className="auth-field-hint auth-login-orcid-hint">
-                    {tCatalog("/uncataloguedUi/auth-loginpage/orcid-sign-in-uses-the-verified-orcid-id-linked-to-you-e32910e")}
-                  </div>
-                </div>
-              ) : null}
-
-              {federatedStartError ? <div className="auth-error" role="alert">{federatedStartError}</div> : null}
-            </div>
-          ) : null}
-
-          {hasFederatedProvider ? (
-            <div className="auth-login-divider" aria-hidden="true">
-              <span>{heroCopy.orEmail}</span>
-            </div>
-          ) : null}
+                    <option value="">{pathwayCopy.chooseProvider}</option>
+                    {choices.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                )}
+                {selected && (
+                  <>
+                    {selected.hint && (
+                      <div className="auth-login-path-copy">
+                        {choices.length === 1 && <strong>{selected.label}</strong>}
+                        <span>{selected.hint}</span>
+                      </div>
+                    )}
+                    {(selected.key === 'facebook' || selected.key === 'x') && (
+                      <div className="auth-field-hint">
+                        {selected.label} — {locale === 'hu'
+                          ? 'Az első belépés előtt kapcsolja össze a Fiók → Kapcsolt azonosítók menüben.'
+                          : locale === 'de' ? 'Vor der ersten Anmeldung unter Konto → Verknüpfte Identitäten verbinden.'
+                            : 'Connect first under Account → Connected identities.'}
+                      </div>
+                    )}
+                    <button
+                      className={`auth-primary-button auth-provider-button ${selected.key === 'orcid' ? 'auth-orcid-button' : 'auth-provider-button--' + selected.key}`}
+                      type="button"
+                      disabled={startingProvider || isLoading}
+                      onClick={() => void startSignIn(selected)}
+                    >
+                      {selected.action}
+                    </button>
+                  </>
+                )}
+                {federatedStartError && <div className="auth-error" role="alert">{federatedStartError}</div>}
+              </div>
+              <div className="auth-login-divider" aria-hidden="true">
+                <span>{heroCopy.orEmail}</span>
+              </div>
+            </>
+          )}
 
           <div className="auth-login-local-heading">
             <strong>{pathwayCopy.localTitle}</strong>
@@ -523,7 +525,7 @@ function getLoginPathwayCopy(locale: string) {
       institutionAction: 'Bejelentkezés az intézményen keresztül',
       localTitle: 'Helyi Stúdió-fiók',
       localHint: 'Jelentkezzen be a Stúdióban létrehozott e-mail-címmel és jelszóval.',
-      otherProviders: 'További kapcsolt azonosítók',
+      chooseProvider: 'Válasszon bejelentkezési szolgáltatót',
     };
   }
   if (locale === 'de') {
@@ -536,7 +538,7 @@ function getLoginPathwayCopy(locale: string) {
       institutionAction: 'Über die Institution anmelden',
       localTitle: 'Lokales Studio-Konto',
       localHint: 'Melden Sie sich mit der im Studio registrierten E-Mail-Adresse und dem Passwort an.',
-      otherProviders: 'Weitere verknüpfte Identitäten',
+      chooseProvider: 'Anmeldedienst auswählen',
     };
   }
   return {
@@ -548,7 +550,7 @@ function getLoginPathwayCopy(locale: string) {
     institutionAction: 'Sign in through your institution',
     localTitle: 'Local Studio account',
     localHint: 'Use the e-mail address and password registered directly with this Studio installation.',
-    otherProviders: 'Other linked identities',
+    chooseProvider: 'Choose a sign-in provider',
   };
 }
 

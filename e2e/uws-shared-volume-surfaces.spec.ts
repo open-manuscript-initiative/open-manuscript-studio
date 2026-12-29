@@ -8,7 +8,7 @@ test.use({ launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXEC
 async function prepare(page: Page, count = 2, layout = false, facing = false) {
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu', exact: true }).first()).toBeVisible();
   await page.evaluate(async ({ count, layout, facing }) => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     const { createDocumentStructureProfile } = await import('/src/model/documentProfile.ts');

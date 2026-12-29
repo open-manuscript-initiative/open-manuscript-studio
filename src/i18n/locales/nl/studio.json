@@ -17,8 +17,8 @@
     "settings": "Instellingen"
   },
   "studio": {
-    "menu": "Menu 'Manuscript'",
-    "closeMenu": "Menu 'Manuscript' sluiten",
+    "menu": "Menu",
+    "closeMenu": "Menu sluiten",
     "languageSwitcher": "Taal voor de interface",
     "saved": "Opgeslagen",
     "pending": "Opslaan…",
@@ -142,7 +142,7 @@
     "insertTitle": "Bronvermelding invoegen",
     "insertDescription": "Kies een werk uit de referentiebibliotheek met manuscripten en geef eventueel de geciteerde locatie aan.",
     "noReferences": "Er zijn nog geen bronvermeldingen beschikbaar.",
-    "noReferencesHint": "Voeg het werk toe via het menu Manuscript → Referenties en ga vervolgens terug naar deze pagina om het te citeren.",
+    "noReferencesHint": "Voeg het werk toe via Menu → Referenties en ga vervolgens terug naar deze pagina om het te citeren.",
     "insert": "Bronvermelding invoegen",
     "citation": "Citatie",
     "reference": "Geciteerd werk",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Het manuscript bewerken",
-          "body": "Bewerk de tekst van het manuscript in de hoofdeditor. Controleer de structuur ervan via het menu Manuscript → Document.",
+          "body": "Bewerk de tekst van het manuscript in de hoofdeditor. Controleer de structuur ervan via Menu → Document.",
           "tips": [
             "Gebruik echte kopstijlen voor sectiekoppen.",
             "Vertrouw niet alleen op vetgedrukte tekst of lettergrootte om de structuur weer te geven."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Meld je aan via je instelling",
       "localTitle": "Lokale Studio account",
       "localHint": "Gebruik het e-mailadres en wachtwoord dat rechtstreeks bij deze Studio-installatie is geregistreerd.",
-      "otherProviders": "Andere gekoppelde identiteiten"
+      "chooseProvider": "Kies een aanmeldprovider"
     },
     "institutionAdmin": {
       "modeLabel": "Inlogmodus",
@@ -6227,7 +6227,7 @@
       "title": "Interface en menu lettergrootte",
       "description": "Menu en interface typografie kunnen onafhankelijk op dit apparaat worden geschaald. Manuscript en publicatie inhoud typografie blijft ongewijzigd.",
       "menuLabel": "Menu lettergrootte",
-      "menuDescription": "Grootte van manuscript-menu navigatielabels en hun knopframes.",
+      "menuDescription": "Grootte van de navigatielabels en knopkaders in het menu.",
       "interfaceLabel": "Interface tekstgrootte",
       "interfaceDescription": "Rubrieken, veldlabels, verklarende tekst, knoppen en formulierbesturingselementen in Studio, inclusief de besturingselementen van de publicatie-editor.",
       "smaller": "Kleiner",

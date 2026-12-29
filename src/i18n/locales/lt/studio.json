@@ -17,8 +17,8 @@
     "settings": "Nustatymai"
   },
   "studio": {
-    "menu": "Rankraščio meniu",
-    "closeMenu": "Uždaryti rankraščio meniu",
+    "menu": "Meniu",
+    "closeMenu": "Uždaryti meniu",
     "languageSwitcher": "Sąsajos kalba",
     "saved": "Išsaugota",
     "pending": "Saugoma…",
@@ -142,7 +142,7 @@
     "insertTitle": "Įterpti citatą",
     "insertDescription": "Pasirinkite kūrinį iš rankraščio literatūros bibliotekos ir, jei reikia, nurodykite cituojamą vietą.",
     "noReferences": "Dar nėra prieinamų šaltinių.",
-    "noReferencesHint": "Pridėkite kūrinį per Rankraščio meniu → Literatūra ir grįžkite čia jo cituoti.",
+    "noReferencesHint": "Pridėkite kūrinį per Meniu → Literatūra ir grįžkite čia jo cituoti.",
     "insert": "Įterpti citatą",
     "citation": "Citata",
     "reference": "Cituojamas kūrinys",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Rankraščio redagavimas",
-          "body": "Redaguokite rankraščio tekstą pagrindiniame redaktoriuje. Peržiūrėkite jo struktūrą meniu „Rankraštis“ → „Dokumentas“.",
+          "body": "Redaguokite rankraščio tekstą pagrindiniame redaktoriuje. Peržiūrėkite jo struktūrą Meniu → „Dokumentas“.",
           "tips": [
             "Skyrių antraštėms naudokite tikrus antraštės stilius.",
             "Struktūrai išreikšti nesiremkite vien tik paryškintu tekstu ar šrifto dydžiu."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Prisijunkite per savo instituciją",
       "localTitle": "Vietinė studijos sąskaita",
       "localHint": "Naudokite el. pašto adresą ir slaptažodį, tiesiogiai registruotą su šia studija.",
-      "otherProviders": "Kitos susijusios tapatybės"
+      "chooseProvider": "Pasirinkite prisijungimo paslaugą"
     },
     "institutionAdmin": {
       "modeLabel": "Prisijungimo režimas",
@@ -6227,7 +6227,7 @@
       "title": "Sąsajos ir meniu šrifto dydis",
       "description": "Meniu ir sąsajos tipografija gali būti atskirai įdėta į šį įrenginį. Rankraščių ir publikacijų turinio tipografija lieka nepakitusi.",
       "menuLabel": "Meniu šrifto dydis",
-      "menuDescription": "Rankraščio meniu navigacijos etikečių ir jų mygtukų rėmelių dydis.",
+      "menuDescription": "Meniu naršymo etikečių ir mygtukų rėmelių dydis.",
       "interfaceLabel": "Sąsajos teksto dydis",
       "interfaceDescription": "Antraštės, lauko etiketės, aiškinamasis tekstas, mygtukai ir formų valdikliai visoje studijoje, įskaitant leidinio redaktoriaus valdiklius.",
       "smaller": "Mažesnis (Smulkesnis)",

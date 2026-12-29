@@ -73,13 +73,13 @@ msgstr "Налаштування"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Меню рукопису"
+msgid "Menu"
+msgstr "Меню"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Закрити меню рукопису"
+msgid "Close menu"
+msgstr "Закрити меню"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -618,8 +618,8 @@ msgstr "Джерел ще немає."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Додайте роботу з меню рукопису → Посилання, а потім поверніться сюди, щоб процитувати його."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Додайте роботу з Меню → Джерела, а потім поверніться сюди, щоб процитувати його."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2283,8 +2283,8 @@ msgstr "Редагування рукопису"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Відредагуйте рукописний текст в головному редакторі. Перегляньте його структуру в меню рукопису → Документ."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Відредагуйте рукописний текст в головному редакторі. Перегляньте його структуру в Меню → Документ."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"
@@ -17516,10 +17516,10 @@ msgctxt "/interface/loginPathway/localHint"
 msgid "Use the e-mail address and password registered directly with this Studio installation."
 msgstr "Використовуйте адресу електронної пошти та пароль, зареєстровані безпосередньо в цій інсталяції Studio."
 
-#. OMI translation key: /interface/loginPathway/otherProviders
-msgctxt "/interface/loginPathway/otherProviders"
-msgid "Other linked identities"
-msgstr "Інші пов'язані ідентичності"
+#. OMI translation key: /interface/loginPathway/chooseProvider
+msgctxt "/interface/loginPathway/chooseProvider"
+msgid "Choose a sign-in provider"
+msgstr "Виберіть сервіс для входу"
 
 #. OMI translation key: /interface/institutionAdmin/modeLabel
 msgctxt "/interface/institutionAdmin/modeLabel"
@@ -27238,8 +27238,8 @@ msgstr "Розмір шрифту меню"
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/menuDescription
 msgctxt "/interface/menuAppearanceSettingsCopy/menuDescription"
-msgid "Size of manuscript-menu navigation labels and their button frames."
-msgstr "Розмір навігаційних етикеток рукопис-меню та їх кнопкових кадрів."
+msgid "Size of menu navigation labels and their button frames."
+msgstr "Розмір навігаційних підписів і рамок кнопок меню."
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/interfaceLabel
 msgctxt "/interface/menuAppearanceSettingsCopy/interfaceLabel"

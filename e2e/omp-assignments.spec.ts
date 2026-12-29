@@ -26,8 +26,8 @@ for (const width of [1440, 393]) test(`OMP handoff exposes native task assignmen
   });
   await page.goto('/?omiOmpLaunch=assignment-token');
   await expect(page.locator('section.editor').getByText('OMP assignment manuscript.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).first().click();
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await menu.getByRole('button', { name: 'Assignments', exact: true }).click();
   await expect(menu.getByText('OMP reviewers', { exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'Restore OMP connection', exact: true })).toBeVisible();

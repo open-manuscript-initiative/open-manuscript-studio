@@ -73,13 +73,13 @@ msgstr "Ajustes"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Menú de manuscritos"
+msgid "Menu"
+msgstr "Menú"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Cerrar el menú de manuscritos"
+msgid "Close menu"
+msgstr "Cerrar el menú"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -618,8 +618,8 @@ msgstr "Aún no hay referencias disponibles."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Añade la obra desde el menú «Manuscrito» → «Referencias» y, a continuación, vuelve aquí para citarla."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Añade la obra desde Menú → «Referencias» y, a continuación, vuelve aquí para citarla."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2283,8 +2283,8 @@ msgstr "Edición del manuscrito"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Edita el texto del manuscrito en el editor principal. Revisa su estructura en el menú «Manuscrito» → «Documento»."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Edita el texto del manuscrito en el editor principal. Revisa su estructura en Menú → «Documento»."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"
@@ -17410,10 +17410,10 @@ msgctxt "/interface/loginPathway/localHint"
 msgid "Use the e-mail address and password registered directly with this Studio installation."
 msgstr "Utilice la dirección de correo electrónico y la contraseña registradas directamente con esta instalación de Studio."
 
-#. OMI translation key: /interface/loginPathway/otherProviders
-msgctxt "/interface/loginPathway/otherProviders"
-msgid "Other linked identities"
-msgstr "Otras identidades vinculadas"
+#. OMI translation key: /interface/loginPathway/chooseProvider
+msgctxt "/interface/loginPathway/chooseProvider"
+msgid "Choose a sign-in provider"
+msgstr "Elige un proveedor de acceso"
 
 #. OMI translation key: /interface/institutionAdmin/modeLabel
 msgctxt "/interface/institutionAdmin/modeLabel"
@@ -27132,8 +27132,8 @@ msgstr "Tamaño de fuente del menú"
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/menuDescription
 msgctxt "/interface/menuAppearanceSettingsCopy/menuDescription"
-msgid "Size of manuscript-menu navigation labels and their button frames."
-msgstr "Tamaño de las etiquetas de navegación manuscrito-menú y sus marcos de botones."
+msgid "Size of menu navigation labels and their button frames."
+msgstr "Tamaño de las etiquetas de navegación y los marcos de los botones del menú."
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/interfaceLabel
 msgctxt "/interface/menuAppearanceSettingsCopy/interfaceLabel"

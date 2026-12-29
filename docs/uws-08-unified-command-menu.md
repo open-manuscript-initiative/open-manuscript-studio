@@ -12,7 +12,7 @@ Four unit/source tests and one browser regression verify unique identities, role
 
 ### Desktop route and nested control parity
 
-The regression in `e2e/uws-menu-parity.spec.ts` opens each direct desktop panel twice for the same study, first from the manuscript menu and then from Publication. It compares the accessible headings, command names, field roles, order and disabled or selected states. The fixture has an editorial note and an enabled research module. A second check compares the actual route sets for the general, prepress and publisher profiles. Help and feedback have individual route identities in both menus.
+The regression in `e2e/uws-menu-parity.spec.ts` opens each direct desktop panel twice for the same study, first from the menu and then from Publication. It compares the accessible headings, command names, field roles, order and disabled or selected states. The fixture has an editorial note and an enabled research module. A second check compares the actual route sets for the general, prepress and publisher profiles. Help and feedback have individual route identities in both menus.
 
 The following contexts retain their existing command owners.
 
@@ -21,7 +21,7 @@ The following contexts retain their existing command owners.
 | Open, save, import and close | File opens the original document panel. File pickers, save dialogs and confirmation retain the document and platform checks of that panel. |
 | Research, integrations and external assignments | The corresponding panel loads its modules and checks current service or assignment access. An assignment entry requires a grant for the active manuscript. |
 | Selection formatting and proofing | The focused editor, its toolbar and the proofing panel own selection-sensitive actions. Switching a drawer page does not execute them. |
-| Publication workspace entry | The manuscript menu opens Publication. Inside Publication the workspace selector handles returning to the manuscript or proofreading. |
+| Publication workspace entry | The menu opens Publication. Inside Publication the workspace selector handles returning to the manuscript or proofreading. |
 | Google Play feedback | Android opens its store listing. Desktop Help and Studio feedback remain separate actions. |
 
 The browser comparison covers the control tree visible to those fixtures. Native save dialogs, user-specific subscriptions, devices and external assignment grants have separate acceptance paths.

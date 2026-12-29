@@ -8,9 +8,9 @@ test('only the editor workspace switcher opens the publication editor', async ({
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).first().click();
 
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await expect(menu).toBeVisible();
 
   const viewport = page.viewportSize();
@@ -20,7 +20,7 @@ test('only the editor workspace switcher opens the publication editor', async ({
   expect(menuBox?.width).toBeGreaterThanOrEqual((viewport?.width ?? 0) - 1);
   expect(menuBox?.height).toBeGreaterThanOrEqual((viewport?.height ?? 0) - 1);
 
-  await expect(menu.getByRole('navigation', { name: 'Manuscript menu' })).toBeVisible();
+  await expect(menu.getByRole('navigation', { name: 'Menu', exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'Publication editor', exact: true })).toHaveCount(0);
   await menu.locator('[data-home-navigation]').click();
   const workspace = await openPublicationWorkspace(page);

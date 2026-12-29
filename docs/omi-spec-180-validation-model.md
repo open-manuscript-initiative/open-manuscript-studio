@@ -12,7 +12,7 @@ to `omi.specifications`, modify OMI-SPEC-320, or claim formal conformance.
 
 ## Author workflow
 
-Open **Manuscript menu → Validation**, choose a profile, and run the checks.
+Open **Menu → Validation**, choose a profile, and run the checks.
 The result includes error, warning and information counts, individual check states,
 filterable diagnostics, rule codes and JSON-pointer locations. Where a diagnostic
 resolves to an editor section, **Open section** navigates to it. The panel paginates

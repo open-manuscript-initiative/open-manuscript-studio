@@ -46,7 +46,7 @@ for (const width of [1440, 390]) {
     });
     await signInToStudio(page);
     await page.getByRole('button', { name: /^New OMI study/ }).click();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.locator('[data-modules-navigation="true"]').click();
     const panel = page.getByRole('region', { name: 'Transkribus text recognition', exact: true });
     if (width === 390) {

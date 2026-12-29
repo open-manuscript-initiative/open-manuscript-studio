@@ -17,8 +17,8 @@
     "settings": "Issettjar"
   },
   "studio": {
-    "menu": "Menu tal-manuskritt",
-    "closeMenu": "Agħlaq il-menu tal-manuskritt",
+    "menu": "Menu",
+    "closeMenu": "Agħlaq il-menu",
     "languageSwitcher": "Lingwa tal-interfaċċa",
     "saved": "Issejvjat",
     "pending": "Qed jiġi ssejvjat…",
@@ -142,7 +142,7 @@
     "insertTitle": "Daħħal ċitazzjoni",
     "insertDescription": "Agħżel xogħol mil-librerija tar-referenzi u, jekk trid, speċifika l-post iċċitat.",
     "noReferences": "Għad m’hemm l-ebda referenza disponibbli.",
-    "noReferencesHint": "Żid ix-xogħol minn Menu tal-manuskritt → Referenzi u mbagħad erġa’ lura hawn biex tiċċitah.",
+    "noReferencesHint": "Żid ix-xogħol minn Menu → Referenzi u mbagħad erġa’ lura hawn biex tiċċitah.",
     "insert": "Daħħal ċitazzjoni",
     "citation": "Ċitazzjoni",
     "reference": "Xogħol iċċitat",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Editjar tal-manuskritt",
-          "body": "Aġġorna t-test tal-manuskritt fl-editur prinċipali. Iċċekkja l-istruttura tiegħu taħt il-menu Manuskritt → Dokument.",
+          "body": "Aġġorna t-test tal-manuskritt fl-editur prinċipali. Iċċekkja l-istruttura tiegħu taħt Menu → Dokument.",
           "tips": [
             "Uża stili ta' titli reali għat-titli tas-sezzjonijiet.",
             "Tiddependix biss fuq test bold jew daqs tal-font biex tesprimi l-istruttura."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Log in permezz ta ' l-istituzzjoni tiegħek",
       "localTitle": "Kont Lokali tal- Studio",
       "localHint": "Uża l-indirizz tal-email u l-password reġistrati direttament ma 'din l-installazzjoni Studio.",
-      "otherProviders": "Id-dettalji tal-identifikazzjoni"
+      "chooseProvider": "Agħżel fornitur tal-aċċess"
     },
     "institutionAdmin": {
       "modeLabel": "Mod ta' log-in",
@@ -6227,7 +6227,7 @@
       "title": "Interfaċċa u daqs tal-fonta tal-menu",
       "description": "It-tipografija tal-menu u l-interfaċċa tista' tiġi skalata b'mod indipendenti fuq dan id-disposizzjoni.",
       "menuLabel": "Id- daqs tal- font tal- menu",
-      "menuDescription": "Id-daqs tal-ittikketti tan-navigazzjoni tal-menu manuskripti u l-qafas tal-buttuni tagħhom.",
+      "menuDescription": "Id-daqs tat-tikketti tan-navigazzjoni u l-gwarniċi tal-buttuni tal-menu.",
       "interfaceLabel": "Id-daqs tat-test tal-interface",
       "interfaceDescription": "Titli, it-tikketti tal-qasam, it-test ta' spjegazzjoni, il-buttoni u l-kontrolli tal-formola fl-istudio kollu, inkluż il-kontrolli tal - editur tal-pubblikazzjoni.",
       "smaller": "Iktar żgħir",

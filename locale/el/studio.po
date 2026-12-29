@@ -73,13 +73,13 @@ msgstr "Ρυθμίσεις"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Μενού χειρογράφου"
+msgid "Menu"
+msgstr "Μενού"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Κλείσιμο μενού χειρογράφου"
+msgid "Close menu"
+msgstr "Κλείσιμο μενού"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -618,8 +618,8 @@ msgstr "Δεν υπάρχει ακόμη διαθέσιμη αναφορά."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Προσθέστε το έργο από Μενού χειρογράφου → Βιβλιογραφικές αναφορές και επιστρέψτε εδώ για να το παραπέμψετε."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Προσθέστε το έργο από Μενού → Βιβλιογραφικές αναφορές και επιστρέψτε εδώ για να το παραπέμψετε."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2283,8 +2283,8 @@ msgstr "Editing the manuscript"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Επεξεργαστείτε το κείμενο του χειρογράφου στον κύριο επεξεργαστή. Ελέγξτε τη δομή του από Μενού → «Έγγραφο»."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"
@@ -17516,10 +17516,10 @@ msgctxt "/interface/loginPathway/localHint"
 msgid "Use the e-mail address and password registered directly with this Studio installation."
 msgstr "Χρησιμοποιήστε τη διεύθυνση ηλεκτρονικού ταχυδρομείου και τον κωδικό πρόσβασης που καταχωρήθηκε απευθείας με αυτήν την εγκατάσταση του Studio."
 
-#. OMI translation key: /interface/loginPathway/otherProviders
-msgctxt "/interface/loginPathway/otherProviders"
-msgid "Other linked identities"
-msgstr "Άλλες συνδεδεμένες ταυτότητες"
+#. OMI translation key: /interface/loginPathway/chooseProvider
+msgctxt "/interface/loginPathway/chooseProvider"
+msgid "Choose a sign-in provider"
+msgstr "Επιλέξτε πάροχο σύνδεσης"
 
 #. OMI translation key: /interface/institutionAdmin/modeLabel
 msgctxt "/interface/institutionAdmin/modeLabel"
@@ -27238,8 +27238,8 @@ msgstr "Μέγεθος γραμματοσειράς μενού"
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/menuDescription
 msgctxt "/interface/menuAppearanceSettingsCopy/menuDescription"
-msgid "Size of manuscript-menu navigation labels and their button frames."
-msgstr "Μέγεθος των ετικετών χειρόγραφης-νομού και των κουμπιών τους."
+msgid "Size of menu navigation labels and their button frames."
+msgstr "Μέγεθος των ετικετών πλοήγησης και των πλαισίων των κουμπιών του μενού."
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/interfaceLabel
 msgctxt "/interface/menuAppearanceSettingsCopy/interfaceLabel"

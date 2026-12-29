@@ -50,9 +50,9 @@ test('a user can sign in to and sign out of Studio', async ({ page }) => {
   }]);
   expect(api.unhandledRequests).toEqual([]);
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-  await menu.getByRole('navigation', { name: 'Manuscript menu' })
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
+  await menu.getByRole('navigation', { name: 'Menu', exact: true })
     .getByRole('button', { name: 'Account', exact: true }).click();
   await expect(menu.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
   await menu.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -125,9 +125,9 @@ test('signing out isolates all open tabs and restores only the returning account
     return createAndOpenBlankOmiDocument({ kind: 'study', locale: 'en', title }).id;
   }, title);
   const signOut = async () => {
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
-    await menu.getByRole('navigation', { name: 'Manuscript menu' })
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
+    await menu.getByRole('navigation', { name: 'Menu', exact: true })
       .getByRole('button', { name: 'Account', exact: true }).click();
     await menu.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page.getByLabel('Email address', { exact: true })).toBeEditable();

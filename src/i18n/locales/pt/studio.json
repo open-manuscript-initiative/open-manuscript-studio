@@ -17,8 +17,8 @@
     "settings": "Definições"
   },
   "studio": {
-    "menu": "Menu do manuscrito",
-    "closeMenu": "Fechar o menu do manuscrito",
+    "menu": "Menu",
+    "closeMenu": "Fechar o menu",
     "languageSwitcher": "Idioma da interface",
     "saved": "Guardado",
     "pending": "A guardar…",
@@ -142,7 +142,7 @@
     "insertTitle": "Inserir citação",
     "insertDescription": "Escolha uma obra da biblioteca de referências do manuscrito e, opcionalmente, especifique a localização citada.",
     "noReferences": "Ainda não existe nenhuma referência disponível.",
-    "noReferencesHint": "Adicione a obra através de Menu do manuscrito → Referências e depois volte aqui para a citar.",
+    "noReferencesHint": "Adicione a obra através de Menu → Referências e depois volte aqui para a citar.",
     "insert": "Inserir citação",
     "citation": "Citação",
     "reference": "Obra citada",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Edição do manuscrito",
-          "body": "Edite o texto do manuscrito no editor principal. Verifique a sua estrutura no menu «Manuscrito» → «Documento».",
+          "body": "Edite o texto do manuscrito no editor principal. Verifique a sua estrutura em Menu → «Documento».",
           "tips": [
             "Utilize estilos de título reais para os títulos das secções.",
             "Não se baseie apenas no texto em negrito ou no tamanho da fonte para expressar a estrutura."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Faça login através da sua instituição",
       "localTitle": "Conta de estúdio local",
       "localHint": "Use o endereço de e-mail e a senha registrados diretamente com esta instalação do Studio.",
-      "otherProviders": "Outras identidades ligadas"
+      "chooseProvider": "Escolha um serviço de início de sessão"
     },
     "institutionAdmin": {
       "modeLabel": "Modo de entrada",
@@ -6227,7 +6227,7 @@
       "title": "Interface e menu tamanho da fonte",
       "description": "A tipografia de menu e interface pode ser dimensionada de forma independente neste dispositivo. A tipografia de conteúdo de manuscrito e publicação permanece inalterada.",
       "menuLabel": "Tamanho da fonte do menu",
-      "menuDescription": "Tamanho dos rótulos de navegação manuscrito-menu e seus quadros de botões.",
+      "menuDescription": "Tamanho das etiquetas de navegação e das molduras dos botões do menu.",
       "interfaceLabel": "Tamanho do texto da interface",
       "interfaceDescription": "Títulos, rótulos de campo, texto explicativo, botões e controles de formulário em todo o Studio, incluindo os controles do editor de publicação.",
       "smaller": "Menor",

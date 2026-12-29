@@ -12,8 +12,8 @@ for (const viewport of [
     const api = await installMockStudioApi(page);
     await signInToStudio(page);
     await page.getByRole('button', { name: /^New OMI study/ }).click();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
     await menu.getByRole('button', { name: 'Publication', exact: true }).click();
     const workspace = menu.locator('.publication-profile-view');
     const navigation = workspace.getByRole('navigation', { name: 'Publication tasks' });

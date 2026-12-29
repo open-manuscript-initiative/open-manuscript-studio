@@ -50,7 +50,7 @@ test('frame stories link, split and reflow with shared/local styles, shapes, gra
   test.setTimeout(90_000);
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu', exact: true }).first()).toBeVisible();
   await initializeFrameFixture(page, 'image');
   const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
@@ -160,7 +160,7 @@ test('frame stories link, split and reflow with shared/local styles, shapes, gra
 test('graphic frame exports retain the rendered vector chart and printable page size', async ({ page, context }, testInfo) => {
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu', exact: true }).first()).toBeVisible();
   await initializeFrameFixture(page, 'chart');
   const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
@@ -189,7 +189,7 @@ test('object style manager duplicates and safely replaces a shared definition', 
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu', exact: true }).first()).toBeVisible();
   const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
@@ -212,7 +212,7 @@ test('page object stack hides and locks only editing, leaving frame model intact
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu', exact: true }).first()).toBeVisible();
   const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
@@ -245,7 +245,7 @@ test('vector tools scale a selected frame and construct a polygon', async ({ pag
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu', exact: true }).first()).toBeVisible();
   const menu = await openPublicationWorkspace(page);
   await menu.getByRole('button', { name: 'Frames and page styles', exact: true }).click();
   const editor = menu.locator('.omi-frame-editor');
@@ -271,7 +271,7 @@ test('configured print ink swatch assigns the RGB selector to the shared frame s
   await page.setViewportSize({ width: 1440, height: 900 });
   await installMockStudioApi(page); await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await expect(page.getByRole('button', { name: 'Manuscript menu', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Menu', exact: true }).first()).toBeVisible();
   await page.evaluate(async () => {
     const { clonePublicationStyleTemplate, PUBLICATION_STYLE_STORAGE_KEY } = await import('/src/services/publicationStyleExport.ts');
     const { defaultPrintProductionSettings } = await import('/src/model/printProduction.ts');

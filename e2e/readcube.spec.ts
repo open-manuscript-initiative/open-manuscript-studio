@@ -8,7 +8,7 @@ for (const width of [1440, 390]) {
     await installMockStudioApi(page);
     await signInToStudio(page);
     await page.getByRole('button', { name: /^New OMI study/ }).click();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByRole('button', { name: 'References', exact: true }).click();
     await page.locator('.omi-readcube-details > summary').click();
     const panel = page.getByRole('region', { name: 'ReadCube', exact: true });
@@ -49,7 +49,7 @@ test('Integrations offers local preview only until explicit import', async ({ pa
   await page.route(/\/api\/integrations\/audit(?:\?.*)?$/, route => route.fulfill({ json: { events: [] } }));
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.locator('[data-integrations-navigation="true"]').click();
   await page.getByRole('button', { name: 'Open ReadCube tools' }).click();
   const panel = page.getByRole('region', { name: 'ReadCube', exact: true });
@@ -91,7 +91,7 @@ test('Enterprise sync requires review, retains citation identity and can disconn
   });
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'References', exact: true }).click();
   await page.locator('.omi-readcube-details > summary').click();
   await page.getByText('ReadCube Enterprise API', { exact: true }).click();

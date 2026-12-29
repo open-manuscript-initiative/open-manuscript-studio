@@ -17,8 +17,8 @@
     "settings": "Settings"
   },
   "studio": {
-    "menu": "Manuscript menu",
-    "closeMenu": "Close manuscript menu",
+    "menu": "Menu",
+    "closeMenu": "Close menu",
     "languageSwitcher": "Interface language",
     "saved": "Saved",
     "pending": "Saving…",
@@ -142,7 +142,7 @@
     "insertTitle": "Insert citation",
     "insertDescription": "Choose a work from the manuscript reference library and optionally specify the cited location.",
     "noReferences": "No reference is available yet.",
-    "noReferencesHint": "Add the work from Manuscript menu → References, then return here to cite it.",
+    "noReferencesHint": "Add the work from Menu → References, then return here to cite it.",
     "insert": "Insert citation",
     "citation": "Citation",
     "reference": "Cited work",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Editing the manuscript",
-          "body": "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document.",
+          "body": "Edit manuscript text in the main editor. Review its structure under Menu → Document.",
           "tips": [
             "Use real heading styles for section headings.",
             "Do not rely on bold text or font size alone to express structure."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Sign in through your institution",
       "localTitle": "Local Studio account",
       "localHint": "Use the e-mail address and password registered directly with this Studio installation.",
-      "otherProviders": "Other linked identities"
+      "chooseProvider": "Choose a sign-in provider"
     },
     "institutionAdmin": {
       "modeLabel": "Sign-in mode",
@@ -6227,7 +6227,7 @@
       "title": "Interface and menu font size",
       "description": "Menu and interface typography can be scaled independently on this device. Manuscript and publication content typography stays unchanged.",
       "menuLabel": "Menu font size",
-      "menuDescription": "Size of manuscript-menu navigation labels and their button frames.",
+      "menuDescription": "Size of menu navigation labels and their button frames.",
       "interfaceLabel": "Interface text size",
       "interfaceDescription": "Headings, field labels, explanatory text, buttons and form controls throughout Studio, including the publication editor controls.",
       "smaller": "Smaller",

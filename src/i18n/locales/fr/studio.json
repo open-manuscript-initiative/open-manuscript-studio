@@ -17,8 +17,8 @@
     "settings": "Réglages"
   },
   "studio": {
-    "menu": "Menu « Manuscrit »",
-    "closeMenu": "Fermer le menu « Manuscrit »",
+    "menu": "Menu",
+    "closeMenu": "Fermer le menu",
     "languageSwitcher": "Langue de l'interface",
     "saved": "Enregistré",
     "pending": "Enregistrement en cours…",
@@ -142,7 +142,7 @@
     "insertTitle": "Insérer une référence",
     "insertDescription": "Choisissez un ouvrage dans la bibliothèque de référence des manuscrits et, si vous le souhaitez, précisez l'emplacement où il est cité.",
     "noReferences": "Aucune référence n'est encore disponible.",
-    "noReferencesHint": "Ajoutez l'ouvrage via le menu « Manuscrit » → « Références », puis revenez ici pour le citer.",
+    "noReferencesHint": "Ajoutez l'ouvrage via Menu → « Références », puis revenez ici pour le citer.",
     "insert": "Insérer une référence",
     "citation": "Citations",
     "reference": "Ouvrages cités",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Révision du manuscrit",
-          "body": "Modifiez le texte du manuscrit dans l'éditeur principal. Vérifiez sa structure dans le menu « Manuscrit » → « Document ».",
+          "body": "Modifiez le texte du manuscrit dans l'éditeur principal. Vérifiez sa structure dans Menu → « Document ».",
           "tips": [
             "Utilisez de véritables styles de titre pour les titres de section.",
             "Ne vous fiez pas uniquement au texte en gras ou à la taille de la police pour mettre en évidence la structure."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Connectez-vous à travers votre institution",
       "localTitle": "Compte local Studio",
       "localHint": "Utilisez l'adresse e-mail et le mot de passe enregistrés directement avec cette installation Studio.",
-      "otherProviders": "Autres identités liées"
+      "chooseProvider": "Choisir un service de connexion"
     },
     "institutionAdmin": {
       "modeLabel": "Mode de connexion",
@@ -6227,7 +6227,7 @@
       "title": "Taille de police d'interface et de menu",
       "description": "La typographie de menu et d'interface peut être mise à l'échelle indépendamment sur cet appareil. La typographie du contenu des manuscrits et des publications reste inchangée.",
       "menuLabel": "Taille de la police de menu",
-      "menuDescription": "Taille des étiquettes de navigation manuscrit-menu et leurs cadres de boutons.",
+      "menuDescription": "Taille des libellés de navigation et des cadres des boutons du menu.",
       "interfaceLabel": "Taille de texte de l'interface",
       "interfaceDescription": "Rubriques, étiquettes de champ, texte explicatif, boutons et contrôles de formulaire dans tout Studio, y compris les contrôles de l'éditeur de publication.",
       "smaller": "Plus Petit",

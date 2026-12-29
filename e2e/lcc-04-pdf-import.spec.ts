@@ -9,8 +9,8 @@ async function openImport(page: Page) {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', {name: /^New OMI study/}).click();
-  await page.getByRole('button', {name: 'Manuscript menu', exact:true}).click();
-  await page.getByRole('dialog', {name: 'Manuscript menu'})
+  await page.getByRole('button', {name: 'Menu', exact:true}).click();
+  await page.getByRole('dialog', {name: 'Menu', exact: true})
     .getByRole('button', {name:'Document', exact:true}).click();
   const destination = page.getByLabel('PDF import processing location');
   await expect(destination).toHaveValue('workstation');

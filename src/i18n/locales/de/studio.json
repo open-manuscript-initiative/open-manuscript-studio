@@ -17,8 +17,8 @@
     "settings": "Einstellungen"
   },
   "studio": {
-    "menu": "Manuskriptmenü",
-    "closeMenu": "Manuskriptmenü schließen",
+    "menu": "Menü",
+    "closeMenu": "Menü schließen",
     "languageSwitcher": "Oberflächensprache",
     "saved": "Gespeichert",
     "pending": "Speichern…",
@@ -142,7 +142,7 @@
     "insertTitle": "Zitat einfügen",
     "insertDescription": "Wählen Sie ein Werk aus der Referenzbibliothek und geben Sie bei Bedarf die genaue Fundstelle an.",
     "noReferences": "Noch keine Referenz verfügbar.",
-    "noReferencesHint": "Fügen Sie das Werk unter Manuskriptmenü → Literatur und Quellen hinzu und kehren Sie anschließend hierher zurück.",
+    "noReferencesHint": "Fügen Sie das Werk unter Menü → Literatur und Quellen hinzu und kehren Sie anschließend hierher zurück.",
     "insert": "Zitat einfügen",
     "citation": "Zitat",
     "reference": "Zitiertes Werk",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Manuskript bearbeiten",
-          "body": "Bearbeiten Sie den Manuskripttext im Haupteditor. Die Dokumentstruktur finden Sie unter Manuskriptmenü → Dokument.",
+          "body": "Bearbeiten Sie den Manuskripttext im Haupteditor. Die Dokumentstruktur finden Sie unter Menü → Dokument.",
           "tips": [
             "Verwenden Sie echte Überschriftenformatvorlagen.",
             "Kennzeichnen Sie Struktur nicht nur durch Fettdruck oder größere Schrift."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Über die Institution anmelden",
       "localTitle": "Lokales Studio-Konto",
       "localHint": "Melden Sie sich mit der im Studio registrierten E-Mail-Adresse und dem Passwort an.",
-      "otherProviders": "Weitere verknüpfte Identitäten"
+      "chooseProvider": "Anmeldedienst auswählen"
     },
     "institutionAdmin": {
       "modeLabel": "Anmeldemodus",

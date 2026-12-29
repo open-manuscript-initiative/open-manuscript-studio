@@ -17,8 +17,8 @@
     "settings": "Inställningar"
   },
   "studio": {
-    "menu": "Manuskriptmeny",
-    "closeMenu": "Stäng manuskriptmenyn",
+    "menu": "Meny",
+    "closeMenu": "Stäng menyn",
     "languageSwitcher": "Gränssnittsspråk",
     "saved": "Sparat",
     "pending": "Sparar…",
@@ -142,7 +142,7 @@
     "insertTitle": "Infoga citering",
     "insertDescription": "Välj ett verk från manuskriptets referensbibliotek och ange vid behov den citerade platsen.",
     "noReferences": "Ingen referens är tillgänglig ännu.",
-    "noReferencesHint": "Lägg till verket via Manuskriptmeny → Referenser och återvänd sedan hit för att citera det.",
+    "noReferencesHint": "Lägg till verket via Meny → Referenser och återvänd sedan hit för att citera det.",
     "insert": "Infoga citering",
     "citation": "Citering",
     "reference": "Citerat verk",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Redigera manuskriptet",
-          "body": "Redigera manuskripttexten i huvudredigeraren. Granska dess struktur under menyn Manuskript → Dokument.",
+          "body": "Redigera manuskripttexten i huvudredigeraren. Granska dess struktur under Meny → Dokument.",
           "tips": [
             "Använd riktiga rubrikstilar för avsnittsrubriker.",
             "Förlita dig inte enbart på fetstil eller teckenstorlek för att uttrycka strukturen."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Logga in via din institution",
       "localTitle": "Det lokala Studiokontot",
       "localHint": "Använd e-postadressen och lösenordet som registrerats direkt med denna Studio-installation.",
-      "otherProviders": "Andra länkade identiteter"
+      "chooseProvider": "Välj inloggningstjänst"
     },
     "institutionAdmin": {
       "modeLabel": "Sign-in läge",
@@ -6227,7 +6227,7 @@
       "title": "Gränssnitt och meny teckenstorlek",
       "description": "Meny och gränssnittstypografi kan skalas oberoende av den här enheten. Typografi för språkskrift och publikationsinnehåll förblir oförändrat.",
       "menuLabel": "Meny teckenstorlek",
-      "menuDescription": "Storlek på manuskript-meny navigeringsetiketter och deras knappramar.",
+      "menuDescription": "Storlek på menyns navigeringsetiketter och knappramar.",
       "interfaceLabel": "Textstorlek för gränssnitt",
       "interfaceDescription": "Rubriker, fältetiketter, förklarande text, knappar och formulärkontroller i hela Studio, inklusive publikationsredaktörens kontroller.",
       "smaller": "Mindre",

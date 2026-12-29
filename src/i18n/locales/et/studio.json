@@ -17,8 +17,8 @@
     "settings": "Seaded"
   },
   "studio": {
-    "menu": "Käsikirja menüü",
-    "closeMenu": "Sulge käsikirja menüü",
+    "menu": "Menüü",
+    "closeMenu": "Sulge menüü",
     "languageSwitcher": "Kasutajaliidese keel",
     "saved": "Salvestatud",
     "pending": "Salvestamine…",
@@ -142,7 +142,7 @@
     "insertTitle": "Lisa viide",
     "insertDescription": "Valige käsikirja viitekogust teos ja määrake soovi korral tsiteeritud koht.",
     "noReferences": "Ühtegi viidet pole veel saadaval.",
-    "noReferencesHint": "Lisage teos menüüst Käsikirja menüü → Viited ja tulge seejärel siia tagasi, et sellele viidata.",
+    "noReferencesHint": "Lisage teos jaotisest Menüü → Viited ja tulge seejärel siia tagasi, et sellele viidata.",
     "insert": "Lisa viide",
     "citation": "Viide",
     "reference": "Tsiteeritud teos",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Käsikirja redigeerimine",
-          "body": "Redigeeri käsikirja teksti põhiredaktoris. Kontrolli selle struktuuri menüüs Käsikiri → Dokument.",
+          "body": "Redigeeri käsikirja teksti põhiredaktoris. Kontrolli selle struktuuri jaotises Menüü → Dokument.",
           "tips": [
             "Kasuta jaotise pealkirjade jaoks päris pealkirjastiile.",
             "Ära kasuta struktuuri väljendamiseks üksnes rasvast kirja või fondisuurust."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Logige sisse oma asutuse kaudu",
       "localTitle": "Kohalik stuudiokonto",
       "localHint": "Kasutage e-posti aadressi ja parooli, mis on registreeritud otse selle stuudio installiga.",
-      "otherProviders": "Muud seotud identiteedid"
+      "chooseProvider": "Valige sisselogimisteenus"
     },
     "institutionAdmin": {
       "modeLabel": "Sisselogimisrežiim",
@@ -6227,7 +6227,7 @@
       "title": "Liides ja menüü fondi suurus",
       "description": "Menüü ja liidese tüpograafiat saab selles seadmes iseseisvalt skaleerida. Käsikirja ja publikatsiooni sisu tüpograafia jääb muutumatuks.",
       "menuLabel": "Menüü fondi suurus",
-      "menuDescription": "Käsikirja-menüü navigeerimissiltide suurus ja nende nupuraamid.",
+      "menuDescription": "Menüü navigeerimissiltide ja nupuraamide suurus.",
       "interfaceLabel": "Liidese teksti suurus",
       "interfaceDescription": "Pealkirjad, väljasildid, selgitav tekst, nupud ja vormi juhtelemendid kogu Studios, sealhulgas väljaande redaktori juhtelemendid.",
       "smaller": "Väiksem",

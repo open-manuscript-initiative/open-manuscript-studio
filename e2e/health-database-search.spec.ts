@@ -21,7 +21,7 @@ for (const width of [1440, 390]) {
     });
     await page.goto('/'); await signInToStudio(page);
     await page.getByRole('button', { name: /^New OMI study/ }).click();
-    await page.getByRole('button', { name: 'Manuscript menu' }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.locator('[data-modules-navigation="true"]').click();
     const panel = page.locator('.health-research-search');
     await expect(panel.getByRole('heading', { name: 'International research databases' })).toBeVisible();

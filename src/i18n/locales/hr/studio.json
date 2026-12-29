@@ -17,8 +17,8 @@
     "settings": "Postavke"
   },
   "studio": {
-    "menu": "Izbornik rukopisa",
-    "closeMenu": "Zatvori izbornik rukopisa",
+    "menu": "Izbornik",
+    "closeMenu": "Zatvori izbornik",
     "languageSwitcher": "Jezik sučelja",
     "saved": "Spremljeno",
     "pending": "Spremanje…",
@@ -142,7 +142,7 @@
     "insertTitle": "Umetni citat",
     "insertDescription": "Odaberite djelo iz knjižnice literature rukopisa i po želji navedite citirano mjesto.",
     "noReferences": "Još nema dostupnih bibliografskih zapisa.",
-    "noReferencesHint": "Dodajte djelo kroz Izbornik rukopisa → Literatura, zatim se vratite ovamo kako biste ga citirali.",
+    "noReferencesHint": "Dodajte djelo kroz Izbornik → Literatura, zatim se vratite ovamo kako biste ga citirali.",
     "insert": "Umetni citat",
     "citation": "Citat",
     "reference": "Citirano djelo",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Uređivanje rukopisa",
-          "body": "Uređujte tekst rukopisa u glavnom uređivaču. Pregledajte njegovu strukturu pod izbornikom Rukopis → Dokument.",
+          "body": "Uređujte tekst rukopisa u glavnom uređivaču. Pregledajte njegovu strukturu u odjeljku Izbornik → Dokument.",
           "tips": [
             "Koristite prave stilove naslova za naslove odjeljaka.",
             "Ne oslanjajte se samo na podebljani tekst ili veličinu fonta za izražavanje strukture."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Prijavite se putem svoje institucije",
       "localTitle": "Lokalni studio račun",
       "localHint": "Koristite adresu e-pošte i lozinku registriranu izravno s ovom instalacijom Studio.",
-      "otherProviders": "Ostali povezani identiteti"
+      "chooseProvider": "Odaberite pružatelja prijave"
     },
     "institutionAdmin": {
       "modeLabel": "Način rada za prijavu",
@@ -6227,7 +6227,7 @@
       "title": "Veličina fonta sučelja i izbornika",
       "description": "Izbornik i tipografija sučelja mogu se neovisno skalirati na ovom uređaju. Manuscript i tipografija sadržaja za objavljivanje ostaje nepromijenjena.",
       "menuLabel": "Veličina fonta izbornika",
-      "menuDescription": "Veličina rukopisno-jelovnika navigacijskih naljepnica i njihovih okvira gumba.",
+      "menuDescription": "Veličina navigacijskih oznaka i okvira gumba u izborniku.",
       "interfaceLabel": "Veličina teksta sučelja",
       "interfaceDescription": "Glava, terenske oznake, tekst objašnjenja, gumbi i kontrole obrazaca u cijelom Studiju, uključujući kontrole urednika publikacija.",
       "smaller": "Manje",

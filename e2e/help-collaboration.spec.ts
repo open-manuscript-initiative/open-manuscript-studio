@@ -7,8 +7,8 @@ test('Help explains automatic author invitations and joining live collaboration'
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.locator('.omi-collaboration-panel')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await menu.getByRole('button', { name: 'Help', exact: true }).click();
   const help = page.locator('.studio-help-portal');
   await expect(help.getByRole('searchbox', { name: 'Search Help' })).toBeVisible();

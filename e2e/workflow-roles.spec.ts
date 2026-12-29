@@ -17,15 +17,15 @@ test('saving a working role focuses the menu and all tools remain available on m
     savedRoles.push(body.workflowRole);
     await route.fulfill({ json: { user: { ...user, preferences: { ...user.preferences, workflowRole: body.workflowRole } } } });
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  await page.getByRole('navigation', { name: 'Manuscript menu' }).getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Menu', exact: true }).getByRole('button', { name: 'Account', exact: true }).click();
   const account = page.locator('.studio-menu-content');
   await account.getByRole('combobox', { name: /^Preferred working role/ }).selectOption('translator');
   await account.getByRole('button', { name: 'Save personal profile', exact: true }).click();
   await expect(account.getByText('Personal profile saved.', { exact: true })).toBeVisible();
   expect(savedRoles).toEqual(['translator']);
-  await page.getByRole('dialog', { name: 'Manuscript menu' }).getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('dialog', { name: 'Menu', exact: true }).getByRole('button', { name: 'Menu', exact: true }).click();
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await expect(menu.locator('.studio-menu-workflow-role')).toContainText('Translator');
   await expect(menu.getByRole('button', { name: 'Publication', exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 900 });
@@ -45,13 +45,13 @@ for (const [source, actorMode, label] of [['ojs', 'author', 'Author'], ['omp', '
     } }));
     await page.goto(`/?${source === 'ojs' ? 'omiOjsLaunch' : 'omiOmpLaunch'}=role-token`);
     await expect(page.locator('section.editor').getByText('Role-specific handoff body.', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await page.getByRole('button', { name: 'Menu', exact: true }).first().click();
+    const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
     await expect(menu.locator('.studio-menu-workflow-role')).toContainText(`Working role: ${label}`);
     await expect(menu.locator('.studio-menu-workflow-role')).toContainText(`Role for this ${source.toUpperCase()} manuscript`);
     await menu.getByRole('button', { name: 'Document', exact: true }).click();
     await menu.getByRole('button', { name: /^New OMI study/ }).click();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).first().click();
     await expect(menu.locator('.studio-menu-workflow-role')).toContainText('Working role: Translator');
     await expect(menu.locator('.studio-menu-workflow-role')).toContainText('Profile preference');
   });
@@ -66,8 +66,8 @@ for (const [role, visible, hidden] of [
     await installMockStudioApi(page, { workflowRole: role });
     await signInToStudio(page);
     await page.getByRole('button', { name: /^New OMI study/ }).click();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await page.getByRole('button', { name: 'Menu', exact: true }).first().click();
+    const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
     await expect(menu.locator('.studio-menu-workflow-role')).toContainText(role === 'researcher' ? 'Researcher' : 'Prepress specialist');
     if (visible) await expect(menu.locator(visible)).toBeVisible();
     if (role === 'researcher') {

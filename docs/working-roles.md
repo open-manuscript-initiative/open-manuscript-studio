@@ -5,7 +5,7 @@ Scientific reviewer, Translator, Language reviewer, Layout editor, or Full
 workspace. The preference is saved with the account on the selected Studio
 server. Existing accounts default to Full workspace.
 
-The manuscript menu shows the tools relevant to that role. **Show all tools**
+The menu shows the tools relevant to that role. **Show all tools**
 restores the full menu for the current document without changing the profile.
 Document opening, Settings and Tools remain available in every role.
 

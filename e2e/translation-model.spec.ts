@@ -9,7 +9,7 @@ async function prepareParagraphSplit(page: Page) {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Original title' }));
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Translations', exact: true }).click();
   const panel = page.locator('.omi-translation-panel');
   await panel.getByRole('button', { name: 'Create translation', exact: true }).click();
@@ -98,7 +98,7 @@ test('DeepL saves the preview basis rather than later form values or source edit
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Captured source' }));
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Translations', exact: true }).click();
   const panel = page.locator('.omi-translation-panel');
   const card = panel.locator('.omi-machine-translation-workspace');
@@ -151,7 +151,7 @@ for (const width of [1440, 393]) {
       m.sections = projectContinuousManuscriptDocument(buildContinuousManuscriptDocument(m.sections), m.sections);
       useStudioStore.getState().loadManuscript(m);
     });
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByRole('button', { name: 'Translations', exact: true }).click();
     const panel = page.locator('.omi-translation-panel');
     const workspace = panel.locator('.omi-machine-translation-workspace');
@@ -185,7 +185,7 @@ for (const width of [1440, 393]) {
     expect(saved.alignments.every((item) => item.status === 'draft' && item.equivalence === 'unassessed')).toBe(true);
     await expect(panel.getByRole('button', { name: 'Parallel text HTML', exact: true })).toBeDisabled();
     expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).last().click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).last().click();
     await page.locator('[data-integrations-navigation="true"]').click();
     await expect(page.getByRole('heading', { name: 'DeepL translation workspace', exact: true })).toHaveCount(0);
   });

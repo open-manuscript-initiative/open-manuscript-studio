@@ -8,7 +8,7 @@ revision history. The upstream 0.2 translation snapshot has a separate wire form
 
 ## Author workflow
 
-Open **Manuscript menu → Translations**. Choose a concrete BCP 47 target language
+Open **Menu → Translations**. Choose a concrete BCP 47 target language
 and either the whole manuscript or selected section. Arbitrary valid tags, including
 regional and script variants, are accepted independently of interface language settings.
 Each variant stores its own source language, source manuscript ID, source checkpoint,
@@ -48,7 +48,7 @@ ledger until the author explicitly archives their alignments; the archived trans
 stay in the manuscript. A restored source gets a fresh alignment ID after archival.
 Source language changes require a new translation relationship.
 
-The **DeepL translation workspace** is inside **Manuscript menu → Translations**,
+The **DeepL translation workspace** is inside **Menu → Translations**,
 using that page's target language and scope. **Request machine translation suggestions**
 prepares an editable, paginated source/target comparison. It does not create a translation
 or overwrite source text or existing variants. Clear individual **Use suggestion**

@@ -83,8 +83,8 @@ for (const width of [1440, 393]) {
     for (let i = 0; i < 2; i++) {
       await page.getByRole('button', { name: /^New OMI study/ }).click();
       await expect(page.locator('section.editor')).toBeVisible();
-      await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-      const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+      await page.getByRole('button', { name: 'Menu', exact: true }).click();
+      const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
       await menu.getByRole('button', { name: 'Document', exact: true }).click();
       page.once('dialog', (dialog) => { void dialog.accept(); });
       await menu.locator('[data-document-close="true"]').click();

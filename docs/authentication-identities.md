@@ -64,7 +64,13 @@ Run `npm run test:passkey-auth` for the HTTP regression suite with simulated Git
 ## Additional personal sign-in providers
 
 Apple, Facebook, LinkedIn, Discord, GitLab.com and X can each be enabled independently.
-The sign-in screen shows enabled providers. **Account → Connected identities** places
+The sign-in screen shows a direct button for a single enabled provider. When
+several providers are available, choose one from the list and press its sign-in
+button. Changing the selection does not start sign-in. Switching between
+personal and administrator modes clears the choice and shows only the providers
+available in that mode. The local sign-in form remains available.
+
+**Account → Connected identities** places
 a connected provider under existing methods and offers **Connect** for each remaining
 enabled provider. Expand the inactive list to see supported personal providers that
 the selected server has yet to enable.

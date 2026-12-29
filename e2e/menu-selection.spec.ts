@@ -3,7 +3,7 @@ import { devices, expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 for (const layout of ['desktop', 'mobile'] as const) {
-  test.describe(`${layout} manuscript-menu selection`, () => {
+  test.describe(`${layout} menu selection`, () => {
     if (layout === 'mobile') {
       const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
       test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
@@ -14,11 +14,11 @@ for (const layout of ['desktop', 'mobile'] as const) {
       await installMockStudioApi(page);
       await signInToStudio(page);
       await page.getByRole('button', { name: /^New OMI study/ }).click();
-      await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+      await page.getByRole('button', { name: 'Menu', exact: true }).click();
 
-      const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
-      const navigation = dialog.getByRole('navigation', { name: 'Manuscript menu' });
-      const toggle = dialog.getByRole('button', { name: 'Manuscript menu', exact: true });
+      const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
+      const navigation = dialog.getByRole('navigation', { name: 'Menu', exact: true });
+      const toggle = dialog.getByRole('button', { name: 'Menu', exact: true });
       const content = dialog.locator('.studio-menu-content');
 
       // Exercise both directions and every externally rendered destination,
@@ -59,3 +59,19 @@ for (const layout of ['desktop', 'mobile'] as const) {
     });
   });
 }
+
+test('the Hungarian menu title, tooltip and navigation share the short label', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Interface language', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Interface language' }).selectOption('hu');
+  const dialog = page.getByRole('dialog', { name: 'Menü', exact: true });
+  await expect(dialog.getByRole('heading', { name: 'Menü', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Menü', exact: true }).click();
+  await expect(dialog.getByRole('navigation', { name: 'Menü', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Főoldal', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Menü', exact: true })).toHaveAttribute('title', 'Menü');
+});

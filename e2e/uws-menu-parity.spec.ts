@@ -31,7 +31,7 @@ async function readyControls(panel: Locator, route: DirectWorkspaceRoute) {
 }
 
 async function closeDrawer(drawer: Locator) {
-  const toggle = drawer.getByRole('button', { name: 'Manuscript menu', exact: true });
+  const toggle = drawer.getByRole('button', { name: 'Menu', exact: true });
   if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
   await drawer.locator('[data-home-navigation]').click();
   await expect(drawer).toHaveCount(0);
@@ -53,7 +53,7 @@ for (const [category, routes] of Object.entries(groups)) {
         id: 'command-note', anchorId: 'note-source', targetBlockId: state.manuscript.sections[0]!.blocks[0]!.id, body: 'Editorial note',
       })] });
     });
-    const drawer = page.getByRole('dialog', { name: 'Manuscript menu', exact: true });
+    const drawer = page.getByRole('dialog', { name: 'Menu', exact: true });
     const panel = drawer.locator('.studio-menu-content');
     for (const route of routes) {
       await test.step(route, async () => {
@@ -81,7 +81,7 @@ for (const workflowRole of ['general', 'prepress', 'publisher'] as const) {
     await signInToStudio(page);
     await page.getByRole('button', { name: /^New OMI study/ }).click();
     await page.locator('.focus-primary-menu-button').click();
-    const drawer = page.getByRole('dialog', { name: 'Manuscript menu', exact: true });
+    const drawer = page.getByRole('dialog', { name: 'Menu', exact: true });
     const legacy = await drawer.locator('[data-workspace-legacy-route]').evaluateAll(nodes =>
       nodes.filter(node => node.querySelector('button')).map(node => node.getAttribute('data-workspace-legacy-route')!));
     expect(legacy).not.toContain('publication-editor');

@@ -7,7 +7,7 @@ import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 // The browser's origin-private file has a real, IndexedDB-cloneable handle.
 // Only the picker is substituted. No provider account or personal file is used.
 async function openTree(page: Page) {
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.locator('[data-modules-navigation="true"]').click();
   const tree = page.getByRole('region', { name: 'Family tree', exact: true });
   await expect(tree.getByText('Saved on this device', { exact: true })).toBeVisible();

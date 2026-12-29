@@ -13,8 +13,8 @@ test('mobile login and editor retain the same accessibility contract', async ({ 
   await expect(page.locator('section.editor[aria-label="Manuscript editor"]')).toBeVisible();
   await expectBasicAccessibilityContract(page);
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
   await expect(dialog).toBeVisible();
   await expectBasicAccessibilityContract(page);
 

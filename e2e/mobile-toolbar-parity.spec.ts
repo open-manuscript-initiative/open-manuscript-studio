@@ -110,7 +110,7 @@ for (const runtime of ['desktop', 'mobile-web', 'android'] as const) {
       await page.getByRole('button', { name: /^New OMI study/ }).click();
     } else await openMobileManuscript(page);
     const header = page.locator(runtime === 'android' ? '.mobile-header' : '.focus-header-top-row');
-    const menu = header.getByRole('button', { name: 'Manuscript menu', exact: true });
+    const menu = header.getByRole('button', { name: 'Menu', exact: true });
     const note = header.locator('.focus-insert-note-button');
     const first = await menu.boundingBox();
     const second = await note.boundingBox();
