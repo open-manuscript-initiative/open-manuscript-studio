@@ -52,6 +52,8 @@ On first sign-in without a link, Studio can create a personal account using a ve
 
 4. Verify API health and check `GET /api/auth/providers` for `providers.github.enabled` after configuration. The migration alone does not activate the provider. A runtime rollback leaves the enum and any new GitHub identities in place. Older clients may be unable to read those identities. Confirm that users have another sign-in method before disabling GitHub or reverting the API.
 
+New clients start and redeem GitHub authentication at `/api/v1/auth/github/start` and `/api/v1/auth/github/native/exchange`. The matching legacy routes share the same state, handlers and authentication quota. Existing OAuth App callback registrations remain valid; new deployments may also register `/api/v1/auth/github/callback`. Deploy the API before the updated clients.
+
 The server requests only `user:email` and rejects broader grants. It exchanges the authorization code with PKCE S256 and reads the GitHub user and email endpoints. Studio stores the numeric ID, handle, verified primary email when available and usage timestamps. It discards the GitHub access token. Keep callback query parameters out of access logs.
 
 The single-use state expires in ten minutes. Browser callbacks require an HttpOnly binding cookie. Native apps receive a single-use two-minute ticket through the existing Studio authentication return link. Redemption requires the initiating app's proof. Linking in either flow also requires the original Studio session.

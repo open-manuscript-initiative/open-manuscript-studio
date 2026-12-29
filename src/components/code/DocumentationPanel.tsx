@@ -86,7 +86,8 @@ export default function DocumentationPanel({ editor, locale, open, close, active
   const [newText, setNewText] = useState('');
   const [preview, setPreview] = useState<{ doc: typeof doc; name: string; text: string; existing?: string }>();
   const [reviewed, setReviewed] = useState(false);
-  const [release, setRelease] = useState<{ doc: typeof doc; version: string; entries: ReturnType<typeof releaseSnapshot> }>();
+  const releaseSequence = useRef(0);
+  const [release, setRelease] = useState<{ reviewId: number; doc: typeof doc; version: string; entries: ReturnType<typeof releaseSnapshot> }>();
   const local = hasLocalResultsOwner(id);
   useLayoutEffect(() => { const element = dialog.current!; element.showModal(); return () => { controller.current?.abort(); element.close(); }; }, []);
   useLayoutEffect(() => { if (owner.editor !== editor || owner.id !== id || owner.user !== user) close(); }, [owner, editor, id, user, close]);
@@ -226,7 +227,7 @@ export default function DocumentationPanel({ editor, locale, open, close, active
       <section><p>{copy.releaseHint}</p><label>{copy.version}<input value={version} onChange={event => { setVersion(event.target.value); setRelease(undefined); approve(false); }} /></label>
         <button type="button" disabled={!freshEvidence || !manifest} onClick={() => action(() => {
           if (!freshEvidence || !manifest) return;
-          setRelease({ doc, version, entries: releaseSnapshot(files, manifest, version, freshEvidence, paragraphs) }); approve(false);
+          setRelease({ reviewId: ++releaseSequence.current, doc, version, entries: releaseSnapshot(files, manifest, version, freshEvidence, paragraphs) }); approve(false);
         })}>{copy.release}</button>
         {release && <>{release.entries.some(entry => entry.name === nativeDocumentationFile) && <details><summary>{nativeCopy.private}</summary><pre>{new TextDecoder().decode(release.entries.find(entry => entry.name === nativeDocumentationFile)!.bytes)}</pre></details>}<pre>{release.entries.map(entry => entry.name + ' · ' + entry.bytes.length + ' B').join('\n')}</pre>
           <label><input type="checkbox" checked={approved} onChange={event => approve(event.target.checked)} />{copy.approval}</label>
@@ -235,7 +236,7 @@ export default function DocumentationPanel({ editor, locale, open, close, active
               'project-' + release.version + '.zip', () => check(release.doc)); }
             catch { setFailed(true); setMessage(copy.error); }
           }}>{copy.download}</button>
-          <RemoteDocumentationRelease locale={locale} entries={release.entries} version={release.version} approved={approved} check={() => check(release.doc)} /></>}
+          <RemoteDocumentationRelease key={release.reviewId} locale={locale} entries={release.entries} version={release.version} approved={approved} check={() => check(release.doc)} /></>}
       </section>
     </fieldset>
     {busy && <button type="button" onClick={() => controller.current?.abort()}>{copy.cancel}</button>}

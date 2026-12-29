@@ -1057,6 +1057,11 @@ test('development documentation links, tests and a reviewed coordinated release 
   await downloadButton.click();
   const artifact = await download;
   expect(artifact.suggestedFilename()).toBe('project-1.2.3.zip');
+  // Re-preparing even the same snapshot starts a new destination review.
+  await panel.getByRole('button', { name: 'Prepare coordinated release' }).click();
+  await expect(panel.getByLabel('Existing GitHub repository')).toHaveValue('');
+  await expect(remote).toHaveCount(0);
+  await expect(downloadButton).toBeDisabled();
   await panel.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('.omi-visual-block--table td textarea').last()).toHaveValue('pass');
   await toolbar.getByRole('button', { name: 'Development documentation' }).click();

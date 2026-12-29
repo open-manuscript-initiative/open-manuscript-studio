@@ -154,7 +154,7 @@ app.use('/api/v1', healthResearchRouter);
 app.use('/api/v1', researchDatabaseRouter);
 app.use('/api/auth', orcidOidcRouter);
 app.use('/api/auth', oidcProviderRouter);
-app.use('/api/auth/github', githubAuthRouter);
+app.use(['/api/v1/auth/github', '/api/auth/github'], githubAuthRouter); // Shared legacy facade, state and rate limits.
 app.use('/api/auth', federatedAuthRouter);
 app.use('/api/auth', linkedIdentityRouter);
 app.use('/api/auth', institutionAdminAuthRouter);
