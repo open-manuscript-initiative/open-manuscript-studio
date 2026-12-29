@@ -9,6 +9,7 @@ Open Manuscript Studio separates the local user account from the credentials use
 Initial providers:
 
 - `ORCID`: implemented using ORCID OAuth 2.0 authorization-code authentication.
+- `GITHUB`: personal GitHub.com accounts through a dedicated OAuth App.
 - `OIDC`: used by configured Google, Microsoft and institutional OpenID Connect providers.
 - `SAML`: reserved for institutional SAML identity providers.
 
@@ -19,13 +20,38 @@ A user may keep local e-mail/password authentication while also linking one or m
 The Account panel exposes authentication methods separately from scholarly profile metadata.
 
 - The local e-mail/password credential is shown as a sign-in method when a usable password exists.
-- ORCID, Google, Microsoft and institutional OIDC identities are listed with their display name, issuer, connection date and last-used timestamp when available.
+- ORCID, GitHub, Google, Microsoft and institutional OIDC identities are listed with their display name, issuer, connection date and last-used timestamp when available.
 - Enabled providers that are not yet connected can be linked from the same panel.
 - External identities can be disconnected only when at least one other usable sign-in method remains.
-- Accounts created through ORCID/OIDC without a local password must therefore set a password or connect another provider before their last external identity can be removed.
+- Accounts created without a local password must set a password or connect another provider before their last external identity can be removed.
 - Password setup/change uses the same one-time password-reset mail flow as forgotten-password recovery.
 
 This lockout protection is enforced by the API, not only by the user interface.
+
+## GitHub sign-in and profile linking
+
+Existing users should sign in with their usual method, open **Account → Connected identities** and choose **Connect** beside GitHub. Approve access on GitHub, return to Studio and check the displayed @handle. Sign out and choose GitHub on the personal sign-in screen to return to the same account. Disconnecting in Studio removes the sign-in link. Users can also revoke the OAuth grant in GitHub settings.
+
+On first sign-in without a link, Studio can create a personal account using a verified primary GitHub email. If that email already belongs to a Studio account, the user must sign in to that account and link explicitly. Studio uses the numeric GitHub user ID for later sign-ins, even after a username change. One GitHub account may be connected per Studio user. This connection grants no institutional membership or repository access.
+
+### Operator setup
+
+1. Register a dedicated [GitHub OAuth App](https://github.com/settings/developers) for the deployment. Set its callback to the public API URL below, adjusting the hostname for your installation. Use the same API host for the start and callback so the browser can return the binding cookie.
+2. Set these server environment variables through the deployment's secret management. Keep the secret out of the web and native builds. Missing credentials or an invalid callback disable the provider.
+
+   ```dotenv
+   GITHUB_OAUTH_CLIENT_ID=<OAuth App client ID>
+   GITHUB_OAUTH_CLIENT_SECRET=<OAuth App secret>
+   GITHUB_OAUTH_REDIRECT_URI=https://studio.openmanuscript.org/api/auth/github/callback
+   ```
+
+3. Apply the Identity database migration with `npm --prefix server run prisma:migrate:identity:deploy`. Rebuild the server with `npm --prefix server run build` to regenerate the Prisma clients. Deploy both builds and restart the API. Check `GET /api/auth/providers` for `providers.github.enabled`. Confirm that users have a second way to sign in before disabling this provider.
+
+The server requests only `user:email` and rejects broader grants. It exchanges the authorization code with PKCE S256 and reads the GitHub user and email endpoints. Studio stores the numeric ID, handle, verified primary email when available and usage timestamps. It discards the GitHub access token. Keep callback query parameters out of access logs.
+
+The single-use state expires in ten minutes. Browser callbacks require an HttpOnly binding cookie. Native apps receive a single-use two-minute ticket through the existing Studio authentication return link. Redemption requires the initiating app's proof. Linking in either flow also requires the original Studio session.
+
+Run `npm run test:passkey-auth` for the HTTP regression suite with simulated GitHub responses. For the database variant, point `DATABASE_URL` and `IDENTITY_DATABASE_URL` at two migrated disposable local PostgreSQL databases with names ending in `_test`. Run `OMI_GITHUB_TEST_DB=1 node --test --experimental-test-module-mocks tests/github-auth-routes.test.mjs` after building the server. This variant writes fixture accounts and sessions. Verify consent and the native return on a staging installation with a real OAuth App before production rollout.
 
 ## ORCID behavior
 
@@ -41,7 +67,7 @@ OAuth `state` values are random, single-use, stored only as SHA-256 hashes and e
 
 ## Identity-provider data flow and privacy boundaries
 
-The Studio supports optional ORCID, Google, Microsoft, OMI Identity and
+The Studio supports optional ORCID, GitHub, Google, Microsoft, OMI Identity and
 institutional OIDC authentication; only configured providers appear in the UI.
 The real OpenID Connect authorization request for Google/Microsoft and a
 generic institution uses `openid profile email` (OMI Identity additionally
@@ -70,6 +96,7 @@ Document the actual activated providers, purposes and lawful basis,
 their role and any necessary transfer arrangements.
 
 See [ORCID Privacy Policy](https://info.orcid.org/privacy-policy/),
+[GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
 [Google Privacy Policy](https://policies.google.com/privacy) and
 [Microsoft Privacy Statement](https://www.microsoft.com/en-us/privacy/privacystatement).
 

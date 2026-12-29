@@ -54,6 +54,7 @@ export interface AuthProviders {
     } | null;
   };
   omi: ExternalAuthProvider;
+  github?: ExternalAuthProvider;
   google: ExternalAuthProvider;
   microsoft: ExternalAuthProvider;
   oidc: ExternalAuthProvider;
@@ -120,6 +121,54 @@ export async function startOrcidAuthentication(input?: {
   invitationToken?: string;
 }): Promise<void> {
   await openAuthenticationUrl(getOrcidAuthUrl(input));
+}
+
+// A short-lived app proof binds a native callback to the initiating installation.
+// It cannot be used to call GitHub or to open a Studio session by itself.
+const githubPendingKey = 'omi_github_pending:' + API_BASE_URL;
+
+export async function startGithubAuthentication(mode: 'login' | 'link', locale: string) {
+  const returnOrigin = getNativeReturnOrigin();
+  if (IS_TAURI && !returnOrigin) throw Error('Unsupported native return');
+  const proof = returnOrigin ? Array.from(crypto.getRandomValues(new Uint8Array(32)),
+    byte => byte.toString(16).padStart(2, '0')).join('') : undefined;
+  const { authorizeUrl } = await request<{ authorizeUrl: string }>('/api/auth/github/start', {
+    method: 'POST', body: JSON.stringify({ mode, locale, returnOrigin, proof }),
+  });
+  const url = new URL(authorizeUrl);
+  if (url.origin !== 'https://github.com' || url.username || url.password || url.pathname !== '/login/oauth/authorize'
+    || url.searchParams.get('scope') !== 'user:email') throw Error('Invalid GitHub authorization URL');
+  if (proof) localStorage.setItem(githubPendingKey, JSON.stringify({ proof, mode, expires: Date.now() + 720000 }));
+  await openAuthenticationUrl(url.href);
+}
+
+export function pendingGithubHandoff(url: string) {
+  return IS_TAURI && isNativeOrcidDeepLink(url) && !!readUrlParam(url, NATIVE_AUTH_CODE_PARAM)?.startsWith('gh.')
+    && !!localStorage.getItem(githubPendingKey);
+}
+
+async function exchangeGithubHandoff(code: string): Promise<User | null> {
+  const raw = localStorage.getItem(githubPendingKey);
+  if (!raw) return null;
+  localStorage.removeItem(githubPendingKey);
+  const { proof, mode, expires } = JSON.parse(raw);
+  if (!Number.isFinite(expires) || expires <= Date.now() || !/^[a-f0-9]{64}$/.test(proof)) return null;
+  try {
+    const result = await request<NativeSessionResponse & { linked?: boolean }>('/api/auth/github/native/exchange', {
+      method: 'POST', body: JSON.stringify({ code, proof }),
+    });
+    if (mode === 'link' && result.linked) {
+      window.dispatchEvent(new Event('omi-github-linked'));
+      return result.user;
+    }
+    if (mode !== 'login' || !result.token) throw Error('Invalid GitHub handoff');
+    persistNativeSession(result);
+    return result.user;
+  } catch (error) {
+    if (mode !== 'link') throw error;
+    window.dispatchEvent(new Event('omi-github-link-failed'));
+    return null;
+  }
 }
 
 export function getOidcAuthUrl(
@@ -509,7 +558,8 @@ export async function logoutAccount(): Promise<void> {
   }
 }
 
-async function exchangeNativeAuthHandoff(code: string): Promise<User> {
+async function exchangeNativeAuthHandoff(code: string): Promise<User | null> {
+  if (code.startsWith('gh.')) return exchangeGithubHandoff(code);
   const response = await request<NativeSessionResponse>(
     '/api/auth/native/exchange',
     {

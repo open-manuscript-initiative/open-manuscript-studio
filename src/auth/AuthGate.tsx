@@ -4,7 +4,7 @@ import {
   useRef,
 } from 'react';
 
-import { listenForNativeOrcidHandoff } from '../services/authApi';
+import { pendingGithubHandoff, listenForNativeOrcidHandoff } from '../services/authApi';
 import { isNativeStudio } from '../services/nativeManuscriptFile';
 import {
   clearPendingExternalLaunchStorageIfLocationMatches,
@@ -105,7 +105,7 @@ export function AuthGate({
           // the login screen, redeem the current URL now. This covers the
           // Android resume race where the native intent arrives while the
           // WebView is suspended and the JS onOpenUrl listener misses it.
-          if (getCurrentUser(useAuthStore.getState())) {
+          if (getCurrentUser(useAuthStore.getState()) && !pendingGithubHandoff(url)) {
             handledNativeUrls.current.add(url);
           } else {
             handleNativeUrl(url);

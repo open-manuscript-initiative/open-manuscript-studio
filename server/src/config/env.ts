@@ -164,6 +164,10 @@ const environmentSchema = z.object({
 
   // Optional external OpenID Connect identity providers. A provider is exposed
   // only when client id, client secret and redirect URI are all configured.
+  GITHUB_OAUTH_CLIENT_ID: z.string().trim().optional(),
+  GITHUB_OAUTH_CLIENT_SECRET: z.string().trim().optional(),
+  GITHUB_OAUTH_REDIRECT_URI: z.string().trim().optional(),
+
   GOOGLE_OIDC_CLIENT_ID: z.string().trim().optional(),
   GOOGLE_OIDC_CLIENT_SECRET: z.string().trim().optional(),
   GOOGLE_OIDC_REDIRECT_URI: z.string().url().optional(),

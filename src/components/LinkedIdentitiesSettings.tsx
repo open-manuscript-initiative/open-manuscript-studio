@@ -7,9 +7,11 @@ import {
 } from '../i18n/linkedIdentitiesTranslations';
 import { localizeStudioName } from '../i18n/translate';
 import {
+  getAuthErrorCodeFromLocation,
   getAuthProviders,
   getOrcidLinkUrl,
   requestPasswordReset,
+  startGithubAuthentication,
   startOidcLink,
   type AuthProviders,
   type OidcProviderKey,
@@ -54,7 +56,22 @@ export function LinkedIdentitiesSettings({
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    if (getAuthErrorCodeFromLocation() === 'github_already_linked') {
+      setError(locale.startsWith('hu')
+        ? 'A GitHub-fiók már kapcsolódik egy másik profilhoz, vagy ehhez a profilhoz már tartozik GitHub-fiók.'
+        : locale.startsWith('de')
+          ? 'Das GitHub-Konto oder dieses Studio-Profil ist bereits verknüpft.'
+          : 'This GitHub account or Studio profile already has a connection.');
+    }
+    const linked = () => { void refresh(); };
+    const failed = () => setError(labels.providerError);
+    window.addEventListener('omi-github-linked', linked);
+    window.addEventListener('omi-github-link-failed', failed);
+    return () => {
+      window.removeEventListener('omi-github-linked', linked);
+      window.removeEventListener('omi-github-link-failed', failed);
+    };
+  }, [refresh, labels.providerError, locale]);
 
   const linkedKeys = useMemo(
     () => new Set(settings?.identities.map((identity) => identity.providerKey) ?? []),
@@ -64,12 +81,15 @@ export function LinkedIdentitiesSettings({
   const availableProviders = useMemo(() => {
     if (!providers) return [];
     const candidates: Array<{
-      key: 'orcid' | OidcProviderKey;
+      key: 'orcid' | 'github' | OidcProviderKey;
       label: string;
       issuer?: string;
     }> = [];
     if (providers.orcid.enabled && !linkedKeys.has('orcid')) {
       candidates.push({ key: 'orcid', label: providers.orcid.label, issuer: providers.orcid.issuer });
+    }
+    if (providers.github?.enabled && !linkedKeys.has('github')) {
+      candidates.push({ key: 'github', label: 'GitHub', issuer: providers.github.issuer });
     }
     for (const key of ['omi', 'google', 'microsoft', 'oidc'] as const) {
       const provider = providers[key];
@@ -80,11 +100,14 @@ export function LinkedIdentitiesSettings({
     return candidates;
   }, [linkedKeys, providers]);
 
-  async function connectProvider(key: 'orcid' | OidcProviderKey): Promise<void> {
+  async function connectProvider(key: 'orcid' | 'github' | OidcProviderKey): Promise<void> {
     setBusy(`connect:${key}`);
     setError('');
     try {
-      if (key === 'orcid') {
+      if (key === 'github') {
+        await startGithubAuthentication('link', locale);
+        setBusy(null);
+      } else if (key === 'orcid') {
         await openAuthUrl(getOrcidLinkUrl());
       } else {
         await startOidcLink(key, locale);

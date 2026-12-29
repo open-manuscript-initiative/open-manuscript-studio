@@ -5,6 +5,7 @@ import { Router, type Request } from 'express';
 
 import { env } from '../config/env.js';
 import { ensureStudioPrincipal } from '../identity/studioPrincipalBridge.js';
+import { githubConfig, githubIssuer } from '../integrations/githubOAuth.js';
 import { listOidcProviderConfigs, type OidcProviderKey } from '../integrations/oidcProvider.js';
 import { identityPrisma } from '../lib/identityPrisma.js';
 import { getUserForSession, getUserIdForSession } from '../services/authService.js';
@@ -23,6 +24,10 @@ federatedAuthRouter.get('/providers', async (request, response) => {
         select: { id: true, subject: true, displayName: true, createdAt: true },
       })
     : null;
+  const github = githubConfig();
+  const linkedGithub = userId && github && await identityPrisma.userIdentity.findFirst({
+    where: { userId, provider: 'GITHUB', issuer: githubIssuer }, select: { id: true },
+  });
   const linkedOidc = userId
     ? await identityPrisma.userIdentity.findMany({
         where: { userId, provider: 'OIDC' },
@@ -74,6 +79,7 @@ federatedAuthRouter.get('/providers', async (request, response) => {
           : null,
       },
       omi: externalProvider('omi', 'OMI account'),
+      github: { enabled: !!github, label: 'GitHub', issuer: githubIssuer, linked: !!linkedGithub },
       google: externalProvider('google', 'Google'),
       microsoft: externalProvider('microsoft', 'Microsoft'),
       oidc: externalProvider('oidc', 'Institutional sign-in'),

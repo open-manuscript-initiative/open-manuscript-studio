@@ -36,7 +36,7 @@ export interface CentralInstitutionAdmin {
   role: InstitutionAdminRole;
   institutionalEmail: string | null;
   identityId: string | null;
-  identityProvider: 'ORCID' | 'OIDC' | 'SAML' | null;
+  identityProvider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB' | null;
   identityDisplayName: string | null;
   createdAt: string;
 }

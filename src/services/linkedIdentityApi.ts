@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core';
 export type LinkedIdentityProviderKey =
   | 'orcid'
   | 'omi'
+  | 'github'
   | 'google'
   | 'microsoft'
   | 'oidc'
@@ -11,7 +12,7 @@ export type LinkedIdentityProviderKey =
 
 export interface LinkedIdentityRecord {
   id: string;
-  provider: 'ORCID' | 'OIDC' | 'SAML';
+  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB';
   providerKey: LinkedIdentityProviderKey;
   label: string;
   issuer: string;

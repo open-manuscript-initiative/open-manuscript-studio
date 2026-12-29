@@ -73,7 +73,7 @@ export function InstitutionalProfilesSettings({ locale }: InstitutionalProfilesS
         getLinkedIdentitySettings(),
       ]);
       setProfiles(nextProfiles);
-      setIdentities(identitySettings.identities.filter((identity) => identity.provider !== 'ORCID'));
+      setIdentities(identitySettings.identities.filter((identity) => identity.provider === 'OIDC' || identity.provider === 'SAML'));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : labels.error);
     }

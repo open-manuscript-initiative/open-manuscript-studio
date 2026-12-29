@@ -83,6 +83,17 @@
   color: #fff;
 }
 
+.auth-provider-button--github {
+  background: #24292f;
+  border-color: #24292f;
+  color: white;
+}
+
+.auth-provider-button--github:hover:not(:disabled) {
+  background: #393f46;
+  color: white;
+}
+
 .auth-provider-button--google {
   background: #fff;
   color: #202124;

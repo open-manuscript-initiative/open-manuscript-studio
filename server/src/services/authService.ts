@@ -200,7 +200,10 @@ export async function loginUser(input: LoginUserInput) {
   return { user: await serializeUser(updated), ...session };
 }
 
-export async function loginUserWithPasskey(userId: string) {
+export const loginUserWithPasskey = loginVerifiedUser;
+
+// Call only after the provider or passkey has been verified and resolved by ID.
+export async function loginVerifiedUser(userId: string) {
   const user = await identityPrisma.user.findUnique({ where: { id: userId } });
   if (!user || user.status !== 'ACTIVE') {
     throw new Error('The user account is not active.');
