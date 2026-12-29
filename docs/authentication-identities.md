@@ -45,7 +45,12 @@ On first sign-in without a link, Studio can create a personal account using a ve
    GITHUB_OAUTH_REDIRECT_URI=https://studio.openmanuscript.org/api/auth/github/callback
    ```
 
-3. Apply the Identity database migration with `npm --prefix server run prisma:migrate:identity:deploy`. Rebuild the server with `npm --prefix server run build` to regenerate the Prisma clients. Deploy both builds and restart the API. Check `GET /api/auth/providers` for `providers.github.enabled`. Confirm that users have a second way to sign in before disabling this provider.
+3. Deploy the Identity migration before enabling GitHub sign-in. The [migration](../server/prisma/identity/migrations/20261229090000_github_identity/migration.sql) adds `GITHUB` to `IdentityProvider` and leaves existing rows unchanged.
+
+   - **Managed production deployment** — Use the normal CI/CD run containing the reviewed migration. Verify that the log confirms both Studio and Identity backups and a complete runtime snapshot before Prisma runs. If preflight fails, investigate the failure and keep the deployment blocked. Running Prisma manually would bypass these checks.
+   - **Self-managed installation** — After verifying backups, run `npm --prefix server run prisma:migrate:identity:deploy` and rebuild the server with `npm --prefix server run build` to regenerate the Prisma clients. Deploy both builds and restart the API.
+
+4. Verify API health and check `GET /api/auth/providers` for `providers.github.enabled` after configuration. The migration alone does not activate the provider. A runtime rollback leaves the enum and any new GitHub identities in place. Older clients may be unable to read those identities. Confirm that users have another sign-in method before disabling GitHub or reverting the API.
 
 The server requests only `user:email` and rejects broader grants. It exchanges the authorization code with PKCE S256 and reads the GitHub user and email endpoints. Studio stores the numeric ID, handle, verified primary email when available and usage timestamps. It discards the GitHub access token. Keep callback query parameters out of access logs.
 

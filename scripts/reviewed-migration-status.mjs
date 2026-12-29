@@ -27,6 +27,7 @@ const approvedIdentity = new Set([
   '20261203120000_institution_sandbox_payments',
   '20261203130000_institution_renewal_requests',
   '20261203140000_institution_expiry_notices',
+  '20261229090000_github_identity',
 ]);
 if (!root) {
   console.error('Usage: node reviewed-migration-status.mjs <repository-root>');
