@@ -15,7 +15,7 @@ const HELP_VERSION_PATTERN = /\b\d+\.\d+\.\d+-(?:alpha|beta)\.\d+\b/gi;
 
 export function HelpPanel() {
   const { locale } = useTranslation();
-  const copy = getLocalizedHelpCopy(locale);
+  const copy = useMemo(() => getLocalizedHelpCopy(locale), [locale]);
   const detailedLabels = getDetailedHelpLabels(locale);
   const searchCopy = getHelpSearchCopy(locale);
   const isAndroid = getStudioPlatform() === 'android';
@@ -34,7 +34,7 @@ export function HelpPanel() {
   const helpDescription = copy.description.replace(HELP_VERSION_PATTERN, BUILD_INFO.version);
   const filteredTopics = useMemo(() => {
     if (!normalizedQuery) return topics;
-    return topics.filter((topic) => {
+    return topics.flatMap((topic) => {
       const detailed = topic.detailed;
       const searchable = [
         topic.title,
@@ -44,7 +44,12 @@ export function HelpPanel() {
         ...(detailed?.steps ?? []),
         ...(detailed?.checks ?? []),
       ].filter((value): value is string => Boolean(value)).join('\n');
-      return normalizeHelpSearch(searchable).includes(normalizedQuery);
+      if (normalizeHelpSearch(searchable).includes(normalizedQuery)) return [topic];
+
+      const sections = topic.sections?.filter((section) =>
+        normalizeHelpSearch([section.title, section.body, ...(section.tips ?? [])].join('\n')).includes(normalizedQuery),
+      );
+      return sections?.length ? [{ ...topic, sections }] : [];
     });
   }, [normalizedQuery, topics]);
 

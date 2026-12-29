@@ -1,3 +1,4 @@
+import { getWorkflowHelp } from './helpWorkflows';
 import ukrainianHelp from './locales/uk/help.json' with { type: 'json' };
 import { appendPublicationShortcodeHelp } from './helpPublicationShortcodes';
 import { appendHealthResearchHelp } from './helpHealthResearch';
@@ -80,9 +81,15 @@ function consolidateModuleHelp(locale: string, copy: HelpCopy): HelpCopy {
   return { ...copy, topics: kept };
 }
 
-export function getLocalizedHelpCopy(locale: SupportedLocale | string): HelpCopy {
+function getBaseHelpCopy(locale: string): HelpCopy {
   if (locale === 'uk') return ukrainianHelp.help;
   const current = buildLocalizedHelpCopy(locale);
   const english = locale === 'en' ? current : buildLocalizedHelpCopy('en');
   return appendPublicationShortcodeHelp(locale, consolidateModuleHelp(locale, applyReturnedSupplementalOverlay(locale, 'help', current, english)));
+}
+
+export function getLocalizedHelpCopy(locale: SupportedLocale | string): HelpCopy {
+  // Keep the new topics outside numbered overlays and legacy module grouping.
+  const copy = getBaseHelpCopy(locale);
+  return { ...copy, topics: [...copy.topics, ...getWorkflowHelp(locale)] };
 }
