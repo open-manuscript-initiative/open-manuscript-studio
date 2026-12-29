@@ -120,6 +120,21 @@ async function start(params = {}, headers = {}) {
   assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
   const state = url.searchParams.get('state');
   const binding = cookie(response, '__Host-omi_github');
+  if (params.returnOrigin) {
+    assert.equal(binding, undefined);
+  } else {
+    assert.match(binding, /^__Host-omi_github=[\w-]{43}$/);
+    const tag = binding.split('=')[1];
+    assert.ok(!authorizeUrl.includes(tag));
+    const setCookie = response.headers.getSetCookie().find(s => s.startsWith(binding + ';'));
+    for (const attr of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/', 'Max-Age=600'])
+      assert.ok(setCookie.split('; ').includes(attr));
+    if (!pg) {
+      const row = records.get(createHash('sha256').update(state).digest('hex'));
+      assert.equal(JSON.parse(row.returnPath).proofHash, createHash('sha256').update(tag).digest('hex'));
+      assert.ok(!JSON.stringify(row).includes(tag));
+    }
+  }
   return {
     binding,
     challenge: url.searchParams.get('code_challenge'),
@@ -143,6 +158,9 @@ test('only configured HTTPS callbacks and registered app returns are accepted', 
 
 test('wrong browser, denied consent and duplicate callbacks never start two sessions', async () => {
   const first = await start();
+  const other = await start();
+  assert.notEqual(first.binding, other.binding);
+  assert.equal(errorCode(await first.callback(other.binding)), 'oidc_state_expired');
   assert.equal(errorCode(await first.callback('')), 'oidc_state_expired');
   assert.equal(errorCode(await first.callback(undefined, 'error=access_denied')), 'oidc_callback_invalid');
   assert.equal(errorCode(await first.callback()), 'oidc_state_expired');

@@ -45,17 +45,23 @@ githubAuthRouter.post('/start', async (req, res) => {
   const token = native ? nativeToken(req) : readOmiSessionCookie(req.headers.cookie);
   const userId = mode === 'link' && token ? await getUserIdForSession(token) : null;
   if (mode === 'link' && !userId) return res.sendStatus(401);
-  const state = random(), verifier = random(), secret = proof ?? random();
+  const state = random(), verifier = random();
+  // Only a one-way, per-flow tag crosses the browser cookie boundary.
+  // Discard the random seed immediately and never send native proofs to a browser.
+  const browserTag = native ? undefined : createHash('sha256')
+    .update(randomBytes(32)).update(state).digest('base64url');
+  const bindingValue = browserTag ?? proof;
+  if (!bindingValue) return res.sendStatus(400);
   const metadata = {
     locale: locale && /^[a-z]{2}(-[a-z]{2})?$/i.test(locale) ? locale.toLowerCase() : 'en',
-    proofHash: hash(secret), sessionHash: userId && token ? hash(token) : null,
+    proofHash: hash(bindingValue), sessionHash: userId && token ? hash(token) : null,
     native: normalizeNativeReturnOrigin(returnOrigin), verifier,
   };
   await identityPrisma.oAuthLoginState.create({ data: {
     provider: 'GITHUB', stateHash: hash(state), mode, userId,
     returnPath: JSON.stringify(metadata), expiresAt: new Date(Date.now() + 600000),
   } });
-  if (!native) res.cookie(bindingCookie, secret, { ...cookie, maxAge: 600000 });
+  if (browserTag) res.cookie(bindingCookie, browserTag, { ...cookie, maxAge: 600000 });
   return res.json({ authorizeUrl: githubAuthorize(config, state, verifier) });
 });
 
@@ -97,9 +103,9 @@ githubAuthRouter.get('/callback', async (req, res) => {
     const meta = authorization.parse(JSON.parse(record.returnPath));
     native = meta.native;
     if (!native) {
-      const secret = req.headers.cookie?.split(';').map(s => s.trim())
+      const browserTag = req.headers.cookie?.split(';').map(s => s.trim())
         .find(s => s.startsWith(bindingCookie + '='))?.slice(bindingCookie.length + 1);
-      if (!secret || hash(secret) !== meta.proofHash) return failure(res, 'oidc_state_expired');
+      if (!browserTag || hash(browserTag) !== meta.proofHash) return failure(res, 'oidc_state_expired');
       res.clearCookie(bindingCookie, cookie);
     }
     await consume(record.id);
