@@ -11,7 +11,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { remote?: boolean; interactiveTerminal?: boolean; extensionTools?: boolean; notebookTools?: boolean; workspaceTools?: boolean; latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
+export type Pairing = { remote?: boolean; interactiveTerminal?: boolean; interactivePython?: boolean; extensionTools?: boolean; notebookTools?: boolean; workspaceTools?: boolean; latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -35,7 +35,7 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal, transport: 'local' | 'ssh-tunnel' = 'local'): Promise<Pairing> {
-  const { version, imageId, transport: reportedTransport, interactiveTerminal, extensionTools, notebookTools, workspaceTools, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
+  const { version, imageId, transport: reportedTransport, interactivePython, interactiveTerminal, extensionTools, notebookTools, workspaceTools, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const remote = transport === 'ssh-tunnel';
   if (remote ? reportedTransport !== 'ssh-tunnel' || workspaceTools !== true : reportedTransport !== undefined && reportedTransport !== 'local')
     throw Error('Tool transport mismatch');
@@ -49,11 +49,11 @@ export async function connectTools(key: string, signal: AbortSignal, transport: 
       !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, imageId, ...(remote && { remote }), ...(!remote && interactiveTerminal === true && { interactiveTerminal }), ...(extensionTools === true && { extensionTools }), ...(notebookTools === true && { notebookTools }), ...(workspaceTools === true && { workspaceTools }), ...(!remote && latexMeasurements === true && { latexMeasurements }), ...(!remote && latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: remote ? [] : compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, imageId, ...(remote && { remote }), ...(!remote && interactivePython === true && { interactivePython }), ...(!remote && interactiveTerminal === true && { interactiveTerminal }), ...(extensionTools === true && { extensionTools }), ...(notebookTools === true && { notebookTools }), ...(workspaceTools === true && { workspaceTools }), ...(!remote && latexMeasurements === true && { latexMeasurements }), ...(!remote && latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: remote ? [] : compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 // All results must belong to the image admitted by the source-free probe.
-async function pairedRequest(pairing: Pairing, message: object, signal: AbortSignal): Promise<Reply> {
+export async function pairedRequest(pairing: Pairing, message: object, signal: AbortSignal): Promise<Reply> {
   const data = await request(pairing.key, message, signal);
   if (data.imageId === pairing.imageId && validToolImage(data.imageId)) return data;
   // Host failures can be reported without an image, but never carry results.

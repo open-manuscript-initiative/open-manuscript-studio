@@ -1378,3 +1378,51 @@ test('interactive terminal gates local pairing and checks session, sequence and 
   await assert.rejects(send());
   assert.equal(closes, 1);
 });
+
+test('Python debugger checks local capability, launch-only files, state identity, frames and teardown', async t => {
+  const { connectTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const { openPython } = await import('../src/components/code/runtime/pythonDebugger.ts');
+  const key = 'b'.repeat(64), session = 'a'.repeat(64), signal = new AbortController().signal;
+  const files = [{ language: 'python' as const, name: 'main.py', source: 'x = 1', id: 'private' }];
+  const state = { status: 'stopped', stop: 1, reason: 'entry', output: '', truncated: false, breakpoints: [],
+    frames: [{ file: 'main.py', line: 1, name: 'main' }], selected: 0, scopes: [], variables: [], reference: 0 };
+  let enabled = false, remote = false, opens = 0, closes = 0, override: object = {};
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const job = JSON.parse(String(init.body));
+    if (job.action === 'probe') return Response.json({ version: 1, imageId: toolImage, servers: [], compilers: [],
+      workspaceTools: true, interactivePython: enabled, ...(remote && { transport: 'ssh-tunnel' }) });
+    assert.equal(job.action, 'dap');
+    if (job.operation === 'open') {
+      opens++;
+      assert.deepEqual(job.files, [{ name: 'main.py', source: 'x = 1' }]);
+      return Response.json({ imageId: toolImage, session, sequence: 0, state });
+    }
+    assert.equal(job.files, undefined);
+    assert.equal(job.session, session);
+    if (job.operation === 'close') {
+      closes++;
+      assert.equal(init.keepalive, true);
+      return Response.json({ imageId: toolImage, status: 'closed' });
+    }
+    assert.equal(job.stop, 1);
+    return Response.json({ imageId: toolImage, session, sequence: job.sequence, state, ...override });
+  });
+  const pair = async () => ({ files, lsp: false, pairing: await connectTools(key, signal, remote ? 'ssh-tunnel' : 'local') });
+  await assert.rejects(openPython(await pair(), [], signal));
+  remote = enabled = true;
+  await assert.rejects(openPython(await pair(), [], signal));
+  remote = false;
+  assert.equal(opens, 0);
+  const tools = await pair(), controller = new AbortController();
+  const live = await openPython(tools, [], controller.signal);
+  assert.deepEqual(await live.send({ op: 'poll' }, 1), state);
+  controller.abort();
+  await assert.rejects(live.send({ op: 'next' }, 1));
+  for (override of [{ session: 'b'.repeat(64) }, { sequence: 0 }, { imageId: 'sha256:' + 'e'.repeat(64) },
+    { state: { ...state, frames: [{ file: '../other.py', line: 1, name: 'x' }] } }, { state: { ...state, stop: 0 } },
+    { state: { ...state, variables: [{ name: 'x', type: 'str', value: 'x'.repeat(513), ref: 0 }] } }]) {
+    const client = await openPython(tools, [], signal);
+    await assert.rejects(client.send({ op: 'poll' }, 1));
+  }
+  assert.equal(closes, opens);
+});

@@ -143,3 +143,56 @@ test('interactive Docker PTY preserves the shell, staged files, TTY size and int
   t.after(run.close);
   await checkTerminal(run, imageId);
 });
+
+test('interactive DAP keeps one isolated process across files, inspection and stepping', async t => {
+  const { checkDebugger } = await import('./dap-check.mjs');
+  const run = localRunner(async () => imageId);
+  t.after(() => run.close());
+  await checkDebugger(run, imageId);
+});
+
+test('interactive DAP probe, sandbox and explicit stop remove the paused container', async t => {
+  let name, daemon;
+  const run = localRunner(async () => imageId, (program, args, options) => {
+    if (args.includes('--name')) {
+      name = args[args.indexOf('--name') + 1];
+      daemon = args.slice(0, args.indexOf('run'));
+    }
+    return spawn(program, args, options);
+  });
+  t.after(run.close);
+  const post = body => run(Buffer.from(JSON.stringify(body)), AbortSignal.timeout(30000));
+  assert.equal((await post({ action: 'probe' })).interactivePython, true);
+  const files = [{ name: 'main.py', source: 'import time\nfor i in range(3000):\n    time.sleep(0.01)\n' }];
+  const dap = body => post({ action: 'dap', imageId, ...body });
+  let { session, state } = await dap({ operation: 'open', language: 'python', files, points: [] });
+  assert.match(name, /^omi-dap-[a-f0-9]{32}$/);
+  let sequence = 1;
+  async function send(op) {
+    const reply = await dap({ session, operation: 'sync', sequence: sequence++, op, stop: state.stop });
+    state = reply.state;
+  }
+  async function paused() {
+    for (let i = 0; i < 200 && state.status === 'running'; i++) { await delay(50); await send('poll'); }
+    assert.equal(state.status, 'stopped');
+  }
+  await paused();
+  await send('continue');
+  await delay(300);
+  await send('pause');
+  await paused();
+  assert.ok(state.stop > 1);
+  const docker = async (...args) => (await promisify(execFile)('docker', [...daemon, ...args], { timeout: 5000 })).stdout.trim();
+  const [info] = JSON.parse(await docker('inspect', '--type=container', name));
+  assert.equal(info.Image, imageId);
+  assert.equal(info.Config.User, '10001:10001');
+  assert.equal(info.HostConfig.NetworkMode, 'none');
+  assert.equal(info.HostConfig.ReadonlyRootfs, true);
+  assert.equal(info.HostConfig.Privileged, false);
+  assert.ok(info.HostConfig.CapDrop.includes('ALL'));
+  assert.ok(info.Mounts.every(m => m.Type === 'tmpfs' && ['/work', '/tmp'].includes(m.Destination)));
+  await dap({ operation: 'close', session });
+  const listed = () => docker('ps', '-a', '--filter', 'name=^/' + name + '$', '--format', '{{.Names}}');
+  for (let i = 0; i < 70 && await listed(); i++) await delay(100);
+  assert.equal(await listed(), '');
+});

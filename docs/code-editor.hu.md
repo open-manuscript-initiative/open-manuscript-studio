@@ -43,7 +43,7 @@ A verziók és a futtatási profilok az adott felhasználó böngészőprofiljá
 
 Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Projektfájlok** gombbal nyithatod meg a mappafát. Válassz egy forrást az új fül megnyitásához. A fülek az útvonalat mutatják. Keskeny kijelzőn oldalra görgetheted a fülsort.
 
-- A ponttal jelölt füleken még nem alkalmazott módosítás van. Fájlváltáskor megmarad a szöveg, a kijelölés, a behúzás és a saját visszavonási előzmény. A fájlváltás megszakítja az aktív futtatást és a hibakeresést.
+- A ponttal jelölt füleken még nem alkalmazott módosítás van. Fájlváltáskor megmarad a szöveg, a kijelölés, a behúzás és a saját visszavonási előzmény. A fájlváltás megszakítja az egyszeri futtatást és a böngészős hibakeresést. Az interaktív terminál és a konténeres Python-hibakereső tovább fut.
 - A helyi futtatás, a projektellenőrzés és a keresés a megnyitott fülek piszkozatait használja. Ha például megváltoztatod a `lib/count.ts` fájlt, a `main.ts` fülön indított program már az új változatot tölti be.
 - Ha egy másik fülön is maradt módosítás, válaszd az **Összes piszkozat alkalmazása** gombot. A frissítés a projekt összes érintett kódblokkját együtt módosítja. A kéziratszerkesztőben egy visszavonással helyreállíthatod a korábbi állapotot. Eredmények beillesztéséhez, projektszintű cseréhez vagy átnevezéshez előbb alkalmazd a piszkozatokat.
 - A **Fájl mentése** csak az aktív fájlt menti külön az eszközödre. Szabályos bezárás előtt alkalmazd a megőrzendő piszkozatokat. Ha közben társszerző módosította a kéziratot, a Stúdió letiltja az elavult módosítások alkalmazását. A nyitott fülekről kimásolhatod a saját szövegedet, majd a szerkesztő újbóli megnyitásával ellenőrizheted a friss változatot.
@@ -761,6 +761,39 @@ A **Cella futtatása** gombbal vagy a nyitott munkafüzetben a **Shift+Enter** b
 
 Az **Összes cella futtatása** sorrendben halad, az első hibánál megáll. A kimenetek ideiglenesek, a forrás módosításakor törlődnek. A **Cellakimenet beszúrása szövegként** a forrást is menti a kéziratba. Kapcsolt, frissíthető táblázathoz vagy grafikonhoz a teljes programot futtasd.
 
+### Interaktív Python-hibakereső
+
+A **Hibakeresés** gombbal ugyanazt a Python-folyamatot vezérelheted fájlváltás és a panel elrejtése után is. A terminál és a hibakereső külön konténert kap. Az egyikben létrehozott fájlokat a másik nem látja.
+
+1. Építsd újra az `omi-code-tools:1` képet, indítsd újra a [helyi hidat](../scripts/code-tools/README.md#start), majd csatlakozz a **Helyi eszközök** panelen.
+2. Próbáld ki az alábbi két fájllal. A `helper.py` harmadik sorában nyomd meg az **F9** billentyűt, vagy kattints a sorszám mellett. A `main.py` harmadik sorában is jelölj ki töréspontot.
+3. Maradj a `main.py` fájlban. A **Helyi eszközök** alatt jelöld be a `helper.py` fájlt is. A **Hibakeresés** panelen ellenőrizd a fájlokat, majd válaszd a **Python indítása** gombot. Töréspont nélkül a program az első végrehajtható sornál megáll.
+
+**main.py**
+
+```python
+from helper import add
+seed = 40
+print(add(seed))
+```
+
+**helper.py**
+
+```python
+def add(n):
+    nums = [n, 2]
+    return sum(nums)
+```
+
+Az első megállásnál a **Folytatás** a második töréspontig fut. A **Változók** között nyisd ki a `nums` listát. A **Hívási verem** alatt válaszd a `main.py` sort. Megnyílik a hívás helye, a **Helyi** változóknál látható a `seed` értéke. Újabb **Folytatás** után a kimenetben 42 jelenik meg.
+
+- Az **Átlépés** egy hívást rendszerint egy lépésben hajt végre. A **Belépés** követi a függvényhívást. A **Kilépés a függvényből** visszatér a hívóhoz. Közben egy töréspont is megállíthatja a programot.
+- A **Szünet** megszakítási kérelmet küld. Hosszabb natív műveletnél a megállás késhet. A **Leállítás** a teljes munkamenetet megszünteti.
+- Az indításkori fájlokban a töréspontok hozzáadása vagy törlése után válaszd a **Jelölt töréspontok alkalmazása** gombot. A pipa mellett a Python által visszaigazolt sorszám látszik. Legfeljebb 128 egyszerű sortöréspont használható. A böngészős hibakereső feltételei és naplóüzenetei külön beállítások.
+- Módosított forrásokhoz indíts új munkamenetet. A megváltozott kódnál a panel továbbra is az eredeti sort mutatja, és letiltja az automatikus ugrást és a töréspontok frissítését.
+
+A híd 90 másodperc kapcsolatkimaradás, 20 perc felhasználói tétlenség vagy összesen négy óra után lezárja a munkamenetet. A szerkesztő bezárása és a kapcsolat bontása is leállítja a hibakeresést. Csak megbízható kódot indíts. Pythonban egy objektum értékének megjelenítése is futtathat programkódot a konténerben.
+
 ### Interaktív terminál
 
 A kódszerkesztő eszköztárán válaszd a **Terminál** ikont, vagy nyomd meg a **Ctrl + Backquote** billentyűket. A parancspalettán az **Interaktív terminál** névre is rákereshetsz.
@@ -1216,7 +1249,7 @@ Egyszerre legfeljebb 20 UTF-8 forrásfájl választható, egyenként 2 MiB mére
 
 ### Projektadatok és helyi futtatás biztonsága
 
-A teljes `.omi` csomag feltöltése GitHubra csak privát repository és helyi, nem megosztott projekt esetén lehetséges. A kiválasztott forrásfájlok külön jóváhagyással továbbra is küldhetők nyilvános repositoryba; megosztott kéziratból külső feltöltéshez külön, szerver által igazolt jogosultság szükséges. A privát repository jogosult olvasói is hozzáférhetnek a feltöltött adatokhoz. A helyi hibakeresés és interaktív konzol öt perc szünet után, illetve legkésőbb harminc perc után megszakítja a futtatást. A projekt és a források továbbra is szerkeszthetők. A helyi futtatás kísérleti képesség, a mentett futtatási adatok nem hitelesített bizonyítékok.
+A teljes `.omi` csomag feltöltése GitHubra csak privát repository és helyi, nem megosztott projekt esetén lehetséges. A kiválasztott forrásfájlok külön jóváhagyással továbbra is küldhetők nyilvános repositoryba; megosztott kéziratból külső feltöltéshez külön, szerver által igazolt jogosultság szükséges. A privát repository jogosult olvasói is hozzáférhetnek a feltöltött adatokhoz. A böngészős hibakeresés és interaktív konzol öt perc szünet után, illetve legkésőbb harminc perc után megszakítja a futtatást. A projekt és a források továbbra is szerkeszthetők. A helyi futtatás kísérleti képesség, a mentett futtatási adatok nem hitelesített bizonyítékok.
 
 ## LaTeX és a kézirat
 

@@ -429,7 +429,7 @@ test('SSH tunnel broker declares preview-only transport and rejects direct publi
   const calls = [];
   const server = broker(origin, key, async body => {
     calls.push(JSON.parse(body));
-    return { version: 1, interactiveTerminal: true };
+    return { version: 1, interactiveTerminal: true, interactivePython: true, pythonAdapter: 1 };
   }, 'ssh-tunnel');
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -441,6 +441,7 @@ test('SSH tunnel broker declares preview-only transport and rejects direct publi
   assert.equal((await post('run')).status, 400);
   assert.equal((await post('latex')).status, 400);
   assert.equal((await post('pty')).status, 400);
+  assert.equal((await post('dap')).status, 400);
   assert.equal((await post('task')).status, 200);
   assert.deepEqual(calls, [{ action: 'probe' }, { action: 'task' }]);
 });
@@ -536,4 +537,158 @@ test('interactive broker pins the image, isolates terminals, orders bytes and cl
   await assert.rejects(waiting, /unavailable/);
   run.close();
   assert.deepEqual(removed, [children[0].name, children[2].name, children[1].name]);
+});
+
+test('interactive debugger runs the actual guest with a fixed multi-file fixture', { skip: process.env.OMI_DAP_TEST !== '1' }, async t => {
+  const { checkDebugger } = await import('../scripts/code-tools/dap-check.mjs');
+  const cwd = mkdtempSync(join(tmpdir(), 'omi-dap-'));
+  const imageId = 'sha256:' + 'c'.repeat(64);
+  const run = localRunner(async () => imageId, (cmd, args) => {
+    assert.equal(cmd, 'docker');
+    if (args.includes('rm')) return new EventEmitter();
+    assert.deepEqual(args.slice(-4), ['--entrypoint', 'node', imageId, '/opt/omi/dap-guest.mjs']);
+    return spawn(process.execPath, [fileURLToPath(new URL('../scripts/code-tools/dap-guest.mjs', import.meta.url))],
+      { cwd, stdio: ['pipe', 'pipe', 'inherit'] });
+  });
+  t.after(() => { run.close(); rmSync(cwd, { recursive: true, force: true }); });
+  await checkDebugger(run, imageId);
+});
+
+test('DAP isolation and ordering reject unreviewed sources, raw commands, replay and guest overflow', async t => {
+  const imageId = 'sha256:' + 'd'.repeat(64), children = [], removed = [];
+  let respond = true;
+  const run = localRunner(async () => imageId, (program, args) => {
+    assert.equal(program, 'docker');
+    const child = new EventEmitter();
+    if (args.includes('rm')) { removed.push(args.at(-1)); return child; }
+    const name = args[args.indexOf('--name') + 1];
+    assert.match(name, /^omi-dap-[a-f0-9]{32}$/);
+    assert.deepEqual(args.slice(2), [...dockerArgs(name, imageId).slice(0, -1), '--entrypoint', 'node', imageId, '/opt/omi/dap-guest.mjs']);
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.kill = () => { child.emit('close'); };
+    children.push(child);
+    if (respond) queueMicrotask(() => {
+      child.stdout.write('{"sta');
+      child.stdout.write('tus":"running"}\n');
+    });
+    return child;
+  });
+  t.after(run.close);
+  const submit = (body, signal = new AbortController().signal) =>
+    run(Buffer.from(JSON.stringify({ action: 'dap', imageId, ...body })), signal);
+  const files = [{ name: 'main.py', source: 'pass' }], points = [{ file: 'main.py', line: 1 }];
+  const open = { operation: 'open', language: 'python', files, points };
+  for (const change of [{ language: 'go' }, { imageId: 'other' }, { files: [{ name: '../a.py', source: '' }] },
+    { files: [{ name: 'a.py', source: '% OMI-ARCHIVE/1' }] }, { points: [{ file: 'other.py', line: 1 }] },
+    { points: [{ file: 'main.py', line: 2 }] }, { points: [...points, ...points] }, { points: Array(129).fill(points[0]) }])
+    await assert.rejects(submit({ ...open, ...change }));
+  assert.equal(children.length, 0);
+  const first = await submit({ ...open, files: [{ ...files[0], id: 'secret' }], launch: 'ignored' });
+  assert.deepEqual(JSON.parse(children[0].stdin.read()), { files, points });
+  const second = await submit(open);
+  assert.notEqual(first.session, second.session);
+  await assert.rejects(submit(open));
+  const sync = { operation: 'sync', session: first.session, op: 'poll', sequence: 1 };
+  for (const change of [{ session: 'other' }, { sequence: 0 }, { op: 'breakpoints', points: [{ file: '/work/main.py', line: 1 }] },
+    { op: 'evaluate' }, { op: 'attach' }, { op: 'runInTerminal' }, { op: 'next', stop: 0 }, { op: 'variables', ref: -1, stop: 1 }])
+    await assert.rejects(submit({ ...sync, ...change }));
+  assert.equal(children[0].stdin.read(), null);
+  const pending = submit({ ...sync, files, sessionKey: 'secret' });
+  await assert.rejects(submit(sync));
+  assert.deepEqual(JSON.parse(children[0].stdin.read()), { op: 'poll' });
+  children[0].stdout.write('{"status":"running","session":"spoof"}\n');
+  assert.equal((await pending).session, first.session);
+  await assert.rejects(submit(sync));
+  const overflow = submit({ ...sync, sequence: 2 });
+  await new Promise(resolve => { setImmediate(resolve); });
+  children[0].stdout.write(Buffer.alloc(512 * 1024));
+  await assert.rejects(overflow);
+  respond = false;
+  const controller = new AbortController();
+  const waiting = submit(open, controller.signal);
+  await new Promise(resolve => { setImmediate(resolve); });
+  controller.abort();
+  await assert.rejects(waiting);
+  run.close();
+  assert.equal(new Set(removed).size, 3);
+});
+
+test('debugpy entry, pause, scope inspection, stale handles and resume', { skip: process.env.OMI_DAP_TEST !== '1' }, async t => {
+  const { pythonSession } = await import('../scripts/code-tools/dap.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'omi-pause-'));
+  const files = [{ name: 'main.py', source: 'import time\nx = [1, 2]\nfor i in range(500):\n    time.sleep(0.01)\nprint(x)\n' }];
+  writeFileSync(join(root, 'main.py'), files[0].source);
+  const session = pythonSession(files, root);
+  t.after(() => { session.close(); rmSync(root, { recursive: true, force: true }); });
+  const settle = async state => {
+    for (let i = 0; i < 250 && state.status === 'running'; i++) {
+      await new Promise(resolve => { setTimeout(resolve, 20); });
+      state = await session.command({ op: 'poll' });
+    }
+    assert.equal(state.status, 'stopped');
+    return state;
+  };
+  const entry = await settle(await session.start([]));
+  assert.equal(entry.frames[0].line, 1);
+  await session.command({ op: 'continue', stop: entry.stop });
+  await new Promise(resolve => { setTimeout(resolve, 250); });
+  const paused = await settle(await session.command({ op: 'pause' }));
+  assert.ok(paused.stop > entry.stop);
+  const { stop } = paused;
+  await assert.rejects(session.command({ op: 'frame', stop: entry.stop, index: 0 }), /Stale/);
+  await assert.rejects(session.command({ op: 'variables', stop, ref: 999999 }), /Unknown/);
+  await assert.rejects(session.command({ op: 'frame', stop, index: 42 }), /Unknown/);
+  const ref = paused.scopes.find(s => s.local).ref;
+  assert.ok((await session.command({ op: 'variables', stop, ref })).variables.some(v => v.name === 'x'));
+  await session.command({ op: 'breakpoints', points: [{ file: 'main.py', line: 5 }] });
+  await session.disconnect();
+});
+
+test('DAP aborts on reverse requests, corrupt frames and mismatched responses', async () => {
+  const { pythonSession } = await import('../scripts/code-tools/dap.mjs');
+  for (const payload of [{ seq: 1, type: 'request', command: 'runInTerminal' },
+    { seq: 2, type: 'response', command: 'evaluate', request_seq: 1, success: true }, 'bad']) {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    let kills = 0;
+    child.kill = () => { kills++; };
+    const session = pythonSession([{ name: 'test.py', source: 'pass' }], '/work', () => child);
+    const start = session.start([]);
+    const body = JSON.stringify(payload);
+    child.stdout.write(payload === 'bad' ? 'Content-Length: 999999999\r\n\r\n' :
+      'Content-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+    await assert.rejects(start, /stopped/);
+    session.close();
+    assert.equal(kills, 1);
+  }
+});
+
+test('DAP expiry distinguishes abandoned sessions from idle clients still polling', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1000 });
+  const imageId = 'sha256:' + 'b'.repeat(64);
+  let removed = 0;
+  const run = localRunner(async () => imageId, (_program, args) => {
+    const child = new EventEmitter();
+    if (args.includes('rm')) { removed++; return child; }
+    child.stdout = new PassThrough();
+    child.stdin = new PassThrough();
+    child.stdin.on('data', () => queueMicrotask(() => child.stdout.write('{"status":"stopped"}\n')));
+    child.kill = () => {};
+    return child;
+  });
+  t.after(run.close);
+  const post = job => run(Buffer.from(JSON.stringify({ action: 'dap', imageId, ...job })), new AbortController().signal);
+  const open = { operation: 'open', language: 'python', files: [{ name: 'main.py', source: 'pass' }], points: [] };
+  await post(open);
+  const { session } = await post(open);
+  for (let sequence = 1; sequence < 20; sequence++) {
+    t.mock.timers.tick(60000);
+    await post({ operation: 'sync', session, sequence, op: 'poll' });
+  }
+  assert.equal(removed, 1);
+  t.mock.timers.tick(60000);
+  assert.equal(removed, 2);
+  await assert.rejects(post({ operation: 'sync', session, sequence: 20, op: 'poll' }));
 });
