@@ -1,3 +1,4 @@
+import { collaborationInvitationHelpTitle } from './helpCollaboration';
 import ukrainianHelp from './locales/uk/help.json' with { type: 'json' };
 import {
   getDetailedHelpLabels as getBuiltInDetailedHelpLabels,
@@ -27,6 +28,8 @@ export function getDetailedHelpLabels(locale: string): DetailedHelpLabels {
 }
 
 export function getDetailedHelpTopic(locale: string, title: string): DetailedHelpTopic | null {
+  // The invitation and the legacy Modules topic both carry number 21.
+  if (title === collaborationInvitationHelpTitle(locale)) return null;
   const match = title.match(/^\s*(\d+)/);
   if (match) {
     const index = Number(match[1]);

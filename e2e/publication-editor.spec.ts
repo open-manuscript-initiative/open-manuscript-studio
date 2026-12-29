@@ -3,6 +3,14 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
+async function loadPublicationEditorFixture(page: Page) {
+  await expect(page.locator('section.editor[aria-label="Manuscript editor"]')).toBeVisible();
+  // Keep Vite imports out of inspector-awaited promises that Chromium can
+  // collect. Wait for readiness only, so a manuscript change runs exactly once.
+  await page.addScriptTag({ type: 'module', url: '/e2e/support/publicationEditorFixture.ts' });
+  await page.waitForFunction(() => typeof window.__omiPublicationEditor?.loadFootnotes === 'function');
+}
+
 test('only the editor workspace switcher opens the publication editor', async ({ page }) => {
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
@@ -38,6 +46,7 @@ test('HTML5 visual editing is responsive and preserves changes when returning to
   const api = await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await loadPublicationEditorFixture(page);
   const zoomSlider = page.locator('.omi-editor-zoom input[type="range"]').first();
   await zoomSlider.fill('150');
   const menu = await openPublicationWorkspace(page);
@@ -57,13 +66,9 @@ test('HTML5 visual editing is responsive and preserves changes when returning to
   const sectionColumns = canvas.getByRole('combobox', { name: 'Columns', exact: true });
   await expect(sectionColumns).toBeVisible();
   await sectionColumns.selectOption('2');
-  await expect.poll(() => page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const selected = useStudioStore.getState().selectedSectionId;
-    return useStudioStore.getState().manuscript.sections.find(
-      (section) => section.id === selected,
-    )?.layout?.columns ?? 1;
-  })).toBe(2);
+  await expect.poll(() => page.evaluate(() =>
+    window.__omiPublicationEditor.selectedLayout()?.columns ?? 1,
+  )).toBe(2);
   const activeHtmlSection = canvas.locator('.publication-html-section-editor').first();
   await expect(activeHtmlSection).toHaveAttribute('data-publication-columns', '2');
   await expect.poll(() => activeHtmlSection.locator('.omi-continuous-tiptap-editor').evaluate(
@@ -81,13 +86,9 @@ test('HTML5 visual editing is responsive and preserves changes when returning to
       },
     });
   }
-  await expect.poll(() => page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const selected = useStudioStore.getState().selectedSectionId;
-    return useStudioStore.getState().manuscript.sections.find(
-      (section) => section.id === selected,
-    )?.layout?.tabStopsMm?.length ?? 0;
-  })).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() =>
+    window.__omiPublicationEditor.selectedLayout()?.tabStopsMm?.length ?? 0,
+  )).toBeGreaterThan(0);
   await expect(canvas.getByRole('combobox', { name: 'Zoom', exact: true })).toHaveCount(0);
   await expect(canvas.getByText('Responsive width', { exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'Print page', exact: true })).toHaveCount(0);
@@ -170,38 +171,10 @@ async function checkPageFootnotes(page: Page, raisedMarkers = false) {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await loadPublicationEditorFixture(page);
   // Cover font-engine differences that raise the marker into the preceding line.
   if (raisedMarkers) await page.addStyleTag({ content: '.publication-document-canvas .omi-note { position: relative; top: -2px; }' });
-  // Hold the original store through pagination. The formatting-only edit
-  // can then run synchronously in the same page without a second import.
-  const store = await page.evaluateHandle(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    const { createNoteAnnotation } = await import('/src/model/notes.ts');
-    const manuscript = useStudioStore.getState().manuscript;
-    const blocks = Array.from({ length: 18 }, (_, index) => ({
-      id: `footnote-block-${index}`, type: 'paragraph',
-      content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
-        { type: 'text', text: `Paragraph ${index}. ` + 'Text flows across publication pages. '.repeat(16) },
-        { type: 'omiNote', attrs: { noteId: `note-${index}`, anchorId: `anchor-${index}`, label: String(index + 1), noteType: 'footnote' } },
-        { type: 'text', text: ' Following text.' },
-      ] }] }),
-    }));
-    useStudioStore.getState().loadManuscript({
-      ...manuscript, title: 'Page footnotes',
-      sections: [{ id: 'footnote-section', title: '', blocks }],
-      annotations: blocks.map((block, index) => ({
-        ...createNoteAnnotation({
-          id: `note-${index}`, anchorId: `anchor-${index}`, targetBlockId: block.id,
-          body: `Footnote ${index + 1}. ` + 'A note belonging to the referenced page. '.repeat(index === 17 ? 120 : 3),
-        }),
-        bodyContent: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
-          { type: 'text', text: `Footnote ${index + 1}. `, marks: [{ type: 'bold' }] },
-          { type: 'text', text: 'A note belonging to the referenced page. '.repeat(index === 17 ? 120 : 3), marks: [{ type: 'italic' }] },
-        ] }] }),
-      })),
-    });
-    return useStudioStore;
-  });
+  await page.evaluate(() => window.__omiPublicationEditor.loadFootnotes());
   const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
   const audit = () => canvas.evaluate((root) => {
@@ -242,17 +215,7 @@ async function checkPageFootnotes(page: Page, raisedMarkers = false) {
   await expect(measuredNote.locator('strong')).toHaveText('Footnote 1. ');
   await expect(printedNote.locator('strong')).toHaveText('Footnote 1. ');
   // The plain body is identical: a formatting-only edit must invalidate the preview cache.
-  await store.evaluate(useStudioStore => {
-    useStudioStore.setState((state) => ({ manuscript: {
-      ...state.manuscript, annotations: state.manuscript.annotations.map((note) => {
-        if (note.id !== 'note-0') return note;
-        const content = JSON.parse(note.bodyContent!);
-        content.content[0].content[0].marks = [{ type: 'omiUnderline' }];
-        return { ...note, bodyContent: JSON.stringify(content) };
-      }),
-    } }));
-  });
-  await store.dispose();
+  await page.evaluate(() => window.__omiPublicationEditor.underlineFirstNote());
   await expect(measuredNote.locator('u')).toHaveText('Footnote 1. ');
   await expect(printedNote.locator('u')).toHaveText('Footnote 1. ');
   await expect.poll(audit).toEqual([]);

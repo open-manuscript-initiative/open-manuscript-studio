@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
 
 import { loadPrimaryLocaleDictionariesForTest } from './test-primary-locale-dictionaries.ts';
+import { getDetailedHelpTopic } from '../src/i18n/helpDetailedAll.ts';
+import { getWorkflowHelp } from '../src/i18n/helpWorkflows.ts';
 import { getLocalizedHelpCopy } from '../src/i18n/helpResolver.ts';
 import { collaborationInvitationHelpTitle } from '../src/i18n/helpCollaboration.ts';
 
@@ -97,4 +99,43 @@ test('every locale explains how to invite, accept, and join manuscript collabora
     (entry) => entry.title === collaborationInvitationHelpTitle('en'),
   );
   assert.match(english?.tips?.join('\n') ?? '', /enables live collaboration by default/u);
+});
+
+test('current workflows are localized, searchable and included once even after reopening help', () => {
+  const english = new Set(getWorkflowHelp('en').flatMap(topic => [
+    topic.body, ...(topic.tips ?? []), ...(topic.sections ?? []).flatMap(section => [section.body, ...(section.tips ?? [])]),
+  ]));
+  for (const locale of locales) {
+    const workflows = getWorkflowHelp(locale);
+    const copy = getLocalizedHelpCopy(locale);
+    assert.deepEqual(getLocalizedHelpCopy(locale), copy);
+    const text: string[] = [];
+    for (const topic of workflows) {
+      assert.equal(copy.topics.filter(entry => entry.title === topic.title).length, 1, locale + ' ' + topic.title);
+      assert.equal(getDetailedHelpTopic(locale, topic.title), null);
+      for (const part of [topic, ...(topic.sections ?? [])]) {
+        assert.ok(part.title.trim() && part.body.trim());
+        text.push(part.title, part.body, ...(part.tips ?? []));
+      }
+    }
+    const corpus = text.join('\n');
+    for (const term of ['.omi', 'GitHub', 'LaTeX', 'HTR', 'SVG', 'DTP', 'PDF/X', 'OJS', 'OMP', 'JATS']) {
+      assert.ok(corpus.includes(term), locale + ' missing ' + term);
+    }
+    if (locale !== 'en') assert.deepEqual(text.filter(line => english.has(line)), [], locale);
+    if (['hu', 'en', 'de'].includes(locale)) {
+      for (const term of ['GitLab', 'ODT', 'F12', 'SyncTeX', 'ReadCube', 'GEDCOM', 'DeepL', 'ICC', 'EPUB']) {
+        assert.ok(corpus.includes(term), locale + ' missing ' + term);
+      }
+    }
+  }
+});
+
+test('collaboration invitations do not inherit the numbered module instructions', () => {
+  for (const locale of locales) {
+    const title = collaborationInvitationHelpTitle(locale);
+    assert.ok(title);
+    assert.equal(getDetailedHelpTopic(locale, title), null);
+  }
+  assert.match(getDetailedHelpTopic('hu', '21. Modulok')?.location ?? '', /Modulok/);
 });
