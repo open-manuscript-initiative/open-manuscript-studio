@@ -34,6 +34,12 @@ export function apiCors(allowedOrigins: ReadonlySet<string>): RequestHandler {
     '/api/server-registry/servers/daily', '/api/v1/server-registry/servers/daily',
   ]);
   return (request, response, next) => {
+    // Apple's top-level form return cannot use credentialed CORS. The relay
+    // verifies Apple's Origin and leaves the API cookie-origin guard in place.
+    if (request.path === '/api/v1/auth/social/apple/callback' && request.method === 'POST') {
+      publicEmailLink(request, response, next);
+      return;
+    }
     if (request.path === '/api/public/android-test/signups' && ['POST', 'OPTIONS'].includes(request.method)) {
       publicSignup(request, response, next);
       return;

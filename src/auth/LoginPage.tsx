@@ -25,7 +25,8 @@ import { OrcidEnvironmentBadge } from '../components/OrcidEnvironmentBadge';
 import { ServerEndpointSettings } from '../components/ServerEndpointSettings';
 import {
   getAuthErrorCodeFromLocation,
-  startGithubAuthentication,
+  personalProviderKeys,
+  startPersonalAuthentication,
   startOidcAuthentication,
   startOrcidAuthentication,
   type OidcProviderKey,
@@ -71,12 +72,16 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
         .map((key) => ({ key, provider: providers[key] }))
         .filter(({ provider }) => provider?.enabled)
     : [];
-  const showGithub = !adminMode && providers?.github?.enabled === true;
+  const personalProviders = adminMode ? [] : personalProviderKeys.flatMap(key => {
+    const provider = providers?.[key];
+    return provider?.enabled ? [{ key, label: provider.label }] : [];
+  });
+  const linkFirst = personalProviders.filter(({ key }) => key === 'facebook' || key === 'x').map(({ label }) => label);
   const showOmi = !adminMode && Boolean(omiProvider?.enabled);
   const showInstitutional = Boolean(institutionalProvider?.enabled);
   const showOrcid = !adminMode && Boolean(orcidProvider?.enabled);
   const hasFederatedProvider =
-    showOmi || showInstitutional || showOrcid || showGithub || auxiliaryOidcProviders.length > 0;
+    showOmi || showInstitutional || showOrcid || personalProviders.length > 0 || auxiliaryOidcProviders.length > 0;
   const authErrorCode = getAuthErrorCodeFromLocation();
   const resetToken = new URLSearchParams(window.location.search).get('resetPassword')?.trim() ?? '';
   const heroCopy = getLoginHeroCopy(locale);
@@ -282,7 +287,7 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
                 </div>
               ) : null}
 
-              {showOrcid || showGithub || auxiliaryOidcProviders.length > 0 ? (
+              {showOrcid || personalProviders.length > 0 || auxiliaryOidcProviders.length > 0 ? (
                 <div className="auth-login-secondary-providers">
                   <div className="auth-login-secondary-label">{pathwayCopy.otherProviders}</div>
                   <div className="auth-login-provider-grid">
@@ -295,16 +300,16 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
                         {providerButtonLabel('ORCID', locale)}
                       </button>
                     ) : null}
-                    {showGithub && (
-                      <button type="button" className="auth-primary-button auth-provider-button auth-provider-button--github"
+                    {personalProviders.map(({ key, label }) => (
+                      <button key={key} type="button" className={`auth-primary-button auth-provider-button auth-provider-button--${key}`}
                         onClick={() => {
                           setFederatedStartError('');
-                          void startGithubAuthentication('login', locale)
-                            .catch(() => setFederatedStartError(providerOpenError('GitHub', locale)));
+                          void startPersonalAuthentication(key, 'login', locale)
+                            .catch(() => setFederatedStartError(providerOpenError(label, locale)));
                         }}>
-                        {providerButtonLabel('GitHub', locale)}
+                        {providerButtonLabel(label, locale)}
                       </button>
-                    )}
+                    ))}
                     {auxiliaryOidcProviders.map(({ key, provider }) => (
                       <button
                         className={`auth-primary-button auth-provider-button auth-provider-button--${key}`}
@@ -318,6 +323,14 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
                       </button>
                     ))}
                   </div>
+                  {linkFirst.length > 0 && (
+                    <div className="auth-field-hint">
+                      {linkFirst.join(', ')} — {locale === 'hu'
+                        ? 'Az első belépés előtt kapcsolja össze a Fiók → Kapcsolt azonosítók menüben.'
+                        : locale === 'de' ? 'Vor der ersten Anmeldung unter Konto → Verknüpfte Identitäten verbinden.'
+                          : 'Connect first under Account → Connected identities.'}
+                    </div>
+                  )}
                 </div>
               ) : null}
 
@@ -622,6 +635,12 @@ function federatedErrorMessage(code: string, locale: string): string {
       'Ez az OMI-fiók még nincs ehhez a Stúdió-fiókhoz kapcsolva. Először jelentkezzen be helyben, majd a Fiók → Kapcsolt identitások alatt kapcsolja hozzá az OMI-fiókot.',
       'Dieses OMI-Konto ist noch nicht mit diesem Studio-Konto verbunden. Melden Sie sich zuerst lokal an und verbinden Sie danach das OMI-Konto unter Konto → Verknüpfte Identitäten.',
       'חשבון OMI זה עדיין אינו מקושר לחשבון בסטודיו. יש להיכנס תחילה לחשבון המקומי ולקשר את חשבון OMI בהגדרות החשבון, תחת חשבונות מקושרים.',
+    ],
+    social_email_required: [
+      'Sign in to Studio first, then connect this provider under Account → Connected identities. Creating an account requires a verified email.',
+      'Először jelentkezzen be a Stúdióba, majd a Fiók → Kapcsolt azonosítók alatt kapcsolja hozzá a szolgáltatót. Új fiókhoz igazolt e-mail-cím szükséges.',
+      'Melden Sie sich zuerst bei Studio an und verbinden Sie den Anbieter unter Konto → Verknüpfte Identitäten. Neue Konten erfordern eine bestätigte E-Mail-Adresse.',
+      'תחילה יש להיכנס לסטודיו ולקשר את הספק בהגדרות החשבון. ליצירת חשבון נדרשת כתובת דוא״ל מאומתת.',
     ],
     github_email_required: [
       'Verify your primary email address on GitHub before creating a Studio account.',

@@ -11,7 +11,10 @@ import {
   getAuthProviders,
   getOrcidLinkUrl,
   requestPasswordReset,
-  startGithubAuthentication,
+  startPersonalAuthentication,
+  personalProviderKeys,
+  isPersonalProvider,
+  type PersonalProviderKey,
   startOidcLink,
   type AuthProviders,
   type OidcProviderKey,
@@ -56,7 +59,12 @@ export function LinkedIdentitiesSettings({
 
   useEffect(() => {
     void refresh();
-    if (getAuthErrorCodeFromLocation() === 'github_already_linked') {
+    const code = getAuthErrorCodeFromLocation();
+    if (code === 'social_already_linked') {
+      setError(locale.startsWith('hu') ? 'Ez a fiók vagy szolgáltató már kapcsolódik egy profilhoz.'
+        : locale.startsWith('de') ? 'Dieses Konto oder dieser Anbieter ist bereits verknüpft.'
+          : 'This account or provider is already connected to a profile.');
+    } else if (code === 'github_already_linked') {
       setError(locale.startsWith('hu')
         ? 'A GitHub-fiók már kapcsolódik egy másik profilhoz, vagy ehhez a profilhoz már tartozik GitHub-fiók.'
         : locale.startsWith('de')
@@ -65,11 +73,11 @@ export function LinkedIdentitiesSettings({
     }
     const linked = () => { void refresh(); };
     const failed = () => setError(labels.providerError);
-    window.addEventListener('omi-github-linked', linked);
-    window.addEventListener('omi-github-link-failed', failed);
+    window.addEventListener('omi-personal-linked', linked);
+    window.addEventListener('omi-personal-link-failed', failed);
     return () => {
-      window.removeEventListener('omi-github-linked', linked);
-      window.removeEventListener('omi-github-link-failed', failed);
+      window.removeEventListener('omi-personal-linked', linked);
+      window.removeEventListener('omi-personal-link-failed', failed);
     };
   }, [refresh, labels.providerError, locale]);
 
@@ -78,34 +86,25 @@ export function LinkedIdentitiesSettings({
     [settings?.identities],
   );
 
-  const availableProviders = useMemo(() => {
-    if (!providers) return [];
-    const candidates: Array<{
-      key: 'orcid' | 'github' | OidcProviderKey;
-      label: string;
-      issuer?: string;
-    }> = [];
-    if (providers.orcid.enabled && !linkedKeys.has('orcid')) {
-      candidates.push({ key: 'orcid', label: providers.orcid.label, issuer: providers.orcid.issuer });
-    }
-    if (providers.github?.enabled && !linkedKeys.has('github')) {
-      candidates.push({ key: 'github', label: 'GitHub', issuer: providers.github.issuer });
-    }
-    for (const key of ['omi', 'google', 'microsoft', 'oidc'] as const) {
-      const provider = providers[key];
-      if (provider.enabled && !linkedKeys.has(key)) {
-        candidates.push({ key, label: provider.label, issuer: provider.issuer });
-      }
-    }
-    return candidates;
-  }, [linkedKeys, providers]);
+  const oidcKeys = ['omi', 'google', 'microsoft', 'oidc'] as const;
+  const keys = ['orcid', ...personalProviderKeys, ...oidcKeys] as const;
+  const enabled = keys.flatMap(key => {
+    const provider = providers?.[key];
+    return provider?.enabled ? [{ key, label: provider.label, issuer: provider.issuer }] : [];
+  });
+  const availableProviders = enabled.filter(provider => !linkedKeys.has(provider.key));
+  const inactive = keys.flatMap(key => {
+    const provider = providers?.[key];
+    return provider && !provider.enabled && !linkedKeys.has(key) && key !== 'oidc' && key !== 'omi' ? [provider.label] : [];
+  });
+  const copy = providerStatusCopy(locale);
 
-  async function connectProvider(key: 'orcid' | 'github' | OidcProviderKey): Promise<void> {
+  async function connectProvider(key: 'orcid' | PersonalProviderKey | OidcProviderKey): Promise<void> {
     setBusy(`connect:${key}`);
     setError('');
     try {
-      if (key === 'github') {
-        await startGithubAuthentication('link', locale);
+      if (isPersonalProvider(key)) {
+        await startPersonalAuthentication(key, 'link', locale);
         setBusy(null);
       } else if (key === 'orcid') {
         await openAuthUrl(getOrcidLinkUrl());
@@ -232,7 +231,13 @@ export function LinkedIdentitiesSettings({
                   </div>
                 ))}
               </div>
-            ) : <p className="account-identity-muted">{labels.none}</p>}
+            ) : <p className="account-identity-muted">{enabled.length ? copy.allLinked : copy.noneEnabled}</p>}
+            {inactive.length > 0 && (
+              <details className="account-identity-muted">
+                <summary>{copy.inactive}</summary>
+                <p>{inactive.join(', ')}</p>
+              </details>
+            )}
           </div>
         </>
       ) : null}
@@ -274,4 +279,22 @@ function formatDate(value: string, locale: string): string {
   } catch {
     return value;
   }
+}
+
+function providerStatusCopy(locale: string) {
+  if (locale.startsWith('hu')) return {
+    noneEnabled: 'A szerveren nincs engedélyezve külső bejelentkezés.',
+    allLinked: 'Minden elérhető szolgáltató kapcsolódik a fiókjához.',
+    inactive: 'A szerveren még nem engedélyezett szolgáltatók',
+  };
+  if (locale.startsWith('de')) return {
+    noneEnabled: 'Auf diesem Server ist keine externe Anmeldung aktiviert.',
+    allLinked: 'Alle verfügbaren Anbieter sind bereits verknüpft.',
+    inactive: 'Auf diesem Server nicht aktivierte Anbieter',
+  };
+  return {
+    noneEnabled: 'No external sign-in providers are enabled on this server.',
+    allLinked: 'All available providers are already connected.',
+    inactive: 'Providers not enabled on this server',
+  };
 }

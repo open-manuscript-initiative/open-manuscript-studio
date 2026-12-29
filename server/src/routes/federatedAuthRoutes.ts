@@ -5,6 +5,7 @@ import { Router, type Request } from 'express';
 
 import { env } from '../config/env.js';
 import { ensureStudioPrincipal } from '../identity/studioPrincipalBridge.js';
+import { services, socialConfig, socialKeys } from '../integrations/socialOAuth.js';
 import { githubConfig, githubIssuer } from '../integrations/githubOAuth.js';
 import { listOidcProviderConfigs, type OidcProviderKey } from '../integrations/oidcProvider.js';
 import { identityPrisma } from '../lib/identityPrisma.js';
@@ -28,6 +29,13 @@ federatedAuthRouter.get('/providers', async (request, response) => {
   const linkedGithub = userId && github && await identityPrisma.userIdentity.findFirst({
     where: { userId, provider: 'GITHUB', issuer: githubIssuer }, select: { id: true },
   });
+  const socialIdentities = userId ? await identityPrisma.userIdentity.findMany({
+    where: { userId, provider: 'SOCIAL' }, select: { issuer: true },
+  }) : [];
+  const social = Object.fromEntries(socialKeys.map(key => {
+    const { label, issuer } = services[key];
+    return [key, { enabled: !!socialConfig(key), label, issuer, linked: socialIdentities.some(link => link.issuer === issuer) }];
+  }));
   const linkedOidc = userId
     ? await identityPrisma.userIdentity.findMany({
         where: { userId, provider: 'OIDC' },
@@ -53,7 +61,7 @@ federatedAuthRouter.get('/providers', async (request, response) => {
     };
   };
 
-  response.status(200).json({
+  response.set('Cache-Control', 'no-store').status(200).json({
     deployment: {
       mode: env.DEPLOYMENT_MODE,
       label: env.DEPLOYMENT_MODE === 'institutional' ? 'Institutional' : 'Personal',
@@ -80,6 +88,7 @@ federatedAuthRouter.get('/providers', async (request, response) => {
       },
       omi: externalProvider('omi', 'OMI account'),
       github: { enabled: !!github, label: 'GitHub', issuer: githubIssuer, linked: !!linkedGithub },
+      ...social,
       google: externalProvider('google', 'Google'),
       microsoft: externalProvider('microsoft', 'Microsoft'),
       oidc: externalProvider('oidc', 'Institutional sign-in'),

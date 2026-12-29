@@ -1,3 +1,6 @@
+import { githubConfig, githubIssuer } from '../integrations/githubOAuth.js';
+import { getOidcProviderConfig } from '../integrations/oidcProvider.js';
+import { isSocialKey, services, socialConfig, type SocialKey } from '../integrations/socialOAuth.js';
 import { readOmiSessionCookie } from '../middleware/sessionCookie.js';
 import { Router, type Request } from 'express';
 
@@ -38,7 +41,7 @@ linkedIdentityRouter.get('/identities', async (request, response) => {
   }
 
   const passwordEnabled = hasUsablePassword(user.passwordHash);
-  const signInMethodCount = user.identities.length + (passwordEnabled ? 1 : 0);
+  const usable = user.identities.filter(isEnabledIdentity);
 
   response.status(200).json({
     localCredential: {
@@ -60,7 +63,7 @@ linkedIdentityRouter.get('/identities', async (request, response) => {
         email: readOptionalString(profile?.email),
         connectedAt: identity.createdAt.toISOString(),
         lastUsedAt: identity.lastUsedAt?.toISOString() ?? null,
-        canUnlink: signInMethodCount > 1,
+        canUnlink: passwordEnabled || usable.some(other => other.id !== identity.id),
       };
     }),
   });
@@ -85,28 +88,33 @@ linkedIdentityRouter.delete('/identities/:identityId', async (request, response)
     return;
   }
 
-  const [user, identity, identityCount] = await Promise.all([
-    identityPrisma.user.findUnique({ where: { id: userId } }),
-    identityPrisma.userIdentity.findFirst({ where: { id: identityId, userId } }),
-    identityPrisma.userIdentity.count({ where: { userId } }),
-  ]);
+  // Check the remaining usable credentials and remove the selected one
+  // together. Two concurrent disconnects must not leave the account stranded.
+  const result = await identityPrisma.$transaction(async tx => {
+    const user = await tx.user.findUnique({ where: { id: userId }, include: { identities: true } });
+    if (!user) return 'unauthorized' as const;
+    const identity = user.identities.find(row => row.id === identityId);
+    if (!identity) return 'missing' as const;
+    if (!hasUsablePassword(user.passwordHash) &&
+        !user.identities.some(other => other.id !== identityId && isEnabledIdentity(other))) return 'last' as const;
+    await tx.userIdentity.delete({ where: { id: identity.id } });
+    return { user, identity };
+  }, { isolationLevel: 'Serializable' });
 
-  if (!user) {
+  if (result === 'unauthorized') {
     response.status(401).json({
       error: { code: 'AUTHENTICATION_REQUIRED', message: 'The Identity account could not be resolved.' },
     });
     return;
   }
-  if (!identity) {
+  if (result === 'missing') {
     response.status(404).json({
       error: { code: 'IDENTITY_NOT_FOUND', message: 'The linked identity was not found.' },
     });
     return;
   }
 
-  const remainingSignInMethods =
-    (hasUsablePassword(user.passwordHash) ? 1 : 0) + identityCount - 1;
-  if (remainingSignInMethods < 1) {
+  if (result === 'last') {
     response.status(409).json({
       error: {
         code: 'LAST_SIGNIN_METHOD',
@@ -116,7 +124,7 @@ linkedIdentityRouter.delete('/identities/:identityId', async (request, response)
     return;
   }
 
-  await identityPrisma.userIdentity.delete({ where: { id: identity.id } });
+  const { user, identity } = result;
 
   const profile = asProfile(identity.profile);
   if (
@@ -160,6 +168,21 @@ linkedIdentityRouter.delete('/identities/:identityId', async (request, response)
   response.status(204).end();
 });
 
+function isEnabledIdentity(identity: { provider: string; issuer: string; profile: unknown }): boolean {
+  const key = asProfile(identity.profile)?.providerKey;
+  if (identity.provider === 'SOCIAL') {
+    return isSocialKey(key) && identity.issuer === services[key].issuer && !!socialConfig(key);
+  }
+  if (identity.provider === 'GITHUB') return identity.issuer === githubIssuer && !!githubConfig();
+  if (identity.provider === 'ORCID') return identity.issuer === ORCID_ISSUER && !!env.ORCID_CLIENT_ID && !!env.ORCID_CLIENT_SECRET;
+  if (identity.provider !== 'OIDC' || typeof key !== 'string') return false;
+  const provider = getOidcProviderConfig(key);
+  if (!provider) return false;
+  if (provider.issuer === identity.issuer) return true;
+  return provider.key === 'microsoft' && /^https:\/\/login\.microsoftonline\.com\/(common|organizations|consumers)\/v2\.0$/.test(provider.issuer)
+    && /^https:\/\/login\.microsoftonline\.com\/[a-f0-9-]{36}\/v2\.0$/i.test(identity.issuer);
+}
+
 function hasUsablePassword(passwordHash: string): boolean {
   return passwordHash.startsWith('scrypt:');
 }
@@ -171,9 +194,10 @@ function asProfile(value: unknown): IdentityProfile | null {
 }
 
 function readProviderKey(
-  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB',
+  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB' | 'SOCIAL',
   profile: IdentityProfile | null,
-): 'orcid' | 'omi' | 'google' | 'microsoft' | 'oidc' | 'saml' | 'github' {
+): 'orcid' | 'omi' | 'google' | 'microsoft' | 'oidc' | 'saml' | 'github' | SocialKey {
+  if (provider === 'SOCIAL' && isSocialKey(profile?.providerKey)) return profile.providerKey;
   if (provider === 'GITHUB') return 'github';
   if (provider === 'ORCID') return 'orcid';
   if (provider === 'SAML') return 'saml';
@@ -183,7 +207,7 @@ function readProviderKey(
 }
 
 function readIdentityLabel(
-  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB',
+  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB' | 'SOCIAL',
   profile: IdentityProfile | null,
 ): string {
   if (provider === 'GITHUB') return 'GitHub';
