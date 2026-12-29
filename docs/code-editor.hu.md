@@ -761,9 +761,28 @@ A **Cella futtatása** gombbal vagy a nyitott munkafüzetben a **Shift+Enter** b
 
 Az **Összes cella futtatása** sorrendben halad, az első hibánál megáll. A kimenetek ideiglenesek, a forrás módosításakor törlődnek. A **Cellakimenet beszúrása szövegként** a forrást is menti a kéziratba. Kapcsolt, frissíthető táblázathoz vagy grafikonhoz a teljes programot futtasd.
 
+### Interaktív terminál
+
+A kódszerkesztő eszköztárán válaszd a **Terminál** ikont, vagy nyomd meg a **Ctrl + Backquote** billentyűket. A parancspalettán az **Interaktív terminál** névre is rákereshetsz.
+
+1. Frissítés után építsd újra a helyi Docker-képet, indítsd újra a hidat, majd a **Helyi eszközök** panelen párosítsd a Stúdióval. A panelen a saját telepítésedhez tartozó parancsokat látod. A részletes lépéseket a [helyi eszközök útmutatója](../scripts/code-tools/README.md) tartalmazza.
+2. Nyisd meg az indítófájlt, és a **Helyi eszközök** panelen jelöld be a további szükséges fájlokat. A terminálban ellenőrizd a listát, majd válaszd a **Bash indítása** gombot.
+3. Írd be az alábbi két sort külön-külön. A kettő között elrejtheted a terminált, és másik forrásfájlra válthatsz.
+
+```bash
+mkdir proba && cd proba && export ERTEK=42 && echo "$ERTEK" > eredmeny.txt
+pwd && cat eredmeny.txt && echo "$ERTEK"
+```
+
+A második parancs a `/work/proba` könyvtárat, majd kétszer a `42` értéket írja ki. A nyílbillentyűkkel előhívhatod a korábbi parancsokat, a Tab billentyűvel kiegészítheted a fájlneveket. A `python3` parancs interaktív Python-konzolt nyit. A **Ctrl+C** megszakítja az előtérben futó programot. Üres parancssorban a **Ctrl+D** kiléptet a Pythonból, a Bash parancssorában pedig lezárja a munkamenetet.
+
+A **Terminál elrejtése** mellett a folyamatok tovább futnak. A **Terminál leállítása**, a párosítás bontása és a kódszerkesztő bezárása megszünteti a konténert. A munkamenet 20 percnyi beviteli szünet után, de legkésőbb 4 óra elteltével véget ér. Ha a böngésző és a híd között 90 másodpercig nincs kapcsolat, a híd lezárja a munkamenetet.
+
+**A terminál az induláskor kiválasztott fájlok ideiglenes másolatán dolgozik.** A szerkesztőben végzett későbbi módosítások átvételéhez indíts új munkamenetet. A terminálban létrehozott és megváltoztatott fájlok a munkamenet végén elvesznek. A kézirathoz kapcsolt eredmények készítéséhez továbbra is a kódszerkesztő futtatási parancsát használd. A terminál helyi, hálózat nélküli Linux-konténerben fut. Az SSH-alagúton keresztül az egyszeri parancsfuttatás marad elérhető.
+
 ### Futtatási profilok és interaktív konzol
 
-Nyisd meg a terminál ikonnal a **Futtatási profilok és konzol** panelt. Válaszd ki az indítófájlt. A **Paraméterek** mezőbe soronként egy értéket írj. A soron belüli szóköz az érték része. A **Bemeneti sorok** mező a program által beolvasandó szöveg. A profil megnevezése után a **Profil mentése** a kiválasztott indítófájlt, a paramétereket, az előre megadott bemenetet és az interaktív kapcsoló állását tárolja. A mentés és a profil kiválasztása önmagában nem futtat kódot.
+Nyisd meg a **Futtatási profilok és konzol** panelt. Válaszd ki az indítófájlt. A **Paraméterek** mezőbe soronként egy értéket írj. A soron belüli szóköz az érték része. A **Bemeneti sorok** mező a program által beolvasandó szöveg. A profil megnevezése után a **Profil mentése** a kiválasztott indítófájlt, a paramétereket, az előre megadott bemenetet és az interaktív kapcsoló állását tárolja. A mentés és a profil kiválasztása önmagában nem futtat kódot.
 
 Például egy Python-fájlba írd be az alábbi programot.
 

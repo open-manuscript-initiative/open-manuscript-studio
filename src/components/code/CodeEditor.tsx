@@ -1,3 +1,5 @@
+import { TerminalPanel, useTerminal } from './InteractiveTerminal';
+import { terminalCopy } from '../../i18n/interactiveTerminal';
 import { ToolchainPanel, type LocalNavigation } from './ToolchainPanel';
 import { codeTools } from '../../i18n/codeTools';
 import { compiledLanguages, type Pairing, type Toolchain } from './runtime/toolchain';
@@ -42,7 +44,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { FunctionPlotEditor } from '../FunctionPlotEditor';
 import { plotCopy } from '../../i18n/functionPlot';
 import { plotSource } from './plotSource';
-import { Cable, Bookmark as BookmarkIcon, PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Cable, Bookmark as BookmarkIcon, PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, SquareTerminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -125,6 +127,8 @@ function CodeSession(props: Props) {
   const [automatic, setAutomatic] = useState(true);
   const [textSize, setTextSize] = useState(15);
   const [pairing, pair] = useState<Pairing>();
+  const owner = useStudioStore(state => state.hasOpenDocument ? state.manuscript.id : null);
+  const terminal = useTerminal(props.latex ? props.latex.pairing : pairing, owner);
   const [preferences, showPreferences] = useState(false);
   const [compact, setCompact] = useState(false);
   const [marks, setMarks] = useState<Bookmark[]>([]);
@@ -135,15 +139,16 @@ function CodeSession(props: Props) {
     watch: useState<ProjectFile[]>(),
   };
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
-  return <EditorBuffer key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
+  return <EditorBuffer terminal={terminal} key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
     textSize={textSize} setTextSize={setTextSize} preferences={preferences} showPreferences={showPreferences}
     compact={compact} setCompact={setCompact} store={store} onClose={() => { if (!embedded) store?.close(); props.onClose(); }}
     pairing={props.latex ? props.latex.pairing : pairing} pair={props.latex?.pair ?? pair} testHistory={testHistory} bookmarks={bookmarks} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
+function EditorBuffer({ terminal, latex, startLatex, pairing, pair, target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
   automatic, setAutomatic, textSize, setTextSize, preferences, showPreferences, compact, setCompact }:
   Props & {
+    terminal: ReturnType<typeof useTerminal>;
     store: ReturnType<typeof useRecoveryStore>;
     pairing?: Pairing; pair: (value?: Pairing) => void;
     testHistory: TestHistory; bookmarks: BookmarkSession;
@@ -165,6 +170,7 @@ function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmar
   const lang = locale.toLowerCase().split('-')[0] ?? 'en';
   const copy = codeEditorCopy(lang);
   const tools = editorTools(lang);
+  const shellCopy = terminalCopy(lang);
   const commands = editorCommands(lang);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -260,7 +266,7 @@ function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmar
   const activePanel = availablePanels.find(panel => panel.id === tool);
   function closePanel() {
     chooseTool(undefined);
-    const trigger = rail.current?.querySelector<HTMLButtonElement>('button[aria-pressed=true]');
+    const trigger = rail.current?.querySelector<HTMLButtonElement>('button[aria-pressed=true][aria-controls]');
     if (!compact && trigger && !trigger.disabled) trigger.focus();
     else view.current?.focus();
   }
@@ -959,6 +965,11 @@ function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmar
     }
   }
 
+  function toggleTerminal() {
+    terminal.show(!terminal.visible);
+    if (terminal.visible) view.current?.focus();
+  }
+
   function openPalette(editor = lastPane.current && lastPane.current === side.current ? side.current : view.current) {
     if (!editor || busy || !current) return;
     closeCompletion(editor);
@@ -968,6 +979,7 @@ function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmar
     const fileLanguage = second ? second.unit.language : language;
     const items = editingCommands(editor, lang, setNotice);
     function add(label: string, run: () => void, key?: string) { items.push({ label, run, key }); }
+    add(shellCopy.title, toggleTerminal, 'Ctrl+`');
     add(development(lang).toggleMark, () => markLine(editor, second?.unit.id ?? markId), 'Ctrl+F2');
     for (const mark of bookmarks[0]) {
       const target = actionFiles.find(file => file.id === mark.id);
@@ -1033,6 +1045,17 @@ function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmar
       }}
       onKeyDownCapture={event => {
         if (quick || palette) return;
+        if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && !event.nativeEvent.isComposing &&
+            (event.code === 'Backquote' || event.key === '`')) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) toggleTerminal();
+          return;
+        }
+        if ((event.target as Element).closest('.code-terminal')) {
+          if (event.key === 'Escape') event.preventDefault();
+          return;
+        }
         if (event.key === 'F2' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
             !event.nativeEvent.isComposing && (host.current?.contains(event.target as Node) || side.current?.dom.contains(event.target as Node))) {
           event.preventDefault();
@@ -1256,6 +1279,10 @@ function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmar
       </div>
       <div className="code-workspace">
         {availablePanels.length > 0 && <div ref={rail} className="code-rail" role="group" aria-label={copy.workspace.toolbox}>
+          <button type="button" aria-label={shellCopy.title} title={shellCopy.title + ' (Ctrl+`)'}
+            aria-pressed={terminal.visible} data-running={terminal.phase === 'running'} onClick={toggleTerminal}>
+            <SquareTerminal aria-hidden="true" /><span>{shellCopy.short}</span>
+          </button>
           {availablePanels.map(({ id, label, Icon }) =>
             <button type="button" key={id} disabled={busy || !current} aria-label={label}
               title={label + (id === 'snippets' ? ' (Ctrl+Alt+Space)' : '')}
@@ -1381,6 +1408,8 @@ function EditorBuffer({ latex, startLatex, pairing, pair, target, store, bookmar
               side={side} debug={debug} bookmarks={bookmarks} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
               promote={() => switchTab(secondary.unit.id)} />}
           </div>
+          {terminal.visible && <TerminalPanel session={terminal} lang={lang} tools={external}
+            disabled={busy || !current || !!invalidPath} configure={() => chooseTool('tools')} hide={toggleTerminal} />}
           {checks.panel}
           {execution.panel}
           {notice && <div className="code-inserted" role="status">{notice}</div>}
