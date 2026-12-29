@@ -1,28 +1,46 @@
+import { validRename } from '../../../scripts/code-tools/project-lsp/rename.mjs';
+import { grammars } from './checks/outline';
 import type { ProjectFile } from './checks/project';
 import type { LocalOutcome } from './runtime/localRun';
 
 export const memberLanguages = ['javascript', 'typescript', 'python', 'lua'] as const;
 type MemberLanguage = (typeof memberLanguages)[number];
 
+// Use the same target for the UI preview and the isolated guest. Keywords
+// such as "const" are not expressions, even though they look like identifiers.
+export function memberTarget({ source, language }: ProjectFile, position: number) {
+  if (
+    !Number.isInteger(position) ||
+    position < 0 ||
+    position > source.length ||
+    !memberLanguages.some(id => id === language)
+  )
+    return;
+  const word = /[\p{ID_Continue}$]/u;
+  let from = position,
+    to = position;
+  while (from && word.test(source[from - 1]!)) {
+    from--;
+    if (to - from > 96) return;
+  }
+  while (to < source.length && word.test(source[to]!)) {
+    to++;
+    if (to - from > 96) return;
+  }
+  const name = source.slice(from, to);
+  if (!/^[A-Za-z_][A-Za-z_0-9]{0,95}$/.test(name) || source[from - 1] === '.') return;
+  if (language === 'lua') return validRename(language, name) ? name : undefined;
+  if (language !== 'javascript' && language !== 'typescript' && language !== 'python') return;
+  const token = grammars[language].parse(name).resolveInner(0, 1);
+  return token.name === 'VariableName' && token.to === name.length ? name : undefined;
+}
+
 // Append a fixed probe only to a disposable guest entry. Accept one identifier,
 // never an arbitrary expression or a path. No host eval or property getter calls.
 export function memberProbe(entry: ProjectFile, position: number) {
   const { source, language } = entry;
-  if (
-    !memberLanguages.some(id => id === language) ||
-    !Number.isInteger(position) ||
-    position < 0 ||
-    position > source.length
-  )
-    throw Error('Unsupported member probe');
-  const word = /[\p{ID_Continue}$]/u;
-  let from = position,
-    to = position;
-  while (from && word.test(source[from - 1]!)) from--;
-  while (to < source.length && word.test(source[to]!)) to++;
-  const name = source.slice(from, to);
-  if (!/^[A-Za-z_][A-Za-z_0-9]{0,95}$/.test(name) || source[from - 1] === '.')
-    throw Error('Select a module-level name');
+  const name = memberTarget(entry, position);
+  if (!name) throw Error('Select a module-level name');
   const marker = 'OMI_API_' + crypto.randomUUID().replaceAll('-', '');
   const code =
     language === 'python'

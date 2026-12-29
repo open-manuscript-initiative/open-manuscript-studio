@@ -1310,3 +1310,22 @@ test('API inspection keeps tools local, routes all language servers and separate
   await assert.rejects(inspectApi(units('typescript'),'server',Array(65).fill(0),signal,pairing));
   assert.equal(calls.length,old);
 });
+
+test('API member inspection rejects language keywords before execution and previews the same name as the probe', async () => {
+  const { memberTarget, memberProbe } = await import('../src/components/code/apiMembers.ts');
+  for (const [language, source] of [
+    ['javascript', 'const Api = {};'],
+    ['typescript', 'class Api {}'],
+    ['python', 'class Api: pass'],
+    ['lua', 'local Api = {}'],
+  ] as const) {
+    const entry = { language, source, name: 'main' };
+    assert.equal(memberTarget(entry, 0), undefined);
+    assert.throws(() => memberProbe(entry, 0), /Select a module-level name/);
+    const offset = source.indexOf('Api') + 1;
+    assert.equal(memberTarget(entry, offset), 'Api');
+    assert.equal(memberProbe(entry, offset).name, memberTarget(entry, offset));
+    assert.equal(memberTarget({ ...entry, source: 'obj.field' }, 5), undefined);
+    assert.equal(memberTarget({ ...entry, source: 'x'.repeat(97) }, 50), undefined);
+  }
+});

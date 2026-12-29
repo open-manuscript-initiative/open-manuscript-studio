@@ -1085,8 +1085,12 @@ test('development documentation links generated names and reviews a local API ob
   const input=panel.getByLabel('Place the cursor on a name in the source.');
   await input.focus();
   await input.press('Control+Home');
+  const inspect=panel.getByRole('button',{name:/Run to inspect members/});
+  await expect(inspect).toBeDisabled();
   for(let i=0;i<7;i++) await input.press('ArrowRight');
-  await panel.getByRole('button',{name:/Run to inspect members/}).click();
+  await expect(panel.getByText('Selected name · Api',{exact:true})).toBeVisible();
+  await expect(input).toHaveJSProperty('selectionStart',7);
+  await inspect.click();
   await expect(panel.locator('pre').filter({hasText:'observed member · Api.addRow:function'})).toBeVisible({timeout:30000});
   const save=panel.getByRole('button',{name:'Save reviewed file'});
   await expect(save).toBeDisabled();

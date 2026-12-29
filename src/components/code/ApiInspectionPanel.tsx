@@ -1,12 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SourceUnit } from '../../editor/codeDocument';
 import { connectTools, type Pairing } from './runtime/toolchain';
-import { memberLanguages } from './apiMembers';
+import { memberLanguages, memberTarget } from './apiMembers';
 import { inspectApi, observationFile, observationMarkdown, readObservations, type Inspection } from './apiInspection';
 import { docSymbols, documentationSources, uniqueFile } from './documentation';
 
 const labels = {
   hu: {
+    target: 'Kiválasztott név',
     title: 'Szemantikus API-vizsgálat',
     file: 'Vizsgált fájl',
     cursor: 'Helyezd a kurzort egy névre a forrásban.',
@@ -31,6 +32,7 @@ const labels = {
     busy: 'Vizsgálat folyamatban…',
   },
   en: {
+    target: 'Selected name',
     title: 'Semantic API inspection',
     file: 'Entry file',
     cursor: 'Place the cursor on a name in the source.',
@@ -55,6 +57,7 @@ const labels = {
     busy: 'Inspecting…',
   },
   de: {
+    target: 'Ausgewählter Name',
     title: 'Semantische API-Analyse',
     file: 'Einstiegsdatei',
     cursor: 'Cursor auf einen Namen im Quelltext setzen.',
@@ -86,6 +89,14 @@ type Props = {
   check: () => void;
   propose: (name: string, text: string) => void;
 };
+// Textareas normalize CRLF, while the language tools take source UTF-16 offsets.
+function sourceOffset(source: string, pos: number) {
+  if (!source.includes('\r')) return pos;
+  let i = 0;
+  for (let n = 0; n < pos && i < source.length; n++) i += source.startsWith('\r\n', i) ? 2 : 1;
+  return i;
+}
+
 export function ApiInspectionPanel({ files, locale, initial, check, propose }: Props) {
   const copy = locale.startsWith('hu') ? labels.hu : locale.startsWith('de') ? labels.de : labels.en;
   const inputs = useMemo(() => documentationSources(files), [files]);
@@ -101,6 +112,7 @@ export function ApiInspectionPanel({ files, locale, initial, check, propose }: P
   const [name, choose] = useState(initial);
   const file = choices.find(f => f.name === name) ?? choices[0];
   const [selected, include] = useState<string[]>([]);
+  const [position, setPosition] = useState(0);
   const [start, selectRange] = useState(-1);
   const [pairing, pair] = useState<Pairing>();
   const [pending, setPending] = useState(false);
@@ -111,6 +123,7 @@ export function ApiInspectionPanel({ files, locale, initial, check, propose }: P
   const active = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     include([]);
+    setPosition(cursor.current?.selectionStart ?? 0);
     selectRange(-1);
     setError(false);
     setAppend(true);
@@ -120,6 +133,7 @@ export function ApiInspectionPanel({ files, locale, initial, check, propose }: P
   }, [files]);
   if (!file) return null;
   const entry = file;
+  const target = memberTarget(entry, sourceOffset(entry.source, position));
   const symbols = docSymbols(file);
   const offsets = symbols.partial ? [] : [...new Set(symbols.entries.map(row => row.offset))];
   async function run(mode: Inspection | 'pair') {
@@ -139,13 +153,8 @@ export function ApiInspectionPanel({ files, locale, initial, check, propose }: P
         pair(result);
       } else {
         const pos = cursor.current!.selectionStart;
-        const offset = entry.source.includes('\r')
-          ? entry.source
-              .replace(/\r\n?/g, '\n')
-              .slice(0, pos)
-              .split('\n')
-              .reduce((n, line, i) => n + (i && entry.source.startsWith('\r\n', n) ? 2 : i ? 1 : 0) + line.length, 0)
-          : pos;
+        const offset = sourceOffset(entry.source, pos);
+        if (mode === 'members' && (!target || target !== memberTarget(entry, offset))) throw Error('Target changed');
         const positions =
           start < 0 || mode === 'imports' || mode === 'types' ? [offset] : offsets.slice(start, start + 64);
         const project = [entry, ...inputs.filter(f => f !== entry && selected.includes(f.name))];
@@ -191,6 +200,7 @@ export function ApiInspectionPanel({ files, locale, initial, check, propose }: P
             value={entry.name}
             onChange={e => {
               choose(e.target.value);
+              setPosition(0);
               selectRange(-1);
               include([]);
             }}
@@ -202,7 +212,37 @@ export function ApiInspectionPanel({ files, locale, initial, check, propose }: P
         </label>
         <label>
           {copy.cursor}
-          <textarea key={entry.id} rows={7} ref={cursor} spellCheck={false} readOnly value={entry.source} />
+          <textarea
+            key={entry.id}
+            rows={7}
+            ref={cursor}
+            spellCheck={false}
+            readOnly
+            value={entry.source}
+            onSelect={event => setPosition(event.currentTarget.selectionStart)}
+            onClick={event => setPosition(event.currentTarget.selectionStart)}
+            onKeyDown={event => {
+              // Chromium does not move a read-only caret with unmodified arrows.
+              if (event.altKey || event.shiftKey || event.nativeEvent.isComposing) return;
+              const el = event.currentTarget;
+              const { selectionStart: left, selectionEnd: right, value } = el;
+              const whole = event.ctrlKey || event.metaKey;
+              let next: number;
+              if (event.key === 'Home') next = whole || left === 0 ? 0 : value.lastIndexOf('\n', left - 1) + 1;
+              else if (event.key === 'End') {
+                const end = value.indexOf('\n', right);
+                next = whole || end < 0 ? value.length : end;
+              } else if (!whole && event.key === 'ArrowRight') {
+                next = left !== right ? right : right + ((value.codePointAt(right) ?? 0) > 0xffff ? 2 : 1);
+              } else if (!whole && event.key === 'ArrowLeft') {
+                next = left !== right ? left : left - (/[\uDC00-\uDFFF]/.test(value.charAt(left - 1)) ? 2 : 1);
+              } else return;
+              event.preventDefault();
+              next = Math.max(0, Math.min(next, value.length));
+              el.setSelectionRange(next, next);
+              setPosition(next);
+            }}
+          />
         </label>
         <details>
           <summary>
@@ -247,9 +287,16 @@ export function ApiInspectionPanel({ files, locale, initial, check, propose }: P
           {copy.editor}
         </button>
         {memberLanguages.some(id => id === entry.language) && (
-          <button type="button" disabled={start !== -1} onClick={() => run('members')}>
-            {copy.members}
-          </button>
+          <>
+            {start === -1 && (
+              <span aria-live="polite">
+                {copy.target} · {target ?? '—'}
+              </span>
+            )}
+            <button type="button" disabled={start !== -1 || !target} onClick={() => run('members')}>
+              {copy.members}
+            </button>
+          </>
         )}
         {!pairing ? (
           <div className="row">
