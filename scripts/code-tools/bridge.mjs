@@ -100,7 +100,8 @@ export function localRunner(resolve = resolveImage, launch = spawn) {
   };
 }
 
-export function broker(origin, key, execute = localRunner()) {
+export function broker(origin, key, execute = localRunner(), transport = 'local') {
+  if (!['local', 'ssh-tunnel'].includes(transport)) throw Error('Invalid transport');
   if (!/^(?:https:\/\/[\w.-]+(?::\d+)?|http:\/\/(?:localhost|127\.0\.0\.1|tauri\.localhost)(?::\d+)?|tauri:\/\/localhost)$/.test(origin)) {
     throw Error('Provide exactly one Studio origin without a trailing slash');
   }
@@ -130,13 +131,14 @@ export function broker(origin, key, execute = localRunner()) {
       }
       const body = Buffer.concat(chunks);
       const job = JSON.parse(body.toString());
-      if (!['probe', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports'].includes(job?.action)) return reject(400);
+      if (!['probe', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports', 'packages', 'terminal', 'task', 'extension', 'notebook', 'debug', 'diagnose'].includes(job?.action)) return reject(400);
+      if (transport === 'ssh-tunnel' && ['run', 'latex'].includes(job.action)) return reject(400);
       if (Array.isArray(job.files) && job.files.some(file => typeof file?.name === 'string' &&
           typeof file.source === 'string' && privateLatexSource(file.name, file.source))) return reject(400);
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(['run', 'observe', 'imports'].includes(job.action) ? 30000 : 45000)]);
       const result = await execute(body, signal);
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(result));
+      res.end(JSON.stringify(job.action === 'probe' && transport === 'ssh-tunnel' ? { ...result, transport } : result));
     } catch { if (!res.destroyed) reject(400); }
     finally { pending--; }
   });
@@ -148,7 +150,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const origin = process.argv[2] || 'https://studio.openmanuscript.org';
   const key = randomBytes(32).toString('hex');
   localDaemon();
-  broker(origin, key).listen(port, host, () => {
+  const transport = process.argv[3] === '--ssh-tunnel' ? 'ssh-tunnel' : 'local';
+  if (process.argv[3] && process.argv[3] !== '--ssh-tunnel') throw Error('Unknown option');
+  broker(origin, key, undefined, transport).listen(port, host, () => {
     console.log('OMI Code Tools · ' + origin + '\nPairing key (this session only)\n' + key + '\nCtrl+C to stop');
   });
 }

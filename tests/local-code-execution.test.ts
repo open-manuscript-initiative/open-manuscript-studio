@@ -1173,3 +1173,159 @@ test('LaTeX measurements require a current guest capability and only accept site
     [{ name: 'x.tex', from: 6, call: '\\result', value: 'OK' }]);
   await assert.rejects(() => measureLatex(pairing, 'pdflatex', files, assets, sites, signal));
 });
+
+test('workspace requests require the new capability and validate selected diagnostic locations', async t => {
+  const { connectTools, workspaceTools, diagnoseTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const signal = new AbortController().signal;
+  const files = [{ name: 'main.py', source: 'x = 1', language: 'python' as const },
+    { name: 'helper.py', source: 'bad(', language: 'python' as const }];
+  let enabled = false, calls = 0, wrongImage = false, wrongIndex = false;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const job = JSON.parse(String(init?.body));
+    if (job.action === 'probe') return Response.json({ version: 1, imageId: toolImage, servers: ['python'],
+      compilers: [], workspaceTools: enabled });
+    calls++;
+    assert.deepEqual(job.files, files.map(({ name, source }) => ({ name, source })));
+    if (job.action === 'diagnose') return Response.json({ imageId: toolImage, status: 'done',
+      reports: [{ index: wrongIndex ? 9 : 1, received: true, truncated: false,
+        diagnostics: [{ position: { line: 0, character: 3 }, message: 'Unexpected syntax' }] }] });
+    return Response.json({ imageId: wrongImage ? 'sha256:' + 'b'.repeat(64) : toolImage, status: 'done', output: '42' });
+  });
+  const old = { pairing: await connectTools('a'.repeat(64), signal), files, lsp: false };
+  await assert.rejects(() => workspaceTools(old, { action: 'terminal', command: 'echo 42', packages: false }, signal));
+  await assert.rejects(() => diagnoseTools(old, signal));
+  assert.equal(calls, 0);
+  enabled = true;
+  const tools = { ...old, pairing: await connectTools('a'.repeat(64), signal) };
+  assert.equal((await workspaceTools(tools, { action: 'terminal', command: 'echo 42', packages: false }, signal)).output, '42');
+  const rows = await diagnoseTools(tools, signal);
+  assert.deepEqual(rows[0]?.findings, [{ offset: 3, line: 1, message: 'Unexpected syntax' }]);
+  wrongIndex = true;
+  await assert.rejects(() => diagnoseTools(tools, signal), /Invalid diagnostics/);
+  wrongImage = true;
+  await assert.rejects(() => workspaceTools(tools, { action: 'packages' }, signal), /identity/);
+});
+
+test('remote workspace pairing requires explicit matching SSH transport and disables publication runtimes', async t => {
+  const { connectTools, workspaceTools, runTools } = await import('../src/components/code/runtime/toolchain.ts');
+  const signal = new AbortController().signal;
+  let transport: string | undefined = 'ssh-tunnel';
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const job = JSON.parse(String(init?.body));
+    if (job.action === 'probe') return Response.json({ version: 1, imageId: toolImage, servers: ['cpp'], compilers: ['cpp'],
+      latex: ['pdflatex'], workspaceTools: true, extensionTools: true, notebookTools: true, transport });
+    calls++;
+    assert.equal(job.action, 'extension');
+    return Response.json({ imageId: toolImage, status: 'done', output: '42' });
+  });
+  await assert.rejects(() => connectTools('a'.repeat(64), signal), /transport mismatch/);
+  const pairing = await connectTools('a'.repeat(64), signal, 'ssh-tunnel');
+  assert.equal(pairing.remote, true);
+  assert.deepEqual(pairing.compilers, []);
+  assert.equal(pairing.latex, undefined);
+  const tools = { pairing, files: [{ name: 'main.cpp', language: 'cpp' as const, source: 'int main(){}' }], lsp: false };
+  assert.equal((await runTools(tools, 'cpp', signal)).status, 'unavailable');
+  assert.equal(calls, 0);
+  assert.equal((await workspaceTools(tools, { action: 'extension', extension: 'demo', task: 'run' }, signal)).output, '42');
+  transport = undefined;
+  await assert.rejects(() => connectTools('a'.repeat(64), signal, 'ssh-tunnel'), /transport mismatch/);
+});
+
+import { testDocumentation, reviewLink, readDocumentation, documentationFile, releaseSnapshot } from '../src/components/code/documentation.ts';
+import type { SourceUnit } from '../src/editor/codeDocument.ts';
+
+test('documented code examples run in the real isolated guest against project modules and certify the same release snapshot', async () => {
+  const files: SourceUnit[] = [
+    { id: 'a', name: 'add.js', language: 'javascript', source: 'export function add(a, b) { return a + b; }' },
+    { id: 'b', name: 'README.md', language: 'markdown', source: '# Add\n```javascript omi-test\nimport { add } from "./add.js";\nconsole.log(add(20, 22));\n```\n```omi-output\n42\n```\n<!--\n```javascript omi-test\nthrow Error("hidden comment");\n```\n-->\n' },
+  ];
+  const manifest = reviewLink(files, readDocumentation(files), { doc: 'README.md', source: 'add.js', symbol: '["function","add"]' });
+  files.push({ id: 'c', name: documentationFile, language: 'json', source: JSON.stringify(manifest) });
+  const module = await load('quickjs');
+  const evidence = await testDocumentation(files, new AbortController().signal, project => {
+    assert.equal(project[0]!.language, 'javascript');
+    return execute({ language: 'javascript', source: project[0]!.source, project, module });
+  });
+  assert.deepEqual(evidence.rows.map(row => row.status), ['pass']);
+  assert.ok(releaseSnapshot(files, manifest, '1.2.3', evidence).some(entry => entry.name === 'omi-release.json'));
+});
+
+test('API member probes see generated names in real WASM guests without copying stdout, values or invoking JS getters', async () => {
+  const { memberProbe, observedMembers } = await import('../src/components/code/apiMembers.ts');
+  for(const [language,source,expected] of [
+    ['javascript','const Api = {}; Object.defineProperty(Api,"x"+2,{get(){throw Error("do not call")}});console.log("SECRET")','Api.x2:accessor'],
+    ['typescript','class Api { ["get"+42]() {return "SECRET"} }','Api.prototype.get42:function'],
+    ['python','class Api: pass\nsetattr(Api, "calc"+str(2), lambda: "SECRET")\nprint("SECRET")','Api.calc2:function'],
+    ['lua','local Api = {}; Api["add"..2] = function() return "SECRET" end; print("SECRET")','Api.add2:function'],
+  ] as const) {
+    const entry={language,source,name:'demo.'+language};
+    const probe=memberProbe(entry,source.indexOf('Api')+1);
+    const project=[{...entry,source:probe.source}];
+    const module=await load(language==='python'?'python':language==='lua'?'lua':'quickjs');
+    const outcome=await execute({language,source:probe.source,project,module});
+    assert.equal(outcome.status,'done',language+' '+outcome.output);
+    assert.deepEqual(observedMembers(probe,outcome),[expected]);
+    assert.throws(()=>observedMembers(probe,{status:'done',output:probe.marker+':bad:untrusted data\n'+probe.marker+':end'}));
+    assert.throws(()=>observedMembers(probe,{status:'failed',output:outcome.output}));
+    assert.throws(()=>observedMembers(probe,{status:'done',output:''}));
+    assert.equal(entry.source,source);
+  }
+  assert.throws(()=>memberProbe({language:'javascript',source:'obj.field',name:'test.js'},5));
+});
+
+test('API inspection keeps tools local, routes all language servers and separates execution, hover and observed imports', async t=>{
+  const { inspectApi }=await import('../src/components/code/apiInspection.ts');
+  const servers=Object.keys(JSON.parse(readFileSync('scripts/code-tools/servers.json','utf8')));
+  const {importLanguages}=await import('../scripts/code-tools/importNames.mjs');
+  const {packageLanguages}=await import('../scripts/code-tools/project-lsp/packages.mjs');
+  const pairing={key:'b'.repeat(64),imageId:toolImage,servers,compilers:[],importLanguages,observationServers:packageLanguages};
+  const calls:string[]=[];
+  const {signal}=new AbortController();
+  t.mock.method(globalThis,'fetch',async (url:string, init:RequestInit)=>{
+    assert.equal(url,'http://127.0.0.1:39761/v1');
+    const job=JSON.parse(String(init.body));
+    calls.push(job.action);
+    assert.ok(job.files.every(f=>Object.keys(f).sort().join(',')==='name,source'));
+    const base={status:'done',imageId:toolImage};
+    if(job.action==='observe') return Response.json({...base,name:'value',position:0,types:[{name:'Number',count:2}],truncated:false});
+    if(job.action==='imports') return Response.json({...base,samples:[{site:0,value:'./lib',count:1}],truncated:false});
+    return Response.json({...base,hover:'value: int',definitions:[{index:1,position:{line:0,character:2}},{index:9,position:{line:0,character:0}}]});
+  });
+  const units=(language:string)=>['main.js','lib.js'].map(name=>({name,id:'private',language,source:'value = import(path)'}));
+  for (const language of servers) {
+    const rows=await inspectApi(units(language),'server',[0],signal,pairing);
+    assert.match(rows.join('\n'),/LSP → lib.js:1:3/);
+    assert.match(rows.join('\n'),/value: int/);
+    assert.doesNotMatch(rows.join('\n'),/private|bbbbbbbb/);
+  }
+  assert.equal(servers.length,20);
+  assert.deepEqual(calls,servers.map(()=>'inspect'));
+  for(const lang of packageLanguages) assert.match((await inspectApi(units(lang),'types',[1],signal,pairing)).join(' '),/observed value → Number × 2/);
+  assert.match((await inspectApi(units('javascript'),'imports',[1],signal,pairing)).join(' '),/observed import · .\/lib × 1 → lib.js/);
+  const old=calls.length;
+  await assert.rejects(inspectApi(units('python'),'server',[0],signal,{...pairing,remote:true}));
+  await assert.rejects(inspectApi(units('python'),'types',[0],signal,pairing));
+  await assert.rejects(inspectApi(units('javascript'),'imports',[0],AbortSignal.abort(),pairing));
+  await assert.rejects(inspectApi(units('typescript'),'server',Array(65).fill(0),signal,pairing));
+  assert.equal(calls.length,old);
+});
+
+test('API member inspection rejects language keywords before execution and previews the same name as the probe', async () => {
+  const { memberTarget, memberProbe } = await import('../src/components/code/apiMembers.ts');
+  for (const [language, source] of [
+    ['javascript', 'const Api = {};'],
+    ['typescript', 'class Api {}'],
+    ['python', 'class Api: pass'],
+    ['lua', 'local Api = {}'],
+  ] as const) {
+    const entry = { language, source, name: 'main' };
+    assert.equal(memberTarget(entry, 0), undefined);
+    assert.throws(() => memberProbe(entry, 0), /Select a module-level name/);
+    const offset = source.indexOf('Api') + 1;
+    assert.equal(memberTarget(entry, offset), 'Api');
+    assert.equal(memberProbe(entry, offset).name, memberTarget(entry, offset));
+    assert.equal(memberTarget({ ...entry, source: 'obj.field' }, 5), undefined);
+    assert.equal(memberTarget({ ...entry, source: 'x'.repeat(97) }, 50), undefined);
+  }
+});

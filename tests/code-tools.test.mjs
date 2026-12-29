@@ -39,7 +39,8 @@ test('loopback requires the exact origin, path, key and a supported operation', 
   assert.deepEqual(await (await post()).json(), { version: 1 });
   assert.equal((await post({}, 'references')).status, 200);
   assert.equal((await post({}, 'rename')).status, 200);
-  assert.deepEqual(jobs, [{ action: 'probe' }, { action: 'references' }, { action: 'rename' }]);
+  assert.equal((await post({}, 'terminal')).status, 200);
+  assert.deepEqual(jobs, [{ action: 'probe' }, { action: 'references' }, { action: 'rename' }, { action: 'terminal' }]);
 });
 
 test('local Docker job accepts source on stdin only and removes its own container on stop', async t => {
@@ -333,4 +334,122 @@ test('only the LaTeX action has the expanded response budget', async () => {
   assert.equal((await job('run',512*1024)).status,'overflow');
   assert.equal((await job('latex',512*1024)).status,'done');
   assert.equal((await job('latex',9*1024*1024)).status,'overflow');
+});
+
+test('workspace tasks have bounded explicit commands and unique IDs', async () => {
+  const { readTasks, validCommand } = await import('../scripts/code-tools/workspace-plan.mjs');
+  const source = JSON.stringify({ version: 1, tasks: [{ id: 'build', commands: ['printf 42'], packages: true }] });
+  assert.deepEqual(readTasks(source), [{ id: 'build', commands: ['printf 42'], packages: true }]);
+  assert.throws(() => readTasks(JSON.stringify({ version: 1, tasks: [{ id: 'bad', commands: [''] }] })));
+  assert.throws(() => readTasks(JSON.stringify({ version: 1, tasks: [{ id: 'x', commands: ['x'] }, { id: 'x', commands: ['y'] }] })));
+  assert.equal(validCommand('x\x00'), false);
+  assert.equal(validCommand('x'.repeat(2049)), false);
+});
+
+const vendored = [
+  { name: 'main.cjs', source: "console.log(require('calc').value)" },
+  { name: 'package.json', source: '{"dependencies":{"calc":"1.0.0"}}' },
+  { name: 'vendor/npm/calc/1.0.0/package.json', source: '{"name":"calc","version":"1.0.0","main":"index.cjs","dependencies":{"base":"2.0.0"},"scripts":{"install":"exit 99"}}' },
+  { name: 'vendor/npm/calc/1.0.0/index.cjs', source: "exports.value = require('base').value + 1;" },
+  { name: 'vendor/npm/base/2.0.0/package.json', source: '{"name":"base","version":"2.0.0","main":"index.cjs"}' },
+  { name: 'vendor/npm/base/2.0.0/index.cjs', source: 'exports.value = 41;' },
+];
+
+test('offline npm planner resolves exact transitive source dependencies without lifecycle scripts', async () => {
+  const { packagePlan } = await import('../scripts/code-tools/workspace-plan.mjs');
+  assert.deepEqual(packagePlan(vendored).pins, [{ name: 'calc', version: '1.0.0' }, { name: 'base', version: '2.0.0' }]);
+  assert.equal(packagePlan(vendored).copies.length, 4);
+  assert.throws(() => packagePlan(vendored.slice(0, -2)), /Missing/);
+  assert.throws(() => packagePlan([...vendored.filter(f => f.name !== 'package.json'),
+    { name: 'package.json', source: '{"dependencies":{"calc":"^1.0.0"}}' }]), /Exact/);
+  assert.throws(() => packagePlan([...vendored, { name: 'node_modules/calc/index.cjs', source: '' }]), /vendor/);
+  assert.throws(() => packagePlan([...vendored, { name: 'vendor/npm/calc/1.0.0/addon.node', source: '' }]), /Unsupported/);
+});
+
+test('workspace guest stages packages and executes task steps in one temporary project', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omi-workspace-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = [...vendored, { name: 'omi.tasks.json', source: JSON.stringify({ version: 1, tasks: [
+    { id: 'build', packages: true, commands: ['node main.cjs > answer.txt', 'cat answer.txt'] },
+  ] }) }];
+  const result = await guest({ action: 'task', task: 'build', files }, root);
+  assert.equal(result.status, 'done', result.output);
+  assert.match(result.output, /42/);
+  assert.equal(readFileSync(join(root, 'answer.txt'), 'utf8'), '42\n');
+  assert.equal(readFileSync(join(root, 'node_modules/base/index.cjs'), 'utf8'), 'exports.value = 41;');
+});
+
+test('workspace tasks stop on failed step and package inspection never executes code', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omi-workspace-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { workspace } = await import('../scripts/code-tools/workspace.mjs');
+  const calls = [];
+  const command = async (...args) => { calls.push(args); return { status: 'failed', output: 'failure' }; };
+  assert.equal((await workspace({ action: 'packages', files: vendored }, root, command)).status, 'done');
+  assert.equal(calls.length, 0);
+  const files = [{ name: 'omi.tasks.json', source: JSON.stringify({ version: 1, tasks: [{ id: 'x', commands: ['false', 'echo no'] }] }) }];
+  assert.equal((await workspace({ action: 'task', task: 'x', files }, root, command)).status, 'failed');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 2), ['bash', ['--noprofile', '--norc', '-ec', 'false']]);
+});
+
+test('DAP Python fixture collects a real breakpoint and step when debugpy is available', { skip: process.env.OMI_DAP_TEST !== '1' }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omi-dap-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = [{ name: 'main.py', source: 'x = 41\nx += 1\nprint(x)\n' }];
+  const result = await guest({ action: 'debug', language: 'python', files, line: 2, steps: 1 }, root);
+  assert.equal(result.status, 'done', result.output);
+  const snapshots = JSON.parse(result.output);
+  assert.equal(snapshots[0].frames[0].line, 2);
+  assert.ok(snapshots[0].locals.some(v => v.name === 'x' && v.value === '41'));
+  assert.ok(snapshots[1].locals.some(v => v.name === 'x' && v.value === '42'));
+});
+
+test('declarative SDK executes explicitly selected namespaced tasks only', async t => {
+  const { readExtensions } = await import('../scripts/code-tools/workspace-plan.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'omi-extension-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = [{ name: 'extensions/demo/omi.extension.json', source: JSON.stringify({
+    apiVersion: 1, id: 'demo', title: 'Demo tasks', version: '1.0.0', tasks: [{ id: 'answer', commands: ['printf 42'] }],
+  }) }];
+  assert.equal(readExtensions(files)[0].tasks[0].id, 'answer');
+  assert.throws(() => readExtensions([{ ...files[0], source: files[0].source.replace('"apiVersion":1', '"apiVersion":1,"activate":"true"') }]));
+  assert.throws(() => readExtensions([{ ...files[0], name: 'extensions/other/omi.extension.json' }]));
+  const result = await guest({ action: 'extension', extension: 'demo', task: 'answer', files }, root);
+  assert.equal(result.status, 'done', result.output);
+  assert.match(result.output, /42/);
+});
+
+test('SSH tunnel broker declares preview-only transport and rejects direct publication runs', async t => {
+  const origin = 'https://studio.example';
+  const key = 'b'.repeat(64);
+  const calls = [];
+  const server = broker(origin, key, async body => {
+    calls.push(JSON.parse(body));
+    return { version: 1 };
+  }, 'ssh-tunnel');
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/v1';
+  const post = action => fetch(url, { method: 'POST', headers: { origin, authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+    body: JSON.stringify({ action }) });
+  assert.deepEqual(await (await post('probe')).json(), { version: 1, transport: 'ssh-tunnel' });
+  assert.equal((await post('run')).status, 400);
+  assert.equal((await post('latex')).status, 400);
+  assert.equal((await post('task')).status, 200);
+  assert.deepEqual(calls, [{ action: 'probe' }, { action: 'task' }]);
+});
+
+test('real Jupyter kernel preserves cell state and never executes stored markdown or output', { skip: process.env.OMI_JUPYTER_TEST !== '1' }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omi-kernel-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = [{ name: 'main.ipynb', source: JSON.stringify({ nbformat: 4, metadata: { kernelspec: { language: 'python' } },
+    cells: [{ cell_type: 'code', source: 'n=41', outputs: [{ text: 'not executed' }] },
+      { cell_type: 'markdown', source: 'raise Exception("never")' },
+      { cell_type: 'code', source: 'print(n+1)' }] }) }];
+  const result = await guest({ action: 'notebook', files }, root);
+  assert.equal(result.status, 'done', result.output);
+  assert.match(result.output, /--- Cell 3 ---\s+42/);
+  assert.doesNotMatch(result.output, /never|not executed/);
 });

@@ -3492,3 +3492,46 @@ test('LaTeX source opens from a bibliography tab and syncs edits without applyin
   await code.locator('.cm-content').press('Control+z');
   await expect(code.locator('.cm-content')).toContainText('First title');
 });
+
+test('isolated workspace executes only explicit commands and refreshes diagnostics with opt-in', async ({ page }) => {
+  const jobs: { action: string; files?: { source: string }[]; command?: string }[] = [];
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const req = route.request();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type',
+      'access-control-allow-methods': 'POST', 'access-control-allow-private-network': 'true' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    const job = req.postDataJSON();
+    jobs.push(job);
+    if (job.action === 'probe') return route.fulfill({ headers, json: {
+      imageId: localToolImage, version: 1, servers: ['cpp'], compilers: ['cpp'], workspaceTools: true,
+    } });
+    if (job.action === 'diagnose') return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done',
+      reports: [{ index: 0, received: true, truncated: false, diagnostics: [] }] } });
+    expect(job.action).toBe('terminal');
+    return route.fulfill({ headers, json: { imageId: localToolImage, status: 'done', output: '42' } });
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const { dialog, language, replace } = controls(page);
+  await language.selectOption('cpp');
+  await replace('int main(){}');
+  await dialog.getByRole('button', { name: 'Set up local run' }).click();
+  await dialog.getByLabel('Pairing key').fill('b'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  const local = dialog.locator('.code-local');
+  await local.getByText('Isolated workspace', { exact: true }).click();
+  await local.getByLabel('Shell command').fill('echo 42');
+  expect(jobs.map(job => job.action)).toEqual(['probe']);
+  await local.getByRole('button', { name: 'Execute command' }).click();
+  await expect(local).toContainText('42');
+  expect(jobs[1]?.command).toBe('echo 42');
+  await local.getByLabel('Refresh project diagnostics on edits').check();
+  await expect(local).toContainText('Reported files: 1/1');
+  await replace('int main(){return 0;}');
+  await expect.poll(() => jobs.filter(job => job.action === 'diagnose').at(-1)?.files?.[0]?.source)
+    .toBe('int main(){return 0;}');
+  await local.getByLabel('Refresh project diagnostics on edits').uncheck();
+  const count = jobs.length;
+  await replace('int main(){return 1;}');
+  await page.waitForTimeout(1400);
+  expect(jobs.length).toBe(count);
+});

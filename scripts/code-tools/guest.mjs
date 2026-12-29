@@ -3,6 +3,7 @@ import { privateLatexSource } from './privateArchive.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runners, prepareGo } from './runners.mjs';
 import { packageLanguages } from './project-lsp/packages.mjs';
 import { analyze, combine, installed } from './project-lsp/compiler.mjs';
@@ -11,6 +12,8 @@ import { renameLanguages } from './project-lsp/rename.mjs';
 import { importLanguages } from './importNames.mjs';
 import { compileLatex, engines } from './latex.mjs';
 import { inspect } from './lsp.mjs';
+import { workspace } from './workspace.mjs';
+import { debugPython } from './dap.mjs';
 
 const servers = JSON.parse(readFileSync(new URL('servers.json', import.meta.url), 'utf8'));
 const compilers = ['c', 'cpp', 'rust', 'julia', ...Object.keys(runners)];
@@ -55,7 +58,7 @@ export async function guest(job, root) {
   if (job.action === 'probe') return {
     version: 1, latex: engines, latexMeasurements: true, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
-    typePackages: true, references: true, importLanguages,
+    typePackages: true, references: true, importLanguages, workspaceTools: true, extensionTools: true, notebookTools: true,
     renameServers: renameLanguages.filter(id => Object.hasOwn(servers, id) &&
       (!['java', 'csharp'].includes(id) || installed().includes(id))),
     observationServers: packageLanguages.filter(id => servers[id] === 'project'),
@@ -71,15 +74,22 @@ export async function guest(job, root) {
 async function processJob(job, root) {
   validate(job);
   const { files, language } = job;
-  const isLookup = ['inspect', 'complete', 'references', 'rename'].includes(job.action) && Object.hasOwn(servers, language);
+  const isLookup = ['inspect', 'complete', 'references', 'rename', 'diagnose'].includes(job.action) && Object.hasOwn(servers, language);
   const semantic = isLookup && servers[language] === 'project' && installed().includes(language) &&
     (language !== 'python' || /\.pyw?$/i.test(files[0].name));
   const paths = files.map(file => join(root, file.name));
   for (const [i, path] of paths.entries()) {
-    if (semantic && language === 'python' && i && !/\.pyw?$/i.test(files[i].name)) continue;
+    if (semantic && job.action !== 'diagnose' && language === 'python' && i && !/\.pyw?$/i.test(files[i].name)) continue;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, files[i].source, { flag: 'wx' });
   }
+  if (['packages', 'terminal', 'task', 'extension'].includes(job.action)) return workspace(job, root, command);
+  if (job.action === 'notebook') {
+    if (!files[0].name.endsWith('.ipynb')) throw Error('Select a notebook');
+    return command('python3', [fileURLToPath(new URL('./notebook.py', import.meta.url)), paths[0]], root);
+  }
+  if (job.action === 'debug') return debugPython(job, root);
+  if (job.action === 'diagnose' && isLookup) return inspect(servers[language], root, job);
   if (job.action === 'latex') return compileLatex(job, root);
   const entry = paths[0];
   if (language === 'go') prepareGo(root, files);

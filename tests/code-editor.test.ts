@@ -3818,3 +3818,434 @@ test('LaTeX sync retains existing note IDs when prose changes, refuses silently 
   invalid.content[2].attrs.omiLatexMap = invalid.content[2].attrs.omiLatexMap.replace('Author', 'Changed');
   assert.throws(() => originalFiles(projectLatex(texSchema.nodeFromJSON(invalid), notes), 2));
 });
+
+test('large project paging keeps stable file order and includes filtered final pages', async () => {
+  const { projectPage } = await import('../src/components/code/projectPage.ts');
+  const files = Array.from({ length: 1500 }, (_, i) => ({ name: 'section-' + (i % 3) + '/file-' + i + '.py' }));
+  assert.equal(projectPage(files, '', 0).items.length, 80);
+  const result = projectPage(files, 'section-2 .py', 99);
+  assert.equal(result.total, 500);
+  assert.equal(result.pages, 7);
+  assert.equal(result.items.length, 20);
+  assert.equal(result.items.at(-1)?.name, 'section-2/file-1499.py');
+  assert.equal(projectPage(files, 'absent', 4).items.length, 0);
+});
+
+test('Jupyter exchange keeps code, Markdown and raw cells while dropping stored output and arbitrary metadata', async () => {
+  const { readNotebook, notebookToPython, pythonToNotebook } = await import('../src/components/code/notebook.ts');
+  const cells = [{ cell_type: 'code', source: ['x = 41\n', 'x += 1'], outputs: [{ data: { 'text/html': '<script>bad()</script>' } }] },
+    { cell_type: 'markdown', source: '# heading\n\nText' },
+    { cell_type: 'raw', source: 'raw text\n' },
+    { cell_type: 'code', source: 'print(x)\n' }];
+  const raw = JSON.stringify({ nbformat: 4, metadata: { kernelspec: { language: 'python', name: 'foreign' } }, cells });
+  const clean = readNotebook(raw);
+  const python = notebookToPython(clean);
+  assert.match(python, /# %% \[markdown\]\n# # heading/);
+  assert.doesNotMatch(python, /script|bad\(\)/);
+  assert.deepEqual(readNotebook(pythonToNotebook(python)), clean);
+  assert.throws(() => readNotebook(raw.replace('"python"', '"julia"')));
+  assert.throws(() => notebookToPython([{ cell_type: 'code', source: '# %%\nprint(1)' }]));
+});
+
+test('GitHub historical file lookup traverses immutable trees and rejects symlinks', async t => {
+  const { github } = await import('../src/integrations/github/client.ts');
+  const sha = (c: string) => c.repeat(40);
+  const repo = { name: 'owner/repo', id: 1, branch: 'main', branches: ['main'], private: false };
+  const file = { name: 'main.py', sha: sha('a'), size: 2, executable: false };
+  const listing = { repo, branch: 'main', folder: 'src', head: sha('b'), refId: 'ref', files: [file], folders: [], blocked: [], newFolder: false };
+  let mode = '100644';
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(init.method, 'GET');
+    urls.push(url);
+    if (url.endsWith('/commits/' + sha('c'))) return Response.json({ sha: sha('c'), tree: { sha: sha('d') } });
+    if (url.endsWith('/trees/' + sha('d'))) return Response.json({ sha: sha('d'), truncated: false, tree: [{ path: 'src', type: 'tree', mode: '040000', sha: sha('e') }] });
+    if (url.endsWith('/trees/' + sha('e'))) return Response.json({ sha: sha('e'), truncated: false, tree: [{ path: 'main.py', type: 'blob', mode, sha: sha('f'), size: 2 }] });
+    if (url.endsWith('/blobs/' + sha('f'))) return Response.json({ sha: sha('f'), encoding: 'base64', size: 2, content: btoa('42') });
+    throw Error('Unexpected request');
+  });
+  const api = github('', new AbortController().signal);
+  assert.equal(new TextDecoder().decode(await api.readRevision(listing, file, sha('c'))), '42');
+  assert.equal(urls.length, 4);
+  mode = '120000';
+  await assert.rejects(() => api.readRevision(listing, file, sha('c')));
+  assert.equal(urls.length, 7);
+});
+
+import { apiDocumentation, apiFile, documentationFile, evidenceFile, linkStatus, readDocumentation, releaseSnapshot, releaseZip, reviewLink, sourceOffset, testDocumentation, testSnapshot } from '../src/components/code/documentation.ts';
+const docUnit = (name: string, language: SourceUnit['language'], source: string): SourceUnit => ({ id: name, name, language, source });
+const docFixture = () => [
+  docUnit('README.md', 'markdown', '# Add\n```javascript omi-test\nconsole.log(2 + 3)\n```\n```omi-output\n5\n```\n'),
+  docUnit('add.ts', 'typescript', 'export function add(a: number, b: number) { return a + b; }'),
+  docUnit('test.js', 'javascript', 'console.log(5)'),
+  docUnit('unit.test.json', 'json', '[{"name":"add","entry":"test.js","expected":"5"}]'),
+];
+const docManifest = (files: SourceUnit[]) => reviewLink(files, readDocumentation(files), { doc: 'README.md', source: 'add.ts', symbol: JSON.stringify(['function','add']) });
+
+test('versioned documentation links track declaration and both reviewed texts, not offsets', () => {
+  const files = docFixture();
+  const manifest = docManifest(files);
+  const link = manifest.links[0]!;
+  assert.equal(linkStatus(files, link), 'current');
+  assert.equal(sourceOffset(files[1]!, link.symbol), files[1]!.source.indexOf('add'));
+  const saved = [...files, docUnit(documentationFile, 'json', JSON.stringify(manifest))];
+  assert.deepEqual(readDocumentation(saved), manifest);
+  assert.equal(linkStatus([{ ...files[0]!, source: '# updated' }, ...files.slice(1)], link), 'changed');
+  assert.equal(linkStatus([files[0]!, { ...files[1]!, source: 'export function different() {}' }, ...files.slice(2)], link), 'ambiguous');
+  assert.equal(linkStatus([files[0]!, ...files.slice(2)], link), 'missing');
+  assert.equal(linkStatus([...files, { ...files[1]!, name: 'ADD.ts' }], link), 'missing');
+  assert.throws(() => readDocumentation([...saved, docUnit('OMI.documentation.json', 'json', '{}')]));
+  assert.throws(() => reviewLink(files, manifest, { doc:'README.md', source:'add.ts', symbol:'invented' }));
+});
+
+test('API declaration index is deterministic, syntax-based and fails on partial files', () => {
+  const files = docFixture();
+  const api = apiDocumentation(files);
+  assert.match(api, /add \(line 1\)/);
+  assert.match(api, /SHA-256: [a-f0-9]{64}/);
+  assert.equal(api, apiDocumentation([...files].reverse()));
+  assert.notEqual(api, apiDocumentation(files.map(f => f.name === 'add.ts' ? { ...f, source: f.source + '\nexport class More {}' } : f)));
+  assert.throws(() => apiDocumentation([docUnit('bad.ts', 'typescript', 'function broken(')]));
+  assert.doesNotMatch(apiDocumentation([docUnit('comment.ts','typescript','// function ghost() {}\nconst word = "class Ghost {}";')]), /ghost \(line/);
+});
+
+test('only marked documentation examples execute and expected output is compared', async () => {
+  const files = docFixture();
+  files[0]!.source += '\n````markdown\n```javascript omi-test\nthrow Error("not executed")\n```\n````\n```js\nthrow Error("not executed")\n```\n';
+  const executions: string[] = [];
+  const evidence = await testDocumentation(files, new AbortController().signal, async project => {
+    executions.push(project[0]!.source);
+    return { status: 'done', output: '5\n' };
+  });
+  assert.equal(executions.length, 2);
+  assert.ok(executions.every(source => !source.includes('not executed')));
+  assert.deepEqual(evidence.rows.map(row => row.status), ['pass', 'pass']);
+  assert.equal(evidence.digest, testSnapshot(files).digest);
+  const fail = await testDocumentation(files, new AbortController().signal, async () => ({ status: 'done', output: 'bad' }));
+  assert.deepEqual(fail.rows.map(row => row.status), ['mismatch', 'mismatch']);
+  await assert.rejects(testDocumentation([docUnit('bad.md','markdown','```python omi-test\nprint(1)\n```')], new AbortController().signal, async () => {
+    throw Error('Must not execute');
+  }), /Missing example expected output/);
+  const cancel = new AbortController();
+  cancel.abort();
+  await assert.rejects(testDocumentation(files,cancel.signal,async () => { throw Error('Must not execute'); }), { name: 'AbortError' });
+});
+
+test('coordinated release requires exact reviewed docs and current successful tests and contains matching bytes', async () => {
+  const files = docFixture();
+  const manifest = docManifest(files);
+  files.push(docUnit(documentationFile, 'json', JSON.stringify(manifest)), docUnit(apiFile, 'markdown', apiDocumentation(files)));
+  const evidence = await testDocumentation(files,new AbortController().signal,async () => ({ status:'done',output:'5' }));
+  const entries = releaseSnapshot(files, manifest, '1.2.3', evidence);
+  const decoder = new TextDecoder();
+  const descriptor = JSON.parse(decoder.decode(entries.find(e => e.name === 'omi-release.json')!.bytes));
+  assert.equal(descriptor.version, '1.2.3');
+  assert.equal(descriptor.snapshot, evidence.digest);
+  assert.ok(entries.some(e => e.name === evidenceFile));
+  assert.ok(entries.some(e => e.name === 'README.md'));
+  assert.ok(entries.some(e => e.name === 'add.ts'));
+  assert.equal(new DataView(releaseZip(entries).buffer).getUint32(0,true),0x04034b50);
+  assert.throws(() => releaseSnapshot(files,manifest,'../invalid',evidence));
+  assert.throws(() => releaseSnapshot(files.map(f => f.name === 'test.js' ? {...f,source:'console.log(7)'} : f),manifest,'1.2.3',evidence));
+  assert.throws(() => releaseSnapshot(files.map(f => f.name === apiFile ? {...f,source:'old'} : f),manifest,'1.2.3',evidence));
+  assert.throws(() => releaseSnapshot(files,manifest,'1.2.3',{...evidence,rows:[]}));
+  assert.throws(() => releaseSnapshot(files,manifest,'1.2.3',{...evidence,rows:evidence.rows.map(r => ({...r,status:'failed'}))}));
+  assert.throws(() => testSnapshot([...files,docUnit('private.omi.tex','latex','private')]));
+});
+
+import { nativeParagraphs, nativeDocumentationFile } from '../src/components/code/nativeDocumentation.ts';
+import { analyzeApi } from '../src/components/code/apiSymbols.ts';
+import { createHash } from 'node:crypto';
+
+test('native manuscript links survive movement, invalidate rich content edits, and bind release evidence', async () => {
+  const richSchema = new Schema({ nodes: {
+    doc:{content:'block+'}, paragraph:{group:'block',content:'inline*',attrs:{omiBlockId:{default:null}}},
+    text:{group:'inline'},
+  }, marks:{ strong:{} } });
+  const first = richSchema.node('paragraph',{omiBlockId:'p1'},richSchema.text('Algorithm notes'));
+  const other = richSchema.node('paragraph',{omiBlockId:'p2'},richSchema.text('Unrelated'));
+  const native = nativeParagraphs(richSchema.node('doc',null,[first,other]));
+  const files = docFixture();
+  const manifest = reviewLink(files,readDocumentation(files),{kind:'paragraph',doc:'p1',source:'add.ts',symbol:'["function","add"]'},native);
+  files.push(docUnit(documentationFile,'json',JSON.stringify(manifest)));
+  assert.deepEqual(readDocumentation(files),manifest);
+  assert.equal(linkStatus(files,manifest.links[0]!,native),'current');
+  const reordered = nativeParagraphs(richSchema.node('doc',null,[other,first]));
+  assert.equal(linkStatus(files,manifest.links[0]!,reordered),'current');
+  assert.equal(testSnapshot(files,native).digest,testSnapshot(files,reordered).digest);
+  const formatted = richSchema.node('paragraph',{omiBlockId:'p1'},richSchema.text('Algorithm notes',[richSchema.mark('strong')]));
+  const changed = nativeParagraphs(richSchema.node('doc',null,[formatted,other]));
+  assert.equal(linkStatus(files,manifest.links[0]!,changed),'changed');
+  assert.notEqual(testSnapshot(files,native).digest,testSnapshot(files,changed).digest);
+  const duplicate = nativeParagraphs(richSchema.node('doc',null,[first,first]));
+  assert.equal(linkStatus(files,manifest.links[0]!,duplicate),'missing');
+  assert.throws(()=>testSnapshot(files,duplicate));
+  const evidence = await testDocumentation(files,new AbortController().signal,async()=>({status:'done',output:'5'}),native);
+  const entries = releaseSnapshot(files,manifest,'2.1.0',evidence,native);
+  const bundle = JSON.parse(new TextDecoder().decode(entries.find(e=>e.name===nativeDocumentationFile)!.bytes));
+  assert.deepEqual(bundle.paragraphs.map((p:{id:string})=>p.id),['p1']);
+  assert.equal(bundle.paragraphs[0].text,'Algorithm notes');
+  assert.equal(bundle.paragraphs[0].sha256,native[0]!.digest);
+  assert.throws(()=>releaseSnapshot(files,manifest,'2.1.0',evidence,changed));
+});
+
+test('API documentation covers every declared Studio editor mode and classifies lexical coverage', () => {
+  const fixtures: Record<string,[string,string]> = {
+    python:['def add(x: int) -> int:\n    """Add docs."""\n    return x','add'],
+    javascript:['/** Add docs */\nexport function add(x) { return x; }','add'],
+    typescript:['export interface Shape { size: number; }\nexport function add(x:number):number {return x;}','add'],
+    jsx:['export function Add(){return <div/>}','Add'],tsx:['export function Add(): JSX.Element{return <div/>}','Add'],
+    c:['int add(int x) {return x;}','add'],cpp:['struct Foo {int get() {return 1;}};','Foo.get'],
+    java:['public class Foo { public int add(int x) {return x;} }','Foo.add'],go:['package foo\nfunc Add(x int) int {return x}','Add'],
+    rust:['pub fn add(x:i32)->i32 {x}','add'],php:['<?php function add(int $x):int{return $x;}','add'],
+    csharp:['public class Foo { public int Add(int x) { return x; } }','Add'],
+    r:['add <- function(x) x+1','add'],julia:['function add(x)\n x+1\nend','add'],lua:['function add(x) return x end','add'],
+    ruby:['def add(x)\n x\nend','add'],shell:['add() { echo hi; }','add'],powershell:['function Add { param($x) };','Add'],
+    sql:['CREATE TABLE sample (id int);','sample'],latex:['\\newcommand{\\test}[1]{#1}','\\test'],css:['.foo { color: red; }','.foo'],
+    html:['<div id="foo"></div>','div'],xml:['<root><item/></root>','root.item'],json:['{"name":"foo"}','"name"'],yaml:['name: foo','name'],
+    markdown:['# heading','# heading'],text:['plain',''],
+  };
+  assert.deepEqual(Object.keys(fixtures).sort(),[...codeLanguages].sort());
+  const files = codeLanguages.map(language=>{
+    const [source,name] = fixtures[language]!;
+    const file = docUnit('example.'+languages[language][0],language,source);
+    const result = analyzeApi(file);
+    assert.equal(result.partial,false,language);
+    if(name) assert.ok(result.entries.some(entry=>entry.name===name),language);
+    else assert.equal(result.entries.length,0);
+    return file;
+  });
+  assert.equal(analyzeApi(files.find(f=>f.language==='r')!).coverage,'lexical');
+  assert.equal(analyzeApi(files.find(f=>f.language==='python')!).entries[0]?.documentation,'Add docs.');
+  const js = analyzeApi(files.find(f=>f.language==='javascript')!).entries[0]!;
+  assert.match(js.signature,/export function add/);
+  assert.equal(js.documentation,'Add docs');
+  assert.equal(js.parameters,'(x)');
+  const ts=analyzeApi(files.find(f=>f.language==='typescript')!).entries.find(e=>e.name==='add')!;
+  assert.equal(ts.parameters,'(x:number)'); assert.equal(ts.result,'number');
+  assert.ok(!analyzeApi(docUnit('demo.rb','ruby','# def ghost()\ntext = "def ghost()"\ndef real(x)\n x\nend')).entries.some(e=>e.name==='ghost'));
+  const api = apiDocumentation(files);
+  for(const file of files.filter(f=>!['text','markdown'].includes(f.language))) assert.ok(api.includes(file.name),file.language);
+  assert.match(api,/Coverage: lexical/);
+  const overloaded=docUnit('overloads.ts','typescript','export function pick(x:string):string;\nexport function pick(x:number):number;');
+  const declarations=analyzeApi(overloaded).entries;
+  assert.equal(declarations.length,2);
+  assert.notEqual(declarations[0]!.key,declarations[1]!.key);
+  assert.equal(sourceOffset(overloaded,declarations[0]!.key),declarations[0]!.offset);
+});
+
+test('remote coordinated release verifies an exact orphan tree, requires a new tag and explicit publication', async t => {
+  const files=docFixture(), manifest=docManifest(files);
+  files.push(docUnit(documentationFile,'json',JSON.stringify(manifest)));
+  const evidence=await testDocumentation(files,new AbortController().signal,async()=>({status:'done',output:'5'}));
+  const entries=releaseSnapshot(files,manifest,'2.1.0',evidence);
+  const repo={...ghRepo,private:false}, tree='a'.repeat(40), commit='b'.repeat(40);
+  const calls:string[]=[];let tag:string|undefined, published=false, corrupt=false;
+  let remoteDraft: Record<string,unknown> | undefined;
+  const response=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
+  const blobHash=(bytes:Uint8Array)=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+  t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{
+    assert.ok(url.startsWith('https://api.github.com/'));
+    assert.equal(init.redirect,'error');
+    const path=new URL(url).pathname.replace('/repos/'+repo.name,'');
+    const method=String(init.method);
+    calls.push(method+' '+path);
+    const data=init.body?JSON.parse(String(init.body)):undefined;
+    if(path==='') return response({id:repo.id,private:repo.private,full_name:repo.name});
+    if(path==='/git/ref/tags/omi-v2.1.0') return tag?response({ref:'refs/tags/omi-v2.1.0',object:{type:'commit',sha:tag}}):response({},404);
+    if(path==='/git/trees' && method==='POST'){
+      assert.ok(!('base_tree' in data)); assert.deepEqual(data.tree.map((row:{path:string})=>row.path),entries.map(e=>e.name));return response({sha:tree});
+    }
+    if(path==='/git/trees/'+tree)return response({sha:tree,truncated:false,tree:entries.map((e,i)=>({path:e.name,mode:'100644',type:'blob',sha:corrupt&&i===0?'c'.repeat(40):blobHash(e.bytes)}))});
+    if(path==='/git/commits'){assert.deepEqual(data.parents,[]);return response({sha:commit,tree:{sha:tree},parents:[]});}
+    if(path==='/releases' && method==='POST'){assert.equal(data.draft,true);assert.equal(data.target_commitish,commit);remoteDraft={...data,id:7,assets:[]};return response(remoteDraft);}
+    if(path==='/releases/7' && method==='GET')return response(remoteDraft);
+    if(path==='/git/refs'){assert.equal(data.ref,'refs/tags/omi-v2.1.0');assert.equal(data.sha,commit);tag=commit;return response({ref:data.ref,object:{type:'commit',sha:commit}});}
+    if(path==='/releases/7'&&method==='PATCH'){assert.equal(tag,commit);assert.equal(data.draft,false);published=true;return response({id:7,draft:false,tag_name:'omi-v2.1.0'});}
+    assert.fail(path);
+  });
+  const api=github('example_12345',new AbortController().signal);
+  corrupt=true;
+  await assert.rejects(api.prepareCoordinatedRelease(repo,'2.1.0',entries,()=>{}),{code:'unknown'});
+  assert.ok(!calls.includes('POST /git/commits'));
+  corrupt=false;
+  const draft=await api.prepareCoordinatedRelease(repo,'2.1.0',entries,()=>{});
+  assert.equal(draft.commit,commit);
+  assert.equal(tag,undefined);assert.equal(published,false);
+  await assert.rejects(api.publishCoordinatedRelease(draft,()=>{throw new GitHubError('stale');}),{code:'stale'});
+  assert.equal(tag,undefined);
+  tag='e'.repeat(40);
+  await assert.rejects(api.publishCoordinatedRelease(draft,()=>{}),{code:'changed'});
+  tag=undefined;
+  const url=await api.publishCoordinatedRelease(draft,()=>{});
+  assert.equal(url,'https://github.com/'+repo.name+'/releases/tag/omi-v2.1.0');
+  assert.ok(published);
+  assert.ok(calls.every(call=>!call.includes('/heads/')));
+});
+
+test('remote release rejects tampered content and public native paragraph export before any request', async t => {
+  const files=docFixture(), native=nativeParagraphs(schema.node('doc',null,[schema.node('paragraph',{omiBlockId:'private-p'},schema.text('Private paragraph'))]));
+  const manifest=reviewLink(files,readDocumentation(files),{kind:'paragraph',doc:'private-p',source:'add.ts',symbol:''},native);
+  files.push(docUnit(documentationFile,'json',JSON.stringify(manifest)));
+  const evidence=await testDocumentation(files,new AbortController().signal,async()=>({status:'done',output:'5'}),native);
+  const entries=releaseSnapshot(files,manifest,'2.1.0',evidence,native);
+  const fetch=t.mock.method(globalThis,'fetch',()=>assert.fail('Must not contact GitHub'));
+  const api=github('example_12345',new AbortController().signal);
+  await assert.rejects(api.prepareCoordinatedRelease({...ghRepo,private:false},'2.1.0',entries,()=>{}),{code:'denied'});
+  await assert.rejects(api.prepareCoordinatedRelease({...ghRepo,private:true},'2.1.0',entries.map((e,i)=>i===0?{...e,bytes:new TextEncoder().encode('changed')}:e),()=>{}),{code:'invalid'});
+  assert.equal(fetch.mock.callCount(),0);
+});
+
+test('native paragraph documentation link and reviewed hash survive the OMI archive round trip', async () => {
+  const block = schema.node('paragraph',{omiBlockId:'native-doc',omiSectionId:'section'},schema.text('Native technical explanation'));
+  const code = schema.node('codeBlock',{omiBlockId:'code',omiSectionId:'section',omiSourceName:'add.ts',language:'typescript',omiHideFromPublication:true},schema.text('export function add(x: number) { return x+1; }'));
+  const doc = schema.node('doc',null,[block,code]);
+  const files = [docUnit('add.ts','typescript',code.textContent)];
+  const manifest = reviewLink(files,readDocumentation(files),{kind:'paragraph',doc:'native-doc',source:'add.ts',symbol:'["function","add"]'},nativeParagraphs(doc));
+  const state = EditorState.create({doc});
+  const inserted = state.apply(codeTransaction(state,{kind:'source',appendId:'links',text:JSON.stringify(manifest),language:'json',sourceName:documentationFile,hideFromPublication:true},undefined,true)!);
+  const manuscript=createTestManuscript();
+  manuscript.sections=projectContinuousManuscriptDocument(inserted.doc.toJSON(),[]);
+  const snapshot=extractManuscriptState(manuscript);
+  const envelope=createInitialVersioningEnvelope(snapshot,{summary:'Native documentation',timestamp:snapshot.updatedAt,completeness:'complete'});
+  const archive=await buildOmiContainer({...snapshot,...envelope});
+  assert.equal(archive.validForExport,true,JSON.stringify(archive.diagnostics));
+  const imported=await inspectOmiContainer(archive.bytes);
+  assert.equal(imported.validForImport,true,JSON.stringify(imported.diagnostics));
+  const restored=schema.nodeFromJSON(buildContinuousManuscriptDocument(imported.manuscript!.sections));
+  assert.equal(nativeParagraphs(restored)[0]?.id,'native-doc');
+  const sources = restored.children.filter(node=>node.type.name==='codeBlock').map(node=>docUnit(node.attrs.omiSourceName,node.attrs.language,node.textContent));
+  assert.equal(linkStatus(sources,readDocumentation(sources).links[0]!,nativeParagraphs(restored)),'current');
+});
+
+test('API projection covers generated, reflected or deferred sites in all 19 executable modes and TeX', async () => {
+  const fixtures = {
+    javascript:["const name='add'; Object.defineProperty(exports,name+'Row',{value:1});",'exports.addRow'],
+    typescript:["class C { ['add'+'Row'](){} }",'C.addRow'],
+    jsx:["exports['foo']=()=> <b/>;",'exports.foo'],
+    tsx:["Reflect.set(api,'foo',()=> <b/>);",'api.foo'],
+    python:["name='add'\nsetattr(API,name+'Row',fn)\nglobals()['calc']=fn",'API.addRow'],
+    php:["<?php class_alias('Old','AliasName'); define('FOO',1);",'AliasName'],
+    c:['#define MAKE(n) int n##_run(int x) {return x;}\nMAKE(foo)\n','foo_run'],
+    cpp:['#define MAKE(n) void run_##n() {}\nMAKE(foo)\n','run_foo'],
+    rust:['macro_rules! make { ($n:ident) => { pub fn $n() {} }; }\nmake!(sample);','sample'],
+    ruby:['define_method(:calc) { 1 }','calc'], r:["assign(paste0('a','b'), 1)",'ab'],
+    julia:['@eval function test(x)\n x\nend','test'], lua:['rawset(M,"test",func)','M.test'],
+    shell:["alias testfn='echo ok'",'testfn'], powershell:['Set-Item Function:Write-OMI { }','Write-OMI'],
+    csharp:['builder.DefineMethod("Calculate", flags);','Calculate'],
+    java:['class X { void f() { cls.getDeclaredMethod("calculate"); } }','calculate'],
+    go:['package main\nfunc f() { v.MethodByName("Calculate") }','Calculate'],
+    sql:['EXECUTE IMMEDIATE query;',null], latex:['\\expandafter\\def\\csname test\\endcsname{1}','test'],
+  };
+  const { importLanguages }=await import('../scripts/code-tools/importNames.mjs');
+  assert.deepEqual(Object.keys(fixtures).sort(),[...importLanguages,'latex'].sort());
+  for(const [language,[source,name]] of Object.entries(fixtures)) {
+    const file=docUnit('example.'+languages[language][0],language,source);
+    const report=analyzeApi(file);
+    assert.ok(!report.partial,language);
+    const site=report.sites?.find(item=>name ? item.names.includes(name) : !item.names.length);
+    assert.ok(site,language+' '+JSON.stringify(report.sites));
+    if(site.kind==='definition') {
+      const row=report.entries.find(item=>item.projectedBy && item.name===name);
+      assert.ok(row,language);
+      assert.equal(sourceOffset(file,row.key),site.from);
+    } else assert.ok(!report.entries.some(item=>item.projectedBy),language);
+  }
+});
+
+test('API projections keep unknown names and alternatives distinct, ignore examples and reject ambiguous bindings',()=>{
+  const file=docUnit('demo.js','javascript', [
+    '// exports["ghost"]=value;',
+    'const note = "exports[fake]=value";',
+    'const regex = /exports[regex]=x/;',
+    'const key = flag ? "alpha" : "beta";',
+    'Reflect.set(api,key,value);',
+    'Object.defineProperty(api,readName(),{});',
+    'exports["done"]=value;',
+    'exports["done"]=other;',
+  ].join('\n'));
+  const report=analyzeApi(file);
+  assert.deepEqual(report.sites?.map(site=>site.names),[['api.alpha','api.beta'],[],['exports.done'],['exports.done']]);
+  assert.equal(sourceOffset(file,report.entries.find(e=>e.projectedBy)!.key),undefined);
+  const api=apiDocumentation([file]);
+  assert.match(api,/\[runtime\] Object\.defineProperty/);
+  assert.match(api,/\[possible\] Reflect\.set → api\.alpha/);
+  assert.match(api,/^ {2}- .*ghost/m); // The preceding documentation comment survives.
+  assert.doesNotMatch(api,/^- .*ghost|regex\]=x|api\.readName/m);
+  assert.throws(()=>apiDocumentation([docUnit('large.js','javascript','exports.x=1;\n'.repeat(257))]));
+  const py=docUnit('test.py','python',"key='old'\nkey=read()\nsetattr(API,key,fn)\nglobals()['x']=value");
+  assert.deepEqual(analyzeApi(py).sites?.map(site=>site.names),[[],['x']]);
+  assert.ok(!analyzeApi(py).entries.some(row=>row.name==='value'));
+});
+
+test('API graph follows aliases, reexports, computed imports and pinned copies without selecting unrelated or ambiguous declarations',()=>{
+  const files=[
+    docUnit('app.ts','typescript',"import { a as b } from './lib'; import { test } from 'pkg';\nconst mod='./sub'; import(mod);"),
+    docUnit('lib.ts','typescript',"export { start as a } from './sub';"),
+    docUnit('sub.ts','typescript','// ok\nexport function start() {}'),
+    docUnit('unrelated.ts','typescript','export function start() {}'),
+    docUnit('omi.lock.json','json','{"packages":{"pkg":"1.0.0"},"python":{"helper":"1.2.3"},"types":{"lua":{"maths":"1.0.0"}}}'),
+    docUnit('vendor/pkg/1.0.0/index.ts','typescript','export function test(){}'),
+    docUnit('vendor/pkg/2.0.0/index.ts','typescript','export function other(){}'),
+    docUnit('vendor/lua/maths/1.0.0/lib.lua','lua','function double(x) return x*2 end'),
+    docUnit('vendor/lua/maths/0.0.1/lib.lua','lua','function obsolete() end'),
+    docUnit('vendor/python/helper/1.2.3/helper.py','python','def work(): pass'),
+    docUnit('main.py','python','from helper import work as run\nfrom absent import missing'),
+  ];
+  const api=apiDocumentation(files);
+  assert.equal(api,apiDocumentation([...files].reverse()));
+  assert.match(api,/b ← a \(line 1\) → sub\.ts:2/);
+  assert.match(api,/\[module\] computed import \(line 2\) → sub\.ts:1/);
+  assert.match(api,/test ← test .*vendor\/pkg\/1\.0\.0\/index.ts:1/);
+  assert.match(api,/run ← work .*vendor\/python\/helper\/1\.2\.3\/helper.py:1/);
+  assert.match(api,/\[pinned\] maths@1.0.0/);
+  assert.match(api,/\[unresolved\] missing ← missing/);
+  assert.doesNotMatch(api,/obsolete|other \(line/);
+  const collision=apiDocumentation([...files,docUnit('helper.py','python','def work(): pass')]);
+  assert.match(collision,/\[ambiguous\] import helper.py/);
+  assert.doesNotMatch(collision,/\[declaration\] run ← work/);
+  const cycle=apiDocumentation([docUnit('a.js','javascript',"export { x } from './b';"),docUnit('b.js','javascript',"export { x } from './a';")]);
+  assert.match(cycle,/\[unresolved\] x ← x/);
+});
+
+test('API samples are snapshot-bound, safe Markdown, and checked by the release gate even after fresh tests',async()=>{
+  const {observationMarkdown,observationFile,readObservations}=await import('../src/components/code/apiInspection.ts');
+  const files=docFixture();
+  const report=observationMarkdown(files,['x\n<script>bad()</script>\n# heading','y']);
+  assert.match(report,/ {4}x <script>bad\(\)<\/script> # heading/);
+  assert.equal(readObservations([...files].reverse(),report).length,2);
+  assert.throws(()=>readObservations(files,report.replace('bad','good')));
+  const manifest=docManifest(files);
+  files.push(docUnit(documentationFile,'json',JSON.stringify(manifest)),docUnit(observationFile,'markdown',report));
+  const tests=()=>testDocumentation(files,new AbortController().signal,async()=>({status:'done',output:'5'}));
+  assert.ok(releaseSnapshot(files,manifest,'1.2.3',await tests()).some(row=>row.name===observationFile));
+  files.push(docUnit('other.py','python','a=1'));
+  const evidence=await tests();
+  assert.throws(()=>releaseSnapshot(files,manifest,'1.2.3',evidence),/Stale API/);
+});
+
+test('API follows projected properties and literal program headers but keeps runtime spread and generated bodies opaque',()=>{
+  const files=[
+    docUnit('plugin.js','javascript',"Object.assign(API,{f() {}, ['a'+'b']:2, ...other}); Object.defineProperties(API,{count:{value:1}});\nReflect.get(API,'ab');"),
+    docUnit('plugin.sh','shell',"eval 'fast() { echo hi; }'\neval \"$unknown\""),
+    docUnit('plugin.sql','sql',"EXECUTE IMMEDIATE 'CREATE VIEW result AS SELECT 1';"),
+  ];
+  const api=apiDocumentation(files);
+  for(const name of ['API.f','API.ab','API.count','fast','result']) assert.ok(api.includes('[projected] '+name+' '),api);
+  assert.match(api,/\[possible\] Reflect.get → API.ab \(line 2\) → plugin.js:1/);
+  assert.match(api,/\[runtime\] Object.assign/);
+  assert.doesNotMatch(api,/echo hi|SELECT 1/);
+});
+
+test('API follows default, explicit and local exports through a pinned package subtree without leaking private names',()=>{
+  const files=[
+    docUnit('entry.js','javascript',"import run, {view, hidden} from 'ui';"),
+    docUnit('omi.lock.json','json','{"packages":{"ui":"1.0.0"}}'),
+    docUnit('vendor/ui/1.0.0/index.js','javascript',"import { show } from './views'; export {show as view};\nfunction hidden() {}\nexport default function init() {}"),
+    docUnit('vendor/ui/1.0.0/views.js','javascript','export function show() {}'),
+  ];
+  const api=apiDocumentation(files);
+  assert.match(api,/run ← default .*index.js:3/);
+  assert.match(api,/view ← view .*views.js:1/);
+  assert.match(api,/\[unresolved\] hidden ← hidden/);
+});

@@ -90,6 +90,7 @@ export function renameLocations(edit, next, locations, opened) {
 
 export async function inspect(command, root, { action, files, language, position, next }) {
   const renaming = action === 'rename';
+  const diagnosing = action === 'diagnose';
   const locations = files.map(file => pathToFileURL(join(root, file.name)).href);
   const uri = locations[0];
   const entry = files[0];
@@ -115,6 +116,8 @@ export async function inspect(command, root, { action, files, language, position
   const pyright = command[1]?.endsWith('/pyright/langserver.index.js') === true;
   const published = Promise.withResolvers();
   let diagnostics = [];
+  const allDiagnostics = new Map();
+  const normalize = rows => rows.slice(0, 16).map(d => ({ position: d.range?.start, message: text(d.message), severity: d.severity }));
   let serial = 0, failed = false;
   function send(message) {
     const body = JSON.stringify({ jsonrpc: '2.0', ...message });
@@ -137,6 +140,10 @@ export async function inspect(command, root, { action, files, language, position
   }
   const receive = frames(message => {
     if (message.method === 'experimental/serverStatus' && message.params?.quiescent) indexed.resolve();
+    if (diagnosing && message.method === 'textDocument/publishDiagnostics' && locations.includes(message.params?.uri) &&
+        Array.isArray(message.params.diagnostics)) {
+      allDiagnostics.set(message.params.uri, { diagnostics: normalize(message.params.diagnostics), truncated: message.params.diagnostics.length >= 16 });
+    }
     if (message.method === 'textDocument/publishDiagnostics' && message.params?.uri === uri &&
         Array.isArray(message.params.diagnostics)) {
       published.resolve();
@@ -183,7 +190,7 @@ export async function inspect(command, root, { action, files, language, position
         } else if (language === 'latex') {
           if (!['tex', 'cls', 'sty', 'bib'].includes(ext)) continue;
           if (ext === 'bib') languageId = 'bibtex';
-        } else if (action !== 'references' && !renaming) continue;
+        } else if (action !== 'references' && !renaming && !diagnosing) continue;
         else if (command[0] === 'typescript-language-server') {
           if (!scriptIds.has(ext)) continue;
           languageId = scriptIds.get(ext);
@@ -197,6 +204,26 @@ export async function inspect(command, root, { action, files, language, position
     }
     if (loadingRust) await Promise.race([indexed.promise, delay(12000, undefined, { ref: false })]);
     const params = { textDocument: { uri }, position: cursor };
+    if (diagnosing) {
+      if (project) {
+        const rows = await request('omi/projectDiagnostics', {});
+        if (!Array.isArray(rows)) throw Error('Invalid project diagnostics');
+        for (const row of rows) if (opened.includes(row.uri) && Array.isArray(row.diagnostics))
+          allDiagnostics.set(row.uri, { diagnostics: normalize(row.diagnostics), truncated: row.truncated === true });
+      } else {
+        // Push diagnostics are asynchronous. Never turn silence into a clean result.
+        await delay(3500);
+      }
+      let remaining = 128;
+      const reports = opened.map(uri => {
+        const result = allDiagnostics.get(uri);
+        if (!result) return { index: locations.indexOf(uri), received: false, diagnostics: [], truncated: false };
+        const diagnostics = result.diagnostics.slice(0, remaining);
+        remaining -= diagnostics.length;
+        return { index: locations.indexOf(uri), received: true, diagnostics, truncated: result.truncated || diagnostics.length < result.diagnostics.length };
+      });
+      return { status: 'done', reports };
+    }
     if (action === 'references' || renaming) {
       if (renaming ? !caps.renameProvider : !caps.referencesProvider) return { status: 'unsupported' };
       // clangd indexes each open document asynchronously. Wait for the

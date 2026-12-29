@@ -7,6 +7,8 @@ import { runLocalSource, type LocalOutcome, type ModuleCache } from './runtime/l
 import { canRun } from './runtime/protocol';
 import type { ProjectFile } from './checks/project';
 import { cells, delimiter, type Cell } from './cells';
+import { notebookCopy, notebookToPython, pythonToNotebook, readNotebook } from './notebook';
+import { saveExportBlob } from '../../services/exportFileDelivery';
 
 export type CellCommands = { runHere: () => void };
 export function Workbook({ lang, files, view, controls, busy, insert }: {
@@ -18,6 +20,10 @@ export function Workbook({ lang, files, view, controls, busy, insert }: {
   const entry = files[0]!;
   const { source, language } = entry;
   const list = useMemo(() => cells(source, language), [source, language]);
+  const nb = notebookCopy(lang);
+  const [imported, setImported] = useState<{ source: string; updated: string; count: number }>();
+  const [nbError, setNbError] = useState(false);
+  const notebookGeneration = useRef(0);
   const [replay, repeat] = useState(true);
   const [results, set] = useState(new Map<number, LocalOutcome>());
   const [running, mark] = useState<number>();
@@ -25,6 +31,9 @@ export function Workbook({ lang, files, view, controls, busy, insert }: {
   const cache = useRef<ModuleCache>({ current: null });
   useLayoutEffect(() => {
     set(new Map());
+    notebookGeneration.current++;
+    setImported(undefined);
+    setNbError(false);
     mark(undefined);
     return () => { controller.current?.abort(); controller.current = null; };
   }, [files, busy, replay]);
@@ -73,6 +82,37 @@ export function Workbook({ lang, files, view, controls, busy, insert }: {
       {language === 'python' && <label><input type="checkbox" checked={replay} disabled={running !== undefined}
         onChange={event => repeat(event.target.checked)} />{copy.replay}</label>}
     </div>
+    {language === 'python' && <fieldset disabled={busy || running !== undefined}>
+      <legend>Jupyter</legend><p>{nb.help}</p>
+      <label>{nb.import}<input type="file" accept=".ipynb,application/json" onChange={async event => {
+        const file = event.target.files?.[0];
+        const generation = ++notebookGeneration.current;
+        event.target.value = '';
+        setImported(undefined); setNbError(false);
+        if (!file) return;
+        try {
+          if (file.size > 256 * 1024) throw Error('Notebook too large');
+          const cells = readNotebook(await file.text());
+          if (generation !== notebookGeneration.current || view.current?.state.doc.toString() !== source) return;
+          setImported({ source, updated: notebookToPython(cells), count: cells.length });
+        } catch { if (generation === notebookGeneration.current) setNbError(true); }
+      }} /></label>
+      {imported?.source === source && <><p>{nb.cells}: {imported.count}</p><pre>{imported.updated}</pre>
+        <button type="button" onClick={() => {
+          const editor = view.current;
+          if (!editor || editor.state.doc.toString() !== imported.source) return;
+          editor.dispatch({ changes: { from: 0, to: source.length, insert: imported.updated }, annotations: isolateHistory.of('full') });
+          setImported(undefined);
+        }}>{nb.apply}</button></>}
+      <button type="button" onClick={async () => {
+        try {
+          const check = () => { if (view.current?.state.doc.toString() !== source) throw Error('Stale notebook'); };
+          check();
+          await saveExportBlob(new Blob([pythonToNotebook(source)], { type: 'application/x-ipynb+json' }), entry.name.replace(/\.pyw?$/i, '') + '.ipynb', check);
+        } catch { setNbError(true); }
+      }}>{nb.export}</button>
+      {nbError && <p role="alert">{nb.error}</p>}
+    </fieldset>}
     <p>{language === 'python' && replay ? copy.replayHint : copy.isolated} · {delimiter(language)} · Shift+Enter</p>
     {!list && <p role="alert">{copy.limit}</p>}
     {list?.map((cell, i) => {

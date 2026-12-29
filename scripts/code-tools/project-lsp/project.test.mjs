@@ -706,3 +706,12 @@ test('runtime import probes preserve parseable entry files for the nine project 
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('project diagnostics cover selected siblings and not text files', async () => {
+  const report = await query('python', [['main.py', 'x = 42'], ['notes.txt', 'def broken(:'],
+    ['helper.py', 'def broken(:']], 0, 'diagnose');
+  assert.equal(report.status, 'done');
+  assert.deepEqual(report.reports.map(r => r.index), [0, 2]);
+  assert.ok(report.reports.every(r => r.received));
+  assert.ok(report.reports[1].diagnostics.length);
+});

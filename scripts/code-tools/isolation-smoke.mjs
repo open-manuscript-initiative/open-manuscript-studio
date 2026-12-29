@@ -99,3 +99,40 @@ test('cancelling a running job removes its exact container', async () => {
   for (let i = 0; i < 70 && await listed(true); i++) await delay(100);
   assert.equal(await listed(true), false, 'Cancelled container was left behind');
 });
+
+test('workspace terminal, offline packages and task build run in a disposable guest', async () => {
+  const files = [{ name: 'package.json', source: '{"dependencies":{"local-calc":"1.0.0"}}' },
+    { name: 'vendor/npm/local-calc/1.0.0/package.json', source: '{"name":"local-calc","version":"1.0.0","main":"index.cjs"}' },
+    { name: 'vendor/npm/local-calc/1.0.0/index.cjs', source: 'exports.value = 42;' },
+    { name: 'main.cjs', source: "console.log(require('local-calc').value)" },
+    { name: 'omi.tasks.json', source: '{"version":1,"tasks":[{"id":"build","packages":true,"commands":["node main.cjs > out","cat out"]}]}' }];
+  assert.match((await request({ action: 'packages', files }, 'done')).output, /local-calc@1.0.0/);
+  assert.match((await request({ action: 'task', task: 'build', files }, 'done')).output, /42/);
+  assert.match((await request({ action: 'terminal', command: 'test ! -e out && echo fresh', packages: false, files }, 'done')).output, /fresh/);
+});
+
+test('native Python DAP fixture reaches a breakpoint and one step', async () => {
+  const files = [{ name: 'main.py', source: 'x = 41\nx += 1\nprint(x)\n' }];
+  const result = await request({ action: 'debug', language: 'python', files, line: 2, steps: 1 }, 'done');
+  const snapshots = JSON.parse(result.output);
+  assert.equal(snapshots[0].frames[0].line, 2);
+  assert.ok(snapshots[0].locals.some(v => v.name === 'x' && v.value === '41'));
+  assert.ok(snapshots[1].locals.some(v => v.name === 'x' && v.value === '42'));
+});
+
+test('project diagnostics include syntax errors in selected sibling sources', async () => {
+  const files = [{ name: 'main.py', source: 'x = 42\n' }, { name: 'helper.py', source: 'def broken(:\n' }];
+  const result = await request({ action: 'diagnose', language: 'python', files, position: 0 }, 'done');
+  assert.equal(result.reports.length, 2);
+  assert.equal(result.reports[1].received, true);
+  assert.ok(result.reports[1].diagnostics.length);
+});
+
+test('selected extension task and real Python Jupyter kernel run inside disposable guest', async () => {
+  const extension = [{ name: 'extensions/demo/omi.extension.json', source: '{"apiVersion":1,"id":"demo","title":"Demo","version":"1.0.0","tasks":[{"id":"run","commands":["printf 42"]}]}' }];
+  assert.match((await request({ action: 'extension', extension: 'demo', task: 'run', files: extension }, 'done')).output, /42/);
+  const files = [{ name: 'main.ipynb', source: JSON.stringify({ nbformat: 4, metadata: { kernelspec: { language: 'python' } },
+    cells: [{ cell_type: 'code', source: 'n=41' }, { cell_type: 'markdown', source: 'raise Exception("never")' },
+      { cell_type: 'code', source: 'print(n+1)' }] }) }];
+  assert.match((await request({ action: 'notebook', files }, 'done')).output, /--- Cell 3 ---\s+42/);
+});

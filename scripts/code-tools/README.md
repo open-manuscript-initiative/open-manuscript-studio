@@ -79,7 +79,7 @@ Rebuild the image, restart the bridge and pair again. Select every affected sour
 | R, Lua and SQL | Existing in-browser engines | OMI Project LSP |
 | JavaScript and TypeScript | Existing in-browser engines | typescript-language-server |
 
-Use a source file with an appropriate extension as the entry point. The bridge has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
+Use a source file with an appropriate extension as the entry point. The original Run locally action has no interactive stdin, package installation, arbitrary build commands, automatic result refresh or native debugging. The optional Isolated workspace adds bounded separate operations described below. It returns text from stdout and stderr. The program and its temporary files disappear with the container. Compiler and language server settings can differ.
 
 ## Entry files and selection
 
@@ -324,3 +324,310 @@ Run the optional trusted host regression with Node 24, dependencies installed an
 ```sh
 OMI_NATIVE_LATEX_TESTS=1 node --test --experimental-strip-types --import ./tests/register-ts-extension-loader.mjs tests/latex-native.test.ts
 ```
+
+## Isolated development workspace (first increment)
+
+After rebuilding the image and reconnecting, expand **Local tools → Isolated
+workspace**. The source-free probe advertises `workspaceTools`; older images
+cannot receive these new operations. The existing immutable image binding,
+loopback origin/key check, size limits, no network/host mounts, non-root UID,
+process/memory limits, cancellation and disposable job directory still apply.
+Only selected project buffers are sent; no source is uploaded to an OMI server.
+Only run trusted commands and dependencies: container isolation is not a
+guarantee that arbitrary code is safe.
+
+- **Offline npm packages:** add a root `package.json` with exact numeric
+  versions in `dependencies`. Add each dependency's text sources and
+  `package.json` under `vendor/npm/<name>/<version>/` (scoped names use
+  `vendor/npm/@scope/name/version/`). Select all relevant files. The dependency
+  check resolves transitive pins and blocks missing/mismatched sources,
+  conflicting versions, ranges, unsupported optional/peer dependencies, and
+  native artifacts. Staging copies reviewed sources into the guest's
+  `node_modules`; no registry, archive extraction, install hook, automatic
+  download or permanent host install is supported. Existing OMI type pins are
+  unchanged. This first increment covers source-only npm packages, not every
+  language's package manager.
+- **Command terminal:** enter a shell command, explicitly execute it, and
+  inspect text output or stop the job. It is an offline, one-shot Bash guest
+  (not a stateful PTY or host shell). A new request starts a new container.
+  Check the package staging option to make local npm dependencies available.
+- **Build/run tasks:** select an `omi.tasks.json` buffer, for example:
+
+  ```json
+  {"version":1,"tasks":[{"id":"build","packages":true,"commands":["node main.cjs > answer.txt","cat answer.txt"]}]}
+  ```
+
+  Review the commands and explicitly run a selected task. Commands execute
+  sequentially in one container; the first failure stops the sequence.
+  Changes persist only for that job; build artifacts are not exported or
+  applied to the manuscript. A task may invoke toolchains installed in the
+  image (for example GCC, Node or Python).
+- **Python DAP:** select the entry Python file and its dependencies, choose a
+  line and zero to five step-over operations. The guest speaks DAP over
+  stdio to debugpy and returns bounded stack/locals snapshots at the
+  breakpoint and successive stops. It terminates the debuggee on completion
+  or cancellation. No attach, remote debugging, arbitrary evaluation or
+  interactive persistent debug session is implemented yet.
+- **Project LSP diagnostics:** manually check selected files or explicitly
+  enable refresh after editing (debounced). Closing the workspace or changing
+  the file selection revokes automatic refresh; edits abort stale requests.
+  The OMI project LSP reports syntax and supported semantic findings for all
+  opened matching buffers; external servers' asynchronous push diagnostics
+  are collected with a deadline. Unsupported files, missing notifications and
+  truncated findings remain marked partial rather than clean. Each refresh
+  uses a fresh snapshot in a disposable guest, not a persistent LSP process.
+
+The real container regression suite covers staged packages, sequential tasks,
+disposable terminal state, a debugpy breakpoint and step, and sibling
+diagnostics. Local unit tests exercise the broker, task and dependency
+validation, failure handling and the optional real debugpy fixture. The
+browser tests exercise capability negotiation and explicit opt-in.
+
+## Larger projects, version recovery, extensions, remote work and notebooks
+
+These capabilities extend the first isolated workspace increment without
+expanding the host privileges or silently increasing execution budgets.
+
+### Large project navigation
+
+The project source selector and Local tools file-selection list now provide
+path search and pages of 80 entries. A selection survives filtering and page
+changes; selecting a whole visible page is permitted only when the combined
+selection fits the existing guest request bounds. Use the clear-selection
+action to start a new scope. The 256-file/4 MiB guest analysis and execution
+limits remain in force; this is scalable navigation, not unbounded whole-
+repository indexing or execution.
+
+### GitHub historical source recovery
+
+In the existing GitHub review dialog, fetch a selected file's history, then
+choose **Preview revision** for a listed commit. Studio resolves the file
+through the immutable commit tree, rejects symlinks/executable files and reads
+only the exact historical blob. Compare the stored version with the local
+source, confirm, then apply locally in one undoable transaction. Current
+branch and local document checks are repeated before applying. Existing code
+block identity, hidden flag and linked-result invalidation stay intact.
+The operation neither changes the GitHub branch nor pushes a commit. Review
+and explicitly commit the newly restored source separately if desired.
+
+### Declarative developer extension SDK (v1)
+
+Add an explicitly selected `extensions/<id>/omi.extension.json` source:
+
+```json
+{
+  "apiVersion": 1,
+  "id": "research-tools",
+  "title": "Research tasks",
+  "version": "1.0.0",
+  "tasks": [
+    {"id": "check", "commands": ["python3 analysis.py"], "packages": false}
+  ]
+}
+```
+
+Open **Local tools → Isolated workspace → Developer extensions**. The SDK
+allows versioned, namespaced task contributions, not arbitrary editor
+JavaScript, lifecycle hooks, third-party network access or automatic activation.
+Studio and the guest validate the manifest independently. Select the
+contribution and review the command list before running. The selected files
+and existing guest execution limits apply. Unknown fields or duplicate IDs
+fail closed. No extension marketplace or VS Code extension compatibility is
+implemented in this increment.
+
+### User-operated SSH remote workstation
+
+For a trusted remote Linux workstation under your control, build the code
+tools image and start the bridge **on that workstation** with the correct
+Studio origin and explicit SSH mode:
+
+```sh
+docker build -t omi-code-tools:1 scripts/code-tools
+node scripts/code-tools/bridge.mjs https://studio.openmanuscript.org --ssh-tunnel
+```
+
+Run the following command separately on the client device; replace
+`user@host` with your own SSH login (verify the host key using your usual SSH
+workflow). The bridge must remain bound to loopback; never expose its port on
+the network.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:39761:127.0.0.1:39761 user@host
+```
+
+Choose **Remote workstation (your SSH tunnel)** in Local tools and enter the
+bridge's temporary pairing key. The probe must advertise SSH mode; normal
+pairing rejects a remote probe and vice versa. The bridge denies ordinary
+published-result runs and LaTeX builds in SSH mode; use the explicit
+preview-only task, terminal, extension, debugger, notebook and diagnostics
+operations. Selected buffers go to the trusted remote machine, not through an
+OMI server. Pairing is not remote machine attestation; the SSH client handles
+authentication and host verification. No SSH credentials are stored in Studio.
+Disconnect and deliberately close the SSH tunnel after use. This is not a
+general remote filesystem mount or long-lived development server.
+
+### Jupyter notebook exchange and kernel execution
+
+The Python Workbook imports and exports format-4 `.ipynb` notebooks. Import
+first presents the converted Python percent-cell draft for review; applying
+it is undoable. Code, Markdown and raw cells are retained using code/comment
+boundaries. Ambiguous percent markers are rejected. Stored execution outputs,
+arbitrary metadata and rich attachments are not transferred or trusted.
+Export produces a clean Python notebook; it is not a lossless conversion of
+every Jupyter metadata field.
+
+To use an actual Jupyter kernel, open a Python `.ipynb` source (JSON file
+type), pair the local or trusted SSH guest, select dependencies, and use
+**Run notebook with Jupyter kernel** in Isolated workspace. The installed
+Python kernel is started once for the selected notebook and executes its
+code cells sequentially, sharing state between them; Markdown and raw cells
+are skipped. The guest uses private Unix-domain IPC rather than publishing
+a kernel port. Only bounded plain-text output is shown, stored outputs are
+ignored, and execution stops on error or deadline. No arbitrary kernel
+selection or URL, interactive stdin, persistent kernel session or rich HTML
+rendering is supported. The container and kernel are disposable.
+
+The pure notebook input contract runs before image build; the Docker
+regression checks a real Python Jupyter kernel with state shared across
+cells, no execution of Markdown, and the extension task dispatch.
+
+### Living development documentation
+
+In a local editable Project, open **Development documentation** from the Project
+sources toolbar. Markdown source files and the versioned
+`omi.documentation.json` manifest live in the same OMI Project and use the
+same source editor, undo history, native .omi persistence and reviewed GitHub
+source exchange. Keep the manifest and Markdown with the corresponding source
+files. The GitHub interface still commits one selected repository folder at a
+time; the private whole-project backup and local release archive cover a whole
+project. Nothing uploads or releases automatically.
+
+- Create or import Markdown. Link it to an entire source module or an unambiguous
+  declaration (syntax-backed or explicitly lexical, depending on language). Links use paths and qualified
+  declaration names rather than transient line numbers. Open either endpoint
+  from the link list. Both reviewed text hashes are stored. Any change to either
+  file requires explicit re-review; a renamed/missing file or ambiguous
+  declaration is not silently rebound.
+- Generate `omi-api.md` on demand. It is an index of parsed declarations with
+  source locations, signatures, declared parameters/return types, visibility,
+  documentation comments/tags and per-file digests. The
+  old and proposed generated file are shown before replacement. Partial parses
+  fail closed.
+- Explicitly run ordinary `.test.json` cases and executable Markdown
+  examples. A top-level fenced block labelled `javascript omi-test`,
+  `typescript omi-test`, `python omi-test`, `lua omi-test`,
+  `sql omi-test` or `r omi-test` must be immediately followed by an
+  `omi-output` fence (blank lines allowed). Ordinary code fences, nested
+  blocks and HTML comments are not executed. The virtual entry is beside the
+  Markdown file and can import the project modules. Each example uses a fresh
+  bounded local worker. The existing project limits apply; at most 32 Markdown
+  examples in addition to the existing test-suite limit.
+
+      ```javascript omi-test
+      console.log(6 * 7)
+      ```
+      ```omi-output
+      42
+      ```
+
+- The exact test-input snapshot includes Markdown and source files, excluding
+  generated documentation metadata, the API index, report and release
+  descriptor. Results can be persisted as `omi-test-report.md` after review
+  or inserted as a semantic table with its snapshot digest in the manuscript.
+  These are historical local evidence, not signed attestations or live tests.
+  A new session must rerun tests before release. Project/owner changes abort a
+  pending run; saved Markdown is never executed on import.
+- Prepare a versioned local release candidate containing source and
+  documentation, current test evidence and `omi-release.json` with SHA-256
+  hashes of each packaged file. Requires at least one current reviewed link,
+  all defined tests/examples passing on the exact current snapshot, and a fresh
+  generated API index if one exists. Review the file list and confirm before
+  downloading the ZIP. Private LaTeX recovery sources, duplicate or unsafe paths
+  and path collisions are rejected. The archive is not a compiled installer,
+  Git tag, published GitHub release or OJS/OMP publication; publishing remains
+  an explicit subsequent action. The existing native GitHub workflow can
+  review Markdown and manifest changes together within one folder.
+
+#### Native paragraphs and multilingual API documentation
+
+Choose **Native manuscript paragraph** in the documentation panel to bind a
+top-level, nonempty paragraph to a module or unique declaration. The native
+OMI block ID is the stable endpoint, not its position. Both source and inline
+semantic content hashes are recorded; moving the paragraph does not stale the
+link, but editing its content or marks does. Duplicate/deleted IDs and
+missing/ambiguous declarations are refused instead of rebound. Navigate from
+the link to the native paragraph or code editor. The existing hidden manifest
+is backward-compatible with Markdown-only links. Test snapshots include the
+linked native paragraphs. A release contains their selected rich inline
+content and hashes in `omi-manuscript-paragraphs.json`; this is not a full
+manuscript, note/asset bundle or OMI recovery archive. The remote release path
+requires a private repository if this file is present.
+
+The API analyzer recognizes all current editor modes. Python, JS/TS/JSX/TSX,
+C/C++, Java, Go, Rust and PHP use bundled syntax grammars; C#, Julia, Lua,
+PowerShell, R, Ruby, shell, SQL and LaTeX use token-aware declaration rules.
+HTML/XML/CSS/JSON/YAML are structural indices; Markdown and text are prose
+rather than program APIs. The generated index includes coverage classification,
+source positions, static signatures, explicit parameter/return information,
+visibility where detectable, documentation comments and documentation tags.
+Unresolved runtime-generated symbols, conditional compilation, complex
+macros, dynamic metaprogramming, inherited/external API contracts and lexical
+scope/overload resolution are not asserted complete. A syntax error or
+analysis budget truncation blocks generation; lexical coverage is always
+identified rather than presented as fully semantic. No source is evaluated
+to discover declarations.
+
+#### Coordinated remote GitHub release
+
+After preparing a current local release snapshot and reviewing its contents,
+choose an existing GitHub repository. A session-only personal access token
+with repository Contents write permission is required for the draft and
+publication. The Studio verifies identity and visibility, checks that
+`omi-v<version>` is unused, validates every path and SHA-256 descriptor, then
+creates a standalone root Git commit containing exactly the reviewed files
+(no existing repository content is copied). It reads the recursive tree
+back and verifies every Git blob hash before creating a draft release.
+No branch is created, changed or merged. Existing tags/releases are never
+overwritten. The GitHub-generated source archive for the tag contains that
+exact tree, not a compiled binary or the full branch history.
+
+Publication has a separate explicit confirmation: the Studio revalidates the
+repository, draft and tag, creates the exact lightweight tag if missing,
+and publishes the draft. It verifies the tag after publication. A failed
+or interrupted operation may leave a draft, tag or unattached Git objects;
+inspect the repository before retrying. No automatic retries or cleanup of
+remote objects, no automatic GitHub workflow trigger beyond normal release/tag
+events, and no store/OJS/OMP publication. Public repositories cannot receive
+native paragraph bundles. The remote flow is optional; the local ZIP remains
+available. Local editable projects only; no automatic prose rewriting,
+remote test execution or background synchronization.
+
+#### Semantic API inspection
+
+The documentation panel has three independent sources of information.
+
+* The offline index follows project paths, JS/TS and Python pins, explicit named
+  aliases and re-exports, computed imports and the seven supported type-package
+  locks. Projected names point to their creation sites. Examples include computed
+  properties, reflective setters, simple C token pasting and single-identifier
+  Rust macros. Conditional names, opaque expansion, missing modules, conflicting
+  copies and unresolved lookups stay visible. A module match alone proves
+  neither public visibility nor runtime dispatch.
+* Browser inspection uses the existing TypeScript service, Python and web/TeX
+  symbol workers or language-specific signature candidates. Paired inspection
+  uses the advertised LSP for the selected language. Select an identifier, a
+  group of up to 64 declaration locations, or every declaration in the selected
+  files. Each request puts the queried file first. Analysis never falls back
+  to execution.
+* Explicit run controls use fresh bounded WASM guests to sample members of a
+  module-level identifier in JS, TS, Python and Lua. A paired local tool can
+  sample imports in 19 modes and variable types in the seven observation modes.
+  Guest output is untrusted. Member reports retain only bounded identifier/type
+  pairs. LSP text can include comments or literals and needs review.
+
+The optional reviewed Markdown observations file records the input selection
+and tool identity when paired. Its source digest covers all non-generated
+project inputs. Editing the report or changing inputs invalidates it for
+coordinated release. These checks detect stale files, not malicious forgery.
+They do not certify every possible execution, macro expansion or installed
+dependency. The size limit is 256 KiB and 1024 rows per report.

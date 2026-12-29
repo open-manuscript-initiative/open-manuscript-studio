@@ -20,7 +20,7 @@ export async function createParser(language) {
 
 export async function createIndex(language) {
   const parser = await createParser(language);
-  const symbols = [], libraries = new Map(), sources = new Map();
+  const symbols = [], libraries = new Map(), sources = new Map(), findings = new Map();
   const analysis = language === 'sql' ? sqlAnalysis(symbols, libraries) : semantics(language, symbols, libraries);
   let types;
   let active;
@@ -33,6 +33,7 @@ export async function createIndex(language) {
     if (!tree) throw Error('Parse cancelled');
     syntaxError ||= tree.rootNode.hasError;
     const diagnostics = [];
+    findings.set(uri, diagnostics);
     const scope = [];
     const cursor = tree.walk();
     // Walk iteratively. Never retain syntax trees for the sibling files.
@@ -191,11 +192,11 @@ export async function createIndex(language) {
       for (const { uri, range } of hits) (changes[uri] ??= []).push({ range, newText: params.newName });
       return { changes };
     },
-    diagnostics() {
-      if (!active) return [];
+    diagnostics(uri = active?.uri) {
+      if (!findings.has(uri)) return [];
       types ??= analysis?.resolve();
-      const semantic = types?.diagnostics?.(active.uri) ?? [];
-      return [...active.diagnostics, ...semantic.map(d => ({ severity: 2, source: 'OMI', ...d }))].slice(0, 64);
+      const semantic = types?.diagnostics?.(uri) ?? [];
+      return [...findings.get(uri), ...semantic.map(d => ({ severity: 2, source: 'OMI', ...d }))].slice(0, 64);
     },
     complete(params) {
       const items = new Map();
