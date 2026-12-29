@@ -55,6 +55,7 @@ if [[ "$action" == snapshot ]]; then
     'server/prisma/identity/migrations/20261203120000_institution_sandbox_payments/migration.sql'
     'server/prisma/identity/migrations/20261203130000_institution_renewal_requests/migration.sql'
     'server/prisma/identity/migrations/20261203140000_institution_expiry_notices/migration.sql'
+    'server/prisma/identity/migrations/20261229090000_github_identity/migration.sql'
   )
   approved_blobs=(
     'a00654620f60f4327ddd3245e6574d910053d3b5'
@@ -74,6 +75,7 @@ if [[ "$action" == snapshot ]]; then
     'a11d75fbcb0ea3ee02866630045248d9a515d772'
     '92c678b84552caff3d728d17f442f580f07b4a4f'
     'ecc5415b161ecda4ca6a6f072894e11141d792b3'
+    'd33538b5266cb64a07fc45308129fca8d501f47b'
   )
   migration_changes="$(git -C "$repo" diff --name-status "$previous" "$current" -- server/prisma/migrations server/prisma/identity/migrations)"
   needs_db_backup=false

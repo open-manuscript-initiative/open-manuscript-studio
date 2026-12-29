@@ -45,7 +45,12 @@ On first sign-in without a link, Studio can create a personal account using a ve
    GITHUB_OAUTH_REDIRECT_URI=https://studio.openmanuscript.org/api/auth/github/callback
    ```
 
-3. Apply the Identity database migration with `npm --prefix server run prisma:migrate:identity:deploy`. Rebuild the server with `npm --prefix server run build` to regenerate the Prisma clients. Deploy both builds and restart the API. Check `GET /api/auth/providers` for `providers.github.enabled`. Confirm that users have a second way to sign in before disabling this provider.
+3. Deploy the Identity migration before enabling GitHub sign-in. The [migration](../server/prisma/identity/migrations/20261229090000_github_identity/migration.sql) adds `GITHUB` to `IdentityProvider` and leaves existing rows unchanged.
+
+   - **Managed production deployment** — Use the normal CI/CD run containing the reviewed migration. Verify that the log confirms both Studio and Identity backups and a complete runtime snapshot before Prisma runs. If preflight fails, investigate the failure and keep the deployment blocked. Running Prisma manually would bypass these checks.
+   - **Self-managed installation** — After verifying backups, run `npm --prefix server run prisma:migrate:identity:deploy` and rebuild the server with `npm --prefix server run build` to regenerate the Prisma clients. Deploy both builds and restart the API.
+
+4. Verify API health and check `GET /api/auth/providers` for `providers.github.enabled` after configuration. The migration alone does not activate the provider. A runtime rollback leaves the enum and any new GitHub identities in place. Older clients may be unable to read those identities. Confirm that users have another sign-in method before disabling GitHub or reverting the API.
 
 New clients start and redeem GitHub authentication at `/api/v1/auth/github/start` and `/api/v1/auth/github/native/exchange`. The matching legacy routes share the same state, handlers and authentication quota. Existing OAuth App callback registrations remain valid; new deployments may also register `/api/v1/auth/github/callback`. Deploy the API before the updated clients.
 
