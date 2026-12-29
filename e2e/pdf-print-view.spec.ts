@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installMockStudioApi } from './support/mockStudioApi';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 type PrintEvidence = { calls: number; fonts: string; width: number; height: number; source: string; openerIsNull: boolean };
 type PrintTestWindow = Window & {
@@ -23,7 +23,7 @@ async function preparePrintButton(page: Page, missing = false) {
         source: image?.getAttribute('src') ?? '', openerIsNull: window.opener === null };
     };
   });
-  await page.goto('/');
+  await signInToStudio(page);
   await page.evaluate(async (missing) => {
     const [{ createTestManuscript }, { createAssetMetadata }, { putAssetPayload }, { openPdfPrintView }] = await Promise.all([
       import('/tests/testManuscriptFixture.ts'), import('/src/model/assets.ts'),

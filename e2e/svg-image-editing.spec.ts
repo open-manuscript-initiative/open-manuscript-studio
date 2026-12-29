@@ -9,10 +9,8 @@ const sourceXml = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="1
 
 async function openVectorFixture(page: Page, ui = false) {
   await installMockStudioApi(page);
-  if (ui) {
-    await signInToStudio(page);
-    await page.getByRole('button', { name: /^New OMI study/ }).click();
-  } else await page.goto('/');
+  await signInToStudio(page);
+  if (ui) await page.getByRole('button', { name: /^New OMI study/ }).click();
   return page.evaluate(async ({ blockId, sourceAssetId, sourceXml }) => {
     const [{ useStudioStore }, { createAssetMetadata }, { createVersionedTestManuscript }, { createDocumentStructureProfile }, repository, versioning] = await Promise.all([
       import('/src/app/useStudioStore.ts'), import('/src/model/assets.ts'), import('/tests/testManuscriptFixture.ts'),

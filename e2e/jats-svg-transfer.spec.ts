@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { installMockStudioApi } from './support/mockStudioApi';
+import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 const corpus = JSON.parse(readFileSync(new URL('../tests/fixtures/omi-svg-static-v1.json', import.meta.url), 'utf8')) as {
   cases: { id: string; svg: string; accepted: boolean; kind: string }[];
@@ -11,7 +11,7 @@ const support = { protocol: 'omi-jats-images/1', mediaTypes: ['image/png', 'imag
 const source = corpus.cases.find(item => item.id === 'outline-bezier-counters')!.svg;
 
 test('native OJS JATS preserves exact SVG outline, gradient, mask and clip bytes in a real browser', async ({ page }) => {
-  await installMockStudioApi(page); await page.goto('/');
+  await installMockStudioApi(page); await signInToStudio(page);
   const samples = corpus.cases.filter(item => ['outline-bezier-counters', 'gradient-clip-mask'].includes(item.id)).map(item => item.svg);
   const result = await page.evaluate(async ({ samples, support }) => {
     const [{ preparePublicationArtifact }, { createAssetMetadata }, { putAssetPayload }, { createHtmlGalleyStudy }, versioning] = await Promise.all([
