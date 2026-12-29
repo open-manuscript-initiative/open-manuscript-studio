@@ -1021,7 +1021,7 @@ function serializeInstitutionAdmin(member: {
   identityId: string | null;
   createdAt: Date;
   user: { email: string; fullName: string };
-  identity: { provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB'; displayName: string | null } | null;
+  identity: { provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB' | 'SOCIAL'; displayName: string | null } | null;
 }) {
   return {
     id: member.id,

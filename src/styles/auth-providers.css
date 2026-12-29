@@ -255,3 +255,26 @@
     flex-direction: column;
   }
 }
+
+.auth-provider-button--apple,
+.auth-provider-button--x {
+  background: #171717;
+  border-color: #171717;
+  color: #fff;
+}
+
+.auth-provider-button--apple:hover:not(:disabled),
+.auth-provider-button--x:hover:not(:disabled) {
+  background: #333;
+  color: #fff;
+}
+
+.auth-provider-button--facebook { color: #164fa8; }
+.auth-provider-button--linkedin { color: #0a66c2; }
+.auth-provider-button--discord { color: #424db5; }
+.auth-provider-button--gitlab { color: #963b14; }
+
+.account-linked-identities summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}

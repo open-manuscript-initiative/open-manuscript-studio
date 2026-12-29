@@ -37,7 +37,24 @@ export interface ExternalAuthProvider {
   linked?: boolean;
 }
 
-export interface AuthProviders {
+// Never launch a provider URL on the strength of the server label alone.
+const personalDestinations = {
+  github: ['https://github.com/login/oauth/authorize', 'user:email'],
+  apple: ['https://appleid.apple.com/auth/authorize', 'email'],
+  facebook: ['https://www.facebook.com/v27.0/dialog/oauth', 'public_profile'],
+  linkedin: ['https://www.linkedin.com/oauth/v2/authorization', 'openid profile email'],
+  discord: ['https://discord.com/oauth2/authorize', 'identify email'],
+  gitlab: ['https://gitlab.com/oauth/authorize', 'openid profile email'],
+  x: ['https://x.com/i/oauth2/authorize', 'tweet.read users.read'],
+} as const;
+export type PersonalProviderKey = keyof typeof personalDestinations;
+export const personalProviderKeys = Object.keys(personalDestinations) as PersonalProviderKey[];
+
+export function isPersonalProvider(key: string): key is PersonalProviderKey {
+  return Object.hasOwn(personalDestinations, key);
+}
+
+export interface AuthProviders extends Partial<Record<PersonalProviderKey, ExternalAuthProvider>> {
   orcid: {
     enabled: boolean;
     label: string;
@@ -54,7 +71,6 @@ export interface AuthProviders {
     } | null;
   };
   omi: ExternalAuthProvider;
-  github?: ExternalAuthProvider;
   google: ExternalAuthProvider;
   microsoft: ExternalAuthProvider;
   oidc: ExternalAuthProvider;
@@ -123,50 +139,59 @@ export async function startOrcidAuthentication(input?: {
   await openAuthenticationUrl(getOrcidAuthUrl(input));
 }
 
-// A short-lived app proof binds a native callback to the initiating installation.
-// It cannot be used to call GitHub or to open a Studio session by itself.
-const githubPendingKey = 'omi_github_pending:' + API_BASE_URL;
+// Keep each short-lived native proof specific to both the server and the provider.
+const pendingKey = (key: PersonalProviderKey) => 'omi_' + key + '_pending:' + API_BASE_URL;
+const personalRoute = (key: PersonalProviderKey) => key === 'github' ? '/api/v1/auth/github' : '/api/v1/auth/social/' + key;
 
-export async function startGithubAuthentication(mode: 'login' | 'link', locale: string) {
+export async function startPersonalAuthentication(key: PersonalProviderKey, mode: 'login' | 'link', locale: string) {
   const returnOrigin = getNativeReturnOrigin();
   if (IS_TAURI && !returnOrigin) throw Error('Unsupported native return');
   const proof = returnOrigin ? Array.from(crypto.getRandomValues(new Uint8Array(32)),
     byte => byte.toString(16).padStart(2, '0')).join('') : undefined;
-  const { authorizeUrl } = await request<{ authorizeUrl: string }>('/api/v1/auth/github/start', {
+  const { authorizeUrl } = await request<{ authorizeUrl: string }>(personalRoute(key) + '/start', {
     method: 'POST', body: JSON.stringify({ mode, locale, returnOrigin, proof }),
   });
   const url = new URL(authorizeUrl);
-  if (url.origin !== 'https://github.com' || url.username || url.password || url.pathname !== '/login/oauth/authorize'
-    || url.searchParams.get('scope') !== 'user:email') throw Error('Invalid GitHub authorization URL');
-  if (proof) localStorage.setItem(githubPendingKey, JSON.stringify({ proof, mode, expires: Date.now() + 720000 }));
+  const [endpoint, scope] = personalDestinations[key];
+  if (url.origin + url.pathname !== endpoint || url.username || url.password || url.hash
+      || url.searchParams.getAll('scope').length !== 1 || url.searchParams.get('scope') !== scope) {
+    throw Error('Invalid personal authorization URL');
+  }
+  if (proof) localStorage.setItem(pendingKey(key), JSON.stringify({ proof, mode, expires: Date.now() + 720000 }));
   await openAuthenticationUrl(url.href);
 }
 
-export function pendingGithubHandoff(url: string) {
-  return IS_TAURI && isNativeOrcidDeepLink(url) && !!readUrlParam(url, NATIVE_AUTH_CODE_PARAM)?.startsWith('gh.')
-    && !!localStorage.getItem(githubPendingKey);
+function providerForCode(code: string): PersonalProviderKey | undefined {
+  return personalProviderKeys.find(key => code.startsWith((key === 'github' ? 'gh' : key) + '.'));
 }
 
-async function exchangeGithubHandoff(code: string): Promise<User | null> {
-  const raw = localStorage.getItem(githubPendingKey);
+// Keep the existing AuthGate hook name for clients using the GitHub handoff.
+// All personal providers now use the same proof-bound return flow.
+export function pendingGithubHandoff(url: string) {
+  const key = providerForCode(readUrlParam(url, NATIVE_AUTH_CODE_PARAM) ?? '');
+  return IS_TAURI && isNativeOrcidDeepLink(url) && !!key && !!localStorage.getItem(pendingKey(key));
+}
+
+async function exchangePersonalHandoff(key: PersonalProviderKey, code: string): Promise<User | null> {
+  const raw = localStorage.getItem(pendingKey(key));
   if (!raw) return null;
-  localStorage.removeItem(githubPendingKey);
+  localStorage.removeItem(pendingKey(key));
   const { proof, mode, expires } = JSON.parse(raw);
   if (!Number.isFinite(expires) || expires <= Date.now() || !/^[a-f0-9]{64}$/.test(proof)) return null;
   try {
-    const result = await request<NativeSessionResponse & { linked?: boolean }>('/api/v1/auth/github/native/exchange', {
+    const result = await request<NativeSessionResponse & { linked?: boolean }>(personalRoute(key) + '/native/exchange', {
       method: 'POST', body: JSON.stringify({ code, proof }),
     });
     if (mode === 'link' && result.linked) {
-      window.dispatchEvent(new Event('omi-github-linked'));
+      window.dispatchEvent(new Event('omi-personal-linked'));
       return result.user;
     }
-    if (mode !== 'login' || !result.token) throw Error('Invalid GitHub handoff');
+    if (mode !== 'login' || !result.token) throw Error('Invalid personal handoff');
     persistNativeSession(result);
     return result.user;
   } catch (error) {
     if (mode !== 'link') throw error;
-    window.dispatchEvent(new Event('omi-github-link-failed'));
+    window.dispatchEvent(new Event('omi-personal-link-failed'));
     return null;
   }
 }
@@ -554,12 +579,16 @@ export async function logoutAccount(): Promise<void> {
       throw await createApiError(response);
     }
   } finally {
-    if (IS_TAURI) clearNativeSession();
+    if (IS_TAURI) {
+      clearNativeSession();
+      for (const key of personalProviderKeys) localStorage.removeItem(pendingKey(key));
+    }
   }
 }
 
 async function exchangeNativeAuthHandoff(code: string): Promise<User | null> {
-  if (code.startsWith('gh.')) return exchangeGithubHandoff(code);
+  const provider = providerForCode(code);
+  if (provider) return exchangePersonalHandoff(provider, code);
   const response = await request<NativeSessionResponse>(
     '/api/auth/native/exchange',
     {

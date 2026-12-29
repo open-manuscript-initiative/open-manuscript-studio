@@ -428,7 +428,7 @@ function serializeMembership(membership: {
   institution: { name: string; rorId: string | null };
   identity: null | {
     id: string;
-    provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB';
+    provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB' | 'SOCIAL';
     issuer: string;
     subject: string;
     displayName: string | null;

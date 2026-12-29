@@ -21,6 +21,7 @@ enum PasskeyChallengePurpose {
 
 enum IdentityProvider {
   GITHUB
+  SOCIAL
   ORCID
   OIDC
   SAML

@@ -1,10 +1,11 @@
+import type { PersonalProviderKey } from './authApi';
 import { getStudioApiBaseUrl } from './studioServer';
 import { isTauri } from '@tauri-apps/api/core';
 
 export type LinkedIdentityProviderKey =
   | 'orcid'
   | 'omi'
-  | 'github'
+  | PersonalProviderKey
   | 'google'
   | 'microsoft'
   | 'oidc'
@@ -12,7 +13,7 @@ export type LinkedIdentityProviderKey =
 
 export interface LinkedIdentityRecord {
   id: string;
-  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB';
+  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB' | 'SOCIAL';
   providerKey: LinkedIdentityProviderKey;
   label: string;
   issuer: string;

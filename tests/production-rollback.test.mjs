@@ -643,53 +643,56 @@ for (const publicationMigration of [
   }
 }
 
-const githubIdentityMigration = '20261229090000_github_identity';
-
-function githubIdentitySnapshot(t, { manual = false, tamper = false, failBackup = false, status = {} } = {}) {
-  const f = fixture(t);
-  const dir = 'server/prisma/identity/migrations/' + githubIdentityMigration;
-  mkdirSync(join(f.repo, dir), { recursive: true });
-  const sql = readFileSync(new URL('../' + dir + '/migration.sql', import.meta.url), 'utf8');
-  writeFileSync(join(f.repo, dir, 'migration.sql'), sql + (tamper ? '\n-- changed bytes\n' : ''));
-  git(f.repo, 'add', '.');
-  git(f.repo, '-c', 'user.email=ci@example.invalid', '-c', 'user.name=CI', 'commit', '-qm', 'GitHub identity migration');
-  const target = git(f.repo, 'rev-parse', 'HEAD');
-  fakePrismaStatus(f, {
-    pending: false, identityPending: true, identityPendingNames: [githubIdentityMigration], ...status,
-  });
-  const env = { ...fakePostgres(f, failBackup), STUDIO_TARGET_SHA: target };
-  if (manual) env.STUDIO_PREVIOUS_SHA = target;
-  const result = spawnSync('bash', [script, 'snapshot', f.snapshot], { env, encoding: 'utf8' });
-  return { f, result };
-}
-
-for (const manual of [false, true]) {
-  test('GitHub Identity requires both backups ' + (manual ? 'after manual checkout' : 'on deploy'), { skip: !onLinux }, t => {
-    const { f, result } = githubIdentitySnapshot(t, { manual });
-    assert.equal(result.status, 0, result.stderr || result.stdout);
-    if (!manual) assert.match(result.stdout, /Pinned reviewed migration delta verified/);
-    assert.match(result.stdout, /Detected pending reviewed migration/);
-    const manifest = JSON.parse(readFileSync(join(f.snapshot, 'database/manifest.json'), 'utf8'));
-    assert.deepEqual(manifest.archives.map(archive => archive.name), ['studio', 'identity']);
-    assert.ok(existsSync(join(f.snapshot, 'snapshot-complete')));
-  });
-}
-
-for (const [label, options, error] of [
-  ['edited SQL without a Git delta', { manual: true, tamper: true }, /pinned reviewed blob/],
-  ['failed backup', { failBackup: true }, /backup blocked/i],
-  ['another pending Identity change', {
-    status: { identityPendingNames: [githubIdentityMigration, '20261229_unknown'] },
-  }, /Pending database migration preflight failed/],
-  ['Identity migration reported by Studio', {
-    status: { pending: true, pendingNames: [githubIdentityMigration], identityPending: false },
-  }, /Pending database migration preflight failed/],
+for (const [labelPrefix, migration] of [
+  ['GitHub', '20261229090000_github_identity'],
+  ['Social', '20261229110000_social_identity'],
 ]) {
-  test('GitHub Identity blocks ' + label, { skip: !onLinux }, t => {
-    const { f, result } = githubIdentitySnapshot(t, options);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, error);
-    assert.equal(existsSync(join(f.snapshot, 'snapshot-complete')), false);
-    assert.equal(readFileSync(join(f.repo, 'server/dist/server.js'), 'utf8'), 'previous compiled API');
-  });
+  function identitySnapshot(t, { manual = false, tamper = false, failBackup = false, status = {} } = {}) {
+    const f = fixture(t);
+    const dir = 'server/prisma/identity/migrations/' + migration;
+    mkdirSync(join(f.repo, dir), { recursive: true });
+    const sql = readFileSync(new URL('../' + dir + '/migration.sql', import.meta.url), 'utf8');
+    writeFileSync(join(f.repo, dir, 'migration.sql'), sql + (tamper ? '\n-- changed bytes\n' : ''));
+    git(f.repo, 'add', '.');
+    git(f.repo, '-c', 'user.email=ci@example.invalid', '-c', 'user.name=CI', 'commit', '-qm', migration);
+    const target = git(f.repo, 'rev-parse', 'HEAD');
+    fakePrismaStatus(f, {
+      pending: false, identityPending: true, identityPendingNames: [migration], ...status,
+    });
+    const env = { ...fakePostgres(f, failBackup), STUDIO_TARGET_SHA: target };
+    if (manual) env.STUDIO_PREVIOUS_SHA = target;
+    const result = spawnSync('bash', [script, 'snapshot', f.snapshot], { env, encoding: 'utf8' });
+    return { f, result };
+  }
+
+  for (const manual of [false, true]) {
+    test(labelPrefix + ' Identity requires both backups ' + (manual ? 'after manual checkout' : 'on deploy'), { skip: !onLinux }, t => {
+      const { f, result } = identitySnapshot(t, { manual });
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      if (!manual) assert.match(result.stdout, /Pinned reviewed migration delta verified/);
+      assert.match(result.stdout, /Detected pending reviewed migration/);
+      const manifest = JSON.parse(readFileSync(join(f.snapshot, 'database/manifest.json'), 'utf8'));
+      assert.deepEqual(manifest.archives.map(archive => archive.name), ['studio', 'identity']);
+      assert.ok(existsSync(join(f.snapshot, 'snapshot-complete')));
+    });
+  }
+
+  for (const [label, options, error] of [
+    ['edited SQL without a Git delta', { manual: true, tamper: true }, /pinned reviewed blob/],
+    ['failed backup', { failBackup: true }, /backup blocked/i],
+    ['another pending Identity change', {
+      status: { identityPendingNames: [migration, '20261229_unknown'] },
+    }, /Pending database migration preflight failed/],
+    ['Identity migration reported by Studio', {
+      status: { pending: true, pendingNames: [migration], identityPending: false },
+    }, /Pending database migration preflight failed/],
+  ]) {
+    test(labelPrefix + ' Identity blocks ' + label, { skip: !onLinux }, t => {
+      const { f, result } = identitySnapshot(t, options);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, error);
+      assert.equal(existsSync(join(f.snapshot, 'snapshot-complete')), false);
+      assert.equal(readFileSync(join(f.repo, 'server/dist/server.js'), 'utf8'), 'previous compiled API');
+    });
+  }
 }
