@@ -1,3 +1,4 @@
+import { captureDocumentScope } from './documentScope';
 import { DocumentFileLocations } from './documentFileLocations';
 import { getStudioPlatform } from '../mobile/platform/platform';
 import type { OmiManuscript } from '../types/omi';
@@ -157,6 +158,7 @@ async function openManuscriptWithPicker(
     return null;
   }
 
+  const checkAccount = captureDocumentScope();
   const { open } = await import('@tauri-apps/plugin-dialog');
   const { readFile } = await import('@tauri-apps/plugin-fs');
   const platform = getStudioPlatform();
@@ -181,6 +183,7 @@ async function openManuscriptWithPicker(
     throw new Error('The selected temporary file is not a recognized OMI staging filename.');
   }
   const bytes = await readFile(selected);
+  checkAccount();
   if (android && isWordDocxPackage(bytes)) {
     // The native document picker accepts arbitrary provider MIME types. Route
     // Word files to the same explicit source-review flow as Android Open with,
@@ -189,6 +192,7 @@ async function openManuscriptWithPicker(
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     });
     const receipt = await prepareRegisteredOfficeImport(wordFile, 'docx');
+    checkAccount();
     window.dispatchEvent(new CustomEvent('omi-native-docx-import', { detail: receipt }));
     return null;
   }
@@ -200,6 +204,7 @@ async function openManuscriptWithPicker(
   // Never bind an interrupted stage to ordinary Save, even if its manuscript
   // ID matches an existing working file. Save must choose a new destination.
   const digest = rememberPath && !isContainer && !stage ? await sha256Hex(bytes) : null;
+  checkAccount();
   fileLocations.set(manuscript.id, digest !== null ? selected : null, digest);
 
   return { manuscript, path: selected };
@@ -263,6 +268,7 @@ async function saveManuscriptWithPicker(
     return null;
   }
 
+  const checkAccount = captureDocumentScope();
   const { save } = await import('@tauri-apps/plugin-dialog');
   const { writeTextFile, readFile, exists } = await import('@tauri-apps/plugin-fs');
   const platform = getStudioPlatform();
@@ -275,6 +281,7 @@ async function saveManuscriptWithPicker(
   // Preflight before the mobile picker can create a placeholder or the
   // desktop picker can prompt to replace an existing destination.
   const serialized = await serializeNativeManuscript(manuscript);
+  checkAccount();
   const selected = await save({
     defaultPath: platform === 'desktop' ? `${slugify(manuscript.title || 'manuscript')}.omi.json`
       : `manuscript-copy-${crypto.randomUUID()}.omi.json`,
@@ -285,14 +292,17 @@ async function saveManuscriptWithPicker(
     return null;
   }
 
+  checkAccount();
   const desktop = platform === 'desktop';
   const expectedDigest = desktop && await exists(selected) ? await sha256Hex(await readFile(selected)) : null;
+  checkAccount();
   const digest = await persistVerifiedNativeManuscript(selected, serialized, {
     readFile,
     writeTextFile: desktop
       ? async (path, text) => atomicNativeManuscriptWrite(path, text, expectedDigest)
       : writeTextFile,
   }, undefined, desktop ? undefined : { isUnbound: () => !fileLocations.hasPath(selected) });
+  checkAccount();
   fileLocations.set(manuscript.id, rememberPath ? selected : null, rememberPath ? digest : null);
   return selected;
 }

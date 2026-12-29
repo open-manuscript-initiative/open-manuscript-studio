@@ -1,3 +1,4 @@
+import { captureDocumentScope } from '../services/documentScope';
 import { useStudioStore } from './useStudioStore';
 import { assertNoInvalidRevisionStateDigests } from '../model/revisionIntegrity';
 import { putAssetPayload } from '../services/assetRepository';
@@ -16,14 +17,17 @@ export async function applyOmiContainerImportPlan(
     throw new Error('The OMI package has not passed integrity verification.');
   }
 
+  const checkAccount = captureDocumentScope();
   const manuscript = plan.manuscript;
   assertNoInvalidRevisionStateDigests(manuscript);
 
   for (const asset of plan.assets) {
+    checkAccount();
     assertCurrent();
     await putAssetPayload(manuscript.id, asset.metadata.id, asset.bytes);
   }
 
+  checkAccount();
   assertCurrent();
   useStudioStore.getState().loadManuscript(manuscript);
   const loaded = useStudioStore.getState().manuscript;

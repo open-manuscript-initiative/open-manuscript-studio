@@ -115,3 +115,162 @@ test('a pending OJS launch survives an external authentication round trip', asyn
   await expect(page).toHaveURL(/omiOjsLaunch=pending-federated-token/);
   await expect(page.getByText('OJS manuscript waiting to open', { exact: true })).toBeVisible();
 });
+
+test('signing out isolates all open tabs and restores only the returning account on this device', async ({ page }) => {
+  test.setTimeout(120_000);
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  const openStudy = async (title: string) => page.evaluate(async title => {
+    const { createAndOpenBlankOmiDocument } = await import('/src/app/newDocumentActions.ts');
+    return createAndOpenBlankOmiDocument({ kind: 'study', locale: 'en', title }).id;
+  }, title);
+  const signOut = async () => {
+    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await menu.getByRole('navigation', { name: 'Manuscript menu' })
+      .getByRole('button', { name: 'Account', exact: true }).click();
+    await menu.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page.getByLabel('Email address', { exact: true })).toBeEditable();
+  };
+  const signIn = async (id: string) => {
+    await installMockStudioApi(page, { identity: { id, fullName: 'Test Reader' } });
+    await fillStudioField(page.getByLabel('Email address', { exact: true }), 'editor@example.test');
+    await fillStudioField(page.getByLabel('Password', { exact: true }), 'correct-horse-battery-staple');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  };
+  const workspace = async () => page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { getRestoredDesktopSession } = await import('/src/app/lastSessionPersistence.ts');
+    const state = useStudioStore.getState();
+    return { open: state.hasOpenDocument, id: state.manuscript.id, pending: !!state.pendingChangeSet,
+      tabs: getRestoredDesktopSession()?.tabs.map(tab => tab.manuscriptId) ?? [] };
+  });
+  const assets = (write?: number) => page.evaluate(async write => {
+    const { putAssetPayload, getAssetPayload } = await import('/src/services/assetRepository.ts');
+    if (write) await putAssetPayload('shared-id', 'image', new Uint8Array([write]));
+    return (await getAssetPayload('shared-id', 'image'))?.[0];
+  }, write);
+  expect(await assets(1)).toBe(1);
+  const first = await openStudy('Account A first study');
+  const second = await openStudy('Account A second study');
+  await signOut();
+  const empty = { open: false, id: expect.any(String), pending: false, tabs: [] };
+  expect(await workspace()).toEqual(empty);
+  expect([first, second]).not.toContain((await workspace()).id);
+  await signIn('user:another-editor');
+  const closed = page.getByRole('heading', { name: 'No document is open' });
+  await expect(closed).toBeVisible();
+  expect(await workspace()).toEqual(empty);
+  await page.reload();
+  await expect(closed).toBeVisible();
+  expect(await assets()).toBeUndefined();
+  expect(await assets(2)).toBe(2);
+  const third = await openStudy('Account B study');
+  await signOut();
+  await signIn('user:e2e-editor');
+  await expect(page.locator('section.editor')).toBeVisible();
+  expect(await assets()).toBe(1);
+  expect(await workspace()).toEqual({ open: true, id: second, pending: false, tabs: [first, second] });
+  await signOut();
+  await signIn('user:another-editor');
+  await expect(page.locator('section.editor')).toBeVisible();
+  expect(await assets()).toBe(2);
+  expect(await workspace()).toEqual({ open: true, id: third, pending: false, tabs: [third] });
+});
+
+test('a late restore and a failed logout request cannot expose the previous account', async ({ page }) => {
+  test.setTimeout(120_000);
+  await installMockStudioApi(page, { authenticated: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { resumeLastSessionPersistence } = await import('/src/app/lastSessionPersistence.ts');
+    useStudioStore.getState().setTitle('Private recovery fixture');
+    await resumeLastSessionPersistence();
+  });
+  await page.addInitScript(() => {
+    const get = IDBObjectStore.prototype.get;
+    let delayed = false;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      if (this.name === 'session' && key === 'last-session' && !delayed) {
+        delayed = true;
+        Object.defineProperty(request, 'onsuccess', { set(handler: () => void) {
+          request.addEventListener('success', () => {
+            window.addEventListener('finish-old-read', () => handler.call(request), { once: true });
+          });
+        } });
+      }
+      return request;
+    };
+  });
+  await page.reload();
+  await page.route('**/api/auth/logout', route => route.fulfill({ status: 503, json: {} }));
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByLabel('Email address', { exact: true })).toBeEditable();
+  await installMockStudioApi(page, { identity: { id: 'user:second', fullName: 'Second user' } });
+  await fillStudioField(page.getByLabel('Email address', { exact: true }), 'second@example.test');
+  await fillStudioField(page.getByLabel('Password', { exact: true }), 'correct-horse-battery-staple');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  const result = await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { resumeLastSessionPersistence } = await import('/src/app/lastSessionPersistence.ts');
+    const id = useStudioStore.getState().manuscript.id;
+    window.dispatchEvent(new Event('finish-old-read'));
+    await resumeLastSessionPersistence();
+    return { sameDocument: useStudioStore.getState().manuscript.id === id, title: useStudioStore.getState().manuscript.title };
+  });
+  expect(result.sameDocument).toBe(true);
+  expect(result.title).not.toBe('Private recovery fixture');
+  await expect(page.locator('.desktop-document-tabs').getByRole('tab')).toHaveCount(1);
+});
+
+test('unowned recovery is retained privately and a sign-out locks the other Studio window', async ({ context, page }) => {
+  test.setTimeout(120_000);
+  await installMockStudioApi(page, { authenticated: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { resumeLastSessionPersistence } = await import('/src/app/lastSessionPersistence.ts');
+    const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
+    useStudioStore.getState().setTitle('Owned study');
+    await resumeLastSessionPersistence();
+    const manuscript = createBlankManuscript({ kind: 'study', locale: 'en', title: 'Unowned legacy study' });
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('omi-studio-session', 1);
+      open.onupgradeneeded = () => { open.result.createObjectStore('session'); };
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('session', 'readwrite');
+        tx.objectStore('session').put({ version: 1, manuscript, savedAt: '2026-01-01T00:00:00Z' }, 'last-session');
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+  });
+  const other = await context.newPage();
+  await installMockStudioApi(other, { authenticated: true });
+  await other.goto('/');
+  await expect(other.getByRole('tab', { name: 'Owned study' })).toBeVisible();
+  await page.evaluate(async () => {
+    const { useAuthStore } = await import('/src/store/authStore.ts');
+    await useAuthStore.getState().logout();
+  });
+  await expect(other.getByLabel('Email address', { exact: true })).toBeEditable();
+  await expect(other.locator('section.editor')).toHaveCount(0);
+  await installMockStudioApi(other, { authenticated: true, identity: { id: 'user:third', fullName: 'New user' } });
+  await other.reload();
+  await expect(other.getByRole('heading', { name: 'No document is open' })).toBeVisible();
+  expect(await other.evaluate(() => new Promise<string>((resolve, reject) => {
+    const open = indexedDB.open('omi-studio-session', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const read = open.result.transaction('session').objectStore('session').get('last-session');
+      read.onsuccess = () => { open.result.close(); resolve(read.result.manuscript.title); };
+      read.onerror = () => reject(read.error);
+    };
+  }))).toBe('Unowned legacy study');
+});

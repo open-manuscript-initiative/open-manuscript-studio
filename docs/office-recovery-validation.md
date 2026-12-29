@@ -9,6 +9,26 @@ The earlier filesystem sections below retain the history of the isolated staging
 experiment and the prior direct-write implementation; they are not the current
 ordinary desktop Save route.
 
+## Account changes and tab closure
+
+**Before upgrading a shared installation**, save open work to individual files.
+The old local recovery database has no reliable owner. Studio preserves it in
+place and never assigns it to the next account that signs in. Open the saved
+files under the intended account.
+
+Studio starts recovery after identifying the signed-in user. The API server and
+account ID select the tab set, Office import journal, local asset cache and
+explicit close marker. Signing out clears the in-memory document and file paths.
+A returning user can recover their own work on the same device. Each browser
+window with cross-window messaging also locks its workspace on sign-out.
+This separates workspaces inside Studio. People sharing an operating-system
+profile still share access to its local files and browser storage.
+
+Closing a document tab always offers Save, Close without saving and Cancel.
+An unsuccessful save leaves the document open. In a browser that can only
+start a download, check the downloaded .omi file and confirm closure.
+Closing the last tab returns to the signed-in empty workspace.
+
 ## Automated checks
 
 - `npm run test:draft-models`: validation, generation checks, recovery decisions,

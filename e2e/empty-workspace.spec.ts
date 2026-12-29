@@ -100,3 +100,76 @@ for (const width of [1440, 393]) {
     expect(api.unhandledRequests).toEqual([]);
   });
 }
+
+test('tab close saves the requested manuscript and only closes the last tab after successful delivery', async ({ page }) => {
+  test.setTimeout(120_000);
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.evaluate(async () => {
+    const { createAndOpenBlankOmiDocument } = await import('/src/app/newDocumentActions.ts');
+    for (const title of ['First study', 'Second study']) createAndOpenBlankOmiDocument({ kind: 'study', locale: 'en', title });
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined });
+  });
+  const tabs = page.locator('.desktop-document-tabs');
+  const prompt = page.getByRole('dialog', { name: 'Save before closing?' });
+  const first = tabs.getByRole('button', { name: 'Close: First study', exact: true });
+  const second = tabs.getByRole('button', { name: 'Close: Second study', exact: true });
+  await first.click();
+  await expect(prompt).toContainText('First study');
+  await prompt.getByRole('button', { name: 'Cancel' }).click();
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveText('Second study');
+  await first.click();
+  const download = page.waitForEvent('download');
+  await prompt.getByRole('button', { name: 'Save', exact: true }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('first-study.omi');
+  expect(await file.failure()).toBeNull();
+  await expect(tabs.getByRole('tab')).toHaveCount(2);
+  await page.locator('.document-close-dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(tabs.getByRole('tab')).toHaveCount(1);
+
+  await second.click();
+  await expect(prompt).toContainText('Second study');
+  await page.keyboard.press('Escape');
+  await expect(prompt).toHaveCount(0);
+  await second.click();
+  await page.evaluate(() => {
+    let tries = 0;
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: async () => {
+      if (++tries === 1) throw new DOMException('Picker cancelled', 'AbortError');
+      return { createWritable: async () => ({
+        write: async (blob: Blob) => {
+          if (tries === 2) throw new Error('Simulated storage error');
+          document.body.dataset.savedTab = (await blob.text()).includes('Second study') ? 'second' : 'wrong';
+        },
+        abort: async () => {},
+        close: async () => { document.body.dataset.writeComplete = 'yes'; },
+      }) };
+    } });
+  });
+  const save = prompt.getByRole('button', { name: 'Save', exact: true });
+  await save.click();
+  await expect(second).toBeVisible();
+  await save.click();
+  await expect(prompt.getByRole('alert')).toBeVisible();
+  await expect(second).toBeVisible();
+  await save.click();
+  const empty = page.getByRole('heading', { name: 'No document is open' });
+  await expect(empty).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-saved-tab', 'second');
+  await expect(page.locator('body')).toHaveAttribute('data-write-complete', 'yes');
+  await page.reload();
+  await expect(empty).toBeVisible();
+});
+
+test('mobile last tab can be closed explicitly without saving', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 851 });
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.locator('.desktop-document-tab__close').click();
+  const prompt = page.getByRole('dialog', { name: 'Save before closing?' });
+  await expect(prompt.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+  await prompt.getByRole('button', { name: 'Close without saving' }).click();
+  await expect(page.getByRole('heading', { name: 'No document is open' })).toBeVisible();
+});

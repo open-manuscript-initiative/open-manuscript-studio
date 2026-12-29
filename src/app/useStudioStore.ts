@@ -978,6 +978,13 @@ export const useStudioStore = create<StudioState>((set) => ({
   },
 }));
 
+/** Remove the document itself as well as closing its editor. No checkpoint,
+ * tab activation or explicit-close marker belongs to an account switch. */
+export function resetStudioWorkspace(): void {
+  cancelAutomaticCheckpoint();
+  useStudioStore.setState(useStudioStore.getInitialState(), true);
+}
+
 function stageWorkingChange(
   state: StudioState,
   nextState: Partial<OmiManuscriptState>,

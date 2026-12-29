@@ -1,3 +1,4 @@
+import { captureDocumentScope } from '../services/documentScope';
 import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { translateCatalog } from '../i18n/translate';
@@ -220,6 +221,7 @@ export function NativeEditorialWorkflowPanel() {
   }
 
   async function openSubmittedRevision(): Promise<void> {
+    const checkAccount = captureDocumentScope();
     if (!detail || detail.actorMode !== 'editor' || !window.confirm(copy.openConfirm)) return;
     await run(async () => {
       const restored = await restoreNativeEditorialManuscript({
@@ -227,6 +229,7 @@ export function NativeEditorialWorkflowPanel() {
         manuscriptStateSnapshot: detail.submission.manuscriptStateSnapshot,
         assets: detail.submission.assets,
       });
+      checkAccount();
       loadManuscript(restored);
       setMessage(copy.opened);
     });
