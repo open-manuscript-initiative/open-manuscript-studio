@@ -17,8 +17,8 @@
     "settings": "Configuració"
   },
   "studio": {
-    "menu": "Menú de manuscrit",
-    "closeMenu": "Tanca el menú de manuscrit",
+    "menu": "Menú",
+    "closeMenu": "Tanca el menú",
     "languageSwitcher": "Idioma de la interfície",
     "saved": "Desat",
     "pending": "Desant…",
@@ -75,6 +75,8 @@
   },
   "manuscript": {
     "newDocument": "Nou manuscrit",
+    "simpleTextDocument": "Simple text document",
+    "simpleTextDocumentDescription": "A focused writing document that retains your author details and has no peer-review or editorial workflow tools.",
     "documentTitle": "Títol del document",
     "abstract": "Resum",
     "keywords": "Paraules clau",
@@ -84,9 +86,7 @@
     "citations": "Citacions",
     "bibliography": "Bibliografia",
     "documentLanguage": "Idioma del document",
-    "originalLanguage": "Idioma original",
-    "simpleTextDocument": "Simple text document",
-    "simpleTextDocumentDescription": "A focused writing document that retains your author details and has no peer-review or editorial workflow tools."
+    "originalLanguage": "Idioma original"
   },
   "notes": {
     "title": "Notes",
@@ -142,7 +142,7 @@
     "insertTitle": "Inserir citació",
     "insertDescription": "Trieu una obra de la biblioteca de referència de manuscrits i, opcionalment, especifiqueu la ubicació citada.",
     "noReferences": "Encara no hi ha cap referència disponible.",
-    "noReferencesHint": "Afegiu l'obra des del menú Manuscrits → Referències i, a continuació, torneu aquí per citar-la.",
+    "noReferencesHint": "Afegiu l'obra des de Menú → Referències i, a continuació, torneu aquí per citar-la.",
     "insert": "Inseriu la citació",
     "citation": "Citació",
     "reference": "Obra citada",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Edició del manuscrit",
-          "body": "Editeu el text del manuscrit a l'editor principal. Reviseu-ne l'estructura al menú Manuscrit → Document.",
+          "body": "Editeu el text del manuscrit a l'editor principal. Reviseu-ne l'estructura a Menú → Document.",
           "tips": [
             "Utilitzeu estils de títol reals per als títols de secció.",
             "No us refieu només en el text en negreta o la mida de la lletra per expressar l'estructura."

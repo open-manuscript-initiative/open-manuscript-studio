@@ -7,8 +7,8 @@ test('desktop forms use intrinsic widths instead of stretching across the page',
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
   await dialog.getByRole('button', { name: 'Contributors', exact: true }).click();
   await dialog.getByRole('button', { name: 'Add contributor', exact: true }).click();
 
@@ -50,8 +50,8 @@ test('desktop manuscript metadata packs controls into content-sized columns', as
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
   await dialog.getByRole('button', { name: 'Manuscript data', exact: true }).click();
 
   const content = dialog.locator('.studio-menu-content');

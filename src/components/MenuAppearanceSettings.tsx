@@ -106,7 +106,7 @@ export function MenuAppearanceSettings() {
           'A menü és a teljes kezelőfelület betűmérete külön állítható ezen az eszközön. A kézirat és a kiadvány tényleges szövegméretét ezek a beállítások nem módosítják.',
         menuLabel: 'Menü betűmérete',
         menuDescription:
-          'A kéziratmenü navigációs feliratainak és a menügombok keretének mérete.',
+          'A menü feliratainak és a menügombok keretének mérete.',
         interfaceLabel: 'Felületi szövegméret',
         interfaceDescription:
           'Címek, mezőfeliratok, magyarázószövegek, gombok és beviteli mezők mérete a Stúdió minden részén, az kiadványszerkesztő kezelőszerveit is beleértve.',
@@ -139,7 +139,7 @@ export function MenuAppearanceSettings() {
             'Menu and interface typography can be scaled independently on this device. Manuscript and publication content typography stays unchanged.',
           menuLabel: 'Menu font size',
           menuDescription:
-            'Size of manuscript-menu navigation labels and their button frames.',
+            'Size of menu navigation labels and their button frames.',
           interfaceLabel: 'Interface text size',
           interfaceDescription:
             'Headings, field labels, explanatory text, buttons and form controls throughout Studio, including the publication editor controls.',

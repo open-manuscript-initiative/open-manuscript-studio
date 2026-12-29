@@ -31,8 +31,8 @@ async function importFixture(page: Page, width: number): Promise<Locator> {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Manuscript menu' }).getByRole('button', { name: 'Document', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu', exact: true }).getByRole('button', { name: 'Document', exact: true }).click();
   await page.locator('input[type="file"][accept^=".docx"]').setInputFiles({
     name: 'native-character-formatting.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: nativeFormattingDocx(),
   });
@@ -45,7 +45,7 @@ async function importFixture(page: Page, width: number): Promise<Locator> {
   const editor = page.locator('section.editor');
   await expect(editor).toContainText('UNFORMATTED_CONTROL');
   // Import must finish and release the menu before editing the new document.
-  await expect(page.getByRole('dialog', { name: 'Manuscript menu' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Menu', exact: true })).toHaveCount(0);
   await expect(editor).toBeVisible();
   // Formatting is an explicitly opened shared toolbar, on desktop and mobile.
   const formatting = page.locator('.focus-formatting-button');

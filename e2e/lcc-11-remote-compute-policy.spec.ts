@@ -23,8 +23,8 @@ async function openChooser(page: Page) {
 }
 async function openImport(page: Page) {
   await page.getByRole('button', { name: /^New OMI study/ }).click();
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Manuscript menu' }).getByRole('button', { name: 'Document', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu', exact: true }).getByRole('button', { name: 'Document', exact: true }).click();
   return page.getByRole('region', { name: 'Import PDF', exact: true });
 }
 

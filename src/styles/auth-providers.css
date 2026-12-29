@@ -1,14 +1,27 @@
 .auth-login-federated {
+  grid-template-columns: minmax(0, 1fr);
   gap: .55rem;
+  overflow-wrap: anywhere;
 }
 
-.auth-login-path {
-  display: grid;
-  gap: .45rem;
-  padding: .7rem;
-  border: 1px solid #e2e6ec;
-  border-radius: .7rem;
-  background: #fbfcfd;
+.auth-login-provider-select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.85rem;
+  box-sizing: border-box;
+  padding: .6rem .75rem;
+  border: 1px solid #d6cec4;
+  border-radius: .62rem;
+  background-color: #fff;
+  color: #172033;
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.auth-login-provider-select:focus-visible {
+  border-color: #7a1f2b;
+  outline: 3px solid rgb(122 31 43 / 18%);
 }
 
 .auth-login-path-copy {
@@ -22,20 +35,10 @@
 }
 
 .auth-login-path-copy span,
-.auth-login-secondary-label,
 .auth-login-local-heading span {
   color: #667085;
   font-size: .72rem;
   line-height: 1.35;
-}
-
-.auth-login-secondary-providers {
-  display: grid;
-  gap: .4rem;
-}
-
-.auth-login-secondary-label {
-  font-weight: 700;
 }
 
 .auth-login-local-heading {
@@ -46,12 +49,6 @@
 .auth-login-local-heading strong {
   color: #344054;
   font-size: .84rem;
-}
-
-.auth-login-provider-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .55rem;
 }
 
 .auth-provider-button {
@@ -128,18 +125,6 @@
 .auth-orcid-button.auth-provider-button:focus-visible {
   outline: 3px solid rgb(166 206 57 / 35%);
   outline-offset: 2px;
-}
-
-.auth-login-orcid-meta {
-  display: flex;
-  align-items: center;
-  gap: .55rem;
-  min-width: 0;
-}
-
-.auth-login-orcid-meta .auth-login-orcid-hint {
-  min-width: 0;
-  flex: 1;
 }
 
 .account-provider-section {
@@ -221,33 +206,16 @@
 }
 
 @media (max-height: 780px) and (min-width: 52.01rem) {
-  .auth-login-provider-grid {
-    gap: .4rem;
-  }
-
   .auth-provider-button {
     min-height: 2.35rem;
     padding-block: .4rem;
     font-size: .76rem;
   }
-
-  .auth-login-orcid-meta .auth-login-orcid-hint {
-    display: none;
-  }
 }
 
 @media (max-width: 40rem) {
-  .auth-login-provider-grid {
-    grid-template-columns: 1fr;
-  }
-
   .auth-provider-button {
     min-height: 2.8rem;
-  }
-
-  .auth-login-orcid-meta {
-    align-items: flex-start;
-    flex-direction: column;
   }
 
   .account-provider-row {

@@ -73,13 +73,13 @@ msgstr "Configuració"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Menú de manuscrit"
+msgid "Menu"
+msgstr "Menú"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Tanca el menú de manuscrit"
+msgid "Close menu"
+msgstr "Tanca el menú"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -618,8 +618,8 @@ msgstr "Encara no hi ha cap referència disponible."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Afegiu l'obra des del menú Manuscrits → Referències i, a continuació, torneu aquí per citar-la."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Afegiu l'obra des de Menú → Referències i, a continuació, torneu aquí per citar-la."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2283,8 +2283,8 @@ msgstr "Edició del manuscrit"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Editeu el text del manuscrit a l'editor principal. Reviseu-ne l'estructura al menú Manuscrit → Document."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Editeu el text del manuscrit a l'editor principal. Reviseu-ne l'estructura a Menú → Document."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"

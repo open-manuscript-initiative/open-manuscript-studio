@@ -2,15 +2,15 @@ import { expect, test, type Locator } from '@playwright/test';
 
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
-test('every manuscript-menu view stays inside the mobile viewport', async ({ page }) => {
+test('every menu view stays inside the mobile viewport', async ({ page }) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
   const content = dialog.locator('.studio-menu-content');
-  const navigation = dialog.getByRole('navigation', { name: 'Manuscript menu' });
+  const navigation = dialog.getByRole('navigation', { name: 'Menu', exact: true });
   await expect(dialog).toBeVisible();
   await expect(navigation).toBeVisible();
   await expectFullScreenVerticalScrollNavigation(dialog, navigation);
@@ -23,7 +23,7 @@ test('every manuscript-menu view stays inside the mobile viewport', async ({ pag
     const label = (await button.innerText()).trim() || `menu item ${index + 1}`;
 
     await test.step(label, async () => {
-      const toggle = dialog.getByRole('button', { name: 'Manuscript menu', exact: true });
+      const toggle = dialog.getByRole('button', { name: 'Menu', exact: true });
       if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
       await expect(navigation).toBeVisible();
       await button.click();
@@ -51,7 +51,7 @@ test('every manuscript-menu view stays inside the mobile viewport', async ({ pag
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width + 1);
 
-  const toggle = dialog.getByRole('button', { name: 'Manuscript menu', exact: true });
+  const toggle = dialog.getByRole('button', { name: 'Menu', exact: true });
   await toggle.click();
   await expect(navigation).toBeVisible();
   await toggle.click();
@@ -64,19 +64,19 @@ test('every manuscript-menu view stays inside the mobile viewport', async ({ pag
   await expect(page.locator('section.editor[aria-label="Manuscript editor"]')).toBeVisible();
 });
 
-test('external manuscript-menu workspaces open correctly as the first selection', async ({ page }) => {
+test('external menu workspaces open correctly as the first selection', async ({ page }) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
 
-  const menuTrigger = page.getByRole('button', { name: 'Manuscript menu', exact: true });
+  const menuTrigger = page.getByRole('button', { name: 'Menu', exact: true });
   const externalEntries = ['Lists', 'OMI Agents', 'Integrations', 'Help'];
 
   for (const label of externalEntries) {
     await test.step(label, async () => {
       await menuTrigger.click();
-      const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
-      const navigation = dialog.getByRole('navigation', { name: 'Manuscript menu' });
+      const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
+      const navigation = dialog.getByRole('navigation', { name: 'Menu', exact: true });
       const content = dialog.locator('.studio-menu-content');
       await expect(navigation).toBeVisible();
 
@@ -86,7 +86,7 @@ test('external manuscript-menu workspaces open correctly as the first selection'
       await expect(content.locator('.studio-help-portal')).toBeVisible();
       await expectNoMenuOverflow(content);
 
-      const toggle = dialog.getByRole('button', { name: 'Manuscript menu', exact: true });
+      const toggle = dialog.getByRole('button', { name: 'Menu', exact: true });
       await toggle.click();
       await expect(navigation).toBeVisible();
       await expect(content).toBeHidden();

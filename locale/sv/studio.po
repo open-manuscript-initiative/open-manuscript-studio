@@ -73,13 +73,13 @@ msgstr "Inställningar"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Manuskriptmeny"
+msgid "Menu"
+msgstr "Meny"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Stäng manuskriptmenyn"
+msgid "Close menu"
+msgstr "Stäng menyn"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -618,8 +618,8 @@ msgstr "Ingen referens är tillgänglig ännu."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Lägg till verket via Manuskriptmeny → Referenser och återvänd sedan hit för att citera det."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Lägg till verket via Meny → Referenser och återvänd sedan hit för att citera det."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2283,8 +2283,8 @@ msgstr "Editing the manuscript"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Redigera manuskripttexten i huvudredigeraren. Granska dess struktur under Meny → Dokument."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"
@@ -17516,10 +17516,10 @@ msgctxt "/interface/loginPathway/localHint"
 msgid "Use the e-mail address and password registered directly with this Studio installation."
 msgstr "Använd e-postadressen och lösenordet som registrerats direkt med denna Studio-installation."
 
-#. OMI translation key: /interface/loginPathway/otherProviders
-msgctxt "/interface/loginPathway/otherProviders"
-msgid "Other linked identities"
-msgstr "Andra länkade identiteter"
+#. OMI translation key: /interface/loginPathway/chooseProvider
+msgctxt "/interface/loginPathway/chooseProvider"
+msgid "Choose a sign-in provider"
+msgstr "Välj inloggningstjänst"
 
 #. OMI translation key: /interface/institutionAdmin/modeLabel
 msgctxt "/interface/institutionAdmin/modeLabel"
@@ -27238,8 +27238,8 @@ msgstr "Meny teckenstorlek"
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/menuDescription
 msgctxt "/interface/menuAppearanceSettingsCopy/menuDescription"
-msgid "Size of manuscript-menu navigation labels and their button frames."
-msgstr "Storlek på manuskript-meny navigeringsetiketter och deras knappramar."
+msgid "Size of menu navigation labels and their button frames."
+msgstr "Storlek på menyns navigeringsetiketter och knappramar."
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/interfaceLabel
 msgctxt "/interface/menuAppearanceSettingsCopy/interfaceLabel"

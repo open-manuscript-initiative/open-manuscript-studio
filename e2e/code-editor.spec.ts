@@ -693,8 +693,8 @@ test('hidden source remains editable and linked while exported HTML contains onl
   await result.getByRole('button', { name: 'Update code and table' }).click();
   await expect(block).toHaveText(changed);
   await expect(editor.locator('.omi-visual-block--table td textarea').nth(1)).toHaveValue('597');
-  const menu = page.getByRole('dialog').filter({ has: page.getByRole('navigation', { name: 'Manuscript menu' }) });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  const menu = page.getByRole('dialog').filter({ has: page.getByRole('navigation', { name: 'Menu', exact: true }) });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await menu.getByRole('checkbox', { name: 'Show all tools' }).check();
   await menu.getByRole('button', { name: 'Publication', exact: true }).click();
   await page.getByRole('navigation', { name: 'Publication tasks' }).getByRole('button', { name: 'Files and export', exact: true }).click();
@@ -808,8 +808,8 @@ test('stale result review targets the clicked chart or table even with two links
 test('publication checks linked results, runs a shared source once and exports only confirmed updates', async ({ page }) => {
   const { editor, marker } = await stalePair(page);
   await page.getByRole('textbox', { name: 'Document title', exact: true }).fill('Results paper');
-  const menu = page.getByRole('dialog').filter({ has: page.getByRole('navigation', { name: 'Manuscript menu' }) });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  const menu = page.getByRole('dialog').filter({ has: page.getByRole('navigation', { name: 'Menu', exact: true }) });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await menu.getByRole('checkbox', { name: 'Show all tools' }).check();
   await menu.getByRole('button', { name: 'Publication', exact: true }).click();
   await page.getByRole('navigation', { name: 'Publication tasks' }).getByRole('button', { name: 'Files and export', exact: true }).click();

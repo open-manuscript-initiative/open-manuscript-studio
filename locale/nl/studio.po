@@ -78,13 +78,13 @@ msgstr "Instellingen"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Menu 'Manuscript'"
+msgid "Menu"
+msgstr "Menu"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Menu 'Manuscript' sluiten"
+msgid "Close menu"
+msgstr "Menu sluiten"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -623,8 +623,8 @@ msgstr "Er zijn nog geen bronvermeldingen beschikbaar."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Voeg het werk toe via het menu Manuscript → Referenties en ga vervolgens terug naar deze pagina om het te citeren."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Voeg het werk toe via Menu → Referenties en ga vervolgens terug naar deze pagina om het te citeren."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2288,8 +2288,8 @@ msgstr "Het manuscript bewerken"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Bewerk de tekst van het manuscript in de hoofdeditor. Controleer de structuur ervan via het menu Manuscript → Document."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Bewerk de tekst van het manuscript in de hoofdeditor. Controleer de structuur ervan via Menu → Document."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"
@@ -17415,10 +17415,10 @@ msgctxt "/interface/loginPathway/localHint"
 msgid "Use the e-mail address and password registered directly with this Studio installation."
 msgstr "Gebruik het e-mailadres en wachtwoord dat rechtstreeks bij deze Studio-installatie is geregistreerd."
 
-#. OMI translation key: /interface/loginPathway/otherProviders
-msgctxt "/interface/loginPathway/otherProviders"
-msgid "Other linked identities"
-msgstr "Andere gekoppelde identiteiten"
+#. OMI translation key: /interface/loginPathway/chooseProvider
+msgctxt "/interface/loginPathway/chooseProvider"
+msgid "Choose a sign-in provider"
+msgstr "Kies een aanmeldprovider"
 
 #. OMI translation key: /interface/institutionAdmin/modeLabel
 msgctxt "/interface/institutionAdmin/modeLabel"
@@ -27137,8 +27137,8 @@ msgstr "Menu lettergrootte"
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/menuDescription
 msgctxt "/interface/menuAppearanceSettingsCopy/menuDescription"
-msgid "Size of manuscript-menu navigation labels and their button frames."
-msgstr "Grootte van manuscript-menu navigatielabels en hun knopframes."
+msgid "Size of menu navigation labels and their button frames."
+msgstr "Grootte van de navigatielabels en knopkaders in het menu."
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/interfaceLabel
 msgctxt "/interface/menuAppearanceSettingsCopy/interfaceLabel"

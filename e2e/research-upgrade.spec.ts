@@ -14,7 +14,7 @@ test('RC13 research projects and preferences reopen in Studio and survive a seco
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   for (const secondLaunch of [false, true]) {
     if (secondLaunch) await page.reload();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.locator('[data-modules-navigation="true"]').click();
     const tree = page.getByRole('region', { name: 'Family tree', exact: true });
     await expect(tree.locator('.genealogy-node')).toHaveCount(2);

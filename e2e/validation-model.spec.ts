@@ -12,7 +12,7 @@ for (const width of [1440, 393]) {
       const { useStudioStore } = await import('/src/app/useStudioStore.ts');
       useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Private source title' }));
     });
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByRole('button', { name: 'Validation', exact: true }).click();
     const panel = page.locator('.omi-validation-panel');
     await expect(panel.getByText('Checks on large manuscripts may take some time.')).toBeVisible();
@@ -52,7 +52,7 @@ test('unsupported checks are visible as incomplete and never shown as valid', as
     source.extensions = { 'urn:omi:studio:translation:1': { profile: 'future-profile' } };
     useStudioStore.getState().loadManuscript(source);
   });
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Validation', exact: true }).click();
   const panel = page.locator('.omi-validation-panel');
   await panel.getByRole('button', { name: 'Run checks', exact: true }).click();

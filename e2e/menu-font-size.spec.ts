@@ -4,17 +4,17 @@ import { expect, test } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 async function openStudioMenu(page: import('@playwright/test').Page) {
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  return page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  return page.getByRole('dialog', { name: 'Menu', exact: true });
 }
 
 async function openMenuNavigation(
   dialog: import('@playwright/test').Locator,
 ): Promise<void> {
-  const navigation = dialog.getByRole('navigation', { name: 'Manuscript menu' });
+  const navigation = dialog.getByRole('navigation', { name: 'Menu', exact: true });
   if (!(await navigation.isVisible())) {
     await dialog
-      .getByRole('button', { name: 'Manuscript menu', exact: true })
+      .getByRole('button', { name: 'Menu', exact: true })
       .click();
   }
   await expect(navigation).toBeVisible();

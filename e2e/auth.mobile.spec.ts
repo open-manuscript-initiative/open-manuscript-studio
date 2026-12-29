@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
-test('mobile account and language are available through the single manuscript menu', async ({ page }) => {
+test('mobile account and language are available through the single menu', async ({ page }) => {
   await installMockStudioApi(page);
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
@@ -10,10 +10,10 @@ test('mobile account and language are available through the single manuscript me
   await expect(header.getByRole('button', { name: 'Account', exact: true })).toHaveCount(0);
   await expect(header.getByRole('combobox', { name: 'Interface language', exact: true })).toHaveCount(0);
   await expect(header.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
-  await header.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
-  const nav = dialog.getByRole('navigation', { name: 'Manuscript menu' });
-  const toggle = dialog.getByRole('button', { name: 'Manuscript menu', exact: true });
+  await header.getByRole('button', { name: 'Menu', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
+  const nav = dialog.getByRole('navigation', { name: 'Menu', exact: true });
+  const toggle = dialog.getByRole('button', { name: 'Menu', exact: true });
   await nav.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(nav).toBeHidden();
   await expect(dialog.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
@@ -43,21 +43,21 @@ test('the responsive login and editor fit a phone viewport', async ({ page }) =>
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   const primaryHeader = page.locator('.focus-header-top-row');
-  await expect(primaryHeader.getByRole('button', { name: 'Manuscript menu', exact: true })).toBeVisible();
+  await expect(primaryHeader.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
   await expect(primaryHeader.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
   await expect(primaryHeader.getByRole('button', { name: 'Account', exact: true })).toHaveCount(0);
   await expect(primaryHeader.getByRole('combobox', { name: 'Interface language', exact: true })).toHaveCount(0);
   await expect(primaryHeader.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   await expect(page.locator('.focus-header-secondary-row').getByRole('button', { name: 'Search', exact: true })).toBeVisible();
 
-  const menuTrigger = page.getByRole('button', { name: 'Manuscript menu', exact: true });
+  const menuTrigger = page.getByRole('button', { name: 'Menu', exact: true });
   const triggerPosition = await menuTrigger.boundingBox();
   expect(triggerPosition).not.toBeNull();
   await menuTrigger.click();
 
-  const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
-  const menuToggle = dialog.getByRole('button', { name: 'Manuscript menu', exact: true });
-  const menuNavigation = dialog.getByRole('navigation', { name: 'Manuscript menu' });
+  const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
+  const menuToggle = dialog.getByRole('button', { name: 'Menu', exact: true });
+  const menuNavigation = dialog.getByRole('navigation', { name: 'Menu', exact: true });
   await expect(menuToggle).toBeVisible();
   await expect(menuNavigation).toBeVisible();
   const togglePosition = await menuToggle.boundingBox();

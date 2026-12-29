@@ -30,8 +30,8 @@ test('WebKit touch profile can sign in and edit a study without horizontal page 
   await expect(editor).toContainText('OMI – WebKit synthetic manuscript');
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).tap();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).tap();
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await expect(menu).toBeVisible();
   const bounds = await menu.boundingBox();
   const viewport = page.viewportSize();

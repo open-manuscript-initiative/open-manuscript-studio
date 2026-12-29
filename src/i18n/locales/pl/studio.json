@@ -17,8 +17,8 @@
     "settings": "Ustawienia"
   },
   "studio": {
-    "menu": "Menu „Rękopis”",
-    "closeMenu": "Zamknij menu manuskryptu",
+    "menu": "Menu",
+    "closeMenu": "Zamknij menu",
     "languageSwitcher": "Język interfejsu",
     "saved": "Zapisane",
     "pending": "Zapisywanie…",
@@ -142,7 +142,7 @@
     "insertTitle": "Wstaw cytat",
     "insertDescription": "Wybierz dzieło z biblioteki rękopisów i opcjonalnie podaj miejsce cytatu.",
     "noReferences": "Nie ma jeszcze żadnych odniesień.",
-    "noReferencesHint": "Dodaj pozycję z menu „Manuscript” → „References”, a następnie wróć tutaj, aby ją zacytować.",
+    "noReferencesHint": "Dodaj pozycję z Menu → „Referencje”, a następnie wróć tutaj, aby ją zacytować.",
     "insert": "Wstaw cytat",
     "citation": "Cytat",
     "reference": "Cytowane prace",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Edycja manuskryptu",
-          "body": "Edytuj tekst manuskryptu w edytorze głównym. Sprawdź jego strukturę w menu „Manuskrypt” → „Dokument”.",
+          "body": "Edytuj tekst manuskryptu w edytorze głównym. Sprawdź jego strukturę w Menu → „Dokument”.",
           "tips": [
             "Używaj prawdziwych stylów nagłówków dla nagłówków sekcji.",
             "Nie należy polegać wyłącznie na pogrubieniu tekstu lub rozmiarze czcionki w celu podkreślenia struktury."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Zaloguj się przez swoją instytucję",
       "localTitle": "Lokalne konto Studio",
       "localHint": "Użyj adresu e-mail i hasła zarejestrowanego bezpośrednio przy tej instalacji Studio.",
-      "otherProviders": "Inne powiązane tożsamości"
+      "chooseProvider": "Wybierz dostawcę logowania"
     },
     "institutionAdmin": {
       "modeLabel": "Tryb logowania",
@@ -6227,7 +6227,7 @@
       "title": "Rozmiar czcionki interfejsu i menu",
       "description": "Typografia menu i interfejsu może być skalowana niezależnie na tym urządzeniu. Typografia rękopisu i treści publikacji pozostaje niezmienna.",
       "menuLabel": "Rozmiar czcionki menu",
-      "menuDescription": "Rozmiar manuskrypt-menu etykiet nawigacyjnych i ich ramek na guziki.",
+      "menuDescription": "Rozmiar etykiet nawigacyjnych i obramowań przycisków w menu.",
       "interfaceLabel": "Rozmiar tekstu interfejsu",
       "interfaceDescription": "Nagłówki, etykiety pól, tekst wyjaśniający, przyciski i elementy sterujące formularzami w całym Studio, w tym elementy sterujące edytorem publikacji.",
       "smaller": "Mniejsze",

@@ -17,8 +17,8 @@
     "settings": "Setări"
   },
   "studio": {
-    "menu": "Meniul manuscrisului",
-    "closeMenu": "Închide meniul manuscrisului",
+    "menu": "Meniu",
+    "closeMenu": "Închide meniul",
     "languageSwitcher": "Limba interfeței",
     "saved": "Salvat",
     "pending": "Se salvează…",
@@ -142,7 +142,7 @@
     "insertTitle": "Inserează citare",
     "insertDescription": "Alegeți o lucrare din biblioteca de referințe a manuscrisului și, opțional, specificați locul citat.",
     "noReferences": "Nu este încă disponibilă nicio referință.",
-    "noReferencesHint": "Adăugați lucrarea din Meniul manuscrisului → Referințe, apoi reveniți aici pentru a o cita.",
+    "noReferencesHint": "Adăugați lucrarea din Meniu → Referințe, apoi reveniți aici pentru a o cita.",
     "insert": "Inserează citare",
     "citation": "Citare",
     "reference": "Lucrare citată",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Editarea manuscrisului",
-          "body": "Editați textul manuscrisului în editorul principal. Verificați structura acestuia din meniul Manuscris → Document.",
+          "body": "Editați textul manuscrisului în editorul principal. Verificați structura acestuia din Meniu → Document.",
           "tips": [
             "Folosiți stiluri de titlu reale pentru titlurile de secțiuni.",
             "Nu vă bazați doar pe textul îngroșat sau pe mărimea fontului pentru a exprima structura."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Conectați-vă prin intermediul instituției dvs.",
       "localTitle": "Contul studioului local",
       "localHint": "Utilizaţi adresa de e-mail şi parola înregistrate direct la această instalare Studio.",
-      "otherProviders": "Alte identități legate"
+      "chooseProvider": "Alegeți un furnizor de autentificare"
     },
     "institutionAdmin": {
       "modeLabel": "Moda de conectare",
@@ -6227,7 +6227,7 @@
       "title": "Interfață și dimensiunea fontului de meniu",
       "description": "Tipografia meniului și a interfeței poate fi scalată independent pe acest dispozitiv. Manuscrisul și tipografia conținutului de publicare rămân neschimbate.",
       "menuLabel": "Dimensiunea fontului meniului",
-      "menuDescription": "Dimensiunea etichetelor de navigare manuscris-meniu și a ramelor lor de buton.",
+      "menuDescription": "Dimensiunea etichetelor de navigare și a chenarelor butoanelor din meniu.",
       "interfaceLabel": "Dimensiunea textului interfeței",
       "interfaceDescription": "Căștile, etichetele de câmp, textul explicativ, butoanele și comenzile de formă în cadrul Studio, inclusiv comenzile editorului de publicare.",
       "smaller": "Mică",

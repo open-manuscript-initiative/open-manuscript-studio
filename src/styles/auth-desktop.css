@@ -165,28 +165,13 @@
   line-height: 1.42;
 }
 
-.auth-login-orcid,
 .auth-login-email-form {
   gap: clamp(.72rem, 1.35vh, 1rem);
 }
 
-.auth-login-orcid .auth-primary-button,
 .auth-login-submit {
   min-height: 2.85rem;
   border-radius: .62rem;
-}
-
-.auth-login-orcid .auth-primary-button {
-  background: #172033;
-}
-
-.auth-login-orcid .auth-primary-button:hover:not(:disabled) {
-  background: #29354d;
-}
-
-.auth-login-orcid-hint {
-  font-size: .7rem;
-  line-height: 1.35;
 }
 
 .auth-login-divider {
@@ -281,7 +266,6 @@
     margin-bottom: .72rem;
   }
 
-  .auth-login-orcid,
   .auth-login-email-form {
     gap: .68rem;
   }
@@ -290,7 +274,6 @@
     margin-block: .72rem;
   }
 
-  .auth-login-orcid-hint,
   .auth-alpha-notice.auth-login-notice {
     line-height: 1.25;
   }

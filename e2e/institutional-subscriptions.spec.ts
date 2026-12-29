@@ -104,8 +104,8 @@ for (const { role, commercialAdminEnabled } of [{ role: 'OWNER', commercialAdmin
     });
     await signInToStudio(page);
     await page.getByRole('button', { name: /^New OMI study/ }).click();
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).first().click();
-    const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+    await page.getByRole('button', { name: 'Menu', exact: true }).first().click();
+    const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
     await menu.getByRole('button', { name: 'Account', exact: true }).click();
     await menu.getByRole('tab', { name: /Central administration/i }).click();
     const panel = menu.getByRole('region', { name: 'Institutional subscription' });
@@ -192,8 +192,8 @@ test('unsubscribed user can explore every managed service without writes; scope 
  });
  await signInToStudio(page);
  await page.getByRole('button',{name:/^New OMI study/}).click();
- await page.getByRole('button',{name:'Manuscript menu',exact:true}).first().click();
- const menu=page.getByRole('dialog',{name:'Manuscript menu'});
+ await page.getByRole('button',{name:'Menu',exact:true}).first().click();
+ const menu=page.getByRole('dialog',{name:'Menu', exact: true});
  await menu.getByRole('button',{name:'Account',exact:true}).click();
  await menu.getByRole('tab',{name:/institutional/i}).click();
  const preview=menu.getByRole('region',{name:'Explore institutional services'});
@@ -275,8 +275,8 @@ test('complimentary central observation is visible only for the checked institut
  });
  await signInToStudio(page);
  await page.getByRole('button',{name:/^New OMI study/}).click();
- await page.getByRole('button',{name:'Manuscript menu',exact:true}).first().click();
- const menu=page.getByRole('dialog',{name:'Manuscript menu'});
+ await page.getByRole('button',{name:'Menu',exact:true}).first().click();
+ const menu=page.getByRole('dialog',{name:'Menu', exact: true});
  await menu.getByRole('button',{name:'Account',exact:true}).click();
  await menu.getByRole('tab',{name:/institutional/i}).click();
  const preview=menu.getByRole('region',{name:'Explore institutional services'});

@@ -62,7 +62,9 @@ export async function unpackUiDictionary(locale: SupportedLocale): Promise<Trans
     : englishDictionary;
   const baseTranslations = locale === 'he'
     ? (await import('./hebrewBaseTranslations')).hebrewBaseTranslations
-    : undefined;
+    : locale === 'id'
+      ? (await import('./indonesianBaseTranslations')).indonesianBaseTranslations
+      : undefined;
   const localized = canonicalLocales.has(locale)
     ? dictionary
     : applyReturnedCanonicalOverlay(locale, dictionary, englishDictionary, baseTranslations);

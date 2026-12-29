@@ -73,13 +73,13 @@ msgstr "Nustatymai"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Rankraščio meniu"
+msgid "Menu"
+msgstr "Meniu"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Uždaryti rankraščio meniu"
+msgid "Close menu"
+msgstr "Uždaryti meniu"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -618,8 +618,8 @@ msgstr "Dar nėra prieinamų šaltinių."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Pridėkite kūrinį per Rankraščio meniu → Literatūra ir grįžkite čia jo cituoti."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Pridėkite kūrinį per Meniu → Literatūra ir grįžkite čia jo cituoti."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2283,8 +2283,8 @@ msgstr "Editing the manuscript"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Redaguokite rankraščio tekstą pagrindiniame redaktoriuje. Peržiūrėkite jo struktūrą Meniu → „Dokumentas“."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"
@@ -17516,10 +17516,10 @@ msgctxt "/interface/loginPathway/localHint"
 msgid "Use the e-mail address and password registered directly with this Studio installation."
 msgstr "Naudokite el. pašto adresą ir slaptažodį, tiesiogiai registruotą su šia studija."
 
-#. OMI translation key: /interface/loginPathway/otherProviders
-msgctxt "/interface/loginPathway/otherProviders"
-msgid "Other linked identities"
-msgstr "Kitos susijusios tapatybės"
+#. OMI translation key: /interface/loginPathway/chooseProvider
+msgctxt "/interface/loginPathway/chooseProvider"
+msgid "Choose a sign-in provider"
+msgstr "Pasirinkite prisijungimo paslaugą"
 
 #. OMI translation key: /interface/institutionAdmin/modeLabel
 msgctxt "/interface/institutionAdmin/modeLabel"
@@ -27238,8 +27238,8 @@ msgstr "Meniu šrifto dydis"
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/menuDescription
 msgctxt "/interface/menuAppearanceSettingsCopy/menuDescription"
-msgid "Size of manuscript-menu navigation labels and their button frames."
-msgstr "Rankraščio meniu navigacijos etikečių ir jų mygtukų rėmelių dydis."
+msgid "Size of menu navigation labels and their button frames."
+msgstr "Meniu naršymo etikečių ir mygtukų rėmelių dydis."
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/interfaceLabel
 msgctxt "/interface/menuAppearanceSettingsCopy/interfaceLabel"

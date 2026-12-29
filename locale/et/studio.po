@@ -73,13 +73,13 @@ msgstr "Seaded"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Käsikirja menüü"
+msgid "Menu"
+msgstr "Menüü"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Sulge käsikirja menüü"
+msgid "Close menu"
+msgstr "Sulge menüü"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -618,8 +618,8 @@ msgstr "Ühtegi viidet pole veel saadaval."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Lisage teos menüüst Käsikirja menüü → Viited ja tulge seejärel siia tagasi, et sellele viidata."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Lisage teos jaotisest Menüü → Viited ja tulge seejärel siia tagasi, et sellele viidata."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2283,8 +2283,8 @@ msgstr "Editing the manuscript"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Redigeeri käsikirja teksti põhiredaktoris. Kontrolli selle struktuuri jaotises Menüü → Dokument."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"
@@ -17516,10 +17516,10 @@ msgctxt "/interface/loginPathway/localHint"
 msgid "Use the e-mail address and password registered directly with this Studio installation."
 msgstr "Kasutage e-posti aadressi ja parooli, mis on registreeritud otse selle stuudio installiga."
 
-#. OMI translation key: /interface/loginPathway/otherProviders
-msgctxt "/interface/loginPathway/otherProviders"
-msgid "Other linked identities"
-msgstr "Muud seotud identiteedid"
+#. OMI translation key: /interface/loginPathway/chooseProvider
+msgctxt "/interface/loginPathway/chooseProvider"
+msgid "Choose a sign-in provider"
+msgstr "Valige sisselogimisteenus"
 
 #. OMI translation key: /interface/institutionAdmin/modeLabel
 msgctxt "/interface/institutionAdmin/modeLabel"
@@ -27238,8 +27238,8 @@ msgstr "Menüü fondi suurus"
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/menuDescription
 msgctxt "/interface/menuAppearanceSettingsCopy/menuDescription"
-msgid "Size of manuscript-menu navigation labels and their button frames."
-msgstr "Käsikirja-menüü navigeerimissiltide suurus ja nende nupuraamid."
+msgid "Size of menu navigation labels and their button frames."
+msgstr "Menüü navigeerimissiltide ja nupuraamide suurus."
 
 #. OMI translation key: /interface/menuAppearanceSettingsCopy/interfaceLabel
 msgctxt "/interface/menuAppearanceSettingsCopy/interfaceLabel"

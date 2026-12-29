@@ -17,8 +17,8 @@
     "settings": "Asetukset"
   },
   "studio": {
-    "menu": "Käsikirjoitusvalikko",
-    "closeMenu": "Sulje käsikirjoitusvalikko",
+    "menu": "Valikko",
+    "closeMenu": "Sulje valikko",
     "languageSwitcher": "Käyttöliittymän kieli",
     "saved": "Tallennettu",
     "pending": "Tallennetaan…",
@@ -142,7 +142,7 @@
     "insertTitle": "Lisää lähdeviittaus",
     "insertDescription": "Valitse teos käsikirjoituksen lähdekirjastosta ja määritä halutessasi viitattu kohta.",
     "noReferences": "Lähteitä ei ole vielä käytettävissä.",
-    "noReferencesHint": "Lisää teos kohdasta Käsikirjoitusvalikko → Lähteet ja palaa sitten tänne viittaamaan siihen.",
+    "noReferencesHint": "Lisää teos kohdasta Valikko → Lähteet ja palaa sitten tänne viittaamaan siihen.",
     "insert": "Lisää lähdeviittaus",
     "citation": "Lähdeviittaus",
     "reference": "Viitattu teos",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Käsikirjoituksen muokkaaminen",
-          "body": "Muokkaa käsikirjoituksen tekstiä pääeditorissa. Tarkista sen rakenne valikosta Käsikirjoitus → Asiakirja.",
+          "body": "Muokkaa käsikirjoituksen tekstiä pääeditorissa. Tarkista sen rakenne kohdasta Valikko → Asiakirja.",
           "tips": [
             "Käytä oikeita otsikkotyylejä osioiden otsikoissa.",
             "Älä luota pelkästään lihavoituun tekstiin tai fonttikokoon rakenteen ilmaisemisessa."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Kirjaudu sisään oppilaitoksesi kautta",
       "localTitle": "Paikallinen Studio-tili",
       "localHint": "Käytä sähköpostiosoitetta ja salasanaa, jotka on rekisteröity suoraan tähän Studio-asennukseen.",
-      "otherProviders": "Muut linkitetyt identiteetit"
+      "chooseProvider": "Valitse kirjautumispalvelu"
     },
     "institutionAdmin": {
       "modeLabel": "Kirjautumistila",
@@ -6227,7 +6227,7 @@
       "title": "Käyttöliittymän ja valikon fontin koko",
       "description": "Valikko- ja käyttöliittymätypografiaa voidaan skaalata itsenäisesti tällä laitteella. Käsikirjoitus- ja julkaisusisällön typografia pysyy muuttumattomana.",
       "menuLabel": "Valikon fonttikoko",
-      "menuDescription": "Käsikirjoitus-valikon navigointitarrojen ja niiden painikekehysten koko.",
+      "menuDescription": "Valikon tekstien ja painikkeiden kehysten koko.",
       "interfaceLabel": "Käyttöliittymän tekstin koko",
       "interfaceDescription": "Otsikot, kenttäotsikot, selittävä teksti, painikkeet ja lomakeohjaimet koko Studiossa, mukaan lukien julkaisueditorin säätimet.",
       "smaller": "Pienempi",

@@ -51,7 +51,7 @@ for (const width of [1440, 390]) {
     await signInToStudio(page);
     await page.getByRole('button', { name: /^New OMI study/ }).click();
     await page
-      .getByRole('button', { name: 'Manuscript menu', exact: true })
+      .getByRole('button', { name: 'Menu', exact: true })
       .click();
     await page.locator('[data-modules-navigation="true"]').click();
     let tree = page.getByRole('region', { name: 'Family tree', exact: true });
@@ -339,7 +339,7 @@ for (const width of [1440, 390]) {
     });
     await page.reload();
     await page
-      .getByRole('button', { name: 'Manuscript menu', exact: true })
+      .getByRole('button', { name: 'Menu', exact: true })
       .click();
     await page.locator('[data-modules-navigation="true"]').click();
     tree = page.getByRole('region', { name: 'Family tree', exact: true });

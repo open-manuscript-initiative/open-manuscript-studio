@@ -85,7 +85,7 @@ async function openConnection(page: Page, options: {
     return route.fulfill({ headers, json: connectionReport(input) });
   });
   if (options.local !== false) await pairLocal(page);
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).last().click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).last().click();
   await page.locator('[data-integrations-navigation="true"]').click();
   const card = page.locator('.omi-integration-card').filter({ has: page.getByRole('heading', { name: 'Print validation', exact: true }) });
   await expect(card).toBeVisible();

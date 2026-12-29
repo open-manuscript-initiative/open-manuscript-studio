@@ -17,8 +17,8 @@
     "settings": "Nastavení"
   },
   "studio": {
-    "menu": "Nabídka rukopisu",
-    "closeMenu": "Zavřít nabídku rukopisu",
+    "menu": "Nabídka",
+    "closeMenu": "Zavřít nabídku",
     "languageSwitcher": "Jazyk rozhraní",
     "saved": "Uloženo",
     "pending": "Ukládání…",
@@ -142,7 +142,7 @@
     "insertTitle": "Vložit citaci",
     "insertDescription": "Vyberte dílo z knihovny referencí rukopisu a volitelně zadejte citované místo.",
     "noReferences": "Zatím není k dispozici žádná reference.",
-    "noReferencesHint": "Přidejte dílo přes Nabídka rukopisu → Reference a poté se sem vraťte a citujte je.",
+    "noReferencesHint": "Přidejte dílo přes Nabídka → Reference a poté se sem vraťte a citujte je.",
     "insert": "Vložit citaci",
     "citation": "Citace",
     "reference": "Citované dílo",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Úprava rukopisu",
-          "body": "Text rukopisu upravujte v hlavním editoru. Jeho strukturu zkontrolujte v nabídce Rukopis → Dokument.",
+          "body": "Text rukopisu upravujte v hlavním editoru. Jeho strukturu zkontrolujte v části Nabídka → Dokument.",
           "tips": [
             "Pro nadpisy oddílů používejte skutečné styly nadpisů.",
             "Pro vyjádření struktury nespoléhejte pouze na tučné písmo nebo velikost fontu."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Přihlaste se prostřednictvím své instituce",
       "localTitle": "Místní účet Studia",
       "localHint": "Použijte e-mailovou adresu a heslo registrované přímo u této instalace Studia.",
-      "otherProviders": "Další propojené identity"
+      "chooseProvider": "Vyberte poskytovatele přihlášení"
     },
     "institutionAdmin": {
       "modeLabel": "Režim přihlášení",
@@ -6227,7 +6227,7 @@
       "title": "Velikost rozhraní a menu písma",
       "description": "Typografie menu a rozhraní může být na tomto zařízení škálována nezávisle. Typografie rukopisného a publikačního obsahu zůstává nezměněna.",
       "menuLabel": "Velikost písma Menu",
-      "menuDescription": "Velikost navigačních štítků rukopisného menu a jejich rámů tlačítek.",
+      "menuDescription": "Velikost navigačních popisků a rámečků tlačítek v nabídce.",
       "interfaceLabel": "Velikost textu rozhraní",
       "interfaceDescription": "Nadpisy, popisky polí, vysvětlující text, tlačítka a ovládací prvky formuláře v celém Studiu, včetně ovládacích prvků editoru publikací.",
       "smaller": "Menší",

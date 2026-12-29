@@ -17,8 +17,8 @@
     "settings": "Nastavenia"
   },
   "studio": {
-    "menu": "Ponuka rukopisov",
-    "closeMenu": "Zatvoriť ponuku rukopisu",
+    "menu": "Ponuka",
+    "closeMenu": "Zavrieť ponuku",
     "languageSwitcher": "Jazyk rozhrania",
     "saved": "Uložené",
     "pending": "Ukladá sa…",
@@ -142,7 +142,7 @@
     "insertTitle": "Vložiť citáciu",
     "insertDescription": "Vyberte si prácu z referenčnej knižnice rukopisov a podľa potreby uveďte citované miesto.",
     "noReferences": "Zatiaľ nie je k dispozícii žiadny odkaz.",
-    "noReferencesHint": "Pridajte prácu z ponuky Rukopis → Odkazy a potom sa vráťte sem, aby ste ju citovali.",
+    "noReferencesHint": "Pridajte prácu v časti Ponuka → Referencie a potom sa vráťte sem, aby ste ju citovali.",
     "insert": "Vložiť citáciu",
     "citation": "Citácia",
     "reference": "Citovaná práca",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Úprava rukopisu",
-          "body": "Text rukopisu upravujte v hlavnom editore. Jeho štruktúru skontrolujte v ponuke Rukopis → Dokument.",
+          "body": "Text rukopisu upravujte v hlavnom editore. Jeho štruktúru skontrolujte v časti Ponuka → Dokument.",
           "tips": [
             "Pre nadpisy častí používajte skutočné štýly nadpisov.",
             "Nespoliehajte sa pri vyjadrení štruktúry výlučne na tučný text alebo veľkosť písma."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Prihláste sa prostredníctvom svojej inštitúcie",
       "localTitle": "Miestny štúdiový účet",
       "localHint": "Použite e-mailovú adresu a heslo zaregistrované priamo v tejto inštalácii štúdia.",
-      "otherProviders": "Ďalšie prepojené identity"
+      "chooseProvider": "Vyberte poskytovateľa prihlásenia"
     },
     "institutionAdmin": {
       "modeLabel": "Režim prihlásenia",
@@ -6227,7 +6227,7 @@
       "title": "Rozhranie a menu Veľkosť písma",
       "description": "Menu a typografia rozhrania môžu byť na tomto zariadení zmenšené nezávisle. Typografia rukopisu a publikačného obsahu zostáva nezmenená.",
       "menuLabel": "Veľkosť písma menu",
-      "menuDescription": "Veľkosť navigačných štítkov rukopisu a menu a ich rámy tlačidiel.",
+      "menuDescription": "Veľkosť navigačných štítkov a rámov tlačidiel v ponuke.",
       "interfaceLabel": "Veľkosť textu rozhrania",
       "interfaceDescription": "Nadpisy, poľné štítky, vysvetľujúci text, tlačidlá a ovládacie prvky formulárov v celom štúdiu vrátane ovládacích prvkov editora publikácií.",
       "smaller": "Menšie",

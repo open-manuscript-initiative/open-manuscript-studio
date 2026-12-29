@@ -55,7 +55,7 @@ test('saved manuscripts are available from the empty workspace and document menu
   await page.setViewportSize({ width: 390, height: 844 });
 
   await page.getByRole('button', { name: 'Open or import a document', exact: true }).click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await expect(menu).toBeVisible();
   if (await menu.locator('.studio-menu-navigation').isHidden()) {
     await menu.locator('.studio-menu-navigation-toggle').click();
@@ -197,9 +197,9 @@ test('styled and semantic HTML panels download single files whose images work of
   await signInToStudio(page);
   await openManuscriptThroughUi(page, REFERENCE_FIXTURE);
   await installReferenceAssetPayload(page);
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   if (!(await menu.isVisible())) {
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
   }
   await menu.getByRole('button', { name: 'Publication', exact: true }).click();
   for (const selector of ['.publication-style-export-panel', '.html-export-panel']) {
@@ -248,10 +248,10 @@ async function openManuscriptThroughUi(
   if (await emptyWorkspaceOpen.isVisible()) {
     await emptyWorkspaceOpen.click();
   } else {
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
   }
 
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await expect(menu).toBeVisible();
   if (await menu.locator('.studio-menu-navigation').isHidden()) {
     await menu.locator('.studio-menu-navigation-toggle').click();
@@ -266,7 +266,7 @@ async function openManuscriptThroughUi(
   const editor = page.locator('section.editor[aria-label="Manuscript editor"]');
   await expect(editor).toBeVisible();
   if (await menu.isVisible()) {
-    await menu.getByRole('button', { name: 'Close manuscript menu' }).click();
+    await menu.getByRole('button', { name: 'Close menu', exact: true }).click();
   }
   await expect(menu).toBeHidden();
 }
@@ -282,9 +282,9 @@ async function appendLifecycleEditThroughUi(page: Page): Promise<void> {
 }
 
 async function closeDocumentThroughUi(page: Page): Promise<void> {
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   if (!(await menu.isVisible())) {
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(menu).toBeVisible();
   }
   if (await menu.locator('.studio-menu-navigation').isHidden()) {
@@ -311,9 +311,9 @@ async function exportFromUi(
   },
   htmlPackaging: 'standalone' | 'package' = 'standalone',
 ): Promise<Download> {
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   if (!(await menu.isVisible())) {
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(menu).toBeVisible();
   }
 
@@ -382,9 +382,9 @@ async function exportFromUi(
 }
 
 async function expectJatsReleaseBlocked(page: Page): Promise<void> {
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   if (!(await menu.isVisible())) {
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(menu).toBeVisible();
   }
 

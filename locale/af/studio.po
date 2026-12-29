@@ -73,13 +73,13 @@ msgstr "Instellings"
 
 #. OMI translation key: /studio/menu
 msgctxt "/studio/menu"
-msgid "Manuscript menu"
-msgstr "Handskrifmenu"
+msgid "Menu"
+msgstr "Kieslys"
 
 #. OMI translation key: /studio/closeMenu
 msgctxt "/studio/closeMenu"
-msgid "Close manuscript menu"
-msgstr "Sluit handskrifmenu"
+msgid "Close menu"
+msgstr "Maak kieslys toe"
 
 #. OMI translation key: /studio/languageSwitcher
 msgctxt "/studio/languageSwitcher"
@@ -618,8 +618,8 @@ msgstr "Daar is nog geen verwysing beskikbaar nie."
 
 #. OMI translation key: /citations/noReferencesHint
 msgctxt "/citations/noReferencesHint"
-msgid "Add the work from Manuscript menu → References, then return here to cite it."
-msgstr "Voeg die werk by vanaf die Manuskrip-menu → Verwysings, keer dan hier terug om dit aan te haal."
+msgid "Add the work from Menu → References, then return here to cite it."
+msgstr "Voeg die werk by vanaf Kieslys → Verwysings, keer dan hier terug om dit aan te haal."
 
 #. OMI translation key: /citations/insert
 msgctxt "/citations/insert"
@@ -2283,8 +2283,8 @@ msgstr "Redigering van die manuskrip"
 
 #. OMI translation key: /modules/help/topics/0/body
 msgctxt "/modules/help/topics/0/body"
-msgid "Edit manuscript text in the main editor. Review its structure under Manuscript menu → Document."
-msgstr "Redigeer die manuskripteks in die hoofredigeerder. Hersien die struktuur onder Manuskrip-kiesmenu → Dokument."
+msgid "Edit manuscript text in the main editor. Review its structure under Menu → Document."
+msgstr "Redigeer die manuskripteks in die hoofredigeerder. Hersien die struktuur onder Kieslys → Dokument."
 
 #. OMI translation key: /modules/help/topics/0/tips/0
 msgctxt "/modules/help/topics/0/tips/0"

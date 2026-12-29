@@ -37,10 +37,10 @@ test('desktop DTP menus expose legacy panels by theme and reuse their existing n
   await commands.getByRole('button', { name: 'Workspace commands: File', exact: true }).click();
   await commands.locator('[data-workspace-command="route:document"]').click();
   await expect(page.locator('[data-integrated-publication-workspace="true"]')).toHaveCount(0);
-  const drawer = page.getByRole('dialog', { name: 'Manuscript menu', exact: true });
+  const drawer = page.getByRole('dialog', { name: 'Menu', exact: true });
   await expect(drawer).toBeVisible();
   await expect(drawer.locator('.studio-menu-content').getByRole('button', { name: /^New OMI study/ })).toBeVisible();
-  await drawer.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Menu', exact: true }).click();
   await expect(drawer.getByRole('group', { name: 'File', exact: true })).toBeVisible();
   await expect(drawer.locator('[data-workspace-legacy-route="references"]')).toBeVisible();
   await drawer.locator('[data-home-navigation]').click();

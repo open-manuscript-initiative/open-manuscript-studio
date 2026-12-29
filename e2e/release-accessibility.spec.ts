@@ -30,12 +30,12 @@ test('login and editor satisfy the 1.0 keyboard and accessible-name contract', a
   await page.keyboard.press('Enter');
   await expect(page.locator('section.editor[aria-label="Manuscript editor"]')).toBeVisible();
 
-  const menuTrigger = page.getByRole('button', { name: 'Manuscript menu', exact: true });
+  const menuTrigger = page.getByRole('button', { name: 'Menu', exact: true });
   await menuTrigger.focus();
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('navigation', { name: 'Manuscript menu' })).toBeVisible();
+  await expect(dialog.getByRole('navigation', { name: 'Menu', exact: true })).toBeVisible();
   await expectBasicAccessibilityContract(page);
 
   await expect(dialog.locator('.studio-menu-content')).toBeHidden();

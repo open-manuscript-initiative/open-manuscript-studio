@@ -19,7 +19,7 @@ async function openNetworks(page: Page) {
   }));
   await signInToStudio(page);
   await page.getByRole('button', {name: /^New OMI study/}).click();
-  await page.getByRole('button', {name: 'Manuscript menu', exact: true}).click();
+  await page.getByRole('button', {name: 'Menu', exact: true}).click();
   await page.locator('[data-modules-navigation="true"]').click();
 }
 
@@ -67,7 +67,7 @@ for (const example of examples) {
     expect(record.inline.nodes).toEqual(rawGraph.nodes);
 
     await page.reload();
-    await page.getByRole('button', {name: 'Manuscript menu', exact: true}).click();
+    await page.getByRole('button', {name: 'Menu', exact: true}).click();
     await page.locator('[data-modules-navigation="true"]').click();
     network = page.getByRole('region', {name: 'Relationship network', exact: true});
     await expect(network.locator('.genealogy-node')).toHaveCount(example.nodes);

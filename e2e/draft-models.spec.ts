@@ -15,7 +15,7 @@ for (const width of [1440, 393]) {
       const { useStudioStore } = await import('/src/app/useStudioStore.ts');
       useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'en', title: 'Private manuscript' }));
     });
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByRole('button', { name: 'Validation', exact: true }).click();
     const panel = page.locator('.omi-model-support');
     await expect(panel.getByText('OMI-SPEC-190', { exact: true })).toBeVisible();
@@ -44,7 +44,7 @@ test('DOCX candidate report retains original and blocks a stale workspace replac
     useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'en', title: 'Before import' }));
   });
   const fixture = buildDocxExport(createBlankManuscript({ kind: 'study', locale: 'en', title: 'Import candidate' }));
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Document', exact: true }).click();
   await page.locator('input[type="file"][accept^=".docx"]').setInputFiles({ name: 'candidate.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from(fixture.bytes) });
   const report = page.locator('.omi-exchange-report');

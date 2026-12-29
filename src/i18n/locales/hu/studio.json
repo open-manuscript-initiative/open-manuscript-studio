@@ -17,8 +17,8 @@
     "settings": "Beállítások"
   },
   "studio": {
-    "menu": "Kézirat menü",
-    "closeMenu": "A kézirat menü bezárása",
+    "menu": "Menü",
+    "closeMenu": "Menü bezárása",
     "languageSwitcher": "Felület nyelve",
     "saved": "Mentve",
     "pending": "Mentés…",
@@ -29,7 +29,7 @@
       "document": "Dokumentum",
       "manuscript": "Kézirati adatok",
       "notes": "Megjegyzések",
-      "references": "References (Idegen kulcsok létrehozása)",
+      "references": "Hivatkozások",
       "contributors": "Közreműködők",
       "history": "Előzmények",
       "tools": "Exportálás és eszközök",
@@ -107,7 +107,7 @@
     "autoSave": "A kézirat módosításainak mentése"
   },
   "citations": {
-    "referencesTitle": "References (Idegen kulcsok létrehozása)",
+    "referencesTitle": "Hivatkozások",
     "referencesDescription": "Adja hozzá a művet egyszer a kézirat hivatkozási könyvtárához, majd használja újra annyi hivatkozásban, amennyiben szükséges.",
     "addReference": "Hivatkozás hozzáadása",
     "editReference": "Hivatkozás szerkesztése",
@@ -142,7 +142,7 @@
     "insertTitle": "Hivatkozás beillesztése",
     "insertDescription": "Válasszon ki egy művet a kézirattárból, és ha szükséges, adja meg az idézés helyét.",
     "noReferences": "Még nincs hivatkozás.",
-    "noReferencesHint": "Válassza a „Kézirat” menü → „Hivatkozások” menüpontot a mű hozzáadásához, majd térjen vissza ide a hivatkozás megadásához.",
+    "noReferencesHint": "A mű hozzáadásához válassza a Menü → Hivatkozások lehetőséget, majd térjen vissza ide az idézéshez.",
     "insert": "Hivatkozás beillesztése",
     "citation": "Hivatkozás",
     "reference": "Hivatkozott mű",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "A kézirat szerkesztése",
-          "body": "Szerkessze a kézirat szövegét a főszerkesztőben. Ellenőrizze a szerkezetét a „Kézirat” menü → „Dokumentum” pont alatt.",
+          "body": "Szerkessze a kézirat szövegét a főszerkesztőben. A szerkezetét a Menü → Dokumentum pontban ellenőrizheti.",
           "tips": [
             "A szakaszcímekhez használjon valódi címsorstílusokat.",
             "Ne csak a félkövér szövegre vagy a betűméretre támaszkodj a szerkezet kifejezéséhez."
@@ -557,7 +557,7 @@
           "body": "A lábjegyzeteket és a végjegyzeteket szemantikai jegyzetobjektumokként tárolja a rendszer. Ezeket a „Jegyzetek” menüpont alatt tekintheti át és szerkesztheti."
         },
         {
-          "title": "References (Idegen kulcsok létrehozása)",
+          "title": "Hivatkozások",
           "body": "Az idézett művek strukturált bibliográfiai rekordokként kerülnek tárolásra. A művet egyszer kell hozzáadni, majd több hivatkozásban is újra felhasználható."
         },
         {
@@ -4039,7 +4039,7 @@
       "institutionAction": "Bejelentkezés az intézményen keresztül",
       "localTitle": "Helyi Stúdió-fiók",
       "localHint": "Jelentkezzen be a Stúdióban létrehozott e-mail-címmel és jelszóval.",
-      "otherProviders": "További kapcsolt azonosítók"
+      "chooseProvider": "Válasszon bejelentkezési szolgáltatót"
     },
     "institutionAdmin": {
       "modeLabel": "Bejelentkezési mód",
@@ -4919,7 +4919,7 @@
       "inDesignParagraphStyleSettings.empty-inherit-the-base-style-or-manuscri-3c3c7dc": "Üresen: öröklés az alapstílusból vagy a kézirat nyelvéből.",
       "integratedPublicationWorkspace.publication-workspace-could-not-be-loade-ccc6d2b": "A kiadványszerkesztő nem tölthető be.",
       "integrationExecutionWorkspace.remove-e963907": "Eltávolítás",
-      "integrationExecutionWorkspace.references-5d20d0f": "References (Idegen kulcsok létrehozása)",
+      "integrationExecutionWorkspace.references-5d20d0f": "Hivatkozások",
       "integrationExecutionWorkspace.metadata-251edc0": "Metaadatok",
       "integrationExecutionWorkspace.model-68c2cc7": "Modell",
       "issuePdfRangeReviewPanel.page-extraction-evidence-f451c62": "Oldalkivágási adatok",
@@ -6227,7 +6227,7 @@
       "title": "Felület és menü betűmérete",
       "description": "A menü és a teljes kezelőfelület betűmérete külön állítható ezen az eszközön. A kézirat és a kiadvány tényleges szövegméretét ezek a beállítások nem módosítják.",
       "menuLabel": "Menü betűmérete",
-      "menuDescription": "A kéziratmenü navigációs feliratainak és a menügombok keretének mérete.",
+      "menuDescription": "A menü feliratainak és a menügombok keretének mérete.",
       "interfaceLabel": "Felületi szövegméret",
       "interfaceDescription": "Címek, mezőfeliratok, magyarázószövegek, gombok és beviteli mezők mérete a Stúdió minden részén, az kiadványszerkesztő kezelőszerveit is beleértve.",
       "smaller": "Kisebb",

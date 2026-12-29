@@ -17,8 +17,8 @@
     "settings": "Ajustes"
   },
   "studio": {
-    "menu": "Menú de manuscritos",
-    "closeMenu": "Cerrar el menú de manuscritos",
+    "menu": "Menú",
+    "closeMenu": "Cerrar el menú",
     "languageSwitcher": "Interface de idioma",
     "saved": "Guardado",
     "pending": "Guardando…",
@@ -142,7 +142,7 @@
     "insertTitle": "Insertar referencia",
     "insertDescription": "Elige una obra de la biblioteca de referencias de manuscritos y, si lo deseas, especifica la ubicación citada.",
     "noReferences": "Aún no hay referencias disponibles.",
-    "noReferencesHint": "Añade la obra desde el menú «Manuscrito» → «Referencias» y, a continuación, vuelve aquí para citarla.",
+    "noReferencesHint": "Añade la obra desde Menú → «Referencias» y, a continuación, vuelve aquí para citarla.",
     "insert": "Insertar cita",
     "citation": "Cita",
     "reference": "Obras citadas",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Edición del manuscrito",
-          "body": "Edita el texto del manuscrito en el editor principal. Revisa su estructura en el menú «Manuscrito» → «Documento».",
+          "body": "Edita el texto del manuscrito en el editor principal. Revisa su estructura en Menú → «Documento».",
           "tips": [
             "Utiliza estilos de título reales para los títulos de las secciones.",
             "No te limites a utilizar el texto en negrita o el tamaño de la fuente para expresar la estructura."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Inicia sesión a través de tu institución",
       "localTitle": "Cuenta de Estudio Local",
       "localHint": "Utilice la dirección de correo electrónico y la contraseña registradas directamente con esta instalación de Studio.",
-      "otherProviders": "Otras identidades vinculadas"
+      "chooseProvider": "Elige un proveedor de acceso"
     },
     "institutionAdmin": {
       "modeLabel": "Modo de inicio de sesión",
@@ -6227,7 +6227,7 @@
       "title": "Interfaz y tamaño de fuente de menú",
       "description": "La tipografía de menú e interfaz se puede escalar de forma independiente en este dispositivo. La tipografía de contenido de manuscritos y publicaciones se mantiene sin cambios.",
       "menuLabel": "Tamaño de fuente del menú",
-      "menuDescription": "Tamaño de las etiquetas de navegación manuscrito-menú y sus marcos de botones.",
+      "menuDescription": "Tamaño de las etiquetas de navegación y los marcos de los botones del menú.",
       "interfaceLabel": "Tamaño del texto de la interfaz",
       "interfaceDescription": "Encabezados, etiquetas de campo, texto explicativo, botones y controles de formulario en todo Studio, incluidos los controles del editor de publicaciones.",
       "smaller": "Más pequeño",

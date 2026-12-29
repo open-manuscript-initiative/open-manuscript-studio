@@ -95,10 +95,10 @@ test('production task exposes an isolated proof and requires opening it before a
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await page
-    .getByRole('button', { name: 'Manuscript menu', exact: true })
+    .getByRole('button', { name: 'Menu', exact: true })
     .first()
     .click();
-  const menu = page.getByRole('dialog', { name: 'Manuscript menu' });
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
   await menu
     .getByRole('button', { name: 'Editorial workflow', exact: true })
     .click();

@@ -7,8 +7,8 @@ test('keyword entry preserves typing order and multilingual text direction', asy
   await signInToStudio(page);
   await page.getByRole('button', { name: /^New OMI study/ }).click();
 
-  await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manuscript menu' });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
   await dialog.getByRole('button', { name: 'Manuscript data', exact: true }).click();
 
   const keywordInput = dialog.getByRole('textbox', { name: 'Keywords en', exact: true });

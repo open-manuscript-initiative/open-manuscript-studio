@@ -17,8 +17,8 @@
     "settings": "Socruithe"
   },
   "studio": {
-    "menu": "Roghchlár na lámhscríbhinne",
-    "closeMenu": "Dún roghchlár na lámhscríbhinne",
+    "menu": "Roghchlár",
+    "closeMenu": "Dún an roghchlár",
     "languageSwitcher": "Teanga an chomhéadain",
     "saved": "Sábháilte",
     "pending": "Á shábháil…",
@@ -142,7 +142,7 @@
     "insertTitle": "Cuir lua isteach",
     "insertDescription": "Roghnaigh saothar ó leabharlann tagairtí na lámhscríbhinne agus sonraigh an suíomh a luaitear más mian leat.",
     "noReferences": "Níl aon tagairt ar fáil fós.",
-    "noReferencesHint": "Cuir an saothar leis trí Roghchlár na lámhscríbhinne → Tagairtí agus fill anseo chun é a lua.",
+    "noReferencesHint": "Cuir an saothar leis trí Roghchlár → Tagairtí agus fill anseo chun é a lua.",
     "insert": "Cuir lua isteach",
     "citation": "Lua",
     "reference": "Saothar a luaitear",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "An lámhscríbhinn a chur in eagar",
-          "body": "Cuir téacs na lámhscríbhinne in eagar san eagarthóir príomhúil. Déan athbhreithniú ar a struchtúr faoi Roghchlár Lámhscríbhinne → Doiciméad.",
+          "body": "Cuir téacs na lámhscríbhinne in eagar san eagarthóir príomhúil. Déan athbhreithniú ar a struchtúr faoi Roghchlár → Doiciméad.",
           "tips": [
             "Bain úsáid as stíleanna ceannteidil cearta do cheannteidil na rannán.",
             "Ná brath ar théacs trom ná ar mhéid an chló ina aonar chun an struchtúr a chur in iúl."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Déan clárú trí do institiúid",
       "localTitle": "Cunntas Stiúideo Áitiúil",
       "localHint": "Úsáid an seoladh ríomhphoist agus an pasfhocal atá cláraithe go díreach leis an suiteáil Studio seo.",
-      "otherProviders": "Cinntí eile a bhaineann le chéile"
+      "chooseProvider": "Roghnaigh soláthraí logála isteach"
     },
     "institutionAdmin": {
       "modeLabel": "Modh logáil isteach",
@@ -6227,7 +6227,7 @@
       "title": "Grád foinse na hidirghníomhaíochta",
       "description": "Is féidir le cineálacha cliste agus idirghabhála a scálach go neamhspleách ar an gléas seo.",
       "menuLabel": "Meáchan font Menu",
-      "menuDescription": "Grád na lipéadí loingseoireachta lámhleabhar-mhéan agus a bhrámaí caitliceacha.",
+      "menuDescription": "Méid lipéid nascleanúna an roghchláir agus frámaí na gcnaipí.",
       "interfaceLabel": "Grád téacs idirghníomhach",
       "interfaceDescription": "Teideal, lipéid réimse, téacs míniúcháin, cnaipeanna agus rialaithe foirm ar fud an Stiúideo, lena n-áirítear rialaithe eagarthóir foilsithe.",
       "smaller": "Níos lú",

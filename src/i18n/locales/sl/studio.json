@@ -17,8 +17,8 @@
     "settings": "Nastavitve"
   },
   "studio": {
-    "menu": "Meni rokopisa",
-    "closeMenu": "Zapri meni rokopisa",
+    "menu": "Meni",
+    "closeMenu": "Zapri meni",
     "languageSwitcher": "Jezik vmesnika",
     "saved": "Shranjeno",
     "pending": "Shranjevanje…",
@@ -142,7 +142,7 @@
     "insertTitle": "Vstavi citat",
     "insertDescription": "Izberite delo iz knjižnice referenc rokopisa in po želji navedite citirano mesto.",
     "noReferences": "Nobena referenca še ni na voljo.",
-    "noReferencesHint": "Dodajte delo prek Meni rokopisa → Reference in se nato vrnite sem, da ga citirate.",
+    "noReferencesHint": "Dodajte delo prek Meni → Reference in se nato vrnite sem, da ga citirate.",
     "insert": "Vstavi citat",
     "citation": "Citat",
     "reference": "Citirano delo",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Urejanje rokopisa",
-          "body": "Besedilo rokopisa uredite v glavnem urejevalniku. Njegovo strukturo preglejte v meniju Rokopis → Dokument.",
+          "body": "Besedilo rokopisa uredite v glavnem urejevalniku. Njegovo strukturo preglejte v razdelku Meni → Dokument.",
           "tips": [
             "Za naslove poglavij uporabljajte prave sloge naslovov.",
             "Za izražanje strukture se ne zanašajte zgolj na krepko besedilo ali velikost pisave."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Vpišite se preko vaše institucije",
       "localTitle": "Lokalni studijski račun",
       "localHint": "Uporabite e-poštni naslov in geslo, ki sta registrirana neposredno pri tej namestitvi v studiu.",
-      "otherProviders": "Druge povezane identitete"
+      "chooseProvider": "Izberite ponudnika prijave"
     },
     "institutionAdmin": {
       "modeLabel": "Način prijave",
@@ -6227,7 +6227,7 @@
       "title": "Velikost pisave vmesnika in menija",
       "description": "Tipografijo menija in vmesnika je mogoče neodvisno prilagoditi tej napravi. Tipografija rokopisa in publikacije ostaja nespremenjena.",
       "menuLabel": "Velikost pisarja Menu",
-      "menuDescription": "Velikost navigacijskih nalepk rokopis-meni in okvirjev gumbov.",
+      "menuDescription": "Velikost navigacijskih oznak in okvirjev gumbov v meniju.",
       "interfaceLabel": "Velikost besedila vmesnika",
       "interfaceDescription": "Naslovi, terenske nalepke, pojasnjevalno besedilo, gumbi in kontrolniki za obrazce po celotnem Studiu, vključno s kontrolniki urejevalnika publikacij.",
       "smaller": "Manjši",

@@ -17,8 +17,8 @@
     "settings": "Impostazioni"
   },
   "studio": {
-    "menu": "Menu \"Manoscritti\"",
-    "closeMenu": "Chiudi il menu del manoscritto",
+    "menu": "Menu",
+    "closeMenu": "Chiudi il menu",
     "languageSwitcher": "Lingua dell'interfaccia",
     "saved": "Salvato",
     "pending": "Salvataggio in corso...",
@@ -142,7 +142,7 @@
     "insertTitle": "Inserisci citazione",
     "insertDescription": "Scegli un'opera dalla biblioteca di riferimento dei manoscritti e, se lo desideri, specifica la posizione citata.",
     "noReferences": "Non sono ancora disponibili riferimenti.",
-    "noReferencesHint": "Aggiungi l'opera dal menu Manoscritto → Riferimenti, quindi torna qui per citarla.",
+    "noReferencesHint": "Aggiungi l'opera da Menu → Referenze, quindi torna qui per citarla.",
     "insert": "Inserisci citazione",
     "citation": "Citazione",
     "reference": "Opere citate",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Modifica del manoscritto",
-          "body": "Modifica il testo del manoscritto nell'editor principale. Verifica la struttura del documento dal menu Manoscritto → Documento.",
+          "body": "Modifica il testo del manoscritto nell'editor principale. Verifica la struttura del documento da Menu → Documento.",
           "tips": [
             "Utilizza stili di intestazione reali per i titoli delle sezioni.",
             "Non affidarti esclusivamente al testo in grassetto o alla dimensione dei caratteri per esprimere la struttura."
@@ -4039,7 +4039,7 @@
       "institutionAction": "Accedi attraverso la tua istituzione",
       "localTitle": "Conto Studio locale",
       "localHint": "Utilizzare l'indirizzo e-mail e la password registrati direttamente con questa installazione Studio.",
-      "otherProviders": "Altre identità collegate"
+      "chooseProvider": "Scegli un servizio di accesso"
     },
     "institutionAdmin": {
       "modeLabel": "Modalità di accesso",
@@ -6227,7 +6227,7 @@
       "title": "Dimensione del carattere dell'interfaccia e del menu",
       "description": "La tipografia del menu e dell'interfaccia può essere scalata in modo indipendente su questo dispositivo. La tipografia dei contenuti di manoscritto e pubblicazione rimane invariata.",
       "menuLabel": "Dimensione del carattere del menu",
-      "menuDescription": "Dimensioni delle etichette di navigazione manoscritti-menù e dei loro fotogrammi di pulsanti.",
+      "menuDescription": "Dimensioni delle etichette di navigazione e dei bordi dei pulsanti del menu.",
       "interfaceLabel": "Dimensione del testo dell'interfaccia",
       "interfaceDescription": "Intestazioni, etichette di campo, testo esplicativo, pulsanti e controlli dei moduli in tutto Studio, inclusi i controlli dell'editor di pubblicazione.",
       "smaller": "Più piccolo",

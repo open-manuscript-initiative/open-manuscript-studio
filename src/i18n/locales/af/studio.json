@@ -17,8 +17,8 @@
     "settings": "Instellings"
   },
   "studio": {
-    "menu": "Handskrifmenu",
-    "closeMenu": "Sluit handskrifmenu",
+    "menu": "Kieslys",
+    "closeMenu": "Maak kieslys toe",
     "languageSwitcher": "Koppelvlaktaal",
     "saved": "Gestoor",
     "pending": "Besig om te stoor…",
@@ -75,6 +75,8 @@
   },
   "manuscript": {
     "newDocument": "Nuwe manuskrip",
+    "simpleTextDocument": "Simple text document",
+    "simpleTextDocumentDescription": "A focused writing document that retains your author details and has no peer-review or editorial workflow tools.",
     "documentTitle": "Dokumenttitel",
     "abstract": "Opsomming",
     "keywords": "Sleutelwoorde",
@@ -84,9 +86,7 @@
     "citations": "Aantekeninge",
     "bibliography": "Bibliografie",
     "documentLanguage": "Dokumenttaal",
-    "originalLanguage": "Oorspronklike taal",
-    "simpleTextDocument": "Simple text document",
-    "simpleTextDocumentDescription": "A focused writing document that retains your author details and has no peer-review or editorial workflow tools."
+    "originalLanguage": "Oorspronklike taal"
   },
   "notes": {
     "title": "Aantekeninge",
@@ -142,7 +142,7 @@
     "insertTitle": "Voeg aanhaling in",
     "insertDescription": "Kies 'n werk uit die manuskripverwysingsbiblioteek en spesifiseer opsioneel die aangehaalde ligging.",
     "noReferences": "Daar is nog geen verwysing beskikbaar nie.",
-    "noReferencesHint": "Voeg die werk by vanaf die Manuskrip-menu → Verwysings, keer dan hier terug om dit aan te haal.",
+    "noReferencesHint": "Voeg die werk by vanaf Kieslys → Verwysings, keer dan hier terug om dit aan te haal.",
     "insert": "Voeg aanhaling in",
     "citation": "Aanhaling",
     "reference": "Aangehaalde werk",
@@ -538,7 +538,7 @@
       "topics": [
         {
           "title": "Redigering van die manuskrip",
-          "body": "Redigeer die manuskripteks in die hoofredigeerder. Hersien die struktuur onder Manuskrip-kiesmenu → Dokument.",
+          "body": "Redigeer die manuskripteks in die hoofredigeerder. Hersien die struktuur onder Kieslys → Dokument.",
           "tips": [
             "Gebruik werklike opskrifstyle vir afdelingsopskrifte.",
             "Moenie net op vetgedrukte teks of lettergrootte staatmaak om struktuur uit te druk nie."

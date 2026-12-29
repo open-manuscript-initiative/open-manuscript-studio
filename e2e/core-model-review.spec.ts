@@ -10,7 +10,7 @@ for (const width of [1440, 393]) {
       const { useStudioStore } = await import('/src/app/useStudioStore.ts');
       useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'hu', title: 'Private review title' }));
     });
-    await page.getByRole('button', { name: 'Manuscript menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByRole('button', { name: 'Validation', exact: true }).click();
     const panel = page.locator('.omi-core-model-review');
     await panel.getByRole('button', { name: 'Review core models', exact: true }).click();
