@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { mockSessionStorage, installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 const RECOVERY_SENTINEL = 'Crash-recovery browser sentinel 1.0';
 
@@ -19,9 +19,9 @@ test('an unclosed edited manuscript is restored after a browser reload', async (
 
   // A debounced write can still be queued on a busy runner. Observe the
   // committed autosave without forcing a flush or relying on pagehide.
-  await expect.poll(() => page.evaluate(async sentinel => {
+  await expect.poll(() => page.evaluate(async ({ sentinel, dbName }) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open('omi-studio-session', 1);
+      const open = indexedDB.open(dbName, 1);
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });
@@ -33,7 +33,7 @@ test('an unclosed edited manuscript is restored after a browser reload', async (
         tx.onabort = () => reject(tx.error);
       });
     } finally { db.close(); }
-  }, RECOVERY_SENTINEL)).toBe(true);
+  }, { sentinel: RECOVERY_SENTINEL, dbName: mockSessionStorage(page).database })).toBe(true);
   await page.reload();
 
   const restoredEditor = page.locator('.omi-tiptap-editor[contenteditable="true"]').first();

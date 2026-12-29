@@ -22,6 +22,8 @@ export interface DocumentSessionPort {
   read(): DocumentWorkingSession & { hasOpenDocument: boolean };
   restore(session: DocumentWorkingSession): void;
   checkpoint(): void;
+  closeCurrent(): Promise<void>;
+  forget?(manuscriptId: string): void;
   subscribe(listener: (state: ReturnType<DocumentSessionPort['read']>, previous: ReturnType<DocumentSessionPort['read']>) => void): () => void;
   newId(): string;
   persist?(snapshot: DocumentSessions): void;
@@ -101,17 +103,14 @@ export function createDocumentSessionManager(port: DocumentSessionPort, restored
       snapshot = { ...snapshot, activeTabId: id };
       publish();
     },
-    close(id: string) {
-      if (snapshot.tabs.length <= 1 || !snapshot.tabs.some(tab => tab.id === id)) return;
-      if (id === snapshot.activeTabId) {
-        port.checkpoint();
-        const index = snapshot.tabs.findIndex(tab => tab.id === id);
-        const tabs = snapshot.tabs.filter(tab => tab.id !== id);
-        const next = tabs[Math.min(index, tabs.length - 1)]!;
-        transitioning = true;
-        try { port.restore(next); } finally { transitioning = false; }
-        snapshot = { tabs, activeTabId: next.id };
-      } else snapshot = { ...snapshot, tabs: snapshot.tabs.filter(tab => tab.id !== id) };
+    async close(id: string) {
+      const target = snapshot.tabs.find(tab => tab.id === id);
+      if (!target) return;
+      // The store subscriber selects the next tab, or leaves an empty
+      // workspace. The same lifecycle as the Document menu clears recovery.
+      if (id === snapshot.activeTabId) return port.closeCurrent();
+      port.forget?.(target.manuscriptId);
+      snapshot = { ...snapshot, tabs: snapshot.tabs.filter(tab => tab.id !== id) };
       publish();
     },
   };

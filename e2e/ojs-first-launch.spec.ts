@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { installMockStudioApi } from './support/mockStudioApi';
+import { mockSessionStorage, installMockStudioApi } from './support/mockStudioApi';
 
 test('first OJS launch survives effect replay and a late saved-session restore', async ({ page }) => {
   await installMockStudioApi(page, { authenticated: true });
@@ -7,10 +7,10 @@ test('first OJS launch survives effect replay and a late saved-session restore',
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   await expect(page.locator('section.editor')).toBeVisible();
   // Seed the real session database with the blank document from this visit.
-  await page.evaluate(async () => {
+  await page.evaluate(async dbName => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('omi-studio-session', 1);
+      const request = indexedDB.open(dbName, 1);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -26,7 +26,7 @@ test('first OJS launch survives effect replay and a late saved-session restore',
       transaction.onerror = () => reject(transaction.error);
     });
     db.close();
-  });
+  }, mockSessionStorage(page).database);
 
   await page.addInitScript(() => {
     const originalGet = IDBObjectStore.prototype.get;

@@ -1,7 +1,12 @@
-const DATABASE_NAME = 'open-manuscript-studio-assets';
+let databaseName: string | null = 'open-manuscript-studio-assets';
 const DATABASE_VERSION = 1;
 const STORE_NAME = 'payloads';
-const memoryStore = new Map<string, Uint8Array>();
+let memoryStore = new Map<string, Uint8Array>();
+
+export function setAssetDatabase(name: string | null): void {
+  databaseName = name;
+  memoryStore = new Map();
+}
 
 function assetKey(manuscriptId: string, assetId: string): string {
   return `${manuscriptId}:${assetId}`;
@@ -12,6 +17,7 @@ export async function putAssetPayload(
   assetId: string,
   bytes: Uint8Array,
 ): Promise<void> {
+  if (!databaseName) throw new Error('NO_DOCUMENT_ACCOUNT');
   const key = assetKey(manuscriptId, assetId);
   memoryStore.set(key, new Uint8Array(bytes));
 
@@ -30,6 +36,8 @@ export async function getAssetPayload(
   manuscriptId: string,
   assetId: string,
 ): Promise<Uint8Array | undefined> {
+  if (!databaseName) return undefined;
+  const cache = memoryStore;
   const key = assetKey(manuscriptId, assetId);
   const cached = memoryStore.get(key);
   if (cached) return new Uint8Array(cached);
@@ -41,6 +49,7 @@ export async function getAssetPayload(
   );
   database.close();
 
+  if (cache !== memoryStore) return undefined;
   const bytes = normalizeStoredBytes(result);
   if (bytes) memoryStore.set(key, bytes);
   return bytes ? new Uint8Array(bytes) : undefined;
@@ -57,6 +66,7 @@ export async function deleteAssetPayload(
   manuscriptId: string,
   assetId: string,
 ): Promise<void> {
+  if (!databaseName) throw new Error('NO_DOCUMENT_ACCOUNT');
   const key = assetKey(manuscriptId, assetId);
   memoryStore.delete(key);
   if (typeof indexedDB === 'undefined') return;
@@ -74,7 +84,8 @@ export function clearMemoryAssetCache(): void {
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    if (!databaseName) throw new Error('NO_DOCUMENT_ACCOUNT');
+    const request = indexedDB.open(databaseName, DATABASE_VERSION);
     request.onupgradeneeded = () => {
       const database = request.result;
       if (!database.objectStoreNames.contains(STORE_NAME)) {

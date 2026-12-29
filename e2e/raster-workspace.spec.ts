@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { singleArtworkSheet } from '../tests/fixtures/pdfArtwork';
 import { vectorDraft } from './support/advancedVectorFixture';
 import { fillStudioField } from './support/fillStudioField';
-import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
+import { mockSessionStorage, installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 import { loadVisualFixtureModules } from './support/visualFixture';
 import { openPublicationWorkspace } from './support/publicationWorkspace';
 
@@ -406,9 +406,9 @@ test('a rectified scan survives local autosave and browser reload', async ({ pag
   await expect(editor).toHaveCount(0);
   const applied = await saved(page);
   // Observe the completed write, independently of any save requested by pagehide.
-  await expect.poll(() => page.evaluate(async blockId => {
+  await expect.poll(() => page.evaluate(async ({ blockId, dbName }) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open('omi-studio-session', 1);
+      const open = indexedDB.open(dbName, 1);
       open.onsuccess = () => resolve(open.result);
       open.onerror = () => reject(open.error);
     });
@@ -423,7 +423,7 @@ test('a rectified scan survives local autosave and browser reload', async ({ pag
         tx.onabort = () => reject(tx.error);
       });
     } finally { db.close(); }
-  }, blockId)).toBe(10 / 800);
+  }, { blockId, dbName: mockSessionStorage(page).database })).toBe(10 / 800);
   await page.reload();
   await expect(page.locator(`.omi-visual-block--image[data-block-id="${blockId}"]`)).toBeVisible();
   expect(await saved(page)).toEqual(applied);

@@ -172,7 +172,9 @@ async function checkPageFootnotes(page: Page, raisedMarkers = false) {
   await page.getByRole('button', { name: /^New OMI study/ }).click();
   // Cover font-engine differences that raise the marker into the preceding line.
   if (raisedMarkers) await page.addStyleTag({ content: '.publication-document-canvas .omi-note { position: relative; top: -2px; }' });
-  await page.evaluate(async () => {
+  // Hold the original store through pagination. The formatting-only edit
+  // can then run synchronously in the same page without a second import.
+  const store = await page.evaluateHandle(async () => {
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     const { createNoteAnnotation } = await import('/src/model/notes.ts');
     const manuscript = useStudioStore.getState().manuscript;
@@ -198,6 +200,7 @@ async function checkPageFootnotes(page: Page, raisedMarkers = false) {
         ] }] }),
       })),
     });
+    return useStudioStore;
   });
   const menu = await openPublicationWorkspace(page);
   const canvas = menu.locator('.publication-document-canvas');
@@ -239,8 +242,7 @@ async function checkPageFootnotes(page: Page, raisedMarkers = false) {
   await expect(measuredNote.locator('strong')).toHaveText('Footnote 1. ');
   await expect(printedNote.locator('strong')).toHaveText('Footnote 1. ');
   // The plain body is identical: a formatting-only edit must invalidate the preview cache.
-  await page.evaluate(async () => {
-    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+  await store.evaluate(useStudioStore => {
     useStudioStore.setState((state) => ({ manuscript: {
       ...state.manuscript, annotations: state.manuscript.annotations.map((note) => {
         if (note.id !== 'note-0') return note;
@@ -250,6 +252,7 @@ async function checkPageFootnotes(page: Page, raisedMarkers = false) {
       }),
     } }));
   });
+  await store.dispose();
   await expect(measuredNote.locator('u')).toHaveText('Footnote 1. ');
   await expect(printedNote.locator('u')).toHaveText('Footnote 1. ');
   await expect.poll(audit).toEqual([]);

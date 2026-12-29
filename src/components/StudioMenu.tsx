@@ -1,3 +1,4 @@
+import { captureDocumentScope } from '../services/documentScope';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
   BookOpen,
@@ -456,11 +457,13 @@ function DocumentMenuView({
   const closeCopy = getCloseDocumentCopy(locale);
 
   async function openDocument(file?: File): Promise<void> {
+    const checkAccount = captureDocumentScope();
     setFileMessage('');
     try {
       if (native) {
         const result = ownDevice ? await openLocalManuscript() : await openPortableManuscript();
         if (!result) return;
+        checkAccount();
         loadManuscript(result.manuscript);
         setLocalPath(ownDevice ? getCurrentManuscriptFilePath(result.manuscript.id) : null);
         setFileMessage(ownDevice ? labels.opened : labels.portableOpened);
@@ -470,7 +473,9 @@ function DocumentMenuView({
           return;
         }
         const bytes = new Uint8Array(await file.arrayBuffer());
+        checkAccount();
         const { manuscript } = await readLocalManuscriptBytes(bytes);
+        checkAccount();
         loadManuscript(manuscript);
         setLocalPath(null);
         setFileMessage(labels.opened);

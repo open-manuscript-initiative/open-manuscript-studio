@@ -1,3 +1,4 @@
+import { captureDocumentScope } from '../services/documentScope';
 import { beforePublication } from './code/beforePublication';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { tCatalog } from '../i18n/translate';
@@ -89,6 +90,7 @@ export function EditorialProductionPanel({
     }
   }
   async function openSource() {
+    const checkAccount = captureDocumentScope();
     if (!data?.state || !window.confirm(t.openConfirm)) return;
     const fileId = data.state.source.fileId;
     const blob = await getProductionFile(submissionId, fileId);
@@ -101,7 +103,9 @@ export function EditorialProductionPanel({
       >[0]['manuscriptStateSnapshot'];
       assets: Parameters<typeof restoreNativeEditorialManuscript>[0]['assets'];
     };
+    checkAccount();
     const restored = await restoreNativeEditorialManuscript(source);
+    checkAccount();
     useStudioStore.getState().loadManuscript(restored);
     setViewedFile(fileId);
     setOpenedSource(useStudioStore.getState().manuscript);

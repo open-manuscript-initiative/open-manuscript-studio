@@ -1,5 +1,6 @@
 import { workingSession, restoredWorkingSession, type DocumentWorkingSession } from '../services/documentSessionManager';
-import { getDocumentClosedToken, markDocumentClosedState } from './documentCloseState';
+import { getDocumentClosedToken, markDocumentClosedState, setDocumentClosedKey } from './documentCloseState';
+import { sessionStorageNames, type SessionOwner } from '../services/documentScope';
 import { useStudioStore } from './useStudioStore';
 import type { OmiManuscript } from '../types/omi';
 import { decideOfficeRecovery, createOfficeRecoveryRecord, recoverySessionDigest, canRestoreCommittedOfficeSession, sessionStorageGeneration, nextSessionStorageGeneration, requiresStrictSessionDurability, type SessionStorageGeneration, type OfficeInstallationMarker, type OfficeRecoveryOperation, type OfficeRecoveryDecision } from '../services/officeImportRecovery';
@@ -9,7 +10,12 @@ import type { OfficeImportWorkspace } from '../services/reviewedOfficeCommit';
 import { createStartupOfficeRecoveryStatus, inspectStartupOfficeRecovery } from '../services/startupOfficeRecovery';
 import { validateStudioManuscript } from '../services/manuscriptValidation';
 
-const DB_NAME = 'omi-studio-session';
+// The standalone recovery harness supplies its own isolated storage. The
+// application always binds an authenticated scope before mounting the editor.
+let databaseName = 'omi-studio-session';
+let epoch = 0;
+export function documentSessionEpoch(): number { return epoch; }
+let unsubscribe: (() => void) | undefined;
 const DB_VERSION = 1;
 const STORE_NAME = 'session';
 const SESSION_KEY = 'last-session';
@@ -88,6 +94,9 @@ function requireStorageGeneration(): SessionStorageGeneration {
 }
 let databasePromise: Promise<IDBDatabase> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+// A clean peer should not compete with another window for a final write.
+let workspaceRevision = 0;
+let savedRevision = 0;
 let persistenceStarted = false;
 let sessionClosed = false;
 let restoredDesktopSession: PersistedDesktopSession | null = null;
@@ -95,8 +104,14 @@ let currentDesktopSession: PersistedDesktopSession | null = null;
 export const startupOfficeRecovery = createStartupOfficeRecoveryStatus();
 let startupRecoveryWorkspaceDigest: string | null = null;
 
-export async function initializeLastSessionPersistence(): Promise<void> {
+export async function initializeLastSessionPersistence(owner?: SessionOwner): Promise<void> {
   if (persistenceStarted) return;
+  const startingEpoch = epoch;
+  if (owner) {
+    const names = sessionStorageNames(owner);
+    databaseName = names.database;
+    setDocumentClosedKey(names.closed);
+  }
   if (typeof indexedDB === 'undefined') { startupOfficeRecovery.set({ status: 'unavailable' }); return; }
   persistenceStarted = true;
   storageGeneration = null;
@@ -105,6 +120,7 @@ export async function initializeLastSessionPersistence(): Promise<void> {
 
   const initialManuscript = useStudioStore.getState().manuscript;
   const startup = await readStartupSession().catch(() => null);
+  if (startingEpoch !== epoch) return;
   storageGeneration = startup?.generation ?? null;
   const currentClosedToken = getDocumentClosedToken();
   const superseded = useStudioStore.getState().manuscript !== initialManuscript || currentClosedToken !== initialClosedToken;
@@ -158,7 +174,7 @@ export async function initializeLastSessionPersistence(): Promise<void> {
   startupOfficeRecovery.set(recovery.status === 'pending' && (superseded || (sessionClosed && !!startup?.session))
     ? { ...recovery, stale: true } : recovery);
 
-  useStudioStore.subscribe((state, previousState) => {
+  unsubscribe = useStudioStore.subscribe((state, previousState) => {
     if (
       state.hasOpenDocument === previousState.hasOpenDocument &&
       state.manuscript === previousState.manuscript &&
@@ -191,11 +207,50 @@ export async function initializeLastSessionPersistence(): Promise<void> {
   });
 
   window.addEventListener('pagehide', saveCurrentSession);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') saveCurrentSession();
-  });
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   if (!sessionClosed) scheduleSave();
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'hidden') saveCurrentSession();
+}
+
+/** Invalidate pending startup reads and disconnect the old tab manager
+ * synchronously. Finish its writes with its original database and generation
+ * before another account can start. Leaving is not a deliberate file close. */
+export function detachLastSessionPersistence(): Promise<void> {
+  epoch++;
+  unsubscribe?.();
+  unsubscribe = undefined;
+  window.removeEventListener('pagehide', saveCurrentSession);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = null;
+  const revision = workspaceRevision;
+  const outgoing = !storageConflict && storageGeneration && revision !== savedRevision
+    ? captureCurrentSession() : undefined;
+  sessionClosed = true;
+  restoredDesktopSession = null;
+  currentDesktopSession = null;
+  startupRecoveryWorkspaceDigest = null;
+  return storageQueue.run(async () => {
+    try {
+      if (outgoing && revision !== savedRevision) await writeLastSession(outgoing);
+    } catch {
+      console.warn('Could not save the departing Studio workspace.');
+    } finally {
+      void databasePromise?.then(database => database.close(), () => {});
+      databasePromise = null;
+      persistenceStarted = false;
+      workspaceRevision = 0;
+      savedRevision = 0;
+      storageGeneration = null;
+      storageConflict = false;
+      setStorageSaveFailure(false);
+      startupOfficeRecovery.set({ status: 'checking' });
+    }
+  });
 }
 
 /** A startup projection comparison ignores timestamp and tab identifiers.
@@ -296,6 +351,7 @@ function normalizeDesktopSession(
 
 function scheduleSave(): void {
   if (sessionClosed || storageConflict) return;
+  workspaceRevision++;
   if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -316,7 +372,7 @@ function writeCurrentSession(): Promise<void> {
   return storageQueue.run(async () => { await writeCurrentSessionDirect(); });
 }
 
-async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | undefined> {
+function captureCurrentSession(): PersistedStudioSessionV2 | undefined {
   if (sessionClosed || typeof indexedDB === 'undefined') return;
   const state = useStudioStore.getState();
   if (!state.hasOpenDocument) return;
@@ -325,16 +381,23 @@ async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | u
     try { if (recoveryWorkspaceDigest() === startupRecoveryWorkspaceDigest) return; }
     catch { /* Do not block a real autosave because comparison failed. */ }
   }
-  const session: PersistedStudioSessionV2 = {
+  return {
     version: 2,
     manuscript: state.manuscript,
     selectedSectionId: state.selectedSectionId,
     desktopSession: currentDesktopSession,
     savedAt: new Date().toISOString(),
   };
+}
 
+async function writeCurrentSessionDirect(): Promise<PersistedStudioSessionV2 | undefined> {
+  const revision = workspaceRevision;
+  const session = captureCurrentSession();
+  if (!session) return;
+  const recovery = startupOfficeRecovery.getSnapshot();
   try {
     await writeLastSession(session);
+    savedRevision = revision;
     setStorageSaveFailure(false);
   } catch (error) {
     setStorageSaveFailure(true);
@@ -386,10 +449,11 @@ function openDatabase(): Promise<IDBDatabase> {
   if (databasePromise) return databasePromise;
 
   databasePromise = new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    const openedAt = epoch;
+    const request = indexedDB.open(databaseName, DB_VERSION);
 
     const fail = (error: DOMException | null, fallback: string) => {
-      databasePromise = null;
+      if (epoch === openedAt) databasePromise = null;
       reject(error ?? new Error(fallback));
     };
 
