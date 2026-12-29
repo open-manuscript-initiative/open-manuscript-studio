@@ -75,6 +75,19 @@ def linux_picker():
             print(wid, run('xdotool', 'getwindowname', wid), flush=True)
 
 
+def is_android_emulator():
+    try:
+        if any(run('adb', 'shell', 'getprop', prop) == '1'
+               for prop in ('ro.boot.qemu', 'ro.kernel.qemu')):
+            return True
+        # Some system images omit the QEMU properties. Require ADB's emulator
+        # transport to identify the very same device as the picker commands.
+        serial = run('adb', 'get-serialno')
+        return bool(re.fullmatch(r'emulator-\d+', serial)) and run('adb', '-e', 'get-serialno') == serial
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return False
+
+
 def android_picker():
     studio = 'org.openmanuscript.studio'
     launcher_deadline = None
@@ -111,9 +124,7 @@ def android_picker():
             # An emulator can immediately reopen the same ANR after every Wait.
             # Restart only its launcher, once, before Studio starts. Keep the
             # original deadline and require fresh, stable windows afterwards.
-            if startup and launcher_waits >= 2 and not launcher_restarted and (
-                    run('adb', 'shell', 'getprop', 'ro.boot.qemu') == '1' or
-                    run('adb', 'shell', 'getprop', 'ro.kernel.qemu') == '1'):
+            if startup and launcher_waits >= 2 and not launcher_restarted and is_android_emulator():
                 launcher_restarted = True
                 print('Restarting unresponsive Pixel Launcher on the emulator', flush=True)
                 run('adb', 'shell', 'am', 'start', '-S', '-a', 'android.intent.action.MAIN',
@@ -124,7 +135,8 @@ def android_picker():
                 print('Waiting for Pixel Launcher after cold boot', flush=True)
                 time.sleep(2)
             return ET.Element('hierarchy')
-        launcher_waits = 0
+        # A transient SystemUI frame between launcher dialogs is not proof
+        # of recovery. Only stable_window can complete the startup phase.
         return tree
 
     def reported(label):

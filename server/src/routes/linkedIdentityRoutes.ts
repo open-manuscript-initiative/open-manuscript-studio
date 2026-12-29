@@ -171,9 +171,10 @@ function asProfile(value: unknown): IdentityProfile | null {
 }
 
 function readProviderKey(
-  provider: 'ORCID' | 'OIDC' | 'SAML',
+  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB',
   profile: IdentityProfile | null,
-): 'orcid' | 'omi' | 'google' | 'microsoft' | 'oidc' | 'saml' {
+): 'orcid' | 'omi' | 'google' | 'microsoft' | 'oidc' | 'saml' | 'github' {
+  if (provider === 'GITHUB') return 'github';
   if (provider === 'ORCID') return 'orcid';
   if (provider === 'SAML') return 'saml';
   const key = profile?.providerKey;
@@ -182,9 +183,10 @@ function readProviderKey(
 }
 
 function readIdentityLabel(
-  provider: 'ORCID' | 'OIDC' | 'SAML',
+  provider: 'ORCID' | 'OIDC' | 'SAML' | 'GITHUB',
   profile: IdentityProfile | null,
 ): string {
+  if (provider === 'GITHUB') return 'GitHub';
   if (provider === 'ORCID') return 'ORCID';
   if (provider === 'SAML') return 'SAML';
   return readOptionalString(profile?.label) ?? 'Institutional sign-in';

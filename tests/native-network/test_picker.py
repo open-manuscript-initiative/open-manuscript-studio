@@ -35,7 +35,7 @@ DONE = window('org.openmanuscript.studio', {'text': picker.passed})
 
 
 class AndroidPickerTest(unittest.TestCase):
-    def replay(self, frames, log='', emulator=True):
+    def replay(self, frames, log='', emulator=True, serial='', emulator_serial=''):
         self.taps = []
         self.restarts = []
         self.launched_at = None
@@ -44,6 +44,10 @@ class AndroidPickerTest(unittest.TestCase):
         self.now = 0
 
         def adb(*args):
+            if args == ('adb', 'get-serialno'):
+                return serial
+            if args == ('adb', '-e', 'get-serialno'):
+                return emulator_serial
             if args[1:3] == ('shell', 'getprop'):
                 return '1' if emulator else ''
             if args[1:5] == ('shell', 'am', 'start', '-S'):
@@ -87,6 +91,22 @@ class AndroidPickerTest(unittest.TestCase):
         self.assertEqual(self.restarts, [(3, 'com.google.android.apps.nexuslauncher')])
         self.assertEqual(self.launched_at, 5)
         self.assertEqual(self.taps, [('540', '1274')] * 2 + [('193', '970'), ('50', '250')])
+
+    def test_cold_boot_without_qemu_properties_keeps_waits_across_transient_frames(self):
+        serial = 'emulator-5554'
+        self.replay([PIXEL, window('com.android.systemui', {}), PIXEL, '<hierarchy/>', PIXEL,
+                     HOME, HOME, STUDIO, FILES, FILES, DONE],
+                    emulator=False, serial=serial, emulator_serial=serial)
+        self.assertEqual(self.restarts, [(5, 'com.google.android.apps.nexuslauncher')])
+        self.assertEqual(self.launched_at, 7)
+        self.assertEqual(self.taps, [('540', '1274')] * 2 + [('193', '970'), ('50', '250')])
+
+    def test_emulator_transport_must_match_the_selected_device(self):
+        for serial in ('physical', 'emulator-5556', ''):
+            with self.subTest(serial=serial):
+                self.replay([PIXEL] * 3 + [HOME, HOME, STUDIO, FILES, FILES, DONE],
+                            emulator=False, serial=serial, emulator_serial='emulator-5554')
+                self.assertEqual(self.restarts, [])
 
     def test_no_restart_on_physical_device_or_after_studio_launch(self):
         self.replay([PIXEL] * 3 + [HOME, HOME, STUDIO, FILES, FILES, DONE], emulator=False)

@@ -52,6 +52,7 @@ import { ojsAssignmentRouter, ompAssignmentRouter } from './routes/ojsAssignment
 import { ojsReviewRouter } from './routes/ojsReviewRoutes.js';
 import { ompReviewRouter } from './routes/ompReviewRoutes.js';
 import { ompNativeRouter } from './routes/ompNativeRoutes.js';
+import { githubAuthRouter } from './routes/githubAuthRoutes.js';
 import { oidcProviderRouter } from './routes/oidcProviderRoutes.js';
 import { orcidLinkStartRouter } from './routes/orcidLinkStartRoutes.js';
 import { orcidOidcRouter } from './routes/orcidOidcRoutes.js';
@@ -153,6 +154,7 @@ app.use('/api/v1', healthResearchRouter);
 app.use('/api/v1', researchDatabaseRouter);
 app.use('/api/auth', orcidOidcRouter);
 app.use('/api/auth', oidcProviderRouter);
+app.use('/api/auth/github', githubAuthRouter);
 app.use('/api/auth', federatedAuthRouter);
 app.use('/api/auth', linkedIdentityRouter);
 app.use('/api/auth', institutionAdminAuthRouter);
