@@ -1,9 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installMockStudioApi } from './support/mockStudioApi';
+import { mockSessionStorage, installMockStudioApi } from './support/mockStudioApi';
 import { createCrashBrowser } from './support/crashBrowser';
 
 const FIXTURE_ROUTE = '/__office-recovery-test';
-const DB_NAME = 'omi-studio-session';
 const SESSION_KEY = 'last-session';
 const JOURNAL_KEY = 'office-import-recovery-v1';
 
@@ -20,13 +19,13 @@ async function openFixturePage(page: Page, baseURL?: string) {
 }
 
 async function seedRecovery(page: Page, mode: 'prepared' | 'committed-first-open' | 'damaged') {
-  return page.evaluate(async mode => {
+  return page.evaluate(async ({ mode, database: dbName, closed }) => {
     const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
     const { createOfficeRecoveryRecord, sessionStorageGeneration, recoverySessionDigest } = await import('/src/services/officeImportRecovery.ts');
     const { validateStudioManuscript } = await import('/src/services/manuscriptValidation.ts');
     const { executeOfficeRecoveryTransaction } = await import('/src/app/lastSessionPersistence.ts');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('omi-studio-session', 1);
+      const request = indexedDB.open(dbName, 1);
       request.onupgradeneeded = () => { request.result.createObjectStore('session'); };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
@@ -48,7 +47,7 @@ async function seedRecovery(page: Page, mode: 'prepared' | 'committed-first-open
       await executeOfficeRecoveryTransaction(db, { kind: 'prepare', record });
       if (mode === 'committed-first-open') {
         const closedToken = '1:browser-test-' + crypto.randomUUID();
-        localStorage.setItem('omi:document-closed', closedToken);
+        localStorage.setItem(closed, closedToken);
         await executeOfficeRecoveryTransaction(db, {
           kind: 'commit', id: record.id, recordDigest: record.recordDigest, closedToken,
         });
@@ -64,7 +63,7 @@ async function seedRecovery(page: Page, mode: 'prepared' | 'committed-first-open
       }
       return { priorId: prior.id, candidateId: candidate.id, transactionId: record.id };
     } finally { db.close(); }
-  }, mode);
+  }, { mode, ...mockSessionStorage(page) });
 }
 
 async function readPersisted(page: Page) {
@@ -85,7 +84,7 @@ async function readPersisted(page: Page) {
         transaction.onabort = () => reject(transaction.error);
       });
     } finally { db.close(); }
-  }, { dbName: DB_NAME, sessionKey: SESSION_KEY, journalKey: JOURNAL_KEY });
+  }, { dbName: mockSessionStorage(page).database, sessionKey: SESSION_KEY, journalKey: JOURNAL_KEY });
 }
 
 async function activeManuscriptId(page: Page) {
@@ -101,10 +100,10 @@ test('real IndexedDB serializes competing session writes in two browser tabs', a
   await seedRecovery(page, 'prepared');
   const other = await context.newPage();
   await openFixturePage(other);
-  const capture = (target: Page) => target.evaluate(async () => {
+  const capture = (target: Page) => target.evaluate(async dbName => {
     const { sessionStorageGeneration } = await import('/src/services/officeImportRecovery.ts');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('omi-studio-session', 1);
+      const request = indexedDB.open(dbName, 1);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -117,14 +116,14 @@ test('real IndexedDB serializes competing session writes in two browser tabs', a
         transaction.onabort = () => reject(transaction.error);
       });
     } finally { db.close(); }
-  });
+  }, mockSessionStorage(target).database);
   const [generationA, generationB] = await Promise.all([capture(page), capture(other)]);
   expect(generationA).toEqual(generationB);
-  const write = (target: Page, title: string, expected: typeof generationA) => target.evaluate(async ({ title, expected }) => {
+  const write = (target: Page, title: string, expected: typeof generationA) => target.evaluate(async ({ title, expected, dbName }) => {
     const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
     const { executeOfficeRecoveryTransaction } = await import('/src/app/lastSessionPersistence.ts');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('omi-studio-session', 1);
+      const request = indexedDB.open(dbName, 1);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -139,7 +138,7 @@ test('real IndexedDB serializes competing session writes in two browser tabs', a
     } catch (error) {
       return { status: error instanceof Error ? error.message : String(error), id: null };
     } finally { db.close(); }
-  }, { title, expected });
+  }, { title, expected, dbName: mockSessionStorage(target).database });
   const outcomes = await Promise.all([write(page, 'Tab A', generationA), write(other, 'Tab B', generationB)]);
   expect(outcomes.map(result => result.status).sort()).toEqual(['SESSION_STORAGE_CONFLICT', 'committed']);
   const winner = outcomes.find(result => result.status === 'committed')!;
@@ -169,13 +168,13 @@ test('committed first-open import survives an interrupted installation with a re
   await openFixturePage(page);
   const fixture = await seedRecovery(page, 'committed-first-open');
   expect(await readPersisted(page)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
-  expect(await page.evaluate(() => localStorage.getItem('omi:document-closed'))).toMatch(/^1:browser-test-/);
+  expect(await page.evaluate(key => localStorage.getItem(key), mockSessionStorage(page).closed)).toMatch(/^1:browser-test-/);
   await page.close();
   const restored = await context.newPage();
   await installMockStudioApi(restored, { authenticated: true });
   await restored.goto('/');
   await expect.poll(() => activeManuscriptId(restored)).toBe(fixture.candidateId);
-  await expect.poll(() => restored.evaluate(() => localStorage.getItem('omi:document-closed'))).toBeNull();
+  await expect.poll(() => restored.evaluate(key => localStorage.getItem(key), mockSessionStorage(restored).closed)).toBeNull();
   await expect(restored.locator('[data-office-recovery]')).toHaveCount(0);
 });
 
@@ -231,7 +230,7 @@ for (const mode of ['prepared', 'committed-first-open'] as const) {
       }
       await expect.poll(() => activeManuscriptId(restored)).toBe(fixture.candidateId);
       expect(await readPersisted(restored)).toEqual({ manuscriptId: fixture.candidateId, journalPresent: false });
-      await expect.poll(() => restored.evaluate(() => localStorage.getItem('omi:document-closed'))).toBeNull();
+      await expect.poll(() => restored.evaluate(key => localStorage.getItem(key), mockSessionStorage(restored).closed)).toBeNull();
       await expect(restored.locator('[data-office-recovery]')).toHaveCount(0);
     } finally { await crashBrowser.dispose(); }
   });
@@ -240,10 +239,10 @@ for (const mode of ['prepared', 'committed-first-open'] as const) {
 test('real IndexedDB abort after both commit requests succeed leaves both recovery keys unchanged', async ({ context, page }) => {
   await openFixturePage(page);
   const fixture = await seedRecovery(page, 'prepared');
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async dbName => {
     const { decideOfficeRecovery } = await import('/src/services/officeImportRecovery.ts');
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('omi-studio-session', 1);
+      const request = indexedDB.open(dbName, 1);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -276,7 +275,7 @@ test('real IndexedDB abort after both commit requests succeed leaves both recove
         transaction.onabort = () => resolve({ successfulWrites, outcome: 'aborted' });
       });
     } finally { db.close(); }
-  });
+  }, mockSessionStorage(page).database);
   expect(result).toEqual({ successfulWrites: 2, outcome: 'aborted' });
   // Read through another tab, not through the aborted transaction or cache.
   const observer = await context.newPage();
@@ -313,9 +312,9 @@ test('live Studio editor restores an acknowledged autosave after browser process
     expect(manuscriptId).not.toBeNull();
     // Observe a completed real readonly transaction rather than sleeping
     // for the debounce interval or relying on a pagehide save.
-    await expect.poll(() => page.evaluate(async ({ manuscriptId, sentinel }) => {
+    await expect.poll(() => page.evaluate(async ({ manuscriptId, sentinel, dbName }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open('omi-studio-session', 1);
+        const request = indexedDB.open(dbName, 1);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
@@ -328,7 +327,7 @@ test('live Studio editor restores an acknowledged autosave after browser process
           transaction.onabort = () => reject(transaction.error);
         });
       } finally { db.close(); }
-    }, { manuscriptId, sentinel })).toBe(true);
+    }, { manuscriptId, sentinel, dbName: mockSessionStorage(page).database })).toBe(true);
     await crashBrowser.crash();
     const restored = await crashBrowser.start();
     await installMockStudioApi(restored, { authenticated: true });
@@ -342,11 +341,11 @@ test('live Studio editor restores an acknowledged autosave after browser process
 
 test('explicit native-save recovery checkpoint commits current manuscript before acknowledgement', async ({ page }) => {
   await openFixturePage(page);
-  const expected = await page.evaluate(async () => {
+  const expected = await page.evaluate(async ({ owner, database: dbName }) => {
     const { initializeLastSessionPersistence, flushNativeSaveRecoveryCheckpoint } = await import('/src/app/lastSessionPersistence.ts');
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
     const { createBlankManuscript } = await import('/src/document/createBlankManuscript.ts');
-    await initializeLastSessionPersistence();
+    await initializeLastSessionPersistence(owner);
     useStudioStore.getState().loadManuscript(createBlankManuscript({ kind: 'study', locale: 'en', title: 'Before native save' }));
     useStudioStore.getState().setTitle('Checkpoint before native write');
     const manuscript = useStudioStore.getState().manuscript;
@@ -354,7 +353,7 @@ test('explicit native-save recovery checkpoint commits current manuscript before
     // Independent read of the actual IndexedDB record immediately after
     // acknowledgement, not polling the debounce or mocking storage.
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('omi-studio-session', 1);
+      const request = indexedDB.open(dbName, 1);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -371,7 +370,7 @@ test('explicit native-save recovery checkpoint commits current manuscript before
       catch { staleRejected = true; }
       return { id: manuscript.id, persisted, staleRejected };
     } finally { db.close(); }
-  });
+  }, mockSessionStorage(page));
   expect(expected.persisted).toEqual({ id: expected.id, title: 'Checkpoint before native write' });
   expect(expected.staleRejected).toBe(true);
 });
@@ -379,15 +378,15 @@ test('explicit native-save recovery checkpoint commits current manuscript before
 test('native-save recovery checkpoint refuses to consume an unresolved Office journal', async ({ page }) => {
   await openFixturePage(page);
   const fixture = await seedRecovery(page, 'prepared');
-  const rejected = await page.evaluate(async () => {
+  const rejected = await page.evaluate(async ({ owner }) => {
     const { initializeLastSessionPersistence, flushNativeSaveRecoveryCheckpoint, startupOfficeRecovery } = await import('/src/app/lastSessionPersistence.ts');
     const { useStudioStore } = await import('/src/app/useStudioStore.ts');
-    await initializeLastSessionPersistence();
+    await initializeLastSessionPersistence(owner);
     if (startupOfficeRecovery.getSnapshot().status !== 'pending') throw new Error('Expected pending Office journal');
     try { await flushNativeSaveRecoveryCheckpoint(useStudioStore.getState().manuscript); }
     catch { return true; }
     return false;
-  });
+  }, mockSessionStorage(page));
   expect(rejected).toBe(true);
   expect(await readPersisted(page)).toEqual({ manuscriptId: fixture.priorId, journalPresent: true });
 });

@@ -207,7 +207,12 @@ try {
     }
     await checkLocale(page, 'hu', true);
     await checkPreferences(page, preferences);
-    assert.deepEqual(await restoredSession(page), JSON.parse(await readFile(checkpoint, 'utf8')));
+    // An upgrade must retain the old owner's data without replaying or
+    // rewriting an unowned recovery record on the logged-out screen.
+    const retained = await session(page);
+    assert.deepEqual(projection(retained.manuscript), JSON.parse(await readFile(checkpoint, 'utf8')));
+    assert.ok(Date.parse(retained.savedAt) < Number(started));
+    await expect(page.locator('section.editor')).toHaveCount(0);
     // Reopen both surviving files with the candidate's real portable OMI parser.
     assert.equal(documents.length, 2);
     for (const file of documents) {

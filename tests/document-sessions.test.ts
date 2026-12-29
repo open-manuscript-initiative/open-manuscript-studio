@@ -6,7 +6,7 @@ import { createVersionedTestManuscript } from './testManuscriptFixture.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
 import { createStudioDocumentSessions } from '../src/app/documentSessions.ts';
 
-test('application session manager preserves two pending batches, selection and history without React', () => {
+test('application session manager preserves two pending batches, selection and history without React', async () => {
   const a = createVersionedTestManuscript();
   const b = createVersionedTestManuscript();
   b.id = 'synthetic-second-session';
@@ -17,6 +17,7 @@ test('application session manager preserves two pending batches, selection and h
   let checkpoints = 0;
   let persisted;
   const manager = createDocumentSessionManager({
+    closeCurrent: async () => { update({ ...state, hasOpenDocument: false }); },
     persist: snapshot => { persisted = snapshot; },
     read: () => state, newId: () => `session-${nextId++}`,
     restore: session => update({ hasOpenDocument: true, ...session }),
@@ -40,12 +41,16 @@ test('application session manager preserves two pending batches, selection and h
   assert.equal(state.selectedSectionId, 'selection-b');
   assert.deepEqual(persisted, manager.getSnapshot(), 'recovery updates synchronously, before any React effect');
   const recovery = structuredClone(manager.getSnapshot());
-  const recovered = createDocumentSessionManager({ read: () => ({ ...state, hasOpenDocument: false }), restore: () => {}, checkpoint: () => {}, subscribe: () => () => {}, newId: () => 'unused' }, recovery);
+  const recovered = createDocumentSessionManager({ read: () => ({ ...state, hasOpenDocument: false }), restore: () => {}, checkpoint: () => {}, closeCurrent: async () => {}, subscribe: () => () => {}, newId: () => 'unused' }, recovery);
   assert.deepEqual(recovered.getSnapshot(), recovery);
-  manager.close(first);
+  await manager.close(first);
   assert.equal(manager.getSnapshot().tabs.length, 1);
   assert.equal(state.manuscript.id, b.id);
   assert.equal(checkpoints, 2);
+  await manager.close(second);
+  assert.equal(state.hasOpenDocument, false);
+  assert.deepEqual(manager.getSnapshot(), { tabs: [], activeTabId: '' });
+  assert.deepEqual(persisted, manager.getSnapshot());
   disconnect();
 });
 
@@ -84,4 +89,23 @@ test('native save-as locations cannot route a different manuscript into the prev
   locations.set('second', null);
   assert.equal(locations.get('first'), 'content://synthetic/first');
   locations.clear(); assert.equal(locations.get('first'), null);
+});
+
+test('document storage separates accounts and servers and stale callbacks stay invalid on return', async () => {
+  const { sessionStorageNames, captureDocumentScope, invalidateDocumentScope } = await import('../src/services/documentScope.ts');
+  const owner = { server: 'https://one.example.test', userId: 'user:123' };
+  const names = sessionStorageNames(owner);
+  assert.deepEqual(names, sessionStorageNames({ ...owner }));
+  for (const other of [{ ...owner, userId: 'user:456' }, { ...owner, server: 'https://two.example.test' }]) {
+    const next = sessionStorageNames(other);
+    assert.notEqual(names.database, next.database);
+    assert.notEqual(names.closed, next.closed);
+    assert.notEqual(names.assets, next.assets);
+  }
+  assert.notEqual(names.database, 'omi-studio-session');
+  assert.throws(() => sessionStorageNames({ ...owner, userId: '' }));
+  const old = captureDocumentScope();
+  invalidateDocumentScope();
+  invalidateDocumentScope();
+  assert.throws(old, /DOCUMENT_ACCOUNT_CHANGED/);
 });

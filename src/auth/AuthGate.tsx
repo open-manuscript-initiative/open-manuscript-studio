@@ -1,10 +1,12 @@
 import {
+  Fragment,
   type ReactNode,
   useEffect,
   useRef,
 } from 'react';
 
 import { pendingGithubHandoff, listenForNativeOrcidHandoff } from '../services/authApi';
+import { useReadyWorkspace } from '../app/accountWorkspace';
 import { isNativeStudio } from '../services/nativeManuscriptFile';
 import {
   clearPendingExternalLaunchStorageIfLocationMatches,
@@ -26,6 +28,7 @@ export function AuthGate({
   children,
   fallback,
 }: AuthGateProps) {
+  const readyOwner = useReadyWorkspace(state => state.userId);
   const currentUser = useAuthStore(getCurrentUser);
   const isInitialized = useAuthStore(
     (state) => state.isInitialized,
@@ -186,5 +189,6 @@ export function AuthGate({
     return unauthenticatedFallback;
   }
 
-  return <>{children}</>;
+  if (readyOwner !== currentUser.id) return <main className="auth-page" aria-busy="true" />;
+  return <Fragment key={currentUser.id}>{children}</Fragment>;
 }

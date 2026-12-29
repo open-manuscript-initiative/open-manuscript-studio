@@ -1,3 +1,4 @@
+import { captureDocumentScope } from './documentScope';
 import { isLatexArchive, unpackLatex } from './latexArchive';
 import { parseOmiJson } from './omiPortableFormat';
 import { inspectOmiContainer, MAX_OMI_IMPORT_BYTES } from './omiContainerImport';
@@ -13,6 +14,7 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array, admit?: (manus
   manuscript: OmiManuscript;
   isContainer: boolean;
 }> {
+  const checkAccount = captureDocumentScope();
   if (bytes.byteLength === 0) throw new Error('The selected file is empty (0 bytes). Save a new copy from the original document.');
   if (bytes.byteLength > MAX_OMI_IMPORT_BYTES) throw new Error('The selected file exceeds the OMI import size limit.');
   if (isLatexArchive(bytes)) {
@@ -45,8 +47,10 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array, admit?: (manus
     }
     admit?.(manuscript);
     for (const payload of restored) {
+      checkAccount();
       await putAssetPayload(manuscript.id, payload.id, payload.bytes);
     }
+    checkAccount();
     return { manuscript, isContainer };
   }
   const plan = await inspectOmiContainer(bytes);
@@ -56,7 +60,9 @@ export async function readLocalManuscriptBytes(bytes: Uint8Array, admit?: (manus
   }
   admit?.(plan.manuscript);
   for (const asset of plan.assets) {
+    checkAccount();
     await putAssetPayload(plan.manuscript.id, asset.metadata.id, asset.bytes);
   }
+  checkAccount();
   return { manuscript: plan.manuscript, isContainer };
 }

@@ -1,3 +1,4 @@
+import { captureDocumentScope } from '../services/documentScope';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { Bot, Boxes, CircleHelp, CircleX, ExternalLink, FolderOpen, ListTree, MessageSquareText, Plug, UploadCloud } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
@@ -143,8 +144,12 @@ export function StudioMenuWithHelp({
   async function openBrowserDocument(file: File | undefined): Promise<void> {
     if (!file) return;
     setBrowserOpenMessage('');
+    const checkAccount = captureDocumentScope();
     try {
-      const { manuscript } = await readLocalManuscriptBytes(new Uint8Array(await file.arrayBuffer()));
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      checkAccount();
+      const { manuscript } = await readLocalManuscriptBytes(bytes);
+      checkAccount();
       loadManuscript(manuscript);
       setBrowserOpenMessage(localFileLabels.opened);
       onClose();

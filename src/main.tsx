@@ -9,7 +9,7 @@ import { isNativeStudioRuntime } from './platform/nativeServerSelection';
 import { installUiPacks, readInstallerSelection, startUiInstallation } from './i18n/nativeUiPacks';
 import { App } from './App';
 import { getOjsIssueProgressToken, getOmpVolumeProgressToken, OjsIssueImportProgress } from './components/OjsIssueImportProgress';
-import { initializeLastSessionPersistence } from './app/lastSessionPersistence';
+import { bindAccountWorkspace } from './app/accountWorkspace';
 import { initializeRevisionIntegrity } from './app/revisionIntegrity';
 import {
   I18nProvider,
@@ -72,7 +72,7 @@ initializeMenuAppearancePreferences();
 initializeEditorMemoryPreferences();
 initializeRevisionIntegrity();
 
-const SESSION_RESTORE_BOOT_BUDGET_MS = 1200;
+bindAccountWorkspace();
 const LOCALE_BOOT_BUDGET_MS = 1500;
 
 function delay(milliseconds: number): Promise<void> {
@@ -117,7 +117,6 @@ async function setupInterface(): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   await setupInterface();
-  const sessionRestore = initializeLastSessionPersistence();
   const initialLocale = resolveInitialUiLocale();
   const localeReady = loadTranslationDictionary(initialLocale).catch((error) => {
     console.warn(
@@ -126,25 +125,7 @@ async function bootstrap(): Promise<void> {
     );
   });
 
-  await Promise.all([
-    Promise.race([
-      sessionRestore,
-      delay(SESSION_RESTORE_BOOT_BUDGET_MS),
-    ]).catch((error) => {
-      console.warn('Studio session restore failed during bootstrap.', error);
-    }),
-    Promise.race([
-      localeReady,
-      delay(LOCALE_BOOT_BUDGET_MS),
-    ]),
-  ]);
-
-  // A slow or blocked IndexedDB restore must never prevent the first frame.
-  // Keep it alive in the background so a late successful restore can still
-  // populate the Zustand store after the UI has mounted.
-  void sessionRestore.catch((error) => {
-    console.warn('Studio session restore could not complete.', error);
-  });
+  await Promise.race([localeReady, delay(LOCALE_BOOT_BUDGET_MS)]);
 
   root.render(
     <React.StrictMode>

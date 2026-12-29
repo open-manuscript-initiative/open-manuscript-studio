@@ -106,6 +106,8 @@ test('native reader closes on account, tab, role and menu changes without reopen
       session: { ...state.session!, userId: 'reader-second-account' } });
   });
   await expect(reader).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'No document is open' })).toBeVisible();
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
   await open(); await expect(reader).toBeVisible();
   await page.evaluate(async () => {
     const { useAuthStore, getCurrentUser } = await import('/src/store/authStore.ts');

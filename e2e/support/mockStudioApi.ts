@@ -1,3 +1,4 @@
+import { sessionStorageNames } from '../../src/services/documentScope';
 import { expect, type Page, type Route } from '@playwright/test';
 import { fillStudioField } from './fillStudioField';
 import type { WorkflowRole } from '../../src/model/workflowRole';
@@ -21,6 +22,11 @@ const TEST_USER = {
   updatedAt: '2026-01-01T00:00:00.000Z',
   lastLoginAt: '2026-01-01T00:00:00.000Z',
 };
+
+export function mockSessionStorage(page: Page) {
+  const owner = { server: new URL(page.url()).origin, userId: TEST_USER.id };
+  return { owner, ...sessionStorageNames(owner) };
+}
 
 const AUTH_PROVIDERS = {
   orcid: { enabled: false, label: 'ORCID' },
