@@ -132,7 +132,7 @@ export async function startGithubAuthentication(mode: 'login' | 'link', locale: 
   if (IS_TAURI && !returnOrigin) throw Error('Unsupported native return');
   const proof = returnOrigin ? Array.from(crypto.getRandomValues(new Uint8Array(32)),
     byte => byte.toString(16).padStart(2, '0')).join('') : undefined;
-  const { authorizeUrl } = await request<{ authorizeUrl: string }>('/api/auth/github/start', {
+  const { authorizeUrl } = await request<{ authorizeUrl: string }>('/api/v1/auth/github/start', {
     method: 'POST', body: JSON.stringify({ mode, locale, returnOrigin, proof }),
   });
   const url = new URL(authorizeUrl);
@@ -154,7 +154,7 @@ async function exchangeGithubHandoff(code: string): Promise<User | null> {
   const { proof, mode, expires } = JSON.parse(raw);
   if (!Number.isFinite(expires) || expires <= Date.now() || !/^[a-f0-9]{64}$/.test(proof)) return null;
   try {
-    const result = await request<NativeSessionResponse & { linked?: boolean }>('/api/auth/github/native/exchange', {
+    const result = await request<NativeSessionResponse & { linked?: boolean }>('/api/v1/auth/github/native/exchange', {
       method: 'POST', body: JSON.stringify({ code, proof }),
     });
     if (mode === 'link' && result.linked) {
