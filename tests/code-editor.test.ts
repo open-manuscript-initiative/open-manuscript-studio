@@ -4117,3 +4117,135 @@ test('native paragraph documentation link and reviewed hash survive the OMI arch
   const sources = restored.children.filter(node=>node.type.name==='codeBlock').map(node=>docUnit(node.attrs.omiSourceName,node.attrs.language,node.textContent));
   assert.equal(linkStatus(sources,readDocumentation(sources).links[0]!,nativeParagraphs(restored)),'current');
 });
+
+test('API projection covers generated, reflected or deferred sites in all 19 executable modes and TeX', async () => {
+  const fixtures = {
+    javascript:["const name='add'; Object.defineProperty(exports,name+'Row',{value:1});",'exports.addRow'],
+    typescript:["class C { ['add'+'Row'](){} }",'C.addRow'],
+    jsx:["exports['foo']=()=> <b/>;",'exports.foo'],
+    tsx:["Reflect.set(api,'foo',()=> <b/>);",'api.foo'],
+    python:["name='add'\nsetattr(API,name+'Row',fn)\nglobals()['calc']=fn",'API.addRow'],
+    php:["<?php class_alias('Old','AliasName'); define('FOO',1);",'AliasName'],
+    c:['#define MAKE(n) int n##_run(int x) {return x;}\nMAKE(foo)\n','foo_run'],
+    cpp:['#define MAKE(n) void run_##n() {}\nMAKE(foo)\n','run_foo'],
+    rust:['macro_rules! make { ($n:ident) => { pub fn $n() {} }; }\nmake!(sample);','sample'],
+    ruby:['define_method(:calc) { 1 }','calc'], r:["assign(paste0('a','b'), 1)",'ab'],
+    julia:['@eval function test(x)\n x\nend','test'], lua:['rawset(M,"test",func)','M.test'],
+    shell:["alias testfn='echo ok'",'testfn'], powershell:['Set-Item Function:Write-OMI { }','Write-OMI'],
+    csharp:['builder.DefineMethod("Calculate", flags);','Calculate'],
+    java:['class X { void f() { cls.getDeclaredMethod("calculate"); } }','calculate'],
+    go:['package main\nfunc f() { v.MethodByName("Calculate") }','Calculate'],
+    sql:['EXECUTE IMMEDIATE query;',null], latex:['\\expandafter\\def\\csname test\\endcsname{1}','test'],
+  };
+  const { importLanguages }=await import('../scripts/code-tools/importNames.mjs');
+  assert.deepEqual(Object.keys(fixtures).sort(),[...importLanguages,'latex'].sort());
+  for(const [language,[source,name]] of Object.entries(fixtures)) {
+    const file=docUnit('example.'+languages[language][0],language,source);
+    const report=analyzeApi(file);
+    assert.ok(!report.partial,language);
+    const site=report.sites?.find(item=>name ? item.names.includes(name) : !item.names.length);
+    assert.ok(site,language+' '+JSON.stringify(report.sites));
+    if(site.kind==='definition') {
+      const row=report.entries.find(item=>item.projectedBy && item.name===name);
+      assert.ok(row,language);
+      assert.equal(sourceOffset(file,row.key),site.from);
+    } else assert.ok(!report.entries.some(item=>item.projectedBy),language);
+  }
+});
+
+test('API projections keep unknown names and alternatives distinct, ignore examples and reject ambiguous bindings',()=>{
+  const file=docUnit('demo.js','javascript', [
+    '// exports["ghost"]=value;',
+    'const note = "exports[fake]=value";',
+    'const regex = /exports[regex]=x/;',
+    'const key = flag ? "alpha" : "beta";',
+    'Reflect.set(api,key,value);',
+    'Object.defineProperty(api,readName(),{});',
+    'exports["done"]=value;',
+    'exports["done"]=other;',
+  ].join('\n'));
+  const report=analyzeApi(file);
+  assert.deepEqual(report.sites?.map(site=>site.names),[['api.alpha','api.beta'],[],['exports.done'],['exports.done']]);
+  assert.equal(sourceOffset(file,report.entries.find(e=>e.projectedBy)!.key),undefined);
+  const api=apiDocumentation([file]);
+  assert.match(api,/\[runtime\] Object\.defineProperty/);
+  assert.match(api,/\[possible\] Reflect\.set → api\.alpha/);
+  assert.match(api,/^ {2}- .*ghost/m); // The preceding documentation comment survives.
+  assert.doesNotMatch(api,/^- .*ghost|regex\]=x|api\.readName/m);
+  assert.throws(()=>apiDocumentation([docUnit('large.js','javascript','exports.x=1;\n'.repeat(257))]));
+  const py=docUnit('test.py','python',"key='old'\nkey=read()\nsetattr(API,key,fn)\nglobals()['x']=value");
+  assert.deepEqual(analyzeApi(py).sites?.map(site=>site.names),[[],['x']]);
+  assert.ok(!analyzeApi(py).entries.some(row=>row.name==='value'));
+});
+
+test('API graph follows aliases, reexports, computed imports and pinned copies without selecting unrelated or ambiguous declarations',()=>{
+  const files=[
+    docUnit('app.ts','typescript',"import { a as b } from './lib'; import { test } from 'pkg';\nconst mod='./sub'; import(mod);"),
+    docUnit('lib.ts','typescript',"export { start as a } from './sub';"),
+    docUnit('sub.ts','typescript','// ok\nexport function start() {}'),
+    docUnit('unrelated.ts','typescript','export function start() {}'),
+    docUnit('omi.lock.json','json','{"packages":{"pkg":"1.0.0"},"python":{"helper":"1.2.3"},"types":{"lua":{"maths":"1.0.0"}}}'),
+    docUnit('vendor/pkg/1.0.0/index.ts','typescript','export function test(){}'),
+    docUnit('vendor/pkg/2.0.0/index.ts','typescript','export function other(){}'),
+    docUnit('vendor/lua/maths/1.0.0/lib.lua','lua','function double(x) return x*2 end'),
+    docUnit('vendor/lua/maths/0.0.1/lib.lua','lua','function obsolete() end'),
+    docUnit('vendor/python/helper/1.2.3/helper.py','python','def work(): pass'),
+    docUnit('main.py','python','from helper import work as run\nfrom absent import missing'),
+  ];
+  const api=apiDocumentation(files);
+  assert.equal(api,apiDocumentation([...files].reverse()));
+  assert.match(api,/b ← a \(line 1\) → sub\.ts:2/);
+  assert.match(api,/\[module\] computed import \(line 2\) → sub\.ts:1/);
+  assert.match(api,/test ← test .*vendor\/pkg\/1\.0\.0\/index.ts:1/);
+  assert.match(api,/run ← work .*vendor\/python\/helper\/1\.2\.3\/helper.py:1/);
+  assert.match(api,/\[pinned\] maths@1.0.0/);
+  assert.match(api,/\[unresolved\] missing ← missing/);
+  assert.doesNotMatch(api,/obsolete|other \(line/);
+  const collision=apiDocumentation([...files,docUnit('helper.py','python','def work(): pass')]);
+  assert.match(collision,/\[ambiguous\] import helper.py/);
+  assert.doesNotMatch(collision,/\[declaration\] run ← work/);
+  const cycle=apiDocumentation([docUnit('a.js','javascript',"export { x } from './b';"),docUnit('b.js','javascript',"export { x } from './a';")]);
+  assert.match(cycle,/\[unresolved\] x ← x/);
+});
+
+test('API samples are snapshot-bound, safe Markdown, and checked by the release gate even after fresh tests',async()=>{
+  const {observationMarkdown,observationFile,readObservations}=await import('../src/components/code/apiInspection.ts');
+  const files=docFixture();
+  const report=observationMarkdown(files,['x\n<script>bad()</script>\n# heading','y']);
+  assert.match(report,/ {4}x <script>bad\(\)<\/script> # heading/);
+  assert.equal(readObservations([...files].reverse(),report).length,2);
+  assert.throws(()=>readObservations(files,report.replace('bad','good')));
+  const manifest=docManifest(files);
+  files.push(docUnit(documentationFile,'json',JSON.stringify(manifest)),docUnit(observationFile,'markdown',report));
+  const tests=()=>testDocumentation(files,new AbortController().signal,async()=>({status:'done',output:'5'}));
+  assert.ok(releaseSnapshot(files,manifest,'1.2.3',await tests()).some(row=>row.name===observationFile));
+  files.push(docUnit('other.py','python','a=1'));
+  const evidence=await tests();
+  assert.throws(()=>releaseSnapshot(files,manifest,'1.2.3',evidence),/Stale API/);
+});
+
+test('API follows projected properties and literal program headers but keeps runtime spread and generated bodies opaque',()=>{
+  const files=[
+    docUnit('plugin.js','javascript',"Object.assign(API,{f() {}, ['a'+'b']:2, ...other}); Object.defineProperties(API,{count:{value:1}});\nReflect.get(API,'ab');"),
+    docUnit('plugin.sh','shell',"eval 'fast() { echo hi; }'\neval \"$unknown\""),
+    docUnit('plugin.sql','sql',"EXECUTE IMMEDIATE 'CREATE VIEW result AS SELECT 1';"),
+  ];
+  const api=apiDocumentation(files);
+  for(const name of ['API.f','API.ab','API.count','fast','result']) assert.ok(api.includes('[projected] '+name+' '),api);
+  assert.match(api,/\[possible\] Reflect.get → API.ab \(line 2\) → plugin.js:1/);
+  assert.match(api,/\[runtime\] Object.assign/);
+  assert.doesNotMatch(api,/echo hi|SELECT 1/);
+});
+
+test('API follows default, explicit and local exports through a pinned package subtree without leaking private names',()=>{
+  const files=[
+    docUnit('entry.js','javascript',"import run, {view, hidden} from 'ui';"),
+    docUnit('omi.lock.json','json','{"packages":{"ui":"1.0.0"}}'),
+    docUnit('vendor/ui/1.0.0/index.js','javascript',"import { show } from './views'; export {show as view};\nfunction hidden() {}\nexport default function init() {}"),
+    docUnit('vendor/ui/1.0.0/views.js','javascript','export function show() {}'),
+  ];
+  const api=apiDocumentation(files);
+  assert.match(api,/run ← default .*index.js:3/);
+  assert.match(api,/view ← view .*views.js:1/);
+  assert.match(api,/\[unresolved\] hidden ← hidden/);
+});

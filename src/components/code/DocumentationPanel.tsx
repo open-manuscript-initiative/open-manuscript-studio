@@ -14,6 +14,8 @@ import { canRun } from './runtime/protocol';
 import { runLocalSource, type ModuleCache } from './runtime/localRun';
 import { apiDocumentation, apiFile, documentationFile, documentationSources, docSymbols, evidenceFile, evidenceMarkdown, evidenceTable, linkKey, linkStatus, readDocumentation, releaseSnapshot, releaseZip, reviewLink, sourceOffset, testDocumentation, testSnapshot, uniqueFile, type Evidence } from './documentation';
 import { nativeParagraphs, nativeDocumentationFile } from './nativeDocumentation';
+import { ApiInspectionPanel } from './ApiInspectionPanel';
+import { observationFile } from './apiInspection';
 import { RemoteDocumentationRelease } from './RemoteDocumentationRelease';
 import './ProjectGitHub.css';
 
@@ -169,7 +171,7 @@ export default function DocumentationPanel({ editor, locale, open, close, active
         <button type="button" onClick={() => action(() => {
           if (!/^[\p{L}\p{N}_ -][\p{L}\p{N}_./ -]*\.md$/u.test(newName) || newName.split('/').some(part => !part || part.startsWith('.') || part.trim() !== part) ||
               files.some(file => file.name.normalize().toLowerCase() === newName.normalize().toLowerCase()) ||
-              [apiFile, evidenceFile].some(name => name.toLowerCase() === newName.toLowerCase())) throw Error('Invalid path');
+              [apiFile, evidenceFile, observationFile].some(name => name.toLowerCase() === newName.toLowerCase())) throw Error('Invalid path');
           save(newName, newText, 'markdown');
         })}>{copy.create}</button>
       </details>
@@ -184,7 +186,7 @@ export default function DocumentationPanel({ editor, locale, open, close, active
           {sources.map(f => <option key={f.id}>{f.name}</option>)}</select></label>
         <label>{copy.symbol}<select value={symbol} onChange={event => chooseSymbol(event.target.value)}>
           <option value="">{copy.module}</option>{!symbols.partial && uniqueSymbols.map(row =>
-            <option key={row.key} value={row.key}>{row.name} · {row.line}</option>)}</select></label>
+            <option key={row.key} value={row.key}>{row.name} · {row.line}{row.projectedBy ? ' · '+row.projectedBy+' (?)' : ''}</option>)}</select></label>
         {symbols.partial && <p>{copy.partial}</p>}
         {'coverage' in symbols && symbols.coverage === 'lexical' && <p>{nativeCopy.lexical}</p>}
         <details><summary>{copy.preview}</summary><p>{paragraphMode ? paragraph?.id : targetDoc?.name}</p><pre>{paragraphMode ? paragraph?.content : targetDoc?.source.slice(0, 16384)}</pre><p>{source.name}</p><pre>{source.source.slice(0, 16384)}</pre></details>
@@ -198,12 +200,13 @@ export default function DocumentationPanel({ editor, locale, open, close, active
           return <div key={linkKey(link)} className="github-conflict"><p>{native ? native.text.slice(0,120) || native.id : link.doc} ↔ {link.source} {link.symbol} · <strong>{copy[status]}</strong></p>
             <div className="row"><button type="button" disabled={!left && !native} onClick={() => native ? navigateParagraph(native.id) : left && navigate(left)}>{native ? nativeCopy.open : copy.open + ' · ' + copy.doc}</button>
               <button type="button" disabled={!right || status === 'ambiguous'} onClick={() => right && navigate(right, link.symbol)}>{copy.open} · {copy.source}</button>
-              <button type="button" disabled={status === 'missing' || status === 'ambiguous'} onClick={() => action(() => saveManifest(reviewLink(files, manifest, link, paragraphs)))}>{copy.link}</button>
+              <button type="button" aria-label={copy.link+' · '+(native?.text.slice(0,60) || link.doc)+' · '+link.source} disabled={status === 'missing' || status === 'ambiguous'} onClick={() => action(() => saveManifest(reviewLink(files, manifest, link, paragraphs)))}>{copy.link}</button>
               <button type="button" onClick={() => action(() => saveManifest({ version: 1, links: manifest.links.filter(row => linkKey(row) !== linkKey(link)) }))}>{copy.remove}</button></div>
           </div>;
         })}
       </section>
       <button type="button" onClick={() => action(() => propose(apiFile, apiDocumentation(files)))}>{copy.api}</button>
+      <ApiInspectionPanel files={files} initial={source?.name} locale={locale} check={check} propose={propose} />
       {apiStatus && <p>{apiFile} · <strong>{copy[apiStatus]}</strong></p>}
       <p>{copy.generated}</p>
       <p>{copy.testHint}</p>

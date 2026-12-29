@@ -1250,3 +1250,63 @@ test('documented code examples run in the real isolated guest against project mo
   assert.deepEqual(evidence.rows.map(row => row.status), ['pass']);
   assert.ok(releaseSnapshot(files, manifest, '1.2.3', evidence).some(entry => entry.name === 'omi-release.json'));
 });
+
+test('API member probes see generated names in real WASM guests without copying stdout, values or invoking JS getters', async () => {
+  const { memberProbe, observedMembers } = await import('../src/components/code/apiMembers.ts');
+  for(const [language,source,expected] of [
+    ['javascript','const Api = {}; Object.defineProperty(Api,"x"+2,{get(){throw Error("do not call")}});console.log("SECRET")','Api.x2:accessor'],
+    ['typescript','class Api { ["get"+42]() {return "SECRET"} }','Api.prototype.get42:function'],
+    ['python','class Api: pass\nsetattr(Api, "calc"+str(2), lambda: "SECRET")\nprint("SECRET")','Api.calc2:function'],
+    ['lua','local Api = {}; Api["add"..2] = function() return "SECRET" end; print("SECRET")','Api.add2:function'],
+  ] as const) {
+    const entry={language,source,name:'demo.'+language};
+    const probe=memberProbe(entry,source.indexOf('Api')+1);
+    const project=[{...entry,source:probe.source}];
+    const module=await load(language==='python'?'python':language==='lua'?'lua':'quickjs');
+    const outcome=await execute({language,source:probe.source,project,module});
+    assert.equal(outcome.status,'done',language+' '+outcome.output);
+    assert.deepEqual(observedMembers(probe,outcome),[expected]);
+    assert.throws(()=>observedMembers(probe,{status:'done',output:probe.marker+':bad:untrusted data\n'+probe.marker+':end'}));
+    assert.throws(()=>observedMembers(probe,{status:'failed',output:outcome.output}));
+    assert.throws(()=>observedMembers(probe,{status:'done',output:''}));
+    assert.equal(entry.source,source);
+  }
+  assert.throws(()=>memberProbe({language:'javascript',source:'obj.field',name:'test.js'},5));
+});
+
+test('API inspection keeps tools local, routes all language servers and separates execution, hover and observed imports', async t=>{
+  const { inspectApi }=await import('../src/components/code/apiInspection.ts');
+  const servers=Object.keys(JSON.parse(readFileSync('scripts/code-tools/servers.json','utf8')));
+  const {importLanguages}=await import('../scripts/code-tools/importNames.mjs');
+  const {packageLanguages}=await import('../scripts/code-tools/project-lsp/packages.mjs');
+  const pairing={key:'b'.repeat(64),imageId:toolImage,servers,compilers:[],importLanguages,observationServers:packageLanguages};
+  const calls:string[]=[];
+  const {signal}=new AbortController();
+  t.mock.method(globalThis,'fetch',async (url:string, init:RequestInit)=>{
+    assert.equal(url,'http://127.0.0.1:39761/v1');
+    const job=JSON.parse(String(init.body));
+    calls.push(job.action);
+    assert.ok(job.files.every(f=>Object.keys(f).sort().join(',')==='name,source'));
+    const base={status:'done',imageId:toolImage};
+    if(job.action==='observe') return Response.json({...base,name:'value',position:0,types:[{name:'Number',count:2}],truncated:false});
+    if(job.action==='imports') return Response.json({...base,samples:[{site:0,value:'./lib',count:1}],truncated:false});
+    return Response.json({...base,hover:'value: int',definitions:[{index:1,position:{line:0,character:2}},{index:9,position:{line:0,character:0}}]});
+  });
+  const units=(language:string)=>['main.js','lib.js'].map(name=>({name,id:'private',language,source:'value = import(path)'}));
+  for (const language of servers) {
+    const rows=await inspectApi(units(language),'server',[0],signal,pairing);
+    assert.match(rows.join('\n'),/LSP → lib.js:1:3/);
+    assert.match(rows.join('\n'),/value: int/);
+    assert.doesNotMatch(rows.join('\n'),/private|bbbbbbbb/);
+  }
+  assert.equal(servers.length,20);
+  assert.deepEqual(calls,servers.map(()=>'inspect'));
+  for(const lang of packageLanguages) assert.match((await inspectApi(units(lang),'types',[1],signal,pairing)).join(' '),/observed value → Number × 2/);
+  assert.match((await inspectApi(units('javascript'),'imports',[1],signal,pairing)).join(' '),/observed import · .\/lib × 1 → lib.js/);
+  const old=calls.length;
+  await assert.rejects(inspectApi(units('python'),'server',[0],signal,{...pairing,remote:true}));
+  await assert.rejects(inspectApi(units('python'),'types',[0],signal,pairing));
+  await assert.rejects(inspectApi(units('javascript'),'imports',[0],AbortSignal.abort(),pairing));
+  await assert.rejects(inspectApi(units('typescript'),'server',Array(65).fill(0),signal,pairing));
+  assert.equal(calls.length,old);
+});

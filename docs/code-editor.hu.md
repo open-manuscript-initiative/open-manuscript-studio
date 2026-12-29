@@ -1466,3 +1466,14 @@ Egyedi preambulumhoz, saját makrókhoz, több fájlhoz vagy teljes LaTeX-kézir
 A [helyi eszközök](../scripts/code-tools/README.md) frissítése és párosítása után a TexLab nyelvi szerver és három PDF-fordító is használható. Nyisd meg a főfájlt, jelöld ki a szükséges szövegfájlokat, és szükség esetén csatolj PNG-, JPEG- vagy PDF-ábrákat. Az ábrák csak az adott munkamenetben érhetők el a fájlnevükön. Csak megbízható forrást fordíts.
 
 A **PDF fordítása** után az előnézet lapozható és menthető. A SyncTeX-adatok alapján a kurzorhoz közeli oldalra vagy az oldalhoz tartozó egyik forrássorra ugorhatsz. A kapcsolt nézet **PDF és helyi eszközök** paneljén külön bekapcsolhatod az újrafordítást a munkamenetre. A fordítás nem alkalmazza a változásokat a kéziratra.
+
+## Szemantikus API-vizsgálat
+
+A **Projekt forrásai → Fejlesztési dokumentáció** ablakban az **API-deklarációs jegyzék készítése** a forrást elemzi. A jegyzékben egy importnál külön látszik a modul, a névátnevezés, a megtalált deklaráció fájlja és sora. A külső csomagokból a projektben meglévő példányokat használja az elemző. A megfelelő nyelveknél az `omi.lock.json` választja ki a verziót. A Stúdió nem telepít csomagot a jegyzék készítésekor.
+
+A `[projected]` jelzés számítással vagy makróval előállítható névre utal. A dokumentációs kapcsolat ilyenkor a nevet előállító forráshoz vezet. A `[possible]` lehetséges célt, az `[ambiguous]` több találatot, a `[runtime]` futás vagy makrókifejtés nélkül ismeretlen eredményt, az `[unresolved]` feloldatlan hivatkozást jelent.
+
+1. Nyisd meg a **Szemantikus API-vizsgálat** részt. Válassz fájlt és jelöld ki a szükséges további bemeneteket, a függőségeket és a verziórögzítő fájlt is.
+2. Tedd a kurzort egy névre, vagy válassz egy deklarációcsoportot, esetleg az összes kijelölt fájlt. A **Vizsgálat a böngészőben** helyi elemzőt használ. A **Helyi nyelvi kiszolgáló lekérdezése** párosítást igényel a helyi eszközzel.
+3. Csak megbízható kódnál indíts külön futtatást. JavaScript, TypeScript, Python és Lua esetén helyezd a kurzort egy modulszintű objektum vagy osztály nevére. A WASM-próba a program végén elérhető saját tagok nevét és típusát gyűjti ki. Korai kilépés, el nem ért kódág vagy más bemenet eltérő eredményt adhat. A párosított eszköz képességeitől függően a változótípusok és a ténylegesen betöltött modulok is vizsgálhatók.
+4. Ellenőrizd a javasolt `omi-api-observations.md` teljes tartalmát, különösen a kiszolgáló által visszaadott szöveget. A mentett jelentés bekerül a kiadási csomagba. Ha azóta a projekt bemenetei megváltoztak, készíts új jelentést. Az elavult jelentés megállítja a kiadást.

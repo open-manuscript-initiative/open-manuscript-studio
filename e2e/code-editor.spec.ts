@@ -1063,3 +1063,36 @@ test('development documentation links, tests and a reviewed coordinated release 
   await expect(panel.getByText('Reviewed', { exact: true })).toHaveCount(2);
   await expect(panel.getByRole('button', { name: 'Prepare coordinated release' })).toBeDisabled();
 });
+
+test('development documentation links generated names and reviews a local API observation before saving', async ({page}) => {
+  await page.getByRole('button', {name: /^New project/}).click();
+  const form = page.locator('.omi-project-form');
+  await form.getByLabel('Project name').fill('Observed API');
+  await form.getByLabel('First code block').selectOption('javascript');
+  await form.getByRole('button', {name: 'Create', exact:true}).click();
+  const toolbar = page.getByRole('group',{name:'Project sources'});
+  await toolbar.getByRole('button',{name:'Edit source'}).click();
+  const modal = page.getByRole('dialog',{name:'Code editor'});
+  await modal.locator('.cm-content').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('const Api = {};\nObject.defineProperty(Api, "add" + "Row", {value: () => 1});');
+  await modal.getByRole('button',{name:'Update code block'}).click();
+  await toolbar.getByRole('button',{name:'Development documentation'}).click();
+  const panel = page.getByRole('dialog',{name:'Development documentation'});
+  await panel.getByRole('button',{name:'Generate API declaration index'}).click();
+  await expect(panel.locator('pre').filter({hasText:'[projected] Api.addRow'})).toBeVisible();
+  await panel.getByText('Semantic API inspection',{exact:true}).click();
+  const input=panel.getByLabel('Place the cursor on a name in the source.');
+  await input.focus();
+  await input.press('Control+Home');
+  for(let i=0;i<7;i++) await input.press('ArrowRight');
+  await panel.getByRole('button',{name:/Run to inspect members/}).click();
+  await expect(panel.locator('pre').filter({hasText:'observed member · Api.addRow:function'})).toBeVisible({timeout:30000});
+  const save=panel.getByRole('button',{name:'Save reviewed file'});
+  await expect(save).toBeDisabled();
+  await panel.getByLabel('I reviewed the proposed file and any replacement.').check();
+  await save.click();
+  await expect(panel.getByLabel('Keep earlier current observations')).toBeVisible();
+  await panel.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(toolbar.locator('option').filter({hasText:'omi-api-observations.md'})).toHaveCount(1);
+});

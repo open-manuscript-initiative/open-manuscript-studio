@@ -23,10 +23,12 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 import { sha256HexSync } from '../../model/stateDigest';
 import type { SourceUnit } from '../../editor/codeDocument';
 import { outline, grammars } from './checks/outline';
+import { apiImports, type ApiImports } from './apiResolution';
+import { apiSites, tokenMask, type ApiSite } from './apiExpansion';
 import { checkLimit } from './checks/protocol';
 
-export type DocSymbol = { key: string; name: string; line: number; offset: number; signature: string; documentation?: string; visibility?: string; parameters?: string; result?: string; tags?: { name: string; text: string }[] };
-export type ApiSymbols = { entries: DocSymbol[]; partial: boolean; coverage: 'syntax' | 'lexical' | 'document' };
+export type DocSymbol = { projectedBy?: string; key: string; name: string; line: number; offset: number; signature: string; documentation?: string; visibility?: string; parameters?: string; result?: string; tags?: { name: string; text: string }[] };
+export type ApiSymbols = { imports?: ApiImports; sites?: ApiSite[]; entries: DocSymbol[]; partial: boolean; coverage: 'syntax' | 'lexical' | 'document' };
 const max = 4096;
 const parsers = { ...grammars, c: cpp, cpp, java, go, rust, php, css, html: htmlLanguage.parser, xml, json, yaml, markdown: markdownLanguage.parser };
 const streams = { csharp, julia, lua, powershell: powerShell, r, ruby, shell, latex: stex };
@@ -63,6 +65,7 @@ function declaration(n: SyntaxNode, language: string): Decl | undefined {
     case 'FieldDecl': node = child(n,'FieldName'); kind = 'field'; break;
     case 'ConstSpec': case 'VarSpec': node = child(n,'DefName'); kind = 'constant'; break;
     case 'PackageClause': node = child(n,'DefName'); kind = 'module'; break;
+    case 'MacroDefinition': node = child(n,'Identifier'); kind = 'macro'; break;
     case 'FunctionItem': node = child(n,'BoundIdentifier','Identifier'); break;
     case 'StructItem': case 'EnumItem': case 'TraitItem': case 'TypeItem': case 'ImplItem':
       node = child(n,'TypeIdentifier'); kind = 'type'; scope = true; break;
@@ -196,7 +199,7 @@ function ast(file: SourceUnit, tree: Tree): ApiSymbols {
       const n = ref.node;
       let id: SyntaxNode | null = null;
       let kind: Kind = 'constant';
-      if (language === 'python' && n.name === 'AssignStatement') id = n.getChild('VariableName');
+      if (language === 'python' && n.name === 'AssignStatement' && n.firstChild?.name === 'VariableName') id = n.firstChild;
       if (language !== 'python' && n.name === 'VariableDeclaration') id = n.getChild('VariableDefinition');
       if (language !== 'python' && n.name === 'PropertyDeclaration') { id = n.getChild('PropertyDefinition'); kind = 'field'; }
       if (!id || entries.some(entry=>entry.offset===id!.from)) return;
@@ -249,19 +252,14 @@ const rules: Record<string, [Kind, RegExp][]> = {
   latex: [['macro',/\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|NewDocumentCommand|RenewDocumentCommand)\*?\s*\{?\s*(\\[A-Za-z@]+)\s*\}?[^\n{}]*/g],['macro',/\\(?:def|gdef|edef|xdef)\s*(\\[A-Za-z@]+)[^\n{}]*/g],['macro',/\\(?:newenvironment|renewenvironment|NewDocumentEnvironment)\*?\s*\{([\w*-]+)\}[^\n{}]*/g]],
   sql: [['table',/\bcreate\s+(?:or\s+replace\s+)?(?:temporary\s+)?(?:table|view)\s+(?:if\s+not\s+exists\s+)?([\w.]+)/gi],['function',/\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure|trigger)\s+([\w.]+)(?:\s*\([^\n]*?\))?/gi]],
 };
-function lexical(file: SourceUnit, tree: Tree): ApiSymbols {
-  const text = file.source, mask = text.split(''), entries: DocSymbol[] = [], lineAt=lineLookup(text);
-  tree.iterate({ enter(ref) {
-    if (/comment|string|quoted|regexp/i.test(ref.name)) {
-      for (let i=ref.from; i<ref.to; i++) if (mask[i] !== '\n' && mask[i] !== '\r') mask[i] = ' ';
-      return false;
-    }
-  } });
-  const clean = mask.join('');
+function lexical(file: SourceUnit, masked: string): ApiSymbols {
+  const text = file.source, entries: DocSymbol[] = [], lineAt=lineLookup(text);
+  const clean = masked.replace(/~/g,' ');
   for (const [kind, pattern] of rules[file.language] ?? []) {
     for (const m of clean.matchAll(pattern)) {
       const local = m[1]!, start = m.index! + m[0].indexOf(local);
       if (entries.length >= max) return { entries, partial: true, coverage:'lexical' };
+      if (file.language === 'latex' && local === '\\csname') continue;
       const raw = text.slice(m.index!, m.index!+m[0].length), sig = raw.replace(/^[;{}\s]+/,'').trim().slice(0,1200);
       const declarationStart = m.index! + raw.length - raw.replace(/^[;{}\s]+/,'').length;
       if (!entries.some(r=>r.offset===start && r.name===local)) entries.push(contract(row(text,local,kind,start,sig,declarationStart,lineAt),kind));
@@ -284,8 +282,28 @@ function overloadKeys(report: ApiSymbols): ApiSymbols {
 }
 export function analyzeApi(file: SourceUnit): ApiSymbols {
   if (file.source.length > checkLimit || new TextEncoder().encode(file.source).length > checkLimit) return { entries:[],partial:true,coverage:'syntax' };
-  if (Object.hasOwn(parsers,file.language)) return overloadKeys(ast(file,parsers[file.language as keyof typeof parsers].parse(file.source)));
-  if (file.language === 'sql') return overloadKeys(lexical(file,sql().language.parser.parse(file.source)));
-  if (Object.hasOwn(streams,file.language)) return overloadKeys(lexical(file,StreamLanguage.define(streams[file.language as keyof typeof streams]).parser.parse(file.source)));
-  return { entries:[],partial:false,coverage:'document' };
+  const syntax = Object.hasOwn(parsers,file.language);
+  const parser = syntax ? parsers[file.language as keyof typeof parsers] :
+    file.language === 'sql' ? sql().language.parser : Object.hasOwn(streams,file.language)
+      ? StreamLanguage.define(streams[file.language as keyof typeof streams]).parser : undefined;
+  if (!parser) return { entries:[],partial:false,coverage:'document' };
+  const tree = parser.parse(file.source);
+  const clean = tokenMask(file.source,tree);
+  const report = syntax ? ast(file,tree) : lexical(file,clean);
+  if (!report.partial && report.coverage !== 'document') {
+    try {
+      const lineAt = lineLookup(file.source);
+      report.imports = apiImports(file,tree);
+      report.sites = apiSites(file,tree,clean);
+      for (const site of report.sites) {
+        if (site.kind !== 'definition' || site.names.length !== 1) continue;
+        const name = site.names[0]!;
+        report.entries.push({ name, key: JSON.stringify(['projected',name,site.mechanism]),
+          offset: site.from, line: lineAt(site.from), signature: site.mechanism+' → '+name, projectedBy: site.mechanism });
+      }
+      report.entries.sort((a,b)=>a.offset-b.offset);
+      if (report.entries.length > max) report.partial = true;
+    } catch { report.partial = true; }
+  }
+  return overloadKeys(report);
 }

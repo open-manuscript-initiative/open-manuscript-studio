@@ -3,6 +3,8 @@ import { sha256HexSync } from '../../model/stateDigest';
 import { validProjectPath, languages, type CodeLanguage } from '../../model/codeFiles';
 import { manuscriptOutput, sourceDigest, type SourceUnit } from '../../editor/codeDocument';
 import { privateLatexSource } from '../../../scripts/code-tools/privateArchive.mjs';
+import { observationFile, readObservations } from './apiInspection';
+import { resolveApi } from './apiResolution';
 import { analyzeApi, type ApiSymbols } from './apiSymbols';
 import { withinBudget } from './checks/project';
 import { readCases, caseFiles, matchesOutput } from './checks/projectCases';
@@ -30,7 +32,7 @@ export function uniqueFile(files: readonly SourceUnit[], path: string) {
   const found = files.filter(file => samePath(file.name, path));
   return found.length === 1 && found[0]!.name === path ? found[0] : undefined;
 }
-function generated(name: string) { return [documentationFile, apiFile, evidenceFile, releaseFile, nativeDocumentationFile].some(path => samePath(path, name)); }
+function generated(name: string) { return [documentationFile, apiFile, evidenceFile, observationFile, releaseFile, nativeDocumentationFile].some(path => samePath(path, name)); }
 export function documentationSources(files: SourceUnit[]) {
   return files.filter(file => !generated(file.name));
 }
@@ -104,13 +106,23 @@ function literal(text: string) { return text.replace(/[\r\n]/g, ' ').replace(/[&
 export function apiDocumentation(files: SourceUnit[]) {
   const inputs = documentationSources(files).filter(file => file.language !== 'markdown' && file.language !== 'text');
   if (!inputs.length || !withinBudget(inputs) || inputs.some(file => !safeFile(file) || !uniqueFile(files, file.name))) throw Error('API generation unavailable');
-  const lines = ['# API declaration index', '', 'Generated from language-specific declarations and documentation comments. Syntax/lexical/document coverage is reported per file; runtime reflection, external dependencies and public-export/type-contract completeness are not guaranteed.'];
-  for (const file of inputs.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-    const { entries, partial, coverage } = docSymbols(file);
+  inputs.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const reports = inputs.map(docSymbols);
+  const resolution = resolveApi(inputs,reports);
+  const lines = ['# API declaration index', '', 'A module match identifies a file. Declaration matches are source candidates, not proof of public visibility or runtime execution. Projected names, possible targets and unresolved sites require review.'];
+  for (const [i,file] of inputs.entries()) {
+    const { entries, partial, coverage } = reports[i]!;
     if (partial) throw Error('Partial declaration index');
     lines.push('', '## ' + literal(file.name), '', 'SHA-256: ' + sourceDigest(file.language, file.source), 'Coverage: ' + coverage);
+    let at = 0, line = 1;
+    for (const item of resolution[i]!) {
+      while (at < item.from) if (file.source[at++] === '\n') line++;
+      const paths = item.targets.map(t => literal(t.path) + ':' + t.line);
+      lines.push('- [' + item.state + '] ' + literal(item.subject) + ' (line ' + line + ')' + (paths.length ? ' → ' + paths.join(', ') : ''));
+    }
+    if (resolution[i]!.some(item=>item.state==='inactive' && item.subject==='vendor copy')) continue;
     for (const row of entries) {
-      lines.push('- ' + literal(row.name) + ' (line ' + row.line + '): ' + literal(row.signature) + (row.visibility ? ' [' + literal(row.visibility) + ']' : ''));
+      lines.push('- ' + (row.projectedBy ? '[projected] ' : '') + literal(row.name) + ' (line ' + row.line + '): ' + literal(row.signature) + (row.visibility ? ' [' + literal(row.visibility) + ']' : ''));
       if (row.parameters) lines.push('  - Parameters: ' + literal(row.parameters));
       if (row.result) lines.push('  - Declared return: ' + literal(row.result));
       if (row.documentation) lines.push('  - ' + literal(row.documentation));
@@ -209,6 +221,11 @@ export function releaseSnapshot(files: SourceUnit[], manifest: DocManifest, vers
   const tests = planTests(snapshot.files);
   if (evidence.digest !== snapshot.digest || tests.length !== evidence.rows.length || evidence.rows.some((row, i) => row.status !== 'pass' ||
         row.name !== tests[i]!.name || row.entry !== tests[i]!.project[0]!.name)) throw Error('Release requires current successful tests');
+  const observations = uniqueFile(files, observationFile);
+  if (files.some(file => samePath(file.name, observationFile))) {
+    if (!observations || observations.language !== 'markdown') throw Error('Invalid API report');
+    readObservations(snapshot.files,observations.source);
+  }
   const api = uniqueFile(files, apiFile);
   if (files.some(file => samePath(file.name, apiFile)) && (!api || api.source !== apiDocumentation(files))) throw Error('Stale API documentation');
   if (files.some(file => samePath(file.name, releaseFile) || samePath(file.name, nativeDocumentationFile)) || !withinBudget(files) ||

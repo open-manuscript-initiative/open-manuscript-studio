@@ -1863,3 +1863,20 @@ test('LaTeX completion and navigation cover references, BibTeX, macros and files
   assert.deepEqual(latexIssues('\\verb|{{| % }\n\\begin{verbatim}{\\end{verbatim}\\%\\{'), []);
   assert.ok(latexIssues('\\begin{equation}x\\end{align}').length);
 });
+
+test('API browser inspection uses actual TypeScript and Python services for dependencies and signatures',async()=>{
+  const {inspectApi}=await import('../src/components/code/apiInspection.ts');
+  const {signal}=new AbortController();
+  for(const [language,main,lib,ext] of [
+    ['typescript',"import {add} from './lib';\nconst result = add(1)",'export function add(x: number): number { return x }','ts'],
+    ['python','from lib import add\nresult = add(1)','def add(x: int) -> int:\n    return x','py'],
+  ] as const) {
+    const files=[{name:'main.'+ext,id:'a',language,source:main},{name:'lib.'+ext,id:'b',language,source:lib}];
+    let disposed=false;
+    const session={symbols:async request=>language==='python'?pythonSymbols(request):typeCheck.symbols(request),dispose:()=>{disposed=true;}};
+    const lines=await inspectApi(files,'editor',[main.lastIndexOf('add')+1],signal,undefined,session);
+    assert.ok(disposed);
+    assert.ok(lines.some(line=>line.includes('lib.'+ext+':1:')),lines.join('\n'));
+    assert.match(lines.join('\n'),/signature .*add/);
+  }
+});

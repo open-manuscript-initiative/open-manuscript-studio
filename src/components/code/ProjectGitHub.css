@@ -67,3 +67,11 @@
 .omi-github .github-lines :is(del, ins) { display: block; white-space: pre-wrap; padding: .2rem; }
 .omi-github .github-lines del { background: #ffe6e4; color: #7a2422; }
 .omi-github .github-lines ins { background: #e2f5ea; color: #17593a; }
+.omi-github .api-inspection { width: 100%; min-width: 0; }
+.omi-github .api-inspection summary { cursor: pointer; font-weight: 600; }
+.omi-github .api-inspection textarea {
+  display: block; box-sizing: border-box; width: 100%; margin-top: .35rem;
+  padding: .6rem; font: 14px/1.45 monospace; white-space: pre; overflow: auto;
+  resize: vertical; color: inherit; background: inherit; border: 1px solid #adbec6;
+}
+.omi-github .api-inspection details label { display: block; }

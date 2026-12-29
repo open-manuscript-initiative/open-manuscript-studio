@@ -601,3 +601,33 @@ events, and no store/OJS/OMP publication. Public repositories cannot receive
 native paragraph bundles. The remote flow is optional; the local ZIP remains
 available. Local editable projects only; no automatic prose rewriting,
 remote test execution or background synchronization.
+
+#### Semantic API inspection
+
+The documentation panel has three independent sources of information.
+
+* The offline index follows project paths, JS/TS and Python pins, explicit named
+  aliases and re-exports, computed imports and the seven supported type-package
+  locks. Projected names point to their creation sites. Examples include computed
+  properties, reflective setters, simple C token pasting and single-identifier
+  Rust macros. Conditional names, opaque expansion, missing modules, conflicting
+  copies and unresolved lookups stay visible. A module match alone proves
+  neither public visibility nor runtime dispatch.
+* Browser inspection uses the existing TypeScript service, Python and web/TeX
+  symbol workers or language-specific signature candidates. Paired inspection
+  uses the advertised LSP for the selected language. Select an identifier, a
+  group of up to 64 declaration locations, or every declaration in the selected
+  files. Each request puts the queried file first. Analysis never falls back
+  to execution.
+* Explicit run controls use fresh bounded WASM guests to sample members of a
+  module-level identifier in JS, TS, Python and Lua. A paired local tool can
+  sample imports in 19 modes and variable types in the seven observation modes.
+  Guest output is untrusted. Member reports retain only bounded identifier/type
+  pairs. LSP text can include comments or literals and needs review.
+
+The optional reviewed Markdown observations file records the input selection
+and tool identity when paired. Its source digest covers all non-generated
+project inputs. Editing the report or changing inputs invalidates it for
+coordinated release. These checks detect stale files, not malicious forgery.
+They do not certify every possible execution, macro expansion or installed
+dependency. The size limit is 256 KiB and 1024 rows per report.

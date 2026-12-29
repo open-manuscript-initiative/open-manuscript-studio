@@ -115,6 +115,36 @@ function pluginBinding(source: string) {
 
 // Collect expressions only. Never invoke a loader, evaluate code, inspect
 // environment variables or access a host filesystem during analysis.
+// Use the same scope and expression rules for computed API names and imports.
+export function defineConstants({ language, source }: ProjectFile, parsed: Tree, reader: ReturnType<typeof expressionReader>) {
+  if (scripts.includes(language)) {
+    // Take constant declarations and call sites from the syntax tree so JSX
+    // text, regex literals and comments cannot masquerade as imports.
+    parsed.iterate({ enter(node) {
+      if (node.name !== 'VariableDefinition') return;
+      const id = node.node, decl = id.parent;
+      const op = id.nextSibling?.name === 'TypeAnnotation' ? id.nextSibling.nextSibling : id.nextSibling;
+      const rhs = op?.name === 'Equals' ? op.nextSibling : null;
+      const stable = decl?.name === 'VariableDeclaration' && decl.firstChild?.name === 'const' && decl.parent?.name === 'Script';
+      reader.define(source.slice(node.from, node.to), node.from, stable && rhs ? source.slice(rhs.from, rhs.to) : '');
+    } });
+  } else if (language === 'python') {
+    // Keep only simple module-level assignments. A parameter, local write
+    // or augmented assignment invalidates a same-named constant.
+    parsed.iterate({ enter(node) {
+      if (node.name !== 'VariableName') return;
+      const id = node.node, parent = id.parent;
+      if (!parent) return;
+      const assignment = parent.name === 'AssignStatement' && id.nextSibling?.name === 'AssignOp';
+      const stable = assignment && parent.parent?.name === 'Script' && parent.from === id.from;
+      if (assignment || parent.name === 'ParamList' || parent.name === 'UpdateStatement' ||
+          parent.name === 'ForStatement' || parent.name === 'ImportStatement') {
+        reader.define(source.slice(id.from, id.to), id.from, stable ? source.slice(id.nextSibling!.to, parent.to) : '');
+      }
+    } });
+  }
+}
+
 export function importExpressions(file: ProjectFile, tree?: Tree, literals?: Set<number>) {
   const { language, source } = file;
   const sites: Site[] = [];
@@ -130,16 +160,7 @@ export function importExpressions(file: ProjectFile, tree?: Tree, literals?: Set
   if (scripts.includes(language)) {
     if (!/\b(?:require|import)\s*\(/.test(source)) return sites;
     const parsed = tree ?? grammars[language as keyof typeof grammars].parse(source);
-    // Take constant declarations and call sites from the syntax tree so JSX
-    // text, regex literals and comments cannot masquerade as imports.
-    parsed.iterate({ enter(node) {
-      if (node.name !== 'VariableDefinition') return;
-      const id = node.node, decl = id.parent;
-      const op = id.nextSibling?.name === 'TypeAnnotation' ? id.nextSibling.nextSibling : id.nextSibling;
-      const rhs = op?.name === 'Equals' ? op.nextSibling : null;
-      const stable = decl?.name === 'VariableDeclaration' && decl.firstChild?.name === 'const' && decl.parent?.name === 'Script';
-      reader.define(source.slice(node.from, node.to), node.from, stable && rhs ? source.slice(rhs.from, rhs.to) : '');
-    } });
+    defineConstants(file, parsed, reader);
     parsed.iterate({ enter(node) {
       if (node.name !== 'DynamicImport' && node.name !== 'CallExpression') return;
       const first = node.node.firstChild;
@@ -153,20 +174,7 @@ export function importExpressions(file: ProjectFile, tree?: Tree, literals?: Set
   }
   if (language === 'python') {
     if (!/\b(?:import_module|__import__)\s*\(/.test(text)) return sites;
-    // Keep only simple module-level assignments. A parameter, local write
-    // or augmented assignment invalidates a same-named constant.
-    const parsed = tree ?? grammars.python.parse(source);
-    parsed.iterate({ enter(node) {
-      if (node.name !== 'VariableName') return;
-      const id = node.node, parent = id.parent;
-      if (!parent) return;
-      const assignment = parent.name === 'AssignStatement' && id.nextSibling?.name === 'AssignOp';
-      const stable = assignment && parent.parent?.name === 'Script' && parent.from === id.from;
-      if (assignment || parent.name === 'ParamList' || parent.name === 'UpdateStatement' ||
-          parent.name === 'ForStatement' || parent.name === 'ImportStatement') {
-        reader.define(source.slice(id.from, id.to), id.from, stable ? source.slice(id.nextSibling!.to, parent.to) : '');
-      }
-    } });
+    defineConstants(file, tree ?? grammars.python.parse(source), reader);
   }
   const matcher = calls[language];
   const plugin = language === 'go' && text.includes('.Open') ? pluginBinding(source) : undefined;
