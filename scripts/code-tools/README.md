@@ -1,6 +1,6 @@
 # Studio local tools
 
-The optional bridge runs on the computer where you use Studio. Each job starts a new Linux container. An interactive terminal keeps one container for its entire session. The standard in-browser engines work independently.
+The optional bridge runs on the computer where you use Studio. Each job starts a new Linux container. Interactive terminals and Python debuggers each keep a separate container for the session. The standard in-browser engines work independently.
 
 ## Start
 
@@ -60,6 +60,87 @@ and terminal bytes travel through the same authenticated loopback POST endpoint.
 Only the open request sends files. Session tokens stay in memory. Ordered frames
 carry up to 16 KiB of input and 32 KiB of output. The broker pauses the guest
 output stream when the reader falls behind. The editor keeps 3,000 scrollback lines.
+
+## Interactive Python debugging
+
+Rebuild the tool image, restart the bridge and pair again. Set gutter breakpoints
+with F9 in the main file and its modules. Return to the entry file, select its
+dependencies in **Local tools**, open **Interactive Python debugger** on the
+rail and review the launch snapshot before choosing **Start Python**.
+[Two-file walkthrough in Hungarian](../../docs/code-editor.hu.md#interaktív-python-hibakereső).
+
+Without breakpoints the adapter stops on entry. Continue, pause, step over,
+step into and step out operate on one process. A pause can take time in native
+code. Use **Stop** to discard the container even during a pending request.
+Click a frame to inspect its local and global scopes and navigate to that
+source. Expand a variable to see its children, or select a scope to return to
+the top. Output is a bounded preview. Neither source nor output is written
+back to the manuscript. Hide and reopen the panel or change tabs without
+restarting. After editing a file, restart to refresh the snapshot. Until then
+the panel disables source jumps and breakpoint updates for mismatched files.
+
+### Protocol and isolation
+
+- The image advertises `pythonAdapter: 1`. A compatible local broker adds
+  `interactivePython: true`. SSH mode removes both and rejects `action: "dap"`.
+  The existing authenticated, origin-checked loopback POST endpoint carries
+  the session. No debugger port is published. There is no host Python fallback.
+- `open` transfers only reviewed source copies and line breakpoints. The
+  broker creates a random token and a separate container name. Each session
+  owns one container under the PTY Docker policy, including the pinned local
+  image ID, disabled networking, UID/GID 10001, read-only root, private tmpfs,
+  dropped capabilities, no new privileges, 2 CPUs, 1 GiB and 128 processes.
+  The shell and debugger never share a working directory.
+- `sync` starts at sequence 1 after the opening response at 0. Only one
+  request may be outstanding. The broker reconstructs allowlisted commands.
+  The guest alone speaks [DAP](https://microsoft.github.io/debug-adapter-protocol/overview)
+  over stdio with `python3 -I -m debugpy.adapter`. The client cannot request
+  attach, arbitrary evaluation, variable writes, subprocess debugging or
+  reverse terminal requests. Treat source and inspected objects as untrusted.
+  Rendering Python object values can invoke user code inside the guest.
+- `breakpoints` replaces up to 128 distinct lines across selected Python files,
+  including clearing removed files. Review verified locations after applying
+  changes. Browser trace conditions and logpoints are separate. The session
+  follows the stopped thread. There is no thread picker or keyboard input.
+  Each stop invalidates prior frame and variable references. The UI shows
+  selected sources from the first 64 frames, up to 8 scopes and 64 variables
+  per view, with 512 characters per value. Output retains at most 16,384
+  characters per response and 32,768 in the panel.
+- The broker allows two debugger sessions, a 25-second reply deadline and a
+  500 KiB guest reply limit. Polls count as contact but do not reset the
+  20-minute activity timeout. The watchdog also reaps abandoned sessions
+  after 90 seconds and all sessions after 4 hours. Stop, unpairing, editor
+  close or a failed exchange disposes of the session. Never replay a command
+  after a transport failure.
+
+### Adapter review
+
+The image and `servers.json` supply compilers and language services.
+Only Python has an interactive DAP launch path in this build. The following
+candidates are based on the upstream interfaces and the checked-in image
+recipe. They have not been installed or certified in this container.
+
+| Studio modes | Candidate and next verification |
+| --- | --- |
+| JavaScript, TypeScript, JSX, TSX | [js-debug](https://github.com/microsoft/vscode-js-debug). First candidate for Node programs. Pin a standalone build, test source maps against original selected files and keep inspector traffic inside the guest. JSX browser rendering needs a separate design. |
+| C, C++, Rust | [lldb-dap](https://lldb.llvm.org/use/lldbdap.html). Build with debug symbols. Test process tracing under the unchanged capability and seccomp policy before enabling any mode. |
+| Go | [Delve](https://github.com/go-delve/delve/blob/master/Documentation/usage/dlv_dap.md). Check child process tracing, offline module builds and a guest-only transport. |
+| Java | [Java Debug Server](https://github.com/microsoft/java-debug). Verify standalone launch, classpaths, source mapping and private JDWP transport. |
+| C# | [NetCoreDbg](https://github.com/Samsung/netcoredbg). Check .NET SDK/runtime compatibility and portable PDB locations. |
+| PHP | [PHP Debug](https://github.com/xdebug/vscode-php-debug) with Xdebug. Both pieces and their private connection require packaging. |
+| Ruby | [ruby/debug](https://github.com/ruby/debug). Test rdbg without launching an external editor. |
+| PowerShell | [PowerShell Editor Services](https://github.com/PowerShell/PowerShellEditorServices). Verify private session pipes and shutdown. |
+| Julia | [DebugAdapter.jl](https://github.com/julia-vscode/DebugAdapter.jl). Preinstall its offline environment and measure startup time. |
+| Lua | [lua-debug](https://github.com/actboy168/lua-debug). Verify Linux and Lua 5.4 compatibility. |
+| R | [Ark](https://github.com/posit-dev/ark). Check kernel coupling and frontend availability. Retain the current browser stepping path. |
+| Shell | [Bash Debug](https://github.com/rogalmic/vscode-bash-debug) with bashdb. Verify shell startup and the terminal requirements before integration. |
+| SQL, LaTeX | Keep query plans and compiler diagnostics. The current SQLite and TeX jobs have no selected DAP backend. |
+
+Run `OMI_DAP_TEST=1 node --test tests/code-tools.test.mjs` with debugpy installed
+in the active Python environment to exercise fixed trusted fixtures outside
+Docker. The Docker suite below also checks the live DAP guest, process reuse,
+sandbox configuration and cleanup on stop. Run that suite before accepting
+container isolation for a new image.
 
 ## Container CI
 
@@ -399,12 +480,9 @@ guarantee that arbitrary code is safe.
   Changes persist only for that job; build artifacts are not exported or
   applied to the manuscript. A task may invoke toolchains installed in the
   image (for example GCC, Node or Python).
-- **Python DAP:** select the entry Python file and its dependencies, choose a
-  line and zero to five step-over operations. The guest speaks DAP over
-  stdio to debugpy and returns bounded stack/locals snapshots at the
-  breakpoint and successive stops. It terminates the debuggee on completion
-  or cancellation. No attach, remote debugging, arbitrary evaluation or
-  interactive persistent debug session is implemented yet.
+- **Python DAP snapshots** remain available for older pairings and SSH
+  previews. They capture a single breakpoint and zero to five step-overs.
+  For interactive control use the [local debugger](#interactive-python-debugging).
 - **Project LSP diagnostics:** manually check selected files or explicitly
   enable refresh after editing (debounced). Closing the workspace or changing
   the file selection revokes automatic refresh; edits abort stale requests.
@@ -496,7 +574,7 @@ Choose **Remote workstation (your SSH tunnel)** in Local tools and enter the
 bridge's temporary pairing key. The probe must advertise SSH mode; normal
 pairing rejects a remote probe and vice versa. The bridge denies ordinary
 published-result runs and LaTeX builds in SSH mode; use the explicit
-preview-only task, terminal, extension, debugger, notebook and diagnostics
+preview-only task, one-shot terminal, extension, debugger snapshot, notebook and diagnostics
 operations. Selected buffers go to the trusted remote machine, not through an
 OMI server. Pairing is not remote machine attestation; the SSH client handles
 authentication and host verification. No SSH credentials are stored in Studio.

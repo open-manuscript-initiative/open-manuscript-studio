@@ -1,3 +1,4 @@
+import { debuggers } from './dap-broker.mjs';
 import { terminals } from './terminal.mjs';
 import { privateLatexSource } from './privateArchive.mjs';
 // Explicitly started, loopback-only broker. No host paths, tool commands,
@@ -92,6 +93,7 @@ export function localRunner(resolve = resolveImage, launch = spawn) {
   // takes effect only after restarting and pairing again. If the original
   // image is removed Docker fails closed; no fallback to the mutable tag.
   let pinned;
+  const debug = debuggers(launch, localDaemon, dockerArgs);
   const shell = terminals(launch, localDaemon, dockerArgs);
   const run = async (body, signal) => {
     pinned ??= resolve(AbortSignal.timeout(5000)).catch(error => {
@@ -100,12 +102,14 @@ export function localRunner(resolve = resolveImage, launch = spawn) {
     });
     const imageId = await pinned;
     const job = JSON.parse(body.toString());
+    if (job.action === 'dap') return { ...await debug.request(job, imageId, signal), imageId };
     if (job.action === 'pty') return { ...await shell.request(job, imageId, signal), imageId };
     const result = await container(body, signal, launch, imageId);
     if (job.action === 'probe' && result.terminalAdapter === 1) result.interactiveTerminal = true;
+    if (job.action === 'probe' && result.pythonAdapter === 1) result.interactivePython = true;
     return result;
   };
-  run.close = shell.close;
+  run.close = () => { shell.close(); debug.close(); };
   return run;
 }
 
@@ -114,7 +118,7 @@ export function broker(origin, key, execute = localRunner(), transport = 'local'
   if (!/^(?:https:\/\/[\w.-]+(?::\d+)?|http:\/\/(?:localhost|127\.0\.0\.1|tauri\.localhost)(?::\d+)?|tauri:\/\/localhost)$/.test(origin)) {
     throw Error('Provide exactly one Studio origin without a trailing slash');
   }
-  let pending = 0, terminalRequests = 0;
+  let pending = 0, interactiveRequests = 0;
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, async (req, res) => {
     const reject = code => { res.writeHead(code); res.end(); };
     if (req.headers.host !== host + ':' + server.address().port || req.headers.origin !== origin || req.url !== '/v1') return reject(403);
@@ -139,12 +143,12 @@ export function broker(origin, key, execute = localRunner(), transport = 'local'
       }
       const body = Buffer.concat(chunks);
       const job = JSON.parse(body.toString());
-      if (!['probe', 'pty', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports', 'packages', 'terminal', 'task', 'extension', 'notebook', 'debug', 'diagnose'].includes(job?.action)) return reject(400);
-      if (transport === 'ssh-tunnel' && ['run', 'latex', 'pty'].includes(job.action)) return reject(400);
-      // A persistent terminal must not monopolize execution/LSP slots.
-      if (job.action === 'pty') {
-        if (terminalRequests >= 4) return reject(429);
-        terminalRequests++;
+      if (!['probe', 'dap', 'pty', 'latex', 'run', 'inspect', 'complete', 'references', 'rename', 'observe', 'imports', 'packages', 'terminal', 'task', 'extension', 'notebook', 'debug', 'diagnose'].includes(job?.action)) return reject(400);
+      if (transport === 'ssh-tunnel' && ['run', 'latex', 'pty', 'dap'].includes(job.action)) return reject(400);
+      // Interactive sessions must not monopolize execution/LSP slots.
+      if (job.action === 'pty' || job.action === 'dap') {
+        if (interactiveRequests >= 4) return reject(429);
+        interactiveRequests++;
         slot = 'pty';
       } else {
         if (pending >= 2) return reject(429);
@@ -159,12 +163,14 @@ export function broker(origin, key, execute = localRunner(), transport = 'local'
       if (job.action === 'probe' && transport === 'ssh-tunnel') {
         const remote = { ...result, transport };
         delete remote.interactiveTerminal;
+        delete remote.interactivePython;
+        delete remote.pythonAdapter;
         res.end(JSON.stringify(remote));
       } else res.end(JSON.stringify(result));
     } catch { if (!res.destroyed) reject(400); }
     finally {
       if (slot === 'job') pending--;
-      if (slot === 'pty') terminalRequests--;
+      if (slot === 'pty') interactiveRequests--;
     }
   });
   server.on('close', () => execute.close?.());

@@ -1,3 +1,5 @@
+import { DebuggerPanel, useDebugger } from './InteractiveDebugger';
+import { debuggerCopy } from '../../i18n/pythonDebugger';
 import { TerminalPanel, useTerminal } from './InteractiveTerminal';
 import { terminalCopy } from '../../i18n/interactiveTerminal';
 import { ToolchainPanel, type LocalNavigation } from './ToolchainPanel';
@@ -44,7 +46,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { FunctionPlotEditor } from '../FunctionPlotEditor';
 import { plotCopy } from '../../i18n/functionPlot';
 import { plotSource } from './plotSource';
-import { Cable, Bookmark as BookmarkIcon, PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, SquareTerminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
+import { Cable, Bookmark as BookmarkIcon, PanelTopClose, PanelTopOpen, SlidersHorizontal, Minus, Plus, ChartSpline, BookOpen, FileSpreadsheet, ListFilter, Braces, History, Terminal, Bug, SquareTerminal, Lightbulb, Columns2, CodeXml, FilePlus2, Files, FolderOpen, ListTree, MapPin, PencilLine, AlignLeft, WandSparkles, Redo2, Save, Search, Undo2, WrapText, X } from 'lucide-react';
 import { Compartment, EditorState, Text, type ChangeDesc } from '@codemirror/state';
 import { crosshairCursor, rectangularSelection, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentWithTab, redo, undo } from '@codemirror/commands';
@@ -128,6 +130,7 @@ function CodeSession(props: Props) {
   const [textSize, setTextSize] = useState(15);
   const [pairing, pair] = useState<Pairing>();
   const owner = useStudioStore(state => state.hasOpenDocument ? state.manuscript.id : null);
+  const python = useDebugger(pairing, owner);
   const terminal = useTerminal(props.latex ? props.latex.pairing : pairing, owner);
   const [preferences, showPreferences] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -139,15 +142,16 @@ function CodeSession(props: Props) {
     watch: useState<ProjectFile[]>(),
   };
   const debug = useMemo<DebugSession>(() => [markers, setMarkers], [markers]);
-  return <EditorBuffer terminal={terminal} key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
+  return <EditorBuffer python={python} terminal={terminal} key={id ?? props.target?.newSource?.id} {...props} trail={trail} setTrail={setTrail}
     textSize={textSize} setTextSize={setTextSize} preferences={preferences} showPreferences={showPreferences}
     compact={compact} setCompact={setCompact} store={store} onClose={() => { if (!embedded) store?.close(); props.onClose(); }}
     pairing={props.latex ? props.latex.pairing : pairing} pair={props.latex?.pair ?? pair} testHistory={testHistory} bookmarks={bookmarks} automatic={automatic} setAutomatic={setAutomatic} debug={debug} tabs={tabs} setTabs={setTabs} />;
 }
 
-function EditorBuffer({ terminal, latex, startLatex, pairing, pair, target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
+function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, target, store, bookmarks, testHistory, locale, onClose, checksFocus, onNavigate: navigate, tabs, setTabs, trail, setTrail, debug,
   automatic, setAutomatic, textSize, setTextSize, preferences, showPreferences, compact, setCompact }:
   Props & {
+    python: ReturnType<typeof useDebugger>;
     terminal: ReturnType<typeof useTerminal>;
     store: ReturnType<typeof useRecoveryStore>;
     pairing?: Pairing; pair: (value?: Pairing) => void;
@@ -170,6 +174,7 @@ function EditorBuffer({ terminal, latex, startLatex, pairing, pair, target, stor
   const lang = locale.toLowerCase().split('-')[0] ?? 'en';
   const copy = codeEditorCopy(lang);
   const tools = editorTools(lang);
+  const dapCopy = debuggerCopy(lang);
   const shellCopy = terminalCopy(lang);
   const commands = editorCommands(lang);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -420,7 +425,7 @@ function EditorBuffer({ terminal, latex, startLatex, pairing, pair, target, stor
       EditorView.contentAttributes.of({ 'aria-label': editorLabel, 'data-empty-hint': copy.workspace.emptyHint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       language === 'text' ? [] : lintGutter(), syntax(language), suggests, indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
       bookmarkGutter(markId, bookmarks, development(lang).bookmarks),
-      sourceId && canRun(language) && language !== 'sql' ? debugGutter(sourceId, debug, projectTools(lang).toggleStop) : [],
+      (sourceId || language === 'python') && canRun(language) && language !== 'sql' ? debugGutter(sourceId ?? markId, debug, projectTools(lang).toggleStop) : [],
       wrap ? EditorView.lineWrapping : [],
     ]) });
   }, [file, settings, language, indent, wrap, lang, editorLabel, copy.workspace.emptyHint, suggests, sourceId, debug, bookmarks, markId]);
@@ -1283,6 +1288,11 @@ function EditorBuffer({ terminal, latex, startLatex, pairing, pair, target, stor
             aria-pressed={terminal.visible} data-running={terminal.phase === 'running'} onClick={toggleTerminal}>
             <SquareTerminal aria-hidden="true" /><span>{shellCopy.short}</span>
           </button>
+          {!latex && (language === 'python' || python.run || python.visible) &&
+            <button type="button" aria-label={dapCopy.title} title={dapCopy.title} aria-pressed={python.visible}
+              data-running={!!python.run} onClick={() => python.show(!python.visible)}>
+              <Bug aria-hidden="true" /><span>{dapCopy.short}</span>
+            </button>}
           {availablePanels.map(({ id, label, Icon }) =>
             <button type="button" key={id} disabled={busy || !current} aria-label={label}
               title={label + (id === 'snippets' ? ' (Ctrl+Alt+Space)' : '')}
@@ -1408,6 +1418,15 @@ function EditorBuffer({ terminal, latex, startLatex, pairing, pair, target, stor
               side={side} debug={debug} bookmarks={bookmarks} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
               promote={() => switchTab(secondary.unit.id)} />}
           </div>
+          {python.visible && <DebuggerPanel session={python} lang={lang} tools={external} files={actionFiles} markers={debug[0]}
+            disabled={busy || !current || !!invalidPath} configure={() => chooseTool('tools')}
+            go={(file, from) => {
+              if (file.id && file.id !== markId) jump(file.id, { from, to: from });
+              else if (view.current?.state.doc === doc && from <= doc.length) {
+                view.current.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+                view.current.focus();
+              }
+            }} />}
           {terminal.visible && <TerminalPanel session={terminal} lang={lang} tools={external}
             disabled={busy || !current || !!invalidPath} configure={() => chooseTool('tools')} hide={toggleTerminal} />}
           {checks.panel}
