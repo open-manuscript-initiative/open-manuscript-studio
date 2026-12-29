@@ -121,7 +121,7 @@
     background: transparent;
   }
 
-  .studio-menu-drawer--navigation-only .studio-menu-navigation > [data-home-navigation] {
+  .studio-menu-drawer--navigation-only .studio-menu-navigation [data-home-navigation] {
     grid-column: 1 / -1;
     min-height: calc(var(--omi-menu-nav-min-height-desktop, 2.1rem) * 1.666667);
     margin: 0;
@@ -199,7 +199,7 @@
     background: transparent;
   }
 
-  .studio-menu-drawer .studio-menu-navigation > [data-home-navigation] {
+  .studio-menu-drawer .studio-menu-navigation [data-home-navigation] {
     grid-column: 1 / -1;
     min-height: calc(var(--omi-menu-nav-min-height-desktop, 2.1rem) * 1.666667);
     margin: 0;

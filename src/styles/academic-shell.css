@@ -543,7 +543,7 @@ body {
   background: #f5f2ec;
 }
 
-.studio-menu-navigation > [data-home-navigation] {
+.studio-menu-navigation [data-home-navigation] {
   margin-bottom: .25rem;
 }
 
@@ -931,7 +931,7 @@ body {
     background: #f5f2ec;
   }
 
-  .studio-menu-navigation > [data-home-navigation] {
+  .studio-menu-navigation [data-home-navigation] {
     width: 100%;
     flex: 0 0 auto;
   }
@@ -991,20 +991,67 @@ body {
   }
 }
 
-/* Account and language now share the manuscript menu, not the editor chrome. */
-.studio-menu-account-logout {
+/* Keep the session action in reach while the menu destinations scroll. */
+#studio-menu-navigation {
+  height: 100%;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.studio-menu-destinations {
+  display: inherit;
+  flex: 1 1 auto;
+  flex-direction: inherit;
+  grid-column: 1 / -1;
+  grid-template-columns: inherit;
+  align-content: start;
+  gap: inherit;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+}
+
+.studio-menu-logout {
+  grid-column: 1 / -1;
+  justify-self: end;
+  flex: none;
   display: inline-flex;
   align-items: center;
-  align-self: flex-end;
-  gap: .45rem;
-  min-height: 2.5rem;
-  padding: .4rem .75rem;
-  color: inherit;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 44px;
+  max-width: 100%;
+  padding: .6rem 1.25rem;
+  color: var(--omi-academic-burgundy);
   background: var(--omi-academic-paper);
-  border: 1px solid var(--omi-academic-line);
-  border-radius: .42rem;
+  border: 1px solid var(--omi-academic-line-strong);
+  border-radius: .6rem;
+  font-size: var(--omi-menu-nav-font-size-desktop, .76rem);
+  font-weight: 650;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
+
+.studio-menu-logout:enabled:is(:hover, :focus-visible) {
+  border-color: var(--omi-academic-burgundy);
+  background: var(--omi-academic-burgundy-soft);
+}
+
+.studio-menu-logout:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+@media (max-width: 760px) {
+  .studio-menu-logout {
+    width: 100%;
+    min-height: max(44px, var(--omi-menu-nav-min-height-mobile, 3.25rem));
+    font-size: var(--omi-menu-nav-font-size-mobile, .72rem);
+  }
+}
+
 .studio-menu-view > .focus-language-switcher {
   align-self: flex-start;
   max-width: 100%;

@@ -167,7 +167,9 @@ test('account and interface language are shared menu views, independent of manus
   assert.match(menu, /isViewActive\('interface-language'\)[\s\S]*?label=\{t\('studio.languageSwitcher'\)\}/);
   assert.match(menu, /<AccountPanel \/>/);
   assert.match(menu, /<LanguageSwitcher \/>/);
-  assert.match(menu, /className="studio-menu-account-logout"/);
+  const navigation = menu.slice(menu.indexOf('<nav '), menu.indexOf('</nav>'));
+  assert.match(navigation, /className="studio-menu-logout"[\s\S]*?disabled=\{authLoading\}[\s\S]*?t\('auth.logout'\)/);
+  assert.doesNotMatch(menu.slice(menu.indexOf('</nav>')), /<LogOut|auth\.logout/);
   assert.doesNotMatch(header, /AccountPanel|LanguageSwitcher|focus-account-button|focus-logout-button|account-overlay/);
   assert.doesNotMatch(mobileLayout, /AccountPanel|LanguageSwitcher/);
 });

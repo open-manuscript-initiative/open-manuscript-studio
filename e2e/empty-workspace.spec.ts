@@ -57,6 +57,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 393, height: 851 
   });
 }
 
+test('the empty workspace menu exposes only its own sign-out action', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.getByRole('button', { name: 'Open or import a document', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(1);
+  await page.getByRole('navigation', { name: 'Menu', exact: true })
+    .getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome to OMI Studio!' })).toBeVisible();
+});
+
 test('an explicitly closed workspace still requires sign-in', async ({ page }) => {
   await installMockStudioApi(page);
   await page.addInitScript(() => localStorage.setItem('omi:document-closed', '1'));
