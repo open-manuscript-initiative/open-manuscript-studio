@@ -162,7 +162,7 @@ export function WorkspaceTools({ tools, lang, busy, go }: { tools: Toolchain; la
       {notebook ? <p>{nb.cells}: {notebook.length} · Python: {notebook.filter(cell => cell.cell_type === 'code').length}</p> : <p role="alert">{nb.error}</p>}
       <button type="button" disabled={!notebook?.some(cell => cell.cell_type === 'code')} onClick={() => void execute({ action: 'notebook' })}>{nb.run}</button>
     </fieldset>}
-    {tools.files[0]?.language === 'python' && <fieldset disabled={disabled}>
+    {!tools.pairing.interactivePython && tools.files[0]?.language === 'python' && <fieldset disabled={disabled}>
       <legend>{t.debug}</legend><p>{t.debugHelp}</p>
       <label>{t.line}<input type="number" min={1} max={tools.files[0].source.split('\n').length} value={line} onChange={event => setLine(Number(event.target.value))} /></label>
       <label>{t.steps}<input type="number" min={0} max={5} value={steps} onChange={event => setSteps(Number(event.target.value))} /></label>
