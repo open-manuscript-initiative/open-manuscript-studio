@@ -293,65 +293,78 @@ export function StudioMenu({
               navigationToggleRef.current?.focus({ preventScroll: true });
             }}
           >
-            <button
-              type="button"
-              data-home-navigation="true"
-              className="studio-menu-nav-button"
-              onClick={returnHome}
-            ><House size={18} aria-hidden="true" /><span>{supplementalCopy.home}</span></button>
-            {effectiveRole.role !== 'general' ? (
-              <section className="studio-menu-workflow-role" aria-label={roleCopy.current}>
-                <strong>{roleCopy.current}: {roleCopy.roles[effectiveRole.role]}</strong>
-                <small>{roleCopy.sources[effectiveRole.source]}</small>
-                <label>
-                  <input type="checkbox" checked={showAllTools} onChange={(event) => setAllToolsKey(event.target.checked ? focusKey : null)} />
-                  <span>{roleCopy.showAll}</span>
-                </label>
-              </section>
+            <div className="studio-menu-destinations">
+              <button
+                type="button"
+                data-home-navigation="true"
+                className="studio-menu-nav-button"
+                onClick={returnHome}
+              ><House size={18} aria-hidden="true" /><span>{supplementalCopy.home}</span></button>
+              {effectiveRole.role !== 'general' ? (
+                <section className="studio-menu-workflow-role" aria-label={roleCopy.current}>
+                  <strong>{roleCopy.current}: {roleCopy.roles[effectiveRole.role]}</strong>
+                  <small>{roleCopy.sources[effectiveRole.source]}</small>
+                  <label>
+                    <input type="checkbox" checked={showAllTools} onChange={(event) => setAllToolsKey(event.target.checked ? focusKey : null)} />
+                    <span>{roleCopy.showAll}</span>
+                  </label>
+                </section>
+              ) : null}
+              {nativeMobile ? <>
+              <MenuNavGroup category="manuscript" label={supplementalCopy.manuscriptGroup}>
+                {routeNodes['document']}
+                {routeNodes['manuscript']}
+                {routeNodes['contributors']}
+                {routeNodes['translations']}
+                {routeNodes['notes']}
+                {routeNodes['references']}
+                {routeNodes.lists}
+                {routeNodes['history']}
+                {routeNodes['validation']}
+              </MenuNavGroup>
+              <MenuNavGroup category="editorial" label={supplementalCopy.editorialGroup} hidden={!['editorial-workflow', 'assignments', 'signatures'].some((view) => canShow(view as 'editorial-workflow' | 'assignments' | 'signatures'))}>
+                {routeNodes['editorial-workflow']}
+                {routeNodes['assignments']}
+                {routeNodes['signatures']}
+              </MenuNavGroup>
+              <MenuNavGroup category="publication" label={supplementalCopy.publicationGroup} hidden={!canShow('publication')}>
+                {routeNodes['publication']}
+              </MenuNavGroup>
+              <MenuNavGroup category="tools" label={supplementalCopy.toolsGroup}>
+                {navigationBeforeTools}
+                {routeNodes.agents}
+                {routeNodes.integrations}
+                {routeNodes['tools']}
+              </MenuNavGroup>
+              <MenuNavGroup category="preferences" label={supplementalCopy.preferencesGroup}>
+                {routeNodes['account']}
+                {routeNodes['interface-language']}
+                {routeNodes['settings']}
+                {routeNodes.modules}
+                {routeNodes.help}
+                {routeNodes.feedback}
+                {routeNodes['google-play-feedback']}
+              </MenuNavGroup>
+              </> : workspaceMenuCategories.map(category => {
+                const nodes = routesIn(category);
+                if (!nodes.length && !(category === 'document' && navigationBeforeTools)) return null;
+                return <MenuNavGroup key={category} category={category} label={categoryLabels.categories[category]}>
+                  {category === 'document' ? navigationBeforeTools : null}
+                  {nodes}
+                </MenuNavGroup>;
+              })}
+            </div>
+            {user ? (
+              <button
+                type="button"
+                className="studio-menu-logout"
+                disabled={authLoading}
+                onClick={() => void logout().catch(() => {})}
+              >
+                <LogOut size={18} aria-hidden="true" />
+                <span>{t('auth.logout')}</span>
+              </button>
             ) : null}
-            {nativeMobile ? <>
-            <MenuNavGroup category="manuscript" label={supplementalCopy.manuscriptGroup}>
-              {routeNodes['document']}
-              {routeNodes['manuscript']}
-              {routeNodes['contributors']}
-              {routeNodes['translations']}
-              {routeNodes['notes']}
-              {routeNodes['references']}
-              {routeNodes.lists}
-              {routeNodes['history']}
-              {routeNodes['validation']}
-            </MenuNavGroup>
-            <MenuNavGroup category="editorial" label={supplementalCopy.editorialGroup} hidden={!['editorial-workflow', 'assignments', 'signatures'].some((view) => canShow(view as 'editorial-workflow' | 'assignments' | 'signatures'))}>
-              {routeNodes['editorial-workflow']}
-              {routeNodes['assignments']}
-              {routeNodes['signatures']}
-            </MenuNavGroup>
-            <MenuNavGroup category="publication" label={supplementalCopy.publicationGroup} hidden={!canShow('publication')}>
-              {routeNodes['publication']}
-            </MenuNavGroup>
-            <MenuNavGroup category="tools" label={supplementalCopy.toolsGroup}>
-              {navigationBeforeTools}
-              {routeNodes.agents}
-              {routeNodes.integrations}
-              {routeNodes['tools']}
-            </MenuNavGroup>
-            <MenuNavGroup category="preferences" label={supplementalCopy.preferencesGroup}>
-              {routeNodes['account']}
-              {routeNodes['interface-language']}
-              {routeNodes['settings']}
-              {routeNodes.modules}
-              {routeNodes.help}
-              {routeNodes.feedback}
-              {routeNodes['google-play-feedback']}
-            </MenuNavGroup>
-            </> : workspaceMenuCategories.map(category => {
-              const nodes = routesIn(category);
-              if (!nodes.length && !(category === 'document' && navigationBeforeTools)) return null;
-              return <MenuNavGroup key={category} category={category} label={categoryLabels.categories[category]}>
-                {category === 'document' ? navigationBeforeTools : null}
-                {nodes}
-              </MenuNavGroup>;
-            })}
           </nav>
           <div className={`studio-menu-content${externalContentActive ? ' studio-menu-content--help-open' : ''}${!hasActiveContent ? ' studio-menu-content--empty' : ''}`}>
             {activeView === 'document' ? <DocumentMenuView workflowRole={effectiveRole.role} documentCloseAction={documentCloseAction} onCreated={returnHome} /> : null}
@@ -370,9 +383,6 @@ export function StudioMenu({
             {activeView === 'settings' ? <SettingsView /> : null}
             {isViewActive('account') && user ? (
               <section className="studio-menu-view">
-                <button type="button" className="studio-menu-account-logout" disabled={authLoading} onClick={() => void logout().catch(() => {})}>
-                  <LogOut size={18} aria-hidden="true" /><span>{t('auth.logout')}</span>
-                </button>
                 <AccountPanel />
               </section>
             ) : null}

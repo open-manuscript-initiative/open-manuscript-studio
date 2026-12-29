@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+import { installMockAndroidRuntime } from './support/mockAndroidRuntime';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 test('mobile account and language are available through the single menu', async ({ page }) => {
@@ -14,10 +15,15 @@ test('mobile account and language are available through the single menu', async 
   const dialog = page.getByRole('dialog', { name: 'Menu', exact: true });
   const nav = dialog.getByRole('navigation', { name: 'Menu', exact: true });
   const toggle = dialog.getByRole('button', { name: 'Menu', exact: true });
-  await nav.getByRole('button', { name: 'Account', exact: true }).click();
+  const signOut = nav.getByRole('button', { name: 'Sign out', exact: true });
+  const account = nav.getByRole('button', { name: 'Account', exact: true });
+  await expect(signOut).toBeInViewport({ ratio: 1 });
+  await account.scrollIntoViewIfNeeded();
+  await expect(signOut).toBeInViewport({ ratio: 1 });
+  await account.click();
   await expect(nav).toBeHidden();
   await expect(dialog.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await expect(dialog.locator('.studio-menu-content').getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   await toggle.click();
   await nav.getByRole('button', { name: 'Interface language', exact: true }).click();
   await expect(dialog.getByRole('combobox', { name: 'Interface language', exact: true })).toBeVisible();
@@ -25,6 +31,24 @@ test('mobile account and language are available through the single menu', async 
   await nav.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.locator('section.editor[aria-label="Manuscript editor"]')).toBeVisible();
+});
+
+test('Android offers sign out directly in the Hungarian menu for a focused role', async ({ page }) => {
+  await installMockAndroidRuntime(page);
+  await installMockStudioApi(page, { workflowRole: 'author' });
+  await signInToStudio(page);
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Interface language', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Interface language' }).selectOption('hu');
+  const dialog = page.getByRole('dialog', { name: 'Menü', exact: true });
+  await dialog.getByRole('button', { name: 'Menü', exact: true }).click();
+  const navigation = dialog.getByRole('navigation', { name: 'Menü', exact: true });
+  const signOut = navigation.getByRole('button', { name: 'Kijelentkezés', exact: true });
+  await expect(signOut).toBeInViewport({ ratio: 1 });
+  await signOut.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#login-email')).toBeEditable();
 });
 
 test('the responsive login and editor fit a phone viewport', async ({ page }) => {

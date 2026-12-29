@@ -20,7 +20,7 @@ export function ClosedDocumentScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <main className="auth-page closed-document-page" aria-labelledby="closed-document-title">
-      <section className="auth-card closed-document-card">
+      <section className="auth-card closed-document-card" inert={menuOpen} aria-hidden={menuOpen || undefined}>
         <div className="closed-document-account-actions">
           <button
             type="button"

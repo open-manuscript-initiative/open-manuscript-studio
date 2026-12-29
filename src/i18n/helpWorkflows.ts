@@ -4,7 +4,7 @@ import { getWorkflowSummary } from './helpWorkflowSummaries';
 const hu = {
   access: {
     title: 'Bejelentkezés, kapcsolt azonosítók és munkaszerepek',
-    body: 'Válassza ki a Stúdió szerverét. Ha egyetlen külső szolgáltató aktív, közvetlenül a gombjával léphet be. Ha több is elérhető, válasszon a listából, majd nyomja meg a bejelentkezés gombját.',
+    body: 'Válassza ki a Stúdió szerverét. Ha egyetlen külső szolgáltató aktív, közvetlenül a gombjával léphet be. Ha több is elérhető, válasszon a listából, majd nyomja meg a bejelentkezés gombját. Kijelentkezéshez válassza a Menü alján a Kijelentkezés gombot.',
     sections: [
       {
         title: 'Új belépési mód a meglévő fiókhoz',
@@ -217,7 +217,7 @@ type WorkflowTopics = Record<keyof typeof hu, HelpTopic>;
 const en: WorkflowTopics = {
   access: {
     title: 'Signing in, connecting identities and choosing a working role',
-    body: 'Select your Studio server. If only one external provider is enabled, use its button. With several providers, choose one from the list and then press the sign-in button.',
+    body: 'Select your Studio server. If only one external provider is enabled, use its button. With several providers, choose one from the list and then press the sign-in button. To end your session, choose Sign out at the bottom of the menu.',
     sections: [
       {
         title: 'Add a sign-in method to your existing account',
@@ -428,7 +428,7 @@ const en: WorkflowTopics = {
 const de: WorkflowTopics = {
   access: {
     title: 'Anmeldung, verknüpfte Identitäten und Arbeitsrollen',
-    body: 'Wählen Sie Ihren Studio-Server aus. Für einen einzigen externen Anbieter erscheint direkt eine Schaltfläche. Sind mehrere aktiv, wählen Sie zuerst den Anbieter in der Liste und klicken dann auf die Schaltfläche zur Anmeldung.',
+    body: 'Wählen Sie Ihren Studio-Server aus. Für einen einzigen externen Anbieter erscheint direkt eine Schaltfläche. Sind mehrere aktiv, wählen Sie zuerst den Anbieter in der Liste und klicken dann auf die Schaltfläche zur Anmeldung. Zum Abmelden wählen Sie unten im Menü die Schaltfläche Abmelden.',
     sections: [
       {
         title: 'Weitere Anmeldemethode einrichten',
