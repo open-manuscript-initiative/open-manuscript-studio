@@ -31,7 +31,29 @@ OMI persistence retains private review data. Publication exports continue to
 remove comments and private review metadata. Word reviewers are not added as
 public authors/contributors.
 
+## Import routing
+
+Studio reads the uncompressed size of `word/document.xml` from the ZIP central
+directory for every DOCX, including packages smaller than 1 MiB. This check uses
+the same buffered file as the importer and does not decompress the XML.
+
+| First matching condition | Reader |
+| --- | --- |
+| Package ≥ 4 MiB or document XML ≥ 8 MiB | `monograph` |
+| Package ≥ 1 MiB | `large` |
+| All other packages | `regular` |
+
+Each progress event carries the selected `route` and `documentXmlBytes`.
+`largeDocumentMode` covers both `large` and `monograph`. The `benchmark:docx`
+JSON report takes these fields and `monographMode` directly from the importer.
+The Markdown report shows the route and uncompressed XML size.
+
 ## Validation
+
+`tests/docx-performance-harness.test.ts` checks STORE and DEFLATE packages at
+the 8 MiB XML threshold, a compressed package one byte below that threshold,
+and the intermediate large-document route. It checks the reader's paragraph
+progress, note retention and the semantic editor round trip.
 
 Regression coverage in `tests/docx-manuscript-fidelity.test.ts` exercises both
 standard and monograph routes, threaded and resolved comments, exact selections,

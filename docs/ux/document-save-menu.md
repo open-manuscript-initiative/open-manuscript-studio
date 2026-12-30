@@ -9,6 +9,26 @@ The Studio's **Document** menu is the owner of manuscript save actions. The **In
 - **Cloud manuscript backup**: uses the existing connected storage account to upload an OMI container; lists, restores and deletes existing backups. All upload and import/restore validation checks remain unchanged.
 - **Saved documents** and DOCX/ODT imports remain within Document.
 
+## Check and repair attachments
+
+Open **Document → Cloud manuscript backup → Inspect manuscript media**. You
+can check a local file without connecting a cloud account. The check covers
+current references and every attachment kept in the manuscript for a complete
+.omi save, including files no longer cited in the text.
+
+- For missing or damaged files, choose **Restore assets from an OMI package**
+  and select a verified backup of the same manuscript. Only matching IDs,
+  media types, sizes and checksums are accepted. The operation leaves the
+  text, revisions and valid local files intact.
+- If the storage cannot be read, restore access before retrying. If metadata
+  is missing, the repair tool cannot establish which bytes belong to that ID.
+- If a file is available only in memory, save a separate portable .omi copy
+  before closing or reloading. An IndexedDB write counts as stored only after
+  the transaction completes.
+
+Check the remaining file list and verify the new .omi copy before removing
+any backup.
+
 ## Integrations and Settings
 
 The shared `CloudStorageSettings` component is rendered as either:

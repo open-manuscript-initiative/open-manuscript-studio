@@ -1,4 +1,5 @@
-import { assetPath, collectReferencedManuscriptAssetIds, sha256Hex, stripAuthoringAssetPayloads } from '../model/assets';
+import { assetPath, sha256Hex, stripAuthoringAssetPayloads } from '../model/assets';
+import { collectContainerAssets, matchesAssetPayload } from './containerAssets';
 import { inspectSvgImage } from './svgImageEditing';
 import { mapManuscriptBlocks } from '../model/manuscriptTreeTraversal';
 import { OMI_FILE_FORMAT_SPECIFICATION } from '../model/omiFormatConstants';
@@ -88,11 +89,9 @@ export async function buildOmiContainer(
   ]);
   const diagnostics: OmiContainerDiagnostic[] = [];
   const profile = resolvePublicationProfile(manuscript);
-  const assetMap = new Map((manuscript.assets ?? []).map((asset) => [asset.id, asset]));
-  const referencedAssetIds = collectReferencedManuscriptAssetIds(manuscript);
-
+  const { assetMap, referenced, ids } = collectContainerAssets(manuscript);
   const assetEntries: PackageEntry[] = [];
-  for (const assetId of referencedAssetIds) {
+  for (const assetId of ids) {
     const asset = assetMap.get(assetId);
     if (!asset) {
       diagnostics.push({
@@ -104,19 +103,27 @@ export async function buildOmiContainer(
       continue;
     }
 
+    const retained = !referenced.has(assetId);
+    if (retained) {
+      diagnostics.push({
+        code: 'unreferenced-asset-retained',
+        severity: 'warning',
+        message: `Asset ${asset.id} is not referenced by the current manuscript state and is retained for preservation.`,
+        targetId: asset.id,
+      });
+    }
     const bytes = await readAsset(manuscript.id, asset.id) ?? readInlineImageAsset(manuscript, asset);
     if (!bytes) {
       diagnostics.push({
         code: 'asset-payload-missing',
         severity: 'error',
-        message: `Binary payload is unavailable for asset ${asset.id}.`,
+        message: `Binary payload is unavailable for ${retained ? 'retained ' : ''}asset ${asset.id}.`,
         targetId: asset.id,
       });
       continue;
     }
 
-    const digest = await sha256Hex(bytes);
-    if (digest !== asset.checksum.value || bytes.byteLength !== asset.size) {
+    if (!await matchesAssetPayload(asset, bytes)) {
       diagnostics.push({
         code: 'asset-integrity-mismatch',
         severity: 'error',
@@ -130,49 +137,10 @@ export async function buildOmiContainer(
     assetEntries.push({
       path: assetPath(asset),
       mediaType: asset.mediaType,
-      role: `asset:${asset.role}`,
+      role: `asset:${asset.role}${retained ? ':unreferenced' : ''}`,
       assetId: asset.id,
       bytes,
     });
-  }
-
-  for (const asset of manuscript.assets ?? []) {
-    if (!referencedAssetIds.has(asset.id)) {
-      diagnostics.push({
-        code: 'unreferenced-asset-retained',
-        severity: 'warning',
-        message: `Asset ${asset.id} is not referenced by the current manuscript state and is retained for preservation.`,
-        targetId: asset.id,
-      });
-      const bytes = await readAsset(manuscript.id, asset.id) ?? readInlineImageAsset(manuscript, asset);
-      if (!bytes) {
-        diagnostics.push({
-          code: 'asset-payload-missing', severity: 'error',
-          message: `Binary payload is unavailable for retained asset ${asset.id}.`,
-          targetId: asset.id,
-        });
-        continue;
-      }
-      const digest = await sha256Hex(bytes);
-      if (digest.toLowerCase() !== asset.checksum.value.toLowerCase() || bytes.byteLength !== asset.size) {
-        diagnostics.push({
-          code: 'asset-integrity-mismatch', severity: 'error',
-          message: `Retained asset ${asset.id} does not match its SHA-256 digest or size.`,
-          targetId: asset.id,
-        });
-        continue;
-      }
-      if (!assetEntries.some((entry) => entry.assetId === asset.id)) {
-        if (asset.mediaType === 'image/svg+xml') inspectSvgImage(bytes);
-        assetEntries.push({
-          path: assetPath(asset),
-          mediaType: asset.mediaType,
-          role: `asset:${asset.role}:unreferenced`,
-          assetId: asset.id,
-          bytes,
-        });
-      }
-    }
   }
 
   const packagedState = stripAuthoringAssetPayloads(extractManuscriptState(manuscript));
