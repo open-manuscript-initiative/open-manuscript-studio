@@ -38,9 +38,8 @@ import {
 } from '../src/editor/progressiveStudyMounting.ts';
 import { partitionManuscriptStudies } from '../src/model/sectionStructure.ts';
 import {
-  isLargeDocx,
-  isMonographComplexity,
   parseDocxForStudio,
+  type DocxImportProgress,
 } from '../src/services/docxImportStrategy.ts';
 import type { OmiSection } from '../src/types/omi.ts';
 
@@ -97,7 +96,6 @@ export async function benchmarkDocxImport(options: CliOptions) {
   const path = resolve(options.input);
   const raw = new Uint8Array(await readFile(path));
   const inputDigest = createHash('sha256').update(raw).digest('hex');
-  const documentXmlBytes = inspectDocumentXmlUncompressedBytes(raw);
   const file = new File([raw], 'private-benchmark.docx', {
     type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });
@@ -106,6 +104,7 @@ export async function benchmarkDocxImport(options: CliOptions) {
   if (typeof globalThis.gc === 'function') globalThis.gc();
   const before = memorySnapshot();
   let importPeak = before;
+  let selection: DocxImportProgress | undefined;
   let progressEvents = 0;
   let processedParagraphs = 0;
   let totalParagraphs = 0;
@@ -118,6 +117,7 @@ export async function benchmarkDocxImport(options: CliOptions) {
   try {
     plan = await parseDocxForStudio(file, {
       onProgress(progress) {
+        selection ??= progress;
         progressEvents += 1;
         processedParagraphs = Math.max(
           processedParagraphs,
@@ -129,6 +129,7 @@ export async function benchmarkDocxImport(options: CliOptions) {
   } finally {
     clearInterval(sampler);
   }
+  if (!selection) throw new Error('DOCX importer did not report its route.');
   const importWallMs = performance.now() - importStarted;
   const importCpu = process.cpuUsage(importCpuStart);
   const afterImport = memorySnapshot();
@@ -232,12 +233,10 @@ export async function benchmarkDocxImport(options: CliOptions) {
     },
     input: {
       bytes: file.size,
-      documentXmlBytes,
-      largeDocumentMode: isLargeDocx(file),
-      monographMode: isMonographComplexity({
-        fileSize: file.size,
-        documentXmlBytes,
-      }),
+      route: selection.route,
+      documentXmlBytes: selection.documentXmlBytes,
+      largeDocumentMode: selection.largeDocumentMode,
+      monographMode: selection.monographMode,
       digest: `sha256:${inputDigest}`,
     },
     timing: roundedRecord({
@@ -507,39 +506,6 @@ function round(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function inspectDocumentXmlUncompressedBytes(bytes: Uint8Array): number {
-  try {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const minimum = Math.max(0, bytes.length - 0xffff - 22);
-    let eocd = -1;
-    for (let offset = bytes.length - 22; offset >= minimum; offset -= 1) {
-      if (view.getUint32(offset, true) === 0x06054b50) {
-        eocd = offset;
-        break;
-      }
-    }
-    if (eocd < 0) return 0;
-    const entries = view.getUint16(eocd + 10, true);
-    let offset = view.getUint32(eocd + 16, true);
-    const decoder = new TextDecoder();
-    for (let index = 0; index < entries; index += 1) {
-      if (view.getUint32(offset, true) !== 0x02014b50) return 0;
-      const size = view.getUint32(offset + 24, true);
-      const nameLength = view.getUint16(offset + 28, true);
-      const extraLength = view.getUint16(offset + 30, true);
-      const commentLength = view.getUint16(offset + 32, true);
-      const name = decoder.decode(
-        bytes.slice(offset + 46, offset + 46 + nameLength),
-      );
-      if (name === 'word/document.xml') return size;
-      offset += 46 + nameLength + extraLength + commentLength;
-    }
-  } catch {
-    // Invalid packages are reported by the actual importer.
-  }
-  return 0;
-}
-
 function installXmlDomGlobals(): void {
   const globals = globalThis as typeof globalThis & {
     DOMParser: typeof DOMParser;
@@ -641,6 +607,7 @@ function markdownReport(result: Awaited<ReturnType<typeof benchmarkDocxImport>>)
     '',
     `- Runtime: ${result.runtime.node} / ${result.runtime.platform}-${result.runtime.architecture}`,
     `- Input: ${result.input.bytes} bytes; content is redacted`,
+    `- Import route: ${result.input.route} (word/document.xml: ${result.input.documentXmlBytes} bytes)`,
     `- Import: ${timing.importWallMs} ms`,
     `- First editable model: ${timing.firstEditableModelMs} ms`,
     `- Maximum observed RSS: ${result.memory.maximumObservedRssMiB} MiB`,

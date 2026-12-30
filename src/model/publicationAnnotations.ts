@@ -2,7 +2,7 @@ import { privateLatexSource } from '../../scripts/code-tools/privateArchive.mjs'
 import { tableCellDocument, tableCellPlainText, parseTableCellContent, cellNestedTable } from './tableLayout';
 import type { OmiAnnotation, OmiManuscript, OmiTableBlockData } from '../types/omi';
 import { publicManuscriptExtensions } from './manuscriptImportOrigin';
-import { normalizeDirectValue } from './directFormatting';
+import { hasHiddenTextMark, isExcludedPublicationCode } from './publicationTextVisibility';
 import { noteBodyPlainText, type NoteJsonNode } from './noteRichText';
 import { mapManuscriptBlocks } from './manuscriptTreeTraversal';
 
@@ -35,8 +35,7 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
     function visit(node: Node): Node | undefined {
       // The editable DOCX option preserves ordinary hidden characters, but
       // excluded source code must never be embedded as recoverable text.
-      if (node.type === 'codeBlock' && (node.attrs?.omiHideFromPublication === true ||
-          privateLatexSource(String(node.attrs?.omiSourceName ?? ''), (node.content ?? []).map(child => child.text ?? '').join('')))) {
+      if (isExcludedPublicationCode(node)) {
         changed = true;
         removedSource = true;
         return undefined;
@@ -48,7 +47,7 @@ export function publicPublicationManuscript(manuscript: OmiManuscript, options: 
           if (node.attrs[key] !== undefined) { changed = true; delete node.attrs[key]; }
         }
       }
-      if (!options.preserveHiddenText && node.marks?.some(mark=>mark.type==='omiHiddenText' && normalizeDirectValue('omiHiddenText',mark.attrs?.value)===true)) { changed=true; return undefined; }
+      if (!options.preserveHiddenText && hasHiddenTextMark(node.marks)) { changed=true; return undefined; }
       if (node.type === 'omiNote' && typeof node.attrs?.noteId === 'string'
         && privateIds.has(node.attrs.noteId)) { changed=true; return undefined; }
       if (node.type === 'omiCellTable' && (!options.preserveHiddenText || privateIds.size || /omiLatexMap|omiLatexRecords|omiLatexAssets|OMI-ARCHIVE|OMI-PACKAGE/.test(content))) {

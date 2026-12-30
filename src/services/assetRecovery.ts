@@ -1,42 +1,57 @@
-import { collectReferencedManuscriptAssetIds, sha256Hex } from '../model/assets';
 import type { OmiManuscript } from '../types/omi';
-import { getAssetPayload, putAssetPayload } from './assetRepository';
+import { inspectAssetPayload, putAssetPayload } from './assetRepository';
+import { collectContainerAssets, matchesAssetPayload } from './containerAssets';
+import { captureDocumentScope } from './documentScope';
+import { readInlineImageAsset } from './imageAssetPortability';
 import { inspectOmiContainer } from './omiContainerImport';
 
-export interface MissingManuscriptAsset {
+interface ManuscriptAssetIdentity {
   id: string;
   fileName: string;
-  reason: 'missing' | 'corrupt' | 'metadata-missing';
+}
+
+export interface MissingManuscriptAsset extends ManuscriptAssetIdentity {
+  reason: 'missing' | 'corrupt' | 'metadata-missing' | 'unreadable';
+}
+
+export async function inspectManuscriptAssets(manuscript: OmiManuscript) {
+  const checkAccount = captureDocumentScope();
+  const { assetMap, ids } = collectContainerAssets(manuscript);
+  const missing: MissingManuscriptAsset[] = [];
+  const memoryOnly: ManuscriptAssetIdentity[] = [];
+  for (const id of ids) {
+    checkAccount();
+    const asset = assetMap.get(id);
+    if (!asset) {
+      missing.push({ id, fileName: id, reason: 'metadata-missing' });
+      continue;
+    }
+    const fileName = asset.originalFileName || asset.fileName;
+    let payload;
+    try {
+      payload = await inspectAssetPayload(manuscript.id, id);
+    } catch {
+      // A read failure is not proof that existing data can be replaced.
+      missing.push({ id, fileName, reason: 'unreadable' });
+      continue;
+    }
+    const bytes = payload?.bytes ?? readInlineImageAsset(manuscript, asset);
+    if (!bytes) {
+      missing.push({ id, fileName, reason: 'missing' });
+    } else if (!await matchesAssetPayload(asset, bytes)) {
+      missing.push({ id, fileName, reason: 'corrupt' });
+    } else if (payload?.storage === 'memory-only') {
+      memoryOnly.push({ id, fileName });
+    }
+  }
+  checkAccount();
+  return { missing, memoryOnly };
 }
 
 export async function inspectMissingManuscriptAssets(
   manuscript: OmiManuscript,
 ): Promise<MissingManuscriptAsset[]> {
-  const assets = new Map((manuscript.assets ?? []).map((asset) => [asset.id, asset]));
-  const missing: MissingManuscriptAsset[] = [];
-  for (const id of collectReferencedManuscriptAssetIds(manuscript)) {
-    const asset = assets.get(id);
-    if (!asset) {
-      missing.push({ id, fileName: id, reason: 'metadata-missing' });
-      continue;
-    }
-    let bytes: Uint8Array | undefined;
-    try {
-      bytes = await getAssetPayload(manuscript.id, id);
-    } catch {
-      missing.push({ id, fileName: asset.originalFileName || asset.fileName, reason: 'missing' });
-      continue;
-    }
-    if (!bytes) {
-      missing.push({ id, fileName: asset.originalFileName || asset.fileName, reason: 'missing' });
-    } else if (
-      bytes.byteLength !== asset.size ||
-      (await sha256Hex(bytes)).toLowerCase() !== asset.checksum.value.toLowerCase()
-    ) {
-      missing.push({ id, fileName: asset.originalFileName || asset.fileName, reason: 'corrupt' });
-    }
-  }
-  return missing;
+  return (await inspectManuscriptAssets(manuscript)).missing;
 }
 
 /**
@@ -47,7 +62,9 @@ export async function restoreMissingAssetsFromVerifiedPackage(
   manuscript: OmiManuscript,
   packageBytes: Uint8Array,
 ): Promise<number> {
+  const checkAccount = captureDocumentScope();
   const plan = await inspectOmiContainer(packageBytes);
+  checkAccount();
   if (!plan.validForImport || !plan.manuscript || plan.manuscript.id !== manuscript.id) {
     throw new Error('The recovery package is invalid or belongs to another manuscript.');
   }
@@ -56,19 +73,18 @@ export async function restoreMissingAssetsFromVerifiedPackage(
   const metadata = new Map((manuscript.assets ?? []).map((asset) => [asset.id, asset]));
   const verified: Array<{ id: string; bytes: Uint8Array }> = [];
   for (const item of missing) {
+    if (item.reason !== 'missing' && item.reason !== 'corrupt') continue;
     const expected = metadata.get(item.id);
     const candidate = candidates.get(item.id);
     if (!expected || !candidate) continue;
-    if (expected.size !== candidate.bytes.byteLength ||
-        expected.mediaType !== candidate.metadata.mediaType ||
-        expected.checksum.value.toLowerCase() !== candidate.metadata.checksum.value.toLowerCase() ||
-        (await sha256Hex(candidate.bytes)).toLowerCase() !== expected.checksum.value.toLowerCase()) {
-      continue;
-    }
+    if (expected.mediaType !== candidate.metadata.mediaType ||
+        !await matchesAssetPayload(expected, candidate.bytes)) continue;
     verified.push({ id: item.id, bytes: candidate.bytes });
   }
   for (const asset of verified) {
+    checkAccount();
     await putAssetPayload(manuscript.id, asset.id, asset.bytes);
   }
+  checkAccount();
   return verified.length;
 }
