@@ -4,7 +4,7 @@ import { preparePublicationHandoff } from '../src/services/publicationHandoff.ts
 import { clonePublicationStyleTemplate } from '../src/services/publicationStyleExport.ts';
 import { PUBLICATION_TEMPLATE_EXTENSION, getAppliedPublicationTemplate } from '../src/model/publicationTemplates.ts';
 
-import { inspectMissingManuscriptAssets, restoreMissingAssetsFromVerifiedPackage } from '../src/services/assetRecovery.ts';
+import { inspectManuscriptAssets, inspectMissingManuscriptAssets, restoreMissingAssetsFromVerifiedPackage } from '../src/services/assetRecovery.ts';
 import { applyOmiContainerImportPlan } from '../src/app/omiContainerImportActions.ts';
 import { readOmiStudyImportSource } from '../src/services/omiStudyImport.ts';
 import { useStudioStore } from '../src/app/useStudioStore.ts';
@@ -28,6 +28,7 @@ import {
 import {
   clearMemoryAssetCache,
   getAssetPayload,
+  hasAssetPayload,
   putAssetPayload,
 } from '../src/services/assetRepository.ts';
 import { buildPdfArtifactDocument } from '../src/services/exportPdf.ts';
@@ -666,4 +667,78 @@ test('DTP-18 reviewed handoff verifies actual OMI bytes and preserves the portab
   await putAssetPayload(formatted.id, asset.id, new TextEncoder().encode('corrupt'));
   await assert.rejects(() => preparePublicationHandoff(formatted), /digest or size/i);
   await assert.rejects(() => preparePublicationHandoff(manuscript), /save the publication style/i);
+});
+
+test('targeted recovery restores retained attachments required for a complete save without changing history', async () => {
+  clearMemoryAssetCache();
+  const { manuscript, asset, bytes } = await createCommittedAssetManuscript();
+  const supplement = new TextEncoder().encode('retained attachment');
+  const attachment = await createAssetMetadata(supplement, {
+    id: 'preserved-supplement', mediaType: 'text/plain', fileName: 'notes.txt', role: 'attachment',
+  });
+  const retained = commitManuscriptRevision(manuscript, {
+    ...extractManuscriptState(manuscript),
+    assets: [asset, attachment],
+    sections: manuscript.sections.map(section => ({
+      ...section, blocks: section.blocks.filter(block => block.visual?.kind !== 'image'),
+    })),
+  }, {
+    summary: 'Retain the figure and supplement without current references',
+    events: [{ operation: 'manuscript.structure.set', targetId: manuscript.id }],
+  });
+  await putAssetPayload(retained.id, asset.id, bytes);
+  await putAssetPayload(retained.id, attachment.id, supplement);
+  const backup = await buildOmiContainer(retained);
+  assert.equal(backup.validForExport, true, JSON.stringify(backup.diagnostics));
+  const before = JSON.stringify(retained);
+  clearMemoryAssetCache();
+  await putAssetPayload(retained.id, attachment.id, new Uint8Array(supplement.length));
+  assert.equal((await buildOmiContainer(retained)).validForExport, false);
+  assert.deepEqual(await inspectMissingManuscriptAssets(retained), [
+    { id: asset.id, fileName: 'figure.png', reason: 'missing' },
+    { id: attachment.id, fileName: 'notes.txt', reason: 'corrupt' },
+  ]);
+  assert.equal(await restoreMissingAssetsFromVerifiedPackage(retained, backup.bytes), 2);
+  assert.equal(await restoreMissingAssetsFromVerifiedPackage(retained, backup.bytes), 0);
+  assert.deepEqual(await inspectMissingManuscriptAssets(retained), []);
+  const saved = await buildOmiContainer(retained);
+  assert.equal(saved.validForExport, true, JSON.stringify(saved.diagnostics));
+  const verified = await inspectOmiContainer(saved.bytes);
+  assert.equal(verified.validForImport, true);
+  assert.deepEqual(verified.assets.map(item => item.bytes), [bytes, supplement]);
+  assert.equal(JSON.stringify(retained), before);
+});
+
+test('without IndexedDB, verified memory-only files can be exported but are not reported as durable', async () => {
+  clearMemoryAssetCache();
+  const { manuscript, asset, bytes } = await createCommittedAssetManuscript();
+  assert.equal(await putAssetPayload(manuscript.id, asset.id, bytes), 'memory-only');
+  assert.equal(await hasAssetPayload(manuscript.id, asset.id), false);
+  assert.deepEqual(await inspectManuscriptAssets(manuscript), {
+    missing: [], memoryOnly: [{ id: asset.id, fileName: asset.fileName }],
+  });
+  assert.equal((await buildOmiContainer(manuscript)).validForExport, true);
+  clearMemoryAssetCache();
+  assert.equal((await inspectMissingManuscriptAssets(manuscript))[0]?.reason, 'missing');
+});
+
+test('targeted recovery skips different bytes with the same asset ID and refuses damaged packages', async () => {
+  clearMemoryAssetCache();
+  const { manuscript, asset, bytes } = await createCommittedAssetManuscript();
+  await putAssetPayload(manuscript.id, asset.id, bytes);
+  const backup = await buildOmiContainer(manuscript);
+  const changed = await createAssetMetadata(new Uint8Array(bytes.length), {
+    id: asset.id, mediaType: asset.mediaType, fileName: asset.fileName,
+  });
+  const newer = { ...manuscript, assets: [changed] };
+  clearMemoryAssetCache();
+  assert.equal(await restoreMissingAssetsFromVerifiedPackage(newer, backup.bytes), 0);
+  assert.equal(await getAssetPayload(manuscript.id, asset.id), undefined);
+  const corrupt = backup.bytes.slice();
+  corrupt[findStoreEntryDataOffset(corrupt, 'media/images/asset-figure-1-figure.png')] ^= 1;
+  await assert.rejects(restoreMissingAssetsFromVerifiedPackage(manuscript, corrupt), /invalid/);
+  assert.equal(await getAssetPayload(manuscript.id, asset.id), undefined);
+  assert.deepEqual(await inspectMissingManuscriptAssets({ ...manuscript, assets: [] }), [
+    { id: asset.id, fileName: asset.id, reason: 'metadata-missing' },
+  ]);
 });
