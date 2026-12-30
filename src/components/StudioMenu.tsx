@@ -35,6 +35,7 @@ import {
 import {
   clearDocumentClosedState,
 } from '../app/documentCloseState';
+import { DocumentCloseDialog } from './DocumentCloseDialog';
 import { closeCurrentDocument } from '../app/documentLifecycle';
 import { flushNativeSaveRecoveryCheckpoint } from '../app/lastSessionPersistence';
 import { useStudioStore } from '../app/useStudioStore';
@@ -139,7 +140,7 @@ interface StudioMenuProps {
   modulesNavigation?: ReactNode;
   activeSupplementaryTask?: 'lists' | 'agents' | 'integrations' | 'modules';
   utilityNavigation?: Partial<Record<'help' | 'feedback' | 'google-play-feedback', ReactNode>>;
-  documentCloseAction?: ReactNode;
+  documentOpenActions?: ReactNode;
   externalContentActive?: boolean;
 }
 
@@ -155,7 +156,7 @@ export function StudioMenu({
   modulesNavigation,
   activeSupplementaryTask,
   utilityNavigation,
-  documentCloseAction,
+  documentOpenActions,
   externalContentActive = false,
   initialView,
   directOpen = false,
@@ -367,7 +368,7 @@ export function StudioMenu({
             ) : null}
           </nav>
           <div className={`studio-menu-content${externalContentActive ? ' studio-menu-content--help-open' : ''}${!hasActiveContent ? ' studio-menu-content--empty' : ''}`}>
-            {activeView === 'document' ? <DocumentMenuView workflowRole={effectiveRole.role} documentCloseAction={documentCloseAction} onCreated={returnHome} /> : null}
+            {activeView === 'document' ? <DocumentMenuView workflowRole={effectiveRole.role} documentOpenActions={documentOpenActions} onCreated={returnHome} /> : null}
             {activeView === 'manuscript' ? <ManuscriptDataView onNavigate={returnHome} /> : null}
             {activeView === 'contributors' ? <PropertiesPanel /> : null}
             {activeView === 'translations' ? <TranslationPanel key={manuscriptId} active={!externalContentActive} /> : null}
@@ -438,10 +439,10 @@ function useOwnDeviceStorage(): boolean {
 
 function DocumentMenuView({
   workflowRole,
-  documentCloseAction,
+  documentOpenActions,
   onCreated,
 }: {
-  documentCloseAction?: ReactNode;
+  documentOpenActions?: ReactNode;
   onCreated: () => void;
   workflowRole: WorkflowRole;
 }) {
@@ -454,7 +455,8 @@ function DocumentMenuView({
   const [fileMessage, setFileMessage] = useState('');
   const [fileBusy, setFileBusy] = useState<'save' | 'backup' | 'portable' | 'atomic' | null>(null);
   const [cloudBackupsExpanded, setCloudBackupsExpanded] = useState(false);
-  const [documentClosed, setDocumentClosed] = useState(() => !useStudioStore.getState().hasOpenDocument);
+  const documentClosed = useStudioStore(state => !state.hasOpenDocument);
+  const [closing, setClosing] = useState<{ manuscriptId: string; title: string; checkAccount: () => void } | null>(null);
   const browserFileInputRef = useRef<HTMLInputElement>(null);
   const native = isNativeStudio();
   const ownDevice = useOwnDeviceStorage();
@@ -491,22 +493,12 @@ function DocumentMenuView({
         setFileMessage(labels.opened);
       }
       clearDocumentClosedState();
-      setDocumentClosed(false);
       onCreated();
     } catch (error) {
       setFileMessage(error instanceof Error ? error.message : String(error));
     } finally {
       if (browserFileInputRef.current) browserFileInputRef.current.value = '';
     }
-  }
-
-  async function closeDocument(): Promise<void> {
-    if (!window.confirm(closeCopy.confirm)) return;
-    await closeCurrentDocument();
-    setDocumentClosed(!useStudioStore.getState().hasOpenDocument);
-    setLocalPath(null);
-    setFileMessage('');
-    onCreated();
   }
 
   async function saveNative(asNewFile = false): Promise<void> {
@@ -696,7 +688,7 @@ function DocumentMenuView({
         {fileMessage ? <p role="status" aria-live="polite">{fileMessage}</p> : null}
       </div>
       <div className="studio-tool-actions">
-        {!native && !documentCloseAction ? (
+        {!native && !documentOpenActions ? (
           <input
             ref={browserFileInputRef}
             type="file"
@@ -705,18 +697,31 @@ function DocumentMenuView({
             onChange={(event) => void openDocument(event.target.files?.[0])}
           />
         ) : null}
-        {native || !documentCloseAction ? (
+        {native || !documentOpenActions ? (
           <button type="button" className="studio-menu-primary-action" onClick={() => void openDocument()}>
             {native && !ownDevice ? <Usb size={16} aria-hidden="true" /> : <FolderOpen size={16} aria-hidden="true" />}
             {openLabel}
           </button>
         ) : null}
-        {documentCloseAction ?? (!documentClosed ? (
-          <button type="button" className="studio-menu-secondary-action studio-menu-danger-action" data-document-close="true" onClick={() => void closeDocument()}>
+        {documentOpenActions}
+        {!documentClosed && (
+          <button type="button" className="studio-menu-secondary-action studio-menu-danger-action" data-document-close="true"
+            disabled={fileBusy !== null} onClick={() => setClosing({
+              manuscriptId, title: useStudioStore.getState().manuscript.title, checkAccount: captureDocumentScope(),
+            })}>
             <CircleX size={16} aria-hidden="true" />
-            {closeCopy.label}
+            <span>{closeCopy.label}</span>
           </button>
-        ) : null)}
+        )}
+        {!documentClosed && closing?.manuscriptId === manuscriptId && (
+          <DocumentCloseDialog tab={closing} cancel={() => setClosing(null)} close={async () => {
+            closing.checkAccount();
+            if (useStudioStore.getState().manuscript.id !== closing.manuscriptId) return;
+            await closeCurrentDocument();
+            setClosing(null);
+            onCreated();
+          }} />
+        )}
       </div>
     </div>
     {nativeSaveCard}
@@ -826,15 +831,12 @@ function getCloseDocumentCopy(locale: string) {
 
   if (locale === 'hu') return {
     label: 'Dokumentum bezárása',
-    confirm: 'Bezárja az aktuális dokumentumot? A dokumentum kikerül a visszaállított munkamenetből. A külön fájlba vagy külső rendszerbe még el nem mentett tartalom elveszhet.',
   };
   if (locale === 'de') return {
     label: 'Dokument schließen',
-    confirm: 'Aktuelles Dokument schließen? Es wird aus der wiederhergestellten Sitzung entfernt. Inhalte, die noch nicht in einer separaten Datei oder einem externen System gespeichert wurden, können verloren gehen.',
   };
   return {
     label: 'Close document',
-    confirm: 'Close the current document? It will be removed from the restored session. Content not yet saved to a separate file or external system may be lost.',
   };
 }
 

@@ -1,3 +1,4 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { useRef, useState } from 'react';
@@ -39,7 +40,7 @@ const blankArtifact = (): ResearchArtifact => ({ id: newLabId(), title: '', kind
 
 export function ExperimentalLaboratoryPanel({ locale = 'en', storageKey = 'experimental-laboratory' }: { locale?: string; storageKey?: string }) {
   const t = words[normalizeModuleLocale(locale)];
-  const [workspace, setWorkspace] = useLocalWorkspace<ExperimentalWorkspace>(storageKey, createExperimentalWorkspace, isExperimentalWorkspace);
+  const [workspace, setWorkspace, recovery] = useLocalWorkspace<ExperimentalWorkspace>(storageKey, createExperimentalWorkspace, isExperimentalWorkspace);
   const [error, setError] = useState('');
   const [busyArtifact, setBusyArtifact] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -70,6 +71,7 @@ export function ExperimentalLaboratoryPanel({ locale = 'en', storageKey = 'exper
   const profileNames: Record<ExperimentalProfile, string> = { physics: t.physics, chemistry: t.chemistry, biology: t.biology, materials: t.materialsProfile, agriculture: t.agriculture, engineering: t.engineering, geosciences: t.geosciences };
   const input = (label: string, value: string, onChange: (value: string) => void, type = 'text') => <label>{label}<input type={type} value={value} onChange={event => onChange(event.target.value)}/></label>;
 
+  if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
   return <main className="discipline-workspace">
     <header className="discipline-workspace__header"><div><button type="button" onClick={() => downloadWorkspaceJson(safeWorkspaceFileName(workspace.title, 'experimental-research') + '.json', workspace)}>{t.export}</button> <button type="button" onClick={() => fileRef.current?.click()}>{t.import}</button><input ref={fileRef} className="discipline-file" type="file" accept=".json,application/json" onChange={event => { void importWorkspace(event.target.files?.[0]); event.currentTarget.value = ''; }}/></div></header>
     <section className="discipline-workspace__section"><div className="discipline-workspace__grid">

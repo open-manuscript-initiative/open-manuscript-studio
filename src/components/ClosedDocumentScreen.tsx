@@ -1,3 +1,4 @@
+import { workspaceRecoveryCopy } from '../i18n/workspaceRecovery';
 import { projectCopy } from '../i18n/project';
 import { useCodeEditor } from './code/useCodeEditor';
 import { getCatalogSurface } from '../i18n/catalogSurface';
@@ -16,6 +17,7 @@ export function ClosedDocumentScreen() {
   const logout = useAuthStore((state) => state.logout);
   const loading = useAuthStore((state) => state.isLoading);
   const copy = getClosedDocumentCopy(locale);
+  const recovery = workspaceRecoveryCopy(locale);
   const code = useCodeEditor(locale);
   const [menuOpen, setMenuOpen] = useState(false);
   return (
@@ -58,6 +60,11 @@ export function ClosedDocumentScreen() {
             <Menu size={15} aria-hidden="true" /> {copy.hint}
           </p>
         </div>
+        {/* Identical for every account. Never probe the unowned session to show help. */}
+        <details className="closed-document-recovery">
+          <summary>{recovery.upgrade}</summary>
+          <p>{recovery.guidance}</p>
+        </details>
         <ProfileSavedDocumentsSection confirmOpen={false} />
       </section>
 
