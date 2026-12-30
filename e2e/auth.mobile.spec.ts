@@ -124,3 +124,31 @@ test('the responsive login and editor fit a phone viewport', async ({ page }) =>
 
   expect(api.unhandledRequests).toEqual([]);
 });
+
+test('native sign-out retries the original session after reload and clears it only on confirmation', async ({ page }) => {
+  test.setTimeout(90_000);
+  await installMockAndroidRuntime(page);
+  await installMockStudioApi(page, { authenticated: true });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'isTauri', { value: true });
+    localStorage.setItem('omi-studio-ui-installation-v1', JSON.stringify({ active: 'en', locales: ['en'] }));
+    if (!sessionStorage.getItem('mock-session-seeded')) {
+      localStorage.setItem('omi_native_session_token', 'synthetic-session');
+      sessionStorage.setItem('mock-session-seeded', '1');
+    }
+  });
+  const attempts: (string | null)[] = [];
+  await page.route('**/api/auth/logout', async route => {
+    attempts.push(await route.request().headerValue('authorization'));
+    if (attempts.length === 1) return route.abort('failed');
+    await route.fallback();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('server has not confirmed');
+  await page.reload();
+  await page.getByRole('button', { name: 'Retry sign-out' }).click();
+  await expect(page.locator('#login-email')).toBeEditable();
+  expect(attempts).toEqual(['Bearer synthetic-session', 'Bearer synthetic-session']);
+  expect(await page.evaluate(() => localStorage.getItem('omi_native_session_token'))).toBeNull();
+});

@@ -24,6 +24,22 @@ window with cross-window messaging also locks its workspace on sign-out.
 This separates workspaces inside Studio. People sharing an operating-system
 profile still share access to its local files and browser storage.
 
+When you choose **Sign out**, Studio waits for the current workspace to be
+saved. If that fails, you stay signed in. Retry, cancel to return to the
+editor, save a separate copy of the active document, or explicitly leave
+without saving. A separate copy covers only the active document. Check the
+download and save other open tabs individually before leaving. A forced
+account change in another window still locks the old workspace immediately.
+
+Studio records a server-specific lock before contacting the server. If the
+browser cannot store it, Studio keeps the workspace open and explains how
+to retry. After the lock is set, a timeout or unexpected response leaves
+the workspace locked across reloads. **Retry sign-out** before handing over
+a shared device. The server may still have an active session until it
+acknowledges the request with HTTP 204. The lock contains only a random
+identifier. Native Studio keeps the existing session credential for the
+retry and removes it on confirmation.
+
 Closing a document tab always offers Save, Close without saving and Cancel.
 An unsuccessful save leaves the document open. In a browser that can only
 start a download, check the downloaded .omi file and confirm closure.

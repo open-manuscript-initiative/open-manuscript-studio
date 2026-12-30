@@ -16,7 +16,7 @@ type CloseSaveResult = { status: 'cancelled' } | {
 /** Called from a user gesture after selecting the requested tab. An initiated
  * download needs separate user confirmation because the browser cannot tell
  * Studio whether the download actually reached disk. */
-export async function saveBeforeClose(manuscriptId: string): Promise<CloseSaveResult> {
+export async function saveBeforeClose(manuscriptId: string, options?: { portableCopy?: boolean }): Promise<CloseSaveResult> {
   const user = getCurrentUser(useAuthStore.getState());
   const store = useStudioStore.getState();
   if (!user || !store.hasOpenDocument || store.manuscript.id !== manuscriptId) return { status: 'cancelled' };
@@ -28,7 +28,7 @@ export async function saveBeforeClose(manuscriptId: string): Promise<CloseSaveRe
   const guard = () => { if (!isCurrent()) throw new Error('DOCUMENT_CHANGED'); };
   guard();
   if (isNativeStudio()) {
-    const path = getDeviceStorageMode(user.id) === 'own-device'
+    const path = !options?.portableCopy && getDeviceStorageMode(user.id) === 'own-device'
       ? await saveLocalManuscript(manuscript, () => flushNativeSaveRecoveryCheckpoint(manuscript))
       : await savePortableManuscriptCopy(manuscript);
     return path ? { status: 'saved', isCurrent } : { status: 'cancelled' };

@@ -17,6 +17,7 @@ import {
   getCurrentUser,
   useAuthStore,
 } from '../store/authStore';
+import { LockedWorkspace, LogoutPrompt } from './LogoutPrompt';
 import { PendingExternalLaunchNotice } from './PendingExternalLaunchNotice';
 
 interface AuthGateProps {
@@ -30,6 +31,7 @@ export function AuthGate({
 }: AuthGateProps) {
   const readyOwner = useReadyWorkspace(state => state.userId);
   const currentUser = useAuthStore(getCurrentUser);
+  const logoutPhase = useAuthStore(state => state.logoutPhase);
   const isInitialized = useAuthStore(
     (state) => state.isInitialized,
   );
@@ -161,6 +163,10 @@ export function AuthGate({
     <>{fallback}</>
   );
 
+  if (logoutPhase === 'pending' || logoutPhase === 'unconfirmed') {
+    return <LockedWorkspace pending={logoutPhase === 'pending'} />;
+  }
+
   if (!isInitialized) {
     // On the hosted web Studio, render the real public login page immediately
     // while the session check runs. This keeps the first meaningful paint and
@@ -190,5 +196,8 @@ export function AuthGate({
   }
 
   if (readyOwner !== currentUser.id) return <main className="auth-page" aria-busy="true" />;
-  return <Fragment key={currentUser.id}>{children}</Fragment>;
+  return <Fragment key={currentUser.id}>
+    {children}
+    {(logoutPhase === 'unsaved' || logoutPhase === 'lock-failed') && <LogoutPrompt unsaved={logoutPhase === 'unsaved'} />}
+  </Fragment>;
 }

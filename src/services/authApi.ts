@@ -567,19 +567,30 @@ export async function deletePersonalPublishingCredential(credentialId: string): 
   if (!response.ok && response.status !== 204) throw await createApiError(response);
 }
 
-export async function logoutAccount(): Promise<void> {
+export async function logoutAccount(options?: { retryWhileLocked?: boolean }): Promise<void> {
+  const credential = getNativeSessionToken();
+  if (IS_TAURI && resolveStudioApiBaseUrl() !== API_BASE_URL) throw new Error('LOGOUT_SERVER_CHANGED');
+  let confirmed = false;
   try {
     const response = await fetch(`${API_BASE_URL}/api/auth/logout`, {
       method: 'POST',
       credentials: 'include',
       headers: authHeaders({ Accept: 'application/json' }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
     });
-
-    if (!response.ok && response.status !== 204) {
-      throw await createApiError(response);
+    // The endpoint returns 204 even for expired sessions. A proxy sign-in
+    // page is not a revocation acknowledgement.
+    if (response.status !== 204) throw await createApiError(response);
+    if (IS_TAURI && (credential !== getNativeSessionToken() || resolveStudioApiBaseUrl() !== API_BASE_URL)) {
+      throw new Error('LOGOUT_SESSION_CHANGED');
     }
+    confirmed = true;
   } finally {
-    if (IS_TAURI) {
+    // Only the locked retry screen needs the original bearer on failure.
+    // Rejected institutional logins must still drop their local credentials.
+    if (IS_TAURI && (confirmed || !options?.retryWhileLocked)
+      && credential === getNativeSessionToken() && resolveStudioApiBaseUrl() === API_BASE_URL) {
       clearNativeSession();
       for (const key of personalProviderKeys) localStorage.removeItem(pendingKey(key));
     }

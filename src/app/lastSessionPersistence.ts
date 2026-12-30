@@ -99,6 +99,7 @@ let workspaceRevision = 0;
 let savedRevision = 0;
 let persistenceStarted = false;
 let sessionClosed = false;
+let logoutDecisionPending = false;
 let restoredDesktopSession: PersistedDesktopSession | null = null;
 let currentDesktopSession: PersistedDesktopSession | null = null;
 export const startupOfficeRecovery = createStartupOfficeRecoveryStatus();
@@ -216,11 +217,49 @@ function onVisibilityChange(): void {
   if (document.visibilityState === 'hidden') saveCurrentSession();
 }
 
+/**
+ * Voluntary sign-out must still have an owner and an editor if this fails.
+ * Wait behind in-flight writes, including the Office journal, and check the
+ * revision again synchronously when the caller commits to leaving.
+ */
+export function flushWorkspaceForLogout(): Promise<() => void> {
+  const started = epoch;
+  logoutDecisionPending = true;
+  return storageQueue.run(async () => {
+    if (started !== epoch) throw new Error('DOCUMENT_ACCOUNT_CHANGED');
+    const revision = workspaceRevision;
+    const open = useStudioStore.getState().hasOpenDocument;
+    if (open) {
+      if (!persistenceStarted || sessionClosed || typeof indexedDB === 'undefined') throw new Error('SESSION_STORAGE_UNAVAILABLE');
+      requireWritableStorageGeneration();
+      if (revision !== savedRevision || storageSaveFailed) {
+        // An unchanged pending Office recovery deliberately has no new
+        // snapshot. Do not invalidate its journal just to sign out.
+        await writeCurrentSessionDirect();
+      }
+    }
+    return () => {
+      if (started !== epoch || revision !== workspaceRevision || open !== useStudioStore.getState().hasOpenDocument
+        || (open && (sessionClosed || storageConflict || storageSaveFailed))) {
+        throw new Error('LOGOUT_WORKSPACE_CHANGED');
+      }
+    };
+  });
+}
+
+// A queued debounce must not turn a failed write into a save behind the
+// discard prompt. On cancellation, re-arm autosave for all outstanding work.
+export function cancelWorkspaceLogout(): void {
+  logoutDecisionPending = false;
+  if (savedRevision !== workspaceRevision || storageSaveFailed) saveCurrentSession();
+}
+
 /** Invalidate pending startup reads and disconnect the old tab manager
  * synchronously. Finish its writes with its original database and generation
  * before another account can start. Leaving is not a deliberate file close. */
-export function detachLastSessionPersistence(): Promise<void> {
+export function detachLastSessionPersistence(alreadySettled = false): Promise<void> {
   epoch++;
+  logoutDecisionPending = false;
   unsubscribe?.();
   unsubscribe = undefined;
   window.removeEventListener('pagehide', saveCurrentSession);
@@ -228,7 +267,7 @@ export function detachLastSessionPersistence(): Promise<void> {
   if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = null;
   const revision = workspaceRevision;
-  const outgoing = !storageConflict && storageGeneration && revision !== savedRevision
+  const outgoing = !alreadySettled && !storageConflict && storageGeneration && revision !== savedRevision
     ? captureCurrentSession() : undefined;
   sessionClosed = true;
   restoredDesktopSession = null;
@@ -360,7 +399,7 @@ function scheduleSave(): void {
 }
 
 const backgroundSave = createCoalescedSessionSave(storageQueue, async () => {
-  if (!sessionClosed && !storageConflict) await writeCurrentSessionDirect();
+  if (!sessionClosed && !storageConflict && !logoutDecisionPending) await writeCurrentSessionDirect();
 }, error => { console.warn('Unable to persist the last Studio session.', error); });
 
 function saveCurrentSession(): void {

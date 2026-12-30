@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
 import { fillStudioField } from './support/fillStudioField';
 
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
@@ -65,8 +66,14 @@ test('a user can sign in to and sign out of Studio', async ({ page }) => {
   });
   try {
     await signOut.click();
-    await expect(signOut).toBeDisabled();
-    await expect(navigation).toBeVisible();
+    await expect(page.getByRole('status')).toHaveText('Signing out…');
+    await expect(navigation).toBeHidden();
+    await expect(page.locator('section.editor, #login-email')).toHaveCount(0);
+    await page.evaluate(async () => {
+      const { useAuthStore } = await import('/src/store/authStore.ts');
+      await useAuthStore.getState().logout();
+    });
+    await expect.poll(() => requests).toBe(1);
   } finally {
     pending.resolve();
   }
@@ -220,8 +227,10 @@ test('a late restore and a failed logout request cannot expose the previous acco
     };
   });
   await page.reload();
-  await page.route('**/api/auth/logout', route => route.fulfill({ status: 503, json: {} }));
+  await page.route('**/api/auth/logout', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('server has not confirmed');
+  await page.getByRole('button', { name: 'Retry sign-out' }).click();
   await expect(page.getByLabel('Email address', { exact: true })).toBeEditable();
   await installMockStudioApi(page, { identity: { id: 'user:second', fullName: 'Second user' } });
   await fillStudioField(page.getByLabel('Email address', { exact: true }), 'second@example.test');
@@ -287,4 +296,149 @@ test('unowned recovery is retained privately and a sign-out locks the other Stud
       read.onerror = () => reject(read.error);
     };
   }))).toBe('Unowned legacy study');
+});
+
+async function openSavedStudy(page: Page) {
+  await installMockStudioApi(page, { authenticated: true });
+  await page.goto('/');
+  await page.getByRole('button', { name: /^New OMI study/ }).click();
+  await expect(page.locator('section.editor')).toBeVisible();
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { resumeLastSessionPersistence } = await import('/src/app/lastSessionPersistence.ts');
+    useStudioStore.getState().setTitle('Saved title');
+    await resumeLastSessionPersistence();
+  });
+}
+
+async function failLastWrite(page: Page) {
+  await page.evaluate(async () => {
+    const { useStudioStore } = await import('/src/app/useStudioStore.ts');
+    const { useAuthStore } = await import('/src/store/authStore.ts');
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === 'session' && key === 'last-session') {
+        throw new DOMException('Synthetic quota failure', 'QuotaExceededError');
+      }
+      return put.call(this, value, key);
+    };
+    window.addEventListener('restore-writes', () => { IDBObjectStore.prototype.put = put; }, { once: true });
+    useStudioStore.getState().setTitle('Latest edit');
+    // Do not wait for the background save timer.
+    await useAuthStore.getState().logout();
+  });
+  const prompt = page.getByRole('dialog', { name: 'Sign out', exact: true });
+  await expect(prompt.getByRole('alert')).toContainText('still signed in');
+  return prompt;
+}
+
+test('failed final write keeps edits and allows cancellation, a portable copy and retry before logout', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openSavedStudy(page);
+  let attempts = 0;
+  await page.route('**/api/auth/logout', async route => { attempts++; await route.fallback(); });
+  const prompt = await failLastWrite(page);
+  expect(attempts).toBe(0);
+  await prompt.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('section.editor')).toBeVisible();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Menu', exact: true }).getByRole('button', { name: 'Sign out' }).click();
+  await page.evaluate(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined }); });
+  const download = page.waitForEvent('download');
+  await prompt.getByRole('button', { name: 'Save a copy of the active document' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.omi$/);
+  const bytes = await readFile(await file.path());
+  const copy = await page.evaluate(async data => {
+    const { inspectOmiContainer } = await import('/src/services/omiContainerImport.ts');
+    const plan = await inspectOmiContainer(Uint8Array.from(data));
+    return { valid: plan.validForImport, title: plan.manuscript?.title };
+  }, [...bytes]);
+  expect(copy).toEqual({ valid: true, title: 'Latest edit' });
+  await expect(prompt.getByRole('status')).toContainText('only the active document');
+  expect(attempts).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('restore-writes')));
+  await prompt.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('#login-email')).toBeEditable();
+  expect(attempts).toBe(1);
+  await fillStudioField(page.locator('#login-email'), 'editor@example.test');
+  await fillStudioField(page.getByLabel('Password', { exact: true }), 'correct-horse-battery-staple');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Latest edit' })).toBeVisible();
+});
+
+test('only an explicit discard can leave a failed checkpoint without another write', async ({ page }) => {
+  await openSavedStudy(page);
+  const prompt = await failLastWrite(page);
+  await page.evaluate(() => window.dispatchEvent(new Event('restore-writes')));
+  await prompt.getByRole('button', { name: 'Sign out without saving' }).click();
+  await expect(page.locator('#login-email')).toBeEditable();
+  await installMockStudioApi(page, { authenticated: true });
+  await page.reload();
+  await expect(page.getByRole('tab', { name: 'Saved title' })).toBeVisible();
+});
+
+test('an unconfirmed logout locks both windows and skips cookie restoration until a confirmed retry', async ({ context, page }) => {
+  test.setTimeout(120_000);
+  await openSavedStudy(page);
+  const peer = await context.newPage();
+  await installMockStudioApi(peer, { authenticated: true });
+  await peer.goto('/');
+  await expect(peer.getByRole('tab', { name: 'Saved title' })).toBeVisible();
+  let requests = 0;
+  let restores = 0;
+  await page.route('**/api/auth/logout', async route => {
+    requests++;
+    if (requests === 1) return route.fulfill({ status: 503, json: {} });
+    if (requests === 2) return route.abort('failed');
+    if (requests === 3) return route.fulfill({ status: 200, contentType: 'text/html', body: 'Proxy page' });
+    await route.fallback();
+  });
+  await page.route('**/api/auth/me', async route => { restores++; await route.fallback(); });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Menu', exact: true }).getByRole('button', { name: 'Sign out' }).click();
+  for (const window of [page, peer]) {
+    await expect(window.getByRole('alert')).toContainText('server has not confirmed');
+    await expect(window.locator('section.editor, #login-email')).toHaveCount(0);
+  }
+  await page.reload();
+  const retry = page.getByRole('button', { name: 'Retry sign-out' });
+  await expect(retry).toBeVisible();
+  expect(restores).toBe(0);
+  for (const count of [2, 3]) {
+    await retry.click();
+    await expect.poll(() => requests).toBe(count);
+    await expect(page.getByRole('alert')).toContainText('server has not confirmed');
+  }
+  await retry.click();
+  await expect(page.locator('#login-email')).toBeEditable();
+  await expect(peer.locator('#login-email')).toBeEditable();
+  expect(requests).toBe(4);
+  await page.reload();
+  await expect(page.locator('#login-email')).toBeEditable();
+  expect(restores).toBe(1);
+});
+
+test('a blocked sign-out marker keeps the session open and requires an explicit retry', async ({ page }) => {
+  await installMockStudioApi(page, { authenticated: true });
+  await page.goto('/');
+  let posts = 0;
+  await page.route('**/api/auth/logout', async route => { posts++; await route.fallback(); });
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('omi:logout-pending:')) throw new DOMException('Storage blocked', 'QuotaExceededError');
+      set.call(this, key, value);
+    };
+    window.addEventListener('enable-lock', () => { Storage.prototype.setItem = set; }, { once: true });
+  });
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sign out', exact: true });
+  await expect(dialog.getByRole('alert')).toContainText('cannot store the sign-out lock');
+  await expect(dialog.getByRole('button', { name: 'Sign out without saving' })).toHaveCount(0);
+  expect(posts).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('enable-lock')));
+  await dialog.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('#login-email')).toBeEditable();
+  expect(posts).toBe(1);
 });
