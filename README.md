@@ -14,6 +14,13 @@ The Validation view includes experimental OMI-SPEC-350 capability disclosures an
 - Release notes: [CHANGELOG.md](CHANGELOG.md)
 - License: MIT
 
+## Upgrading from Studio 1.0
+
+Save **each open tab as a separate .omi file** and verify the copies before
+upgrading. Older local sessions cannot be attributed to an account. If you
+already upgraded, keep your application and site data intact and follow the
+[recovery steps](docs/office-recovery-validation.md#upgrading-from-studio-10).
+
 ## Platform status
 
 Studio uses one shared React/TypeScript application core and one OMI manuscript model across web, desktop and mobile clients. Tauri 2 supplies the native shell and operating-system integration.

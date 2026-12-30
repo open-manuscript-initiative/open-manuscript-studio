@@ -1,3 +1,4 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { useRef, useState } from 'react';
@@ -23,7 +24,7 @@ const copy = getResearchModuleCopyByLocale('archaeology-archaeology-panel/copy')
 export function ArchaeologyPanel({ locale = 'en', storageKey = 'archaeology', heritageStorageKey = 'cultural-heritage' }: { locale?: string; storageKey?: string; heritageStorageKey?: string }) {
   const t = copy[normalizeModuleLocale(locale)];
   const fileRef = useRef<HTMLInputElement>(null);
-  const [workspace, setWorkspace] = useLocalWorkspace<Workspace>(storageKey, blank, valid);
+  const [workspace, setWorkspace, recovery] = useLocalWorkspace<Workspace>(storageKey, blank, valid);
   const [error, setError] = useState('');
   const update = (id: string, patch: Partial<Context>) => setWorkspace(current => ({ ...current, contexts: current.contexts.map(context => context.id === id ? { ...context, ...patch } : context) }));
   function importJson(file?: File) {
@@ -36,6 +37,7 @@ export function ArchaeologyPanel({ locale = 'en', storageKey = 'archaeology', he
       } catch { setError(translateCatalog(normalizeModuleLocale(locale), "/uncataloguedUi/modules-archaeology-archaeologypanel/invalid-archaeology-json-file-ec8d222")); }
     });
   }
+  if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
   return <main className="discipline-workspace">
     <header className="discipline-workspace__header"><div><button type="button" onClick={() => downloadWorkspaceJson(safeWorkspaceFileName(workspace.project, 'archaeology') + '.json', workspace)}>{t.export}</button> <button type="button" onClick={() => fileRef.current?.click()}>{translateCatalog(normalizeModuleLocale(locale), "/uncataloguedUi/modules-archaeology-archaeologypanel/import-json-1a58943")}</button><input ref={fileRef} className="discipline-file" type="file" accept=".json,application/json" onChange={e => { importJson(e.target.files?.[0]); e.currentTarget.value = ''; }}/></div></header>
     <section className="discipline-workspace__section"><div className="discipline-workspace__grid"><label>{t.project}<input value={workspace.project} onChange={e => setWorkspace(current => ({ ...current, project: e.target.value }))}/></label><label>{t.site}<input value={workspace.site} onChange={e => setWorkspace(current => ({ ...current, site: e.target.value }))}/></label><label>{t.country}<input value={workspace.country} onChange={e => setWorkspace(current => ({ ...current, country: e.target.value }))}/></label><label>{t.coordinates}<input value={workspace.coordinates} onChange={e => setWorkspace(current => ({ ...current, coordinates: e.target.value }))}/></label></div><p className="discipline-workspace__hint">{t.local}</p></section>

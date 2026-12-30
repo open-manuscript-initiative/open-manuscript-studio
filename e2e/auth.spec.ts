@@ -287,6 +287,10 @@ test('unowned recovery is retained privately and a sign-out locks the other Stud
   await installMockStudioApi(other, { authenticated: true, identity: { id: 'user:third', fullName: 'New user' } });
   await other.reload();
   await expect(other.getByRole('heading', { name: 'No document is open' })).toBeVisible();
+  await other.getByText('Missing documents after upgrading from Studio 1.0?').click();
+  await expect(other.locator('details[open]')).toContainText('.omi');
+  await expect(other.locator('body')).not.toContainText('Unowned legacy study');
+  await expect(other.locator('body')).not.toContainText('Owned study');
   expect(await other.evaluate(() => new Promise<string>((resolve, reject) => {
     const open = indexedDB.open('omi-studio-session', 1);
     open.onerror = () => reject(open.error);

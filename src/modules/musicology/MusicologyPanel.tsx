@@ -1,8 +1,9 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { useRef, useState } from 'react';
 import { DOMParser as XmlParser, type Document as XmlDocument, type Element as XmlElement } from '@xmldom/xmldom';
-import { downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, useLocalWorkspace } from '../disciplineWorkspace';
+import { downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, hasStringFields, useLocalWorkspace } from '../disciplineWorkspace';
 import { ResearchCatalogSearchPanel } from '../ResearchCatalogSearchPanel';
 import '../disciplineWorkspaces.css';
 
@@ -121,9 +122,15 @@ function parseMidi(buffer:ArrayBuffer):{project:Partial<MusicProject>;events:Mus
  });
  return {project:{meter:`${numerator}/${denominator}`,...(tempo?{tempo:String(tempo)}:{})},events};
 }
+function isProject(value: unknown): value is MusicProject {
+  return hasStringFields(value, ['title', 'composer', 'source', 'language', 'key', 'meter', 'tempo', 'recordingUrl'])
+    && Array.isArray(value.events) && value.events.every(event =>
+      hasStringFields(event, ['id', 'measure', 'beat', 'part', 'pitch', 'duration', 'annotation', 'recordingTime']));
+}
+
 export function MusicologyPanel({locale='en',storageKey='default'}:Props){
  const t=words[normalizeModuleLocale(locale)]; const fileRef=useRef<HTMLInputElement>(null);
- const [project,setProject]=useLocalWorkspace(`omi:musicology:v1:${storageKey}`,()=>fresh(locale));
+ const [project,setProject, recovery]=useLocalWorkspace(`omi:musicology:v1:${storageKey}`,()=>fresh(locale), isProject);
  const [error,setError]=useState('');
  const update=(patch:Partial<MusicProject>)=>setProject((current)=>({...current,...patch}));
  async function importScore(file:File|undefined){
@@ -135,6 +142,7 @@ export function MusicologyPanel({locale='en',storageKey='default'}:Props){
   }catch{setError(t.error)}
  }
  const updateEvent=(id:string,patch:Partial<MusicEvent>)=>setProject(current=>({...current,events:current.events.map(event=>event.id===id?{...event,...patch}:event)}));
+ if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
  return <div className="discipline-workspace"><p className="discipline-intro">{t.intro}</p>
   <section className="discipline-card"><div className="discipline-grid">
    <label>{t.title}<input value={project.title} onChange={e=>update({title:e.target.value})}/></label><label>{t.composer}<input value={project.composer} onChange={e=>update({composer:e.target.value})}/></label>
