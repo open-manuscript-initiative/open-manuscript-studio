@@ -19,7 +19,7 @@ signature. A digest or successful bootstrap is not a redistribution license.
 | --- | --- | --- |
 | Linux x64 (glibc) | ubuntu-24.04 | linux-x64.tar.xz |
 | Windows x64 | windows-latest | win-x64.zip |
-| macOS Apple Silicon | macos-15 | darwin-arm64.tar.xz |
+| macOS Apple Silicon | macos-26 | darwin-arm64.tar.xz |
 | macOS Intel | macos-15-intel | darwin-x64.tar.xz |
 
 The stage tool accepts only these exact release artifacts. It downloads

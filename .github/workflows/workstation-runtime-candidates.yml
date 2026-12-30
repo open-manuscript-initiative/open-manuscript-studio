@@ -97,7 +97,7 @@ jobs:
           - target: windows-x64
             runner: windows-latest
           - target: macos-arm64
-            runner: macos-15
+            runner: macos-26
           - target: macos-x64
             runner: macos-15-intel
     steps:
