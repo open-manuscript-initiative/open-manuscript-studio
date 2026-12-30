@@ -153,7 +153,8 @@ export function parseDocxSource(
 
   return {
     kind: 'docx',
-    reviewAnnotations: readDocxReviewAnnotations(documentXml.toString('utf8'), readZipEntry(buffer, 'word/comments.xml')?.toString('utf8'), readZipEntry(buffer, 'word/commentsExtended.xml')?.toString('utf8')),
+    reviewAnnotations: readDocxReviewAnnotations(xml, readZipEntry(buffer, 'word/comments.xml')?.toString('utf8'),
+      readZipEntry(buffer, 'word/commentsExtended.xml')?.toString('utf8'), paragraphs),
     fileExternalId,
     fileName,
     mediaType,

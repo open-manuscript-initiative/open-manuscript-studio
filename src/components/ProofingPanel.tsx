@@ -1,3 +1,4 @@
+import { commentAssignmentCopy } from '../i18n/commentAssignment';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import {
@@ -46,6 +47,8 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
   const acceptAll = useStudioStore((state) => state.acceptAllProofingChanges);
   const rejectAll = useStudioStore((state) => state.rejectAllProofingChanges);
   const addComment = useStudioStore((state) => state.addProofingComment);
+  const attachComment = useStudioStore((state) => state.attachPendingComment);
+  const assignment = commentAssignmentCopy(locale);
   const resolveComment = useStudioStore((state) => state.setProofingCommentResolved);
   const [requestedTab, setRequestedTab] = useState<ProofreadingTab>('overview');
   const currentTab = resolveProofreadingTab(selectedTool ?? requestedTab, workspace);
@@ -73,7 +76,8 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
     () => manuscript.annotations.filter((annotation) => annotation.type === 'comment'),
     [manuscript.annotations],
   );
-  const activeComments = comments.filter((comment) => comment.status !== 'resolved');
+  const pendingComments = proofing.pendingComments ?? [];
+  const activeCount = comments.filter((comment) => comment.status !== 'resolved').length + pendingComments.length;
 
   function navigate(delta: number): void {
     if (!pending.length) return;
@@ -124,12 +128,13 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
             onClick={() => { if (onSelectTool) onSelectTool(tab); else setRequestedTab(tab); }}>
             {tabLabels[tab]}
             {tab === 'changes' ? <span aria-hidden="true">{pending.length}</span> : null}
-            {tab === 'comments' ? <span aria-hidden="true">{activeComments.length}</span> : null}
+            {tab === 'comments' ? <span aria-hidden="true">{activeCount}</span> : null}
           </button>
         ))}
       </nav> : null}
 
       <div className="proofing-panel__body">
+        {pendingComments.length > 0 && <p role="status">{assignment.pending}</p>}
         {currentTab === 'overview' && !showChanges && !showComments ? <p className="proofing-panel__empty">
           {translateCatalog(locale, "/interface/uiLabels/proofingPanel.select-a-tool-or-restore-panels-in-dock--f06fa0f")}
         </p> : null}
@@ -206,7 +211,7 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
         {showComments ? <section className="proofing-panel__section" aria-labelledby="proofing-comments-title">
           <div className="proofing-panel__section-heading">
             <h3 id="proofing-comments-title">{copy.comments}</h3>
-            <span>{activeComments.length}</span>
+            <span>{activeCount}</span>
           </div>
 
           <form className="proofing-panel__comment-form" onSubmit={submitComment}>
@@ -229,6 +234,22 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
             </div>
           </form>
 
+          {pendingComments.length > 0 && (
+            <ol className="proofing-panel__comments">
+              {pendingComments.map(comment => (
+                <li key={comment.id} data-proofing-kind="comment">
+                  {comment.targetText && <q>{comment.targetText.slice(0, 90)}</q>}
+                  <p>{comment.body}</p>
+                  <div>
+                    <small>{comment.visibility === 'editor_only' ? copy.editorOnly : copy.authorAndEditor}</small>
+                    <button type="button" disabled={!selection?.text.trim()} onClick={() => attachComment(comment.id)}>
+                      {assignment.attach}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
           {comments.length ? (
             <ol className="proofing-panel__comments">
               {comments.map((comment) => (
@@ -246,7 +267,7 @@ export function ProofingPanel({ onClose, workspace, dockSettings, selectedTool, 
                 </li>
               ))}
             </ol>
-          ) : <p className="proofing-panel__empty">{copy.noComments}</p>}
+          ) : !pendingComments.length && <p className="proofing-panel__empty">{copy.noComments}</p>}
         </section> : null}
 
         {currentTab === 'language' ? <ProofreadingSettings /> : null}

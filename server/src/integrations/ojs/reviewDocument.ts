@@ -25,7 +25,7 @@ export async function buildReviewDocx(input: ReviewManuscriptSnapshot, openIdent
     });
   }
   function textBlock(block: Extract<ReviewManuscriptBlock, { text: string }>): Paragraph {
-    const commentIndices = annotations.flatMap((item, index) => item.targetBlockId === block.id ? [index] : []);
+    const commentIndices = annotations.flatMap((item, index) => item.anchorStatus !== 'unresolved' && item.targetBlockId === block.id ? [index] : []);
     const content: ParagraphChild[] = [];
     const spans = block.richText?.length && block.richText.map(span => span.text).join('') === block.text ? block.richText : [{ text: block.text }];
     const ranges = commentIndices.map(index => {
@@ -77,7 +77,7 @@ export async function buildReviewDocx(input: ReviewManuscriptSnapshot, openIdent
     }
   }
   for (const [index, note] of annotations.entries()) {
-    if (snapshot.blocks.some(block => block.id === note.targetBlockId && 'text' in block)) continue;
+    if (note.anchorStatus !== 'unresolved' && snapshot.blocks.some(block => block.id === note.targetBlockId && 'text' in block)) continue;
     content.push(new Paragraph({ children: [new CommentRangeStart(index), new TextRun(note.targetText || 'Comment'),
       new CommentRangeEnd(index), new TextRun({ children: [new CommentReference(index)] })] }));
   }

@@ -476,7 +476,7 @@ function StudioApplication() {
           throw new Error('The OJS launch payload is unavailable or has expired.');
         }
 
-        const manuscript = createManuscriptFromOjsLaunch(launch);
+        const manuscript = createManuscriptFromOjsLaunch(launch, { materializeMissingHeadings: true });
         if (!manuscript) {
           throw new Error('The OJS manuscript could not be imported.');
         }

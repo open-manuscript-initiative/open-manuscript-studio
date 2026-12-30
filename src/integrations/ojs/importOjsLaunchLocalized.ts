@@ -1,5 +1,5 @@
+import { materializeSectionHeadingBlocks } from '../../model/atomicTextBlocks';
 import { OJS_ARTICLE_METADATA, journalTitles } from '../../model/issueStudyCitationMetadata';
-import { applyOjsReviewAnnotations } from './applyOjsReviewAnnotations';
 import type { OmiManuscript } from '../../types/omi';
 import { attachImportedDocumentSource, importedDocumentSourceLabel } from '../../model/importedDocumentSource';
 import {
@@ -18,7 +18,8 @@ import {
 } from './applyOjsReferences';
 import { applyOjsStructuredContent } from './applyOjsStructuredContent';
 import {
-  createManuscriptFromOjsLaunch as createBaseManuscriptFromOjsLaunch,
+  createOjsImportBase,
+  finalizeOjsImport,
   type OjsLaunchPayload,
 } from './importOjsLaunch';
 
@@ -53,7 +54,7 @@ interface ExtendedSourceDocument extends Record<string, unknown> {
 
 export function createManuscriptFromOjsLaunch(
   launch: OjsLaunchPayload,
-  options: { includeSourceNotice?: boolean } = {},
+  options: { includeSourceNotice?: boolean; materializeMissingHeadings?: boolean } = {},
 ): OmiManuscript | null {
   // Citation atoms are zero-width semantic objects. Convert them temporarily
   // to their visible labels so the base importer can retain paragraph text;
@@ -66,26 +67,18 @@ export function createManuscriptFromOjsLaunch(
   // The sentinel is removed immediately afterwards; structured-content import
   // then converts the preserved paragraph sequence into real Tiptap lists.
   const listAwareLaunch = suppressListHeadingInference(referenceAwareLaunch);
-  const baseManuscript = createBaseManuscriptFromOjsLaunch(listAwareLaunch);
-  const restoredBase = baseManuscript
-    ? removeListSentinels(baseManuscript)
-    : null;
-  const structurallyImported = restoredBase
-    ? applyOjsStructuredContent(
-        applyOjsInlineSemantics(restoredBase, launch),
-        launch,
-      )
-    : null;
-  const deduplicatedStructured = structurallyImported
-    ? removeDuplicateStructuredParagraphs(structurallyImported, launch)
-    : null;
-  const sourceManuscript = deduplicatedStructured
-    ? applyOjsReferences(deduplicatedStructured, launch)
-    : null;
-  const manuscript = sourceManuscript ? applyOjsReviewAnnotations(sourceManuscript, launch) : null;
+  const imported = createOjsImportBase(listAwareLaunch);
+  if (!imported) return null;
+  const restoredBase = removeListSentinels(imported.manuscript);
+  const mergedBlocks = new Map<string, string>();
+  const structured = applyOjsStructuredContent(
+    applyOjsInlineSemantics(restoredBase, launch), launch, mergedBlocks,
+  );
+  const deduplicated = removeDuplicateStructuredParagraphs(structured, launch);
+  const manuscript = applyOjsReferences(deduplicated, launch);
   const submission = launch.submission as ExtendedOjsSubmission | null | undefined;
 
-  if (!manuscript || !submission) return manuscript;
+  if (!submission) return null;
 
   const primaryLocale = normalizeLocale(
     submission.primaryLocale?.trim() || manuscript.locale,
@@ -112,11 +105,12 @@ export function createManuscriptFromOjsLaunch(
   // under their separate anonymity authority. Do not expose private file names.
   const source = [launch.installation?.displayName?.trim() || 'OJS', manuscript.title]
     .filter(Boolean).join(' · ');
-  return {
+  const sections = options.includeSourceNotice === false ? manuscript.sections : attachImportedDocumentSource(
+    manuscript.sections, source, importedDocumentSourceLabel(primaryLocale),
+  );
+  return finalizeOjsImport({
     ...manuscript,
-    sections: options.includeSourceNotice === false ? manuscript.sections : attachImportedDocumentSource(
-      manuscript.sections, source, importedDocumentSourceLabel(primaryLocale),
-    ),
+    sections: options.materializeMissingHeadings ? materializeSectionHeadingBlocks(sections) : sections,
     locale: primaryLocale,
     abstract: primaryAbstract,
     keywords: [...primaryKeywords],
@@ -131,7 +125,7 @@ export function createManuscriptFromOjsLaunch(
         submissionId: launch.submission?.externalId, publicationId: launch.submission?.publicationExternalId,
       },
     },
-  };
+  }, launch, imported.paragraphBlockIds, mergedBlocks);
 }
 
 function suppressListHeadingInference(launch: OjsLaunchPayload): OjsLaunchPayload {

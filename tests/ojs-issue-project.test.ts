@@ -516,3 +516,27 @@ test('planned OJS issue remains identical to its committed snapshot after worksp
   assert.deepEqual(loaded.contributions, issue.contributions);
   assert.deepEqual(loaded.sections, issue.sections);
 });
+
+test('unplaced Word threads with identical source IDs stay distinct across OJS articles', async () => {
+  const { publicPublicationManuscript } = await import('../src/model/publicationAnnotations.ts');
+  const launch = createOjsIssueHandoffFixture();
+  const articles = launch.sections.flatMap(section => section.articles);
+  assert.ok(articles.length >= 2);
+  for (const article of articles) {
+    const review = { id: 'word-1', body: 'Private review ' + article.submissionExternalId,
+      paragraphText: 'Deleted text', targetText: 'Deleted', status: 'open' as const };
+    Object.assign(article.sourceDocument, {
+      reviewAnnotations: [review, { ...review, id: 'word-2', body: 'Follow-up', replyToCommentId: review.id }],
+    });
+  }
+  const issue = createJournalIssueFromOjsHandoff(launch, 'hu');
+  const pending = issue.proofing!.pendingComments!;
+  assert.equal(pending.length, articles.length * 2);
+  assert.equal(new Set(pending.map(note => note.id)).size, pending.length);
+  for (let i = 0; i < pending.length; i += 2) {
+    assert.equal(pending[i + 1]!.replyToCommentId, pending[i]!.id);
+    assert.equal(pending[i]!.visibility, 'editor_only');
+  }
+  assert.equal(publicPublicationManuscript(issue).proofing?.pendingComments, undefined);
+  assert.equal(issue.proofing!.pendingComments!.length, pending.length);
+});

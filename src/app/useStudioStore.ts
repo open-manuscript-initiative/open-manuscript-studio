@@ -96,6 +96,7 @@ interface StudioState {
     visibility: 'author_and_editor' | 'editor_only',
   ) => void;
   setProofingCommentResolved: (commentId: string, resolved: boolean) => void;
+  attachPendingComment: (commentId: string) => void;
   addPublicationCorrection: (
     kind: OmiPublicationCorrectionKind,
     selection: ProofingSelection,
@@ -278,6 +279,31 @@ export const useStudioStore = create<StudioState>((set) => ({
         ),
         proofingSelection: null,
       };
+    }),
+
+  attachPendingComment: (commentId) =>
+    set((state) => {
+      const { manuscript, proofingSelection: selection } = state;
+      if (isExplicitAcceptanceMutationBlocked(manuscript.id) || !selection?.text.trim()) return state;
+      const block = findManuscriptBlock(manuscript.sections, selection.blockId)?.block;
+      if (!block || block.visual || manuscript.annotations.some(item => item.id === commentId)) return state;
+      const proofing = normalizeProofingState(manuscript.proofing);
+      const pending = proofing.pendingComments?.find(item => item.id === commentId);
+      if (!pending) return state;
+      const { anchorStatus: _status, sourceBlockId: _source, ...note } = pending;
+      const timestamp = new Date().toISOString();
+      const comment = {
+        ...note, targetBlockId: selection.blockId, targetText: selection.text,
+        targetRange: { from: selection.from, to: selection.to }, modifiedAt: timestamp,
+      };
+      proofing.pendingComments = proofing.pendingComments?.filter(item => item.id !== commentId);
+      return stageWorkingChange(
+        state,
+        { ...extractManuscriptState(manuscript), proofing, annotations: [...manuscript.annotations, comment] },
+        'Attached imported comment to selection',
+        [{ operation: 'proofing.comment.create', targetId: comment.id, path: '/annotations/-', nextValue: comment }],
+        timestamp,
+      );
     }),
 
   setProofingCommentResolved: (commentId, resolved) =>
@@ -955,7 +981,7 @@ export const useStudioStore = create<StudioState>((set) => ({
       manuscript: migrated,
       pendingChangeSet: null,
       selectedSectionId: migrated.sections[0]?.id ?? null,
-      proofingPanelOpen: false,
+      proofingPanelOpen: Boolean(migrated.proofing?.pendingComments?.length),
       activeProofingChangeId: null,
       proofingSelection: null,
     });
