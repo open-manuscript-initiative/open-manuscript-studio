@@ -870,8 +870,9 @@ jobs:
           # 1.0 RC/stable must not publish from a main push or tag alone.
           # The owner must explicitly approve the exact SHA and the GitHub
           # issue/local strict release gate must pass before any tag is created.
-          if [[ "$version" =~ ^1\.0\.0(-rc\.[0-9]+)?$ ]]; then
-            if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" || \
+          if [[ "$version" == 1.0.* ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" || "$GITHUB_REF" != "refs/heads/main" || \
+                  "${INPUT_TAG:-}" != "$expected_tag" || \
                   "${INPUT_RELEASE_APPROVAL:-}" != "APPROVE_1_0_RELEASE" || \
                   "${INPUT_REVIEWED_SHA:-}" != "$GITHUB_SHA" ]]; then
               echo "::error::1.0 RC/stable release requires manual Go/No-Go, reviewed SHA and explicit dispatch. No tag was created." >&2

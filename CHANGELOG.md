@@ -1,11 +1,19 @@
 ## Unreleased
 
-## 1.0.0 — release preparation
+## 1.0.1 — in preparation
+
+- Save, discard or cancel when closing a document or signing out. Keep the workspace locked if the server cannot confirm sign-out.
+- Recover local work from 1.0.0, preserve unreadable research records and restore verified attachments without replacing subsequent edits.
+- Package images in nested sections, keep ambiguous review comments available for manual placement and count words across section levels.
+- Choose the Word importer using the expanded XML size even in highly compressed DOCX files.
+- See the [1.0.1 release notes](docs/release/1.0.1.md) for other changes, upgrade steps and package identifiers.
+
+## 1.0.0 — 2026-12-28
 
 - Preserve Word bookmark ranges across paragraphs, keep internal links and index entries at their original positions, and retain editable caption lists and supported SEQ fields.
 - Keep nested tables, merged cells, references, equations, graphics and controls in DOCX table cells. Choose separately whether a private editorial copy should include review history or original attachments.
 - Run the interrupted-save check on the Apple Silicon build host before packaging. The release checks verify its individual result.
-- See the [1.0.0 release notes](docs/release/1.0.0.md) for package numbers, supported targets and upgrade checks. Distribution awaits acceptance of the final build.
+- See the [1.0.0 release notes](docs/release/1.0.0.md) for package numbers, supported targets and upgrade checks.
 
 ## 1.0.0-rc.15 — 2026-12-26
 

@@ -122,6 +122,8 @@ for (const workload of workloads) {
           totalMs: data.longTasks.reduce((sum, duration) => sum + duration, 0), durations: data.longTasks,
         } : null,
       };
+      const latency = report.doubleAnimationFrameLatencyMs;
+      console.log(JSON.stringify({ workload, openToCaretMs, medianMs: latency.median, p95Ms: latency.p95 }));
       await testInfo.attach('publication-performance.json', { body: JSON.stringify(report, null, 2), contentType: 'application/json' });
     } finally {
       await probe.evaluate((value) => value.stop());

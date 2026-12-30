@@ -2,7 +2,9 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const guardedVersion = /^1\.0\.0(?:-rc\.\d+)?$/;
+// Protect the entire 1.0 line, including patches and their prereleases.
+// The final tag step independently enforces the same boundary.
+const guardedVersion = /^1\.0\./;
 
 export function requiresStrictReadiness({ version, eventName, ref, requested = false }) {
   return ref === 'refs/heads/main' && (

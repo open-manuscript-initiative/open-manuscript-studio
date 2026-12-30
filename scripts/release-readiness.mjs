@@ -65,7 +65,9 @@ export async function evaluateLocalReadiness(
     await readFile(resolve(root, 'src-tauri/tauri.conf.json'), 'utf8'),
   );
   const versions = {
+    target: config.targetVersion,
     package: packageJson.version,
+    lockRoot: packageLock.version,
     packageLock: packageLock.packages?.['']?.version,
     cargo: cargoToml.match(/^version\s*=\s*"([^"]+)"/m)?.[1],
     tauri: tauriConfig.version,

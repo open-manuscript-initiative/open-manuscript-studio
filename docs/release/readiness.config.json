@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "targetVersion": "1.0.0",
+  "targetVersion": "1.0.1",
   "route": "A",
   "minimumScore": 90,
   "redGateLabels": [
