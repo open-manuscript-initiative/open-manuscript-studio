@@ -1,3 +1,4 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { HealthSearchPanel } from './HealthSearchPanel';
 import { downloadWorkspaceJson, safeWorkspaceFileName, useLocalWorkspace } from '../disciplineWorkspace';
@@ -8,7 +9,8 @@ import '../disciplineWorkspaces.css';
 export function HealthResearchPanel({ discipline, locale, storageKey, workspaceId = 'default' }: { workspaceId?: string; discipline: HealthDiscipline; locale: string; storageKey: string }) {
   const language = normalizeModuleLocale(locale);
   const t = healthCopy[language];
-  const [workspace, setWorkspace] = useLocalWorkspace(storageKey, () => createHealthWorkspace(discipline), value => isHealthWorkspace(value, discipline));
+  const [workspace, setWorkspace, recovery] = useLocalWorkspace(storageKey, () => createHealthWorkspace(discipline), value => isHealthWorkspace(value, discipline));
+  if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
   return <main className="discipline-workspace">
     <header className="discipline-workspace__header">
       <button type="button" onClick={() => downloadWorkspaceJson(safeWorkspaceFileName(workspace.fields.title, discipline) + '.json', workspace)}>{t.export}</button>

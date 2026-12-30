@@ -292,11 +292,9 @@ async function closeDocumentThroughUi(page: Page): Promise<void> {
   }
   await menu.getByRole('button', { name: 'Document', exact: true }).click();
 
-  page.once('dialog', async (dialog) => {
-    expect(dialog.type()).toBe('confirm');
-    await dialog.accept();
-  });
   await menu.getByRole('button', { name: 'Close document', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Save before closing?' })
+    .getByRole('button', { name: 'Close without saving' }).click();
   await expect(page.getByRole('heading', { name: 'No document is open' })).toBeVisible();
   await expect(menu).toBeHidden();
 }

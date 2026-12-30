@@ -1,3 +1,4 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { downloadWorkspaceFile, downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, useLocalWorkspace } from '../disciplineWorkspace';
@@ -105,7 +106,7 @@ const blankWork = (): LiteraryWork => ({
 export function LiteraryStudiesPanel({ locale = 'en', storageKey = 'literary-studies' }: { locale?: string; storageKey?: string }) {
   const lang = normalizeModuleLocale(locale);
   const t = translations[lang] ?? en;
-  const [workspace, setWorkspace] = useLocalWorkspace(storageKey, createLiteraryWorkspace, isLiteraryWorkspace);
+  const [workspace, setWorkspace, recovery] = useLocalWorkspace(storageKey, createLiteraryWorkspace, isLiteraryWorkspace);
   const [selectedId, setSelectedId] = useState('');
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [kind, setKind] = useState<LiteraryAnnotationKind>('motif');
@@ -191,6 +192,7 @@ export function LiteraryStudiesPanel({ locale = 'en', storageKey = 'literary-stu
     setRelationEvidence('');
   };
 
+  if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
   return <main className="discipline-workspace">
     <header className="discipline-workspace__header">
       

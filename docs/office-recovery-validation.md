@@ -9,12 +9,37 @@ The earlier filesystem sections below retain the history of the isolated staging
 experiment and the prior direct-write implementation; they are not the current
 ordinary desktop Save route.
 
-## Account changes and tab closure
+## Upgrading from Studio 1.0
 
-**Before upgrading a shared installation**, save open work to individual files.
-The old local recovery database has no reliable owner. Studio preserves it in
-place and never assigns it to the next account that signs in. Open the saved
-files under the intended account.
+Before the upgrade, save every open tab to its own **.omi** file, including on
+personal devices. Check that each file opens and contains the latest edits and
+attachments. Keep a backup of the profile. A session checkpoint alone is not a
+portable copy.
+
+After the upgrade, sign in to the intended account and use **Open or import a
+document** for each saved file. The same help appears in every empty workspace.
+It does not indicate whether anyone used this device before. Studio leaves the
+old, unowned recovery store in place and never assigns it to a new login.
+
+If a file is missing, take the following steps.
+
+1. Keep the original device and profile intact. Do not clear site data, remove
+   the application or downgrade the live installation. Check your downloads,
+   backups and saved documents under your own account first.
+2. Close Studio and have the authorized owner or administrator preserve a
+   complete profile copy, including the browser or WebView origin's IndexedDB
+   session and asset stores. Keep it private. Establish ownership before
+   opening any content. Stop if ownership is uncertain on a shared device.
+3. On an isolated copy of the owner's pre-upgrade environment, use the matching
+   Studio 1.0 build, profile and original origin. If the old session can be
+   restored there, save and verify each document separately as above. Never
+   rename the unowned database into an account's storage or overwrite the
+   current profile. If the copy cannot be opened, retain it for administrator
+   assistance. Recovery is not guaranteed.
+4. Open the verified files in the current Studio under the owner's account
+   and check their contents before retiring any backup.
+
+## Account changes and tab closure
 
 Studio starts recovery after identifying the signed-in user. The API server and
 account ID select the tab set, Office import journal, local asset cache and
@@ -40,7 +65,8 @@ acknowledges the request with HTTP 204. The lock contains only a random
 identifier. Native Studio keeps the existing session credential for the
 retry and removes it on confirmation.
 
-Closing a document tab always offers Save, Close without saving and Cancel.
+Both the tab close button and **Menu → Document → Close document** offer
+Save, Close without saving and Cancel.
 An unsuccessful save leaves the document open. In a browser that can only
 start a download, check the downloaded .omi file and confirm closure.
 Closing the last tab returns to the signed-in empty workspace.

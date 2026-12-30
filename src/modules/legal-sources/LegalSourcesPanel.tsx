@@ -1,7 +1,8 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { useMemo, useState } from 'react';
-import { downloadWorkspaceJson, newWorkspaceId, safeExternalUrl, useLocalWorkspace } from '../disciplineWorkspace';
+import { downloadWorkspaceJson, newWorkspaceId, safeExternalUrl, hasStringFields, useLocalWorkspace } from '../disciplineWorkspace';
 import '../disciplineWorkspaces.css';
 import { translateCatalog } from '../../i18n';
 
@@ -9,20 +10,20 @@ type Version = { id: string; date: string; effectiveDate: string; url: string; t
 type LegalSource = { id: string; jurisdiction: string; authority: string; citation: string; title: string; sourceType: string; publicationDate: string; effectiveDate: string; status: string; url: string; versions: Version[] };
 type Workspace = { sources: LegalSource[] };
 const blankWorkspace = (): Workspace => ({ sources: [] });
-const isWorkspace = (value: unknown): value is Workspace => Boolean(
-  value && typeof value === 'object' && Array.isArray((value as Workspace).sources)
-    && (value as Workspace).sources.every((item) => item && typeof item === 'object'
-      && typeof (item as LegalSource).id === 'string'
-      && typeof (item as LegalSource).title === 'string'
-      && Array.isArray((item as LegalSource).versions)
-      && (item as LegalSource).versions.every((version) => version && typeof version === 'object' && typeof (version as Version).id === 'string')),
-);
+function isWorkspace(value: unknown): value is Workspace {
+  return !!value && typeof value === 'object' && 'sources' in value
+    && Array.isArray(value.sources) && value.sources.every(source =>
+      hasStringFields(source, ['id', 'jurisdiction', 'authority', 'citation', 'title', 'sourceType',
+        'publicationDate', 'effectiveDate', 'status', 'url'])
+      && Array.isArray(source.versions) && source.versions.every(version =>
+        hasStringFields(version, ['id', 'date', 'effectiveDate', 'url', 'text', 'note'])));
+}
 const emptySource = (): LegalSource => ({ id: newWorkspaceId(), jurisdiction: '', authority: '', citation: '', title: '', sourceType: '', publicationDate: '', effectiveDate: '', status: '', url: '', versions: [] });
 const copy = getResearchModuleCopyByLocale('legal-sources-legal-sources-panel/copy');
 
 export function LegalSourcesPanel({ locale = 'en', storageKey = 'legal-sources' }: { locale?: string; storageKey?: string }) {
   const t = copy[normalizeModuleLocale(locale)];
-  const [workspace, setWorkspace] = useLocalWorkspace<Workspace>(storageKey, blankWorkspace, isWorkspace);
+  const [workspace, setWorkspace, recovery] = useLocalWorkspace<Workspace>(storageKey, blankWorkspace, isWorkspace);
   const [providerQuery, setProviderQuery] = useState('');
   const providers: Array<{ id: 'eurlex'; title: string; detail: string; portal: string; searchUrl: (value: string) => string } | { id: 'curia' | 'unts' | 'roman' | 'canon'; title: string; detail: string; portal: string; domain: string }> = [
     { id: 'eurlex', title: 'EUR-Lex', detail: translateCatalog(normalizeModuleLocale(locale), "/uncataloguedUi/modules-legal-sources-legalsourcespanel/eu-law-international-agreements-and-related-national-r-dda5257"), portal: 'https://eur-lex.europa.eu/', searchUrl: (value: string) => 'https://eur-lex.europa.eu/search.html?scope=EURLEX&text=' + encodeURIComponent(value) },
@@ -41,6 +42,7 @@ export function LegalSourcesPanel({ locale = 'en', storageKey = 'legal-sources' 
   const visible = useMemo(() => workspace.sources.filter(source => [source.title, source.citation, source.jurisdiction].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase())), [workspace.sources, query]);
   const updateVersion = (source: LegalSource, versionId: string, changes: Partial<Version>) => updateSource(source.id, { versions: source.versions.map(version => version.id === versionId ? { ...version, ...changes } : version) });
   const options = (sourceId: string): [string, string] => compare[sourceId] ?? ['', ''];
+  if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
   return <main className="discipline-workspace">
     <header className="discipline-workspace__header"><button type="button" onClick={() => downloadWorkspaceJson('legal-sources.json', workspace)}>{t.export}</button></header>
     <section className="discipline-workspace__section">

@@ -96,8 +96,11 @@ for (const width of [1440, 393]) {
       await page.getByRole('button', { name: 'Menu', exact: true }).click();
       const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
       await menu.getByRole('button', { name: 'Document', exact: true }).click();
-      page.once('dialog', (dialog) => { void dialog.accept(); });
       await menu.locator('[data-document-close="true"]').click();
+      const prompt = page.getByRole('dialog', { name: 'Save before closing?' });
+      await expect(prompt.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+      await expect(prompt.getByRole('button', { name: 'Cancel' })).toBeVisible();
+      await prompt.getByRole('button', { name: 'Close without saving' }).click();
       await expect(page.getByRole('heading', { name: 'No document is open' })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Welcome to OMI Studio!' })).toHaveCount(0);
       expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).__closeDocumentSentinel)).toBe('same-page');
@@ -182,4 +185,50 @@ test('mobile last tab can be closed explicitly without saving', async ({ page })
   await expect(prompt.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
   await prompt.getByRole('button', { name: 'Close without saving' }).click();
   await expect(page.getByRole('heading', { name: 'No document is open' })).toBeVisible();
+});
+
+test('menu close keeps the active document on cancel and write failure and verifies download before closing', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  await page.evaluate(async () => {
+    const { createAndOpenBlankOmiDocument } = await import('/src/app/newDocumentActions.ts');
+    for (const title of ['First study', 'Second study']) createAndOpenBlankOmiDocument({ kind: 'study', locale: 'en', title });
+    let tries = 0;
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: async () => {
+      if (++tries === 1) throw new DOMException('Picker cancelled', 'AbortError');
+      return { createWritable: async () => ({
+        write: async () => { throw new Error('Simulated storage error'); },
+        abort: async () => {},
+      }) };
+    } });
+  });
+  const tabs = page.locator('.desktop-document-tabs');
+  const menu = page.getByRole('dialog', { name: 'Menu', exact: true });
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await menu.getByRole('button', { name: 'Document', exact: true }).click();
+  const close = menu.locator('[data-document-close="true"]');
+  await close.click();
+  const prompt = page.getByRole('dialog', { name: 'Save before closing?' });
+  await expect(prompt).toContainText('Second study');
+  await prompt.getByRole('button', { name: 'Cancel' }).click();
+  await close.click();
+  const save = prompt.getByRole('button', { name: 'Save', exact: true });
+  await save.click();
+  await expect(save).toBeEnabled();
+  await expect(prompt.getByRole('alert')).toHaveCount(0);
+  await save.click();
+  await expect(prompt.getByRole('alert')).toBeVisible();
+  await expect(tabs.locator('[role="tab"]')).toHaveCount(2);
+  await expect(tabs.locator('[aria-selected="true"]')).toHaveText('Second study');
+  await page.evaluate(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined }); });
+  const download = page.waitForEvent('download');
+  await save.click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('second-study.omi');
+  expect(await file.failure()).toBeNull();
+  await expect(tabs.locator('[role="tab"]')).toHaveCount(2);
+  await page.locator('.document-close-dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(menu).toBeHidden();
+  await expect(tabs.getByRole('tab')).toHaveCount(1);
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveText('First study');
 });

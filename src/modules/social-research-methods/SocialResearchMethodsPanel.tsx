@@ -1,7 +1,8 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { useState } from 'react';
-import { downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, useLocalWorkspace } from '../disciplineWorkspace';
+import { downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, hasStringFields, useLocalWorkspace } from '../disciplineWorkspace';
 import '../disciplineWorkspaces.css';
 
 type Variable = { id: string; name: string; label: string; type: string; values: string };
@@ -13,9 +14,20 @@ const copy = getResearchModuleCopyByLocale('social-research-methods-social-resea
 
 function blankProject(): Project { return { title: '', question: '', method: '', ethics: '', variables: [], transcripts: [] }; }
 
+function isProject(value: unknown): value is Project {
+  return hasStringFields(value, ['title', 'question', 'method', 'ethics'])
+    && Array.isArray(value.variables) && value.variables.every(variable =>
+      hasStringFields(variable, ['id', 'name', 'label', 'type', 'values']))
+    && Array.isArray(value.transcripts) && value.transcripts.every(transcript =>
+      hasStringFields(transcript, ['id', 'title', 'participant', 'text'])
+      && Array.isArray(transcript.codes) && transcript.codes.every(code =>
+        hasStringFields(code, ['id', 'text', 'label', 'note'])
+        && Number.isSafeInteger(code.start) && Number.isSafeInteger(code.end)));
+}
+
 export function SocialResearchMethodsPanel({ locale = 'en', storageKey = 'social-research-methods' }: { locale?: string; storageKey?: string }) {
   const t = copy[normalizeModuleLocale(locale)];
-  const [project, setProject] = useLocalWorkspace<Project>(storageKey, blankProject);
+  const [project, setProject, recovery] = useLocalWorkspace<Project>(storageKey, blankProject, isProject);
   const [selected, setSelected] = useState<{ id: string; start: number; end: number } | null>(null);
   const [pendingCode, setPendingCode] = useState('');
   const [pendingNote, setPendingNote] = useState('');
@@ -31,6 +43,7 @@ export function SocialResearchMethodsPanel({ locale = 'en', storageKey = 'social
     updateTranscript(transcript.id, { codes: [...transcript.codes, code] });
     setPendingCode(''); setPendingNote(''); setSelected(null);
   };
+  if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
   return <main className="discipline-workspace">
     <header className="discipline-workspace__header"><button type="button" onClick={() => downloadWorkspaceJson(safeWorkspaceFileName(project.title, 'social-research-project') + '.json', project)}>{t.export}</button></header>
     <section className="discipline-workspace__section"><h2>{t.project}</h2><div className="discipline-workspace__grid">

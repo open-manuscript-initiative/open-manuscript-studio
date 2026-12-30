@@ -323,3 +323,15 @@
   gap: .5rem;
   padding: .5rem 1rem;
 }
+
+.closed-document-recovery {
+  margin: .65rem auto 0;
+  max-width: 46rem;
+  font-size: .875rem;
+  line-height: 1.45;
+}
+
+.closed-document-recovery summary {
+  cursor: pointer;
+  text-align: center;
+}
