@@ -14,9 +14,7 @@ export function ReviewPortalHeader({
   const isAuthLoading = useAuthStore((state) => state.isLoading);
 
   const handleLogout = () => {
-    void logout().catch(() => {
-      // logout() clears the local session in its finally block.
-    });
+    void logout();
   };
 
   return (

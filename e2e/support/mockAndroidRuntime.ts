@@ -17,6 +17,7 @@ export async function installMockAndroidRuntime(page: Page, options: {
     const commands = [];
     mockIPC((command, args) => {
       commands.push(command);
+      if (command === 'plugin:deep-link|get_current') return [];
       if (command === 'take_opened_documents') {
         const result = pending;
         pending = [];

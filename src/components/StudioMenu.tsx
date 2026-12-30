@@ -359,7 +359,7 @@ export function StudioMenu({
                 type="button"
                 className="studio-menu-logout"
                 disabled={authLoading}
-                onClick={() => void logout().catch(() => {})}
+                onClick={() => void logout()}
               >
                 <LogOut size={18} aria-hidden="true" />
                 <span>{t('auth.logout')}</span>

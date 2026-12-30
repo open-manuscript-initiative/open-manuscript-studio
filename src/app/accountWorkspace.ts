@@ -3,8 +3,11 @@ import { setAssetDatabase } from '../services/assetRepository';
 import { invalidateDocumentScope, sessionStorageNames } from '../services/documentScope';
 import { getStudioApiBaseUrl } from '../services/authApi';
 import { clearCurrentManuscriptFilePath } from '../services/nativeManuscriptFile';
-import { getCurrentUser, useAuthStore } from '../store/authStore';
-import { detachLastSessionPersistence, initializeLastSessionPersistence } from './lastSessionPersistence';
+import { bindWorkspaceLogout, getCurrentUser, useAuthStore } from '../store/authStore';
+import {
+  cancelWorkspaceLogout, detachLastSessionPersistence,
+  flushWorkspaceForLogout, initializeLastSessionPersistence,
+} from './lastSessionPersistence';
 import { resetStudioWorkspace } from './useStudioStore';
 
 const RESTORE_BUDGET_MS = 1200;
@@ -14,6 +17,7 @@ export const useReadyWorkspace = create<{ userId: string | null }>(() => ({ user
  * a recovery database. A profile edit or token refresh keeps the workspace. */
 export function bindAccountWorkspace(): void {
   const server = getStudioApiBaseUrl();
+  bindWorkspaceLogout(flushWorkspaceForLogout);
   setAssetDatabase(null);
   let generation = 0;
   let drained = Promise.resolve();
@@ -36,13 +40,18 @@ export function bindAccountWorkspace(): void {
   useAuthStore.subscribe((next, previous) => {
     const userId = getCurrentUser(next)?.id;
     const formerId = getCurrentUser(previous)?.id;
-    if (userId === formerId) return;
+    if (userId === formerId) {
+      if (userId && previous.logoutPhase && !next.logoutPhase) cancelWorkspaceLogout();
+      return;
+    }
     const current = ++generation;
     invalidateDocumentScope();
     setAssetDatabase(null);
     useReadyWorkspace.setState({ userId: null });
     if (formerId) {
-      drained = detachLastSessionPersistence();
+      // Only a voluntary departure has already saved or explicitly
+      // discarded the local changes. Forced account changes must lock now.
+      drained = detachLastSessionPersistence(next.logoutPhase === 'pending');
       resetStudioWorkspace();
       clearCurrentManuscriptFilePath();
     }

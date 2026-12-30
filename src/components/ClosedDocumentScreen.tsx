@@ -25,7 +25,7 @@ export function ClosedDocumentScreen() {
           <button
             type="button"
             className="focus-menu-button"
-            onClick={() => void logout().catch(() => {})}
+            onClick={() => void logout()}
             disabled={loading}
           >
             <LogOut size={18} aria-hidden="true" />
