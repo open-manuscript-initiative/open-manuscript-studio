@@ -4891,10 +4891,10 @@
     "uiLabels": {
       "passwordRecoveryPage.write-naturally-structure-once-publish-e-d2b9a80": "Írj természetesen! Egyszer szerkeszd meg! Közzéteheted bárhol!",
       "registerPage.write-naturally-structure-once-publish-e-d2b9a80": "Írj természetesen! Egyszer szerkeszd meg! Közzéteheted bárhol!",
-      "cloudStorageSettings.restore-assets-from-an-omi-package-e054f73": "Eszközök visszaállítása OMI-csomagból",
-      "cloudStorageSettings.inspect-manuscript-media-a4b313a": "Vizsgálja meg a kéziratos médiát",
+      "cloudStorageSettings.restore-assets-from-an-omi-package-e054f73": "Mellékletek helyreállítása OMI-csomagból",
+      "cloudStorageSettings.inspect-manuscript-media-a4b313a": "Képek és mellékletek ellenőrzése",
       "cloudStorageSettings.inspect-referenced-images-before-saving--9439c66": "Mentés előtt ellenőrizze a hivatkozott képeket. A hiányzó bájtok visszaállítása csak a kézirathoz tartozó ellenőrzött .omi csomagból. A meglévő szöveg és revíziók megmaradnak.",
-      "cloudStorageSettings.manuscript-media-integrity-and-recovery-63c5eb2": "Kézikönyv média integritása és helyreállítása",
+      "cloudStorageSettings.manuscript-media-integrity-and-recovery-63c5eb2": "Képek és mellékletek helyreállítása",
       "continuousManuscriptEditor.cancel-77dfd21": "Mégsem",
       "continuousManuscriptEditor.saving-56a2285": "Mentés…",
       "continuousManuscriptEditor.edit-across-contributions-2b07593": "Tanulmányokon átívelő szerkesztés",
