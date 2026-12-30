@@ -280,3 +280,51 @@ test('native container builds and Plesk deployment are independent after the sam
   assert.doesNotMatch(deploy, /docker buildx|container-build|container-publish/);
   assert.doesNotMatch(workflow, /tonistiigi\/binfmt/);
 });
+
+test('container promotion waits for registry visibility and fails closed on missing or invalid manifests', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const publish = workflow.split('  container-publish:\n')[1].split('  deploy:\n')[0];
+  const shell = publish.split('        run: |\n')[1].trimEnd().split('\n').map(line => line.replace(/^ {10}/, '')).join('\n');
+  const directory = mkdtempSync(join(tmpdir(), 'studio-manifests-'));
+  try {
+    writeFileSync(join(directory, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(directory, 'docker'), `#!/bin/bash
+set -eu
+printf '%s\\n' "$*" >> "$CALLS"
+case "$1" in login|logout) exit 0;; esac
+if [[ "$3" == create ]]; then exit 0; fi
+if [[ "$3" != inspect || "$4" != --raw ]]; then exit 90; fi
+[[ "$5" == *":sha-$GITHUB_SHA" ]] || exit 91
+if [[ "$CASE" == missing && "$5" == *-web:* ]]; then exit 4; fi
+if [[ "$CASE" == invalid && "$5" == *-web:* ]]; then
+  echo '{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}}]}'
+  exit 0
+fi
+if [[ "$CASE" == delayed && "$5" == *-api:* ]]; then
+  if [[ ! -e "$SEEN" ]]; then touch "$SEEN"; exit 4; fi
+fi
+echo '{"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64"}},{"platform":{"os":"unknown","architecture":"unknown"}}]}'
+`, { mode: 0o755 });
+    for (const scenario of ['delayed', 'missing', 'invalid']) {
+      const calls = join(directory, scenario + '.calls');
+      const env = { ...process.env, PATH: directory + ':' + process.env.PATH,
+        CALLS: calls, SEEN: join(directory, scenario + '.seen'), CASE: scenario,
+        GHCR_TOKEN: 'synthetic', GHCR_USERNAME: 'synthetic', GITHUB_SHA: sha };
+      if (scenario === 'delayed') execFileSync('bash', ['-c', shell], { env });
+      else assert.throws(() => execFileSync('bash', ['-c', shell], { env, stdio: 'pipe' }));
+      const log = readFileSync(calls, 'utf8').trim().split('\n');
+      const beta = log.filter(line => line.includes(':beta'));
+      const apiReads = log.filter(line => /inspect --raw .*studio-api:/.test(line));
+      const webReads = log.filter(line => /inspect --raw .*studio-web:/.test(line));
+      if (scenario === 'delayed') {
+        assert.equal(apiReads.length, 2);
+        assert.equal(beta.length, 2);
+        assert.ok(log.indexOf(beta[0]) > log.indexOf(webReads[0]));
+        assert.ok(beta.every(line => line.endsWith(':sha-' + sha)));
+      } else {
+        assert.equal(beta.length, 0);
+        assert.equal(webReads.length, scenario === 'missing' ? 6 : 1);
+      }
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});

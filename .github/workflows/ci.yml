@@ -722,8 +722,19 @@ jobs:
             image="ghcr.io/open-manuscript-initiative/open-manuscript-studio-$kind"
             docker buildx imagetools create --tag "$image:sha-$GITHUB_SHA" \
               "$image:sha-$GITHUB_SHA-amd64" "$image:sha-$GITHUB_SHA-arm64"
-            docker buildx imagetools inspect --raw "$image:sha-$GITHUB_SHA" | \
-              jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | unique | sort) == ["amd64","arm64"]'
+            # GHCR may acknowledge a push before the new tag is visible to reads.
+            # Retry reads only; a readable but invalid manifest must fail immediately.
+            for attempt in 1 2 3 4 5 6; do
+              if manifest=$(docker buildx imagetools inspect --raw "$image:sha-$GITHUB_SHA"); then
+                jq -e '([.manifests[].platform | select(.os == "linux") | .architecture] | unique | sort) == ["amd64","arm64"]' <<< "$manifest"
+                break
+              fi
+              if [[ "$attempt" == 6 ]]; then
+                echo "Manifest for $kind did not become readable" >&2
+                exit 1
+              fi
+              sleep "$((2 ** attempt))"
+            done
           done
           # Promote only after both immutable manifests have been verified.
           for kind in api web; do
