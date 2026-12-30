@@ -26,7 +26,11 @@ export const MAX_DOCX_PACKAGE_BYTES = 200 * 1024 * 1024;
 
 export type DocxImportStage = 'preparing' | 'parsing' | 'finalizing';
 
+export type DocxImportRoute = 'regular' | 'large' | 'monograph';
+
 export interface DocxImportProgress {
+  route: DocxImportRoute;
+  documentXmlBytes: number;
   stage: DocxImportStage;
   largeDocumentMode: boolean;
   monographMode: boolean;
@@ -47,16 +51,25 @@ export async function parseDocxForStudio(
     throw new Error(`DOCX import is limited to ${Math.round(MAX_DOCX_PACKAGE_BYTES / 1024 / 1024)} MB per file.`);
   }
 
-  const largeDocumentMode = isLargeDocx(file);
   // Every DOCX analysis stage reads the same immutable package. Cache the
   // browser-provided ArrayBuffer once so preflights, parsers and semantic
   // attachers do not each allocate another complete copy of a large file.
   const packageBuffer = await file.arrayBuffer();
   const bufferedFile = createBufferedDocxFacade(file, packageBuffer);
-  const documentXmlBytes = largeDocumentMode ? inspectDocumentXmlUncompressedBytes(packageBuffer) : 0;
-  const monographMode = isMonographComplexity({ fileSize: file.size, documentXmlBytes });
+  // A highly compressible monograph can fit in a sub-MiB package. Read the
+  // central directory for every package without inflating the document.
+  const documentXmlBytes = inspectDocumentXmlUncompressedBytes(packageBuffer);
+  const route: DocxImportRoute = isMonographComplexity({ fileSize: file.size, documentXmlBytes })
+    ? 'monograph'
+    : isLargeDocx(file) ? 'large' : 'regular';
+  const selection = {
+    route,
+    documentXmlBytes,
+    largeDocumentMode: route !== 'regular',
+    monographMode: route === 'monograph',
+  };
 
-  options.onProgress?.({ stage: 'preparing', largeDocumentMode, monographMode });
+  options.onProgress?.({ stage: 'preparing', ...selection });
 
   // Word stores the visible results of TOC, caption-list and INDEX fields as
   // pagination-dependent cached paragraphs. Detect all of them before the body
@@ -67,25 +80,25 @@ export async function parseDocxForStudio(
   ]);
 
   await yieldToBrowser();
-  options.onProgress?.({ stage: 'parsing', largeDocumentMode, monographMode });
+  options.onProgress?.({ stage: 'parsing', ...selection });
 
-  const parsedPlan = monographMode
+  const parsedPlan = route === 'monograph'
     ? await parseDocxMonograph(bufferedFile, {
         onProgress: ({ processedParagraphs, totalParagraphs }) => options.onProgress?.({
-          stage: 'parsing', largeDocumentMode, monographMode, processedParagraphs, totalParagraphs,
+          stage: 'parsing', ...selection, processedParagraphs, totalParagraphs,
         }),
       })
-    : largeDocumentMode
+    : route === 'large'
       ? await parseDocxManuscript(createLargeDocxFacade(bufferedFile))
       : await parseDocxManuscriptWithInlineSemantics(bufferedFile);
   const plan: DocxManuscriptImportPlan = {
     ...parsedPlan,
-    ...(monographMode?{wordHyphenation:await readDocxHyphenation(bufferedFile)}:{}),
+    ...(selection.monographMode ? { wordHyphenation: await readDocxHyphenation(bufferedFile) } : {}),
     sections: materializeSectionHeadingBlocks(parsedPlan.sections),
   };
 
   const reviewBlockLocations = plan.sections.flatMap(section => section.blocks.map(block => ({ id: block.id, sectionId: section.id })));
-  options.onProgress?.({ stage: 'finalizing', largeDocumentMode, monographMode });
+  options.onProgress?.({ stage: 'finalizing', ...selection });
 
   // Generated rows were excluded at their Word field boundaries. Never
   // discard a real block by comparing its text with a cached result.
@@ -125,7 +138,7 @@ function inspectDocumentXmlUncompressedBytes(buffer: ArrayBuffer): number {
       const fileNameLength = view.getUint16(offset + 28, true);
       const extraLength = view.getUint16(offset + 30, true);
       const commentLength = view.getUint16(offset + 32, true);
-      const name = decoder.decode(bytes.slice(offset + 46, offset + 46 + fileNameLength));
+      const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + fileNameLength));
       if (name === 'word/document.xml') return uncompressedSize;
       offset += 46 + fileNameLength + extraLength + commentLength;
     }
