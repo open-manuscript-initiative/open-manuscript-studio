@@ -1,10 +1,9 @@
 import { captureDocumentScope } from '../services/documentScope';
 import { getCatalogSurface } from '../i18n/catalogSurface';
-import { Bot, Boxes, CircleHelp, CircleX, ExternalLink, FolderOpen, ListTree, MessageSquareText, Plug, UploadCloud } from 'lucide-react';
+import { Bot, Boxes, CircleHelp, ExternalLink, FolderOpen, ListTree, MessageSquareText, Plug, UploadCloud } from 'lucide-react';
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { closeCurrentDocument } from '../app/documentLifecycle';
 import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import { getLocalizedHelpCopy } from '../i18n/helpResolver';
@@ -85,7 +84,6 @@ export function StudioMenuWithHelp({
   const agentsLabel = getAgentsLabel(locale);
   const modulesLabel = getModuleShellCopy(locale).navigation;
   const listsLabel = getListsLabel(locale);
-  const closeDocumentCopy = getCloseDocumentCopy(locale);
   const platform = getStudioPlatform();
   const localFileLabels = getLocalFileLabels(locale, platform);
   const native = isNativeStudio();
@@ -96,7 +94,6 @@ export function StudioMenuWithHelp({
     ? initialRoute : undefined;
   const loadManuscript = useStudioStore((state) => state.loadManuscript);
   const browserFileInputRef = useRef<HTMLInputElement>(null);
-  const hasOpenDocument = useStudioStore(state => state.hasOpenDocument);
   const [browserOpenMessage, setBrowserOpenMessage] = useState('');
   const [helpOpen, setHelpOpen] = useState(directRoute === 'help');
   const [feedbackOpen, setFeedbackOpen] = useState(directRoute === 'feedback');
@@ -135,11 +132,6 @@ export function StudioMenuWithHelp({
   }, [navigationHost]);
 
   const closeExternalViews = () => { setHelpOpen(false); setFeedbackOpen(false); setIntegrationsOpen(false); setAgentsOpen(false); setListsOpen(false); setModulesOpen(false); };
-  const requestDocumentClose = () => {
-    if (!window.confirm(closeDocumentCopy.confirm)) return;
-    onClose();
-    void closeCurrentDocument();
-  };
 
   async function openBrowserDocument(file: File | undefined): Promise<void> {
     if (!file) return;
@@ -192,7 +184,7 @@ export function StudioMenuWithHelp({
       </>
     ) : null,
   };
-  const documentCloseAction = (
+  const documentOpenActions = (
     <>
       {!native ? (
         <>
@@ -216,9 +208,6 @@ export function StudioMenuWithHelp({
       ) : null}
       {ompAuthorContext ? <OmpRevisionAction key={JSON.stringify([manuscriptId, ompAuthorContext.id])}
         context={ompAuthorContext} locale={locale} manuscriptId={manuscriptId} userId={user?.id} /> : null}
-      {hasOpenDocument ? (
-        <button type="button" data-document-close="true" className="studio-menu-secondary-action studio-menu-danger-action" onClick={requestDocumentClose}><CircleX size={16} aria-hidden="true" /><span>{closeDocumentCopy.label}</span></button>
-      ) : null}
     </>
   );
 
@@ -236,7 +225,7 @@ export function StudioMenuWithHelp({
       modulesNavigation={modulesNavigation}
       activeSupplementaryTask={listsOpen ? 'lists' : agentsOpen ? 'agents' : integrationsOpen ? 'integrations' : modulesOpen ? 'modules' : undefined}
       utilityNavigation={utilityNavigation}
-      documentCloseAction={documentCloseAction}
+      documentOpenActions={documentOpenActions}
       externalContentActive={externalContentActive}
     />
     {contentHost && listsOpen ? createPortal(
@@ -354,16 +343,6 @@ function OmpRevisionAction({ context, locale, manuscriptId, userId }: {
     {message ? <span role="status" aria-live="polite">{message}</span> : null}
   </>;
 }
-
-function getCloseDocumentCopy(locale: string) {
-  const catalogCopy = getCatalogSurface(locale, 'interface', 'helpMenuCloseDocument');
-  if (catalogCopy) return catalogCopy;
-
-  if (locale === 'hu') return { label: 'Dokumentum bezárása', confirm: 'Bezárja az aktuális dokumentumot? A dokumentum kikerül a visszaállított munkamenetből. A külön fájlba vagy külső rendszerbe még el nem mentett tartalom elveszhet.' };
-  if (locale === 'de') return { label: 'Dokument schließen', confirm: 'Aktuelles Dokument schließen? Es wird aus der wiederhergestellten Sitzung entfernt. Inhalte, die noch nicht in einer separaten Datei oder einem externen System gespeichert wurden, können verloren gehen.' };
-  return { label: 'Close document', confirm: 'Close the current document? It will be removed from the restored session. Content not yet saved to a separate file or external system may be lost.' };
-}
-
 
 interface ModulePanelErrorBoundaryProps {
   locale: string;

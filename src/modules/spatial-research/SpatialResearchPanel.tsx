@@ -1,7 +1,8 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { useRef, useState } from 'react';
-import { downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, useLocalWorkspace } from '../disciplineWorkspace';
+import { downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, hasStringFields, useLocalWorkspace } from '../disciplineWorkspace';
 import '../disciplineWorkspaces.css';
 
 type Geometry = { type: 'Point' | 'LineString' | 'Polygon' | 'MultiPoint' | 'MultiLineString' | 'MultiPolygon'; coordinates: unknown };
@@ -11,9 +12,8 @@ const blank = (): Workspace => ({ title: '', crs: 'WGS 84 (EPSG:4326)', features
 const isWorkspace = (value: unknown): value is Workspace => Boolean(
   value && typeof value === 'object' && typeof (value as Workspace).title === 'string'
     && typeof (value as Workspace).crs === 'string' && Array.isArray((value as Workspace).features)
-    && (value as Workspace).features.every((feature) => feature && typeof feature === 'object'
-      && typeof (feature as Feature).id === 'string' && typeof (feature as Feature).name === 'string'
-      && isGeometry((feature as Feature).geometry)),
+    && (value as Workspace).features.every(feature =>
+      hasStringFields(feature, ['id', 'name', 'period', 'source', 'notes']) && isGeometry(feature.geometry)),
 );
 const makePoint = (): Feature => ({ id: newWorkspaceId(), name: '', geometry: { type: 'Point', coordinates: [0, 0] }, period: '', source: '', notes: '' });
 const text = getResearchModuleCopyByLocale('spatial-research-spatial-research-panel/text');
@@ -42,7 +42,7 @@ function isGeometry(value: unknown): value is Geometry {
 }
 export function SpatialResearchPanel({ locale = 'en', storageKey = 'spatial-research' }: { locale?: string; storageKey?: string }) {
   const t = text[normalizeModuleLocale(locale)];
-  const [workspace, setWorkspace] = useLocalWorkspace<Workspace>(storageKey, blank, isWorkspace);
+  const [workspace, setWorkspace, recovery] = useLocalWorkspace<Workspace>(storageKey, blank, isWorkspace);
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const update = (id: string, patch: Partial<Feature>) => setWorkspace(current => ({ ...current, features: current.features.map(feature => feature.id === id ? { ...feature, ...patch } : feature) }));
@@ -63,6 +63,7 @@ export function SpatialResearchPanel({ locale = 'en', storageKey = 'spatial-rese
     } catch { setError(t.error); }
   }
   const collection = { type: 'FeatureCollection', name: workspace.title, features: workspace.features.map(feature => ({ type: 'Feature', id: feature.id, geometry: feature.geometry, properties: { name: feature.name, period: feature.period, source: feature.source, notes: feature.notes } })) };
+  if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
   return <main className="discipline-workspace">
     <header className="discipline-workspace__header"><button type="button" onClick={() => downloadWorkspaceJson(safeWorkspaceFileName(workspace.title, 'spatial-research') + '.geojson', collection)}>{t.export}</button></header>
     <section className="discipline-workspace__section"><div className="discipline-workspace__grid"><label>{t.project}<input value={workspace.title} onChange={e => setWorkspace(current => ({ ...current, title: e.target.value }))}/></label><label>{t.crs}<input value={workspace.crs} readOnly/></label></div><p className="discipline-workspace__hint">{t.note}</p></section>

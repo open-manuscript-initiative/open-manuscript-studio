@@ -1,3 +1,4 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { useState } from 'react';
@@ -21,7 +22,7 @@ const copy = getResearchModuleCopyByLocale('research-reproducibility-research-re
 
 export function ResearchReproducibilityPanel({ locale = 'en', storageKey = 'research-reproducibility' }: { locale?: string; storageKey?: string }) {
   const t = copy[normalizeModuleLocale(locale)];
-  const [workspace, setWorkspace] = useLocalWorkspace<Workspace>(storageKey, blankWorkspace, isWorkspace);
+  const [workspace, setWorkspace, recovery] = useLocalWorkspace<Workspace>(storageKey, blankWorkspace, isWorkspace);
   const [busy, setBusy] = useState<string | null>(null);
   const updateOutput = (id: string, changes: Partial<Output>) => setWorkspace(current => ({ ...current, outputs: current.outputs.map(output => output.id === id ? { ...output, ...changes } : output) }));
   const hashFile = async (id: string, file?: File) => {
@@ -33,6 +34,7 @@ export function ResearchReproducibilityPanel({ locale = 'en', storageKey = 'rese
       updateOutput(id, { checksum, notes: [workspace.outputs.find(output => output.id === id)?.notes, `${file.name} (${file.size} bytes)`].filter(Boolean).join('\n') });
     } finally { setBusy(null); }
   };
+  if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
   return <main className="discipline-workspace">
     <header className="discipline-workspace__header"><button type="button" onClick={() => downloadWorkspaceJson(safeWorkspaceFileName(workspace.project, 'reproducibility') + '.json', workspace)}>{t.export}</button></header>
     <section className="discipline-workspace__section"><label>{t.project}<input value={workspace.project} onChange={e => setWorkspace(current => ({ ...current, project: e.target.value }))} /></label><p className="discipline-workspace__hint">{t.local}</p></section>

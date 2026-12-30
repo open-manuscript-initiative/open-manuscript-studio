@@ -1,7 +1,8 @@
+import { WorkspaceRecovery } from '../WorkspaceRecovery';
 import { getResearchModuleCopyByLocale } from '../moduleTranslationCatalog';
 import { normalizeModuleLocale } from '../moduleLocale';
 import { useState } from 'react';
-import { downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, safeExternalUrl, useLocalWorkspace } from '../disciplineWorkspace';
+import { downloadWorkspaceJson, newWorkspaceId, safeWorkspaceFileName, safeExternalUrl, hasStringFields, useLocalWorkspace } from '../disciplineWorkspace';
 import '../disciplineWorkspaces.css';
 
 interface Region {id:string;x:number;y:number;width:number;height:number;label:string;note:string}
@@ -9,9 +10,19 @@ interface HeritageRecord {id:string;title:string;identifier:string;kind:string;c
 interface Props {locale?:string;storageKey?:string}
 const words=getResearchModuleCopyByLocale('cultural-heritage-cultural-heritage-panel/words');
 const freshRecord=():HeritageRecord=>({id:newWorkspaceId(),title:'',identifier:'',kind:'',creator:'',date:'',place:'',institution:'',rights:'',sourceUrl:'',imageUrl:'',iiifUrl:'',description:'',relatedPeople:'',regions:[]});
+function isProject(value: unknown): value is { records: HeritageRecord[] } {
+  return !!value && typeof value === 'object' && 'records' in value
+    && Array.isArray(value.records) && value.records.every(record =>
+      hasStringFields(record, ['id', 'title', 'identifier', 'kind', 'creator', 'date', 'place', 'institution',
+        'rights', 'sourceUrl', 'imageUrl', 'iiifUrl', 'description', 'relatedPeople'])
+      && Array.isArray(record.regions) && record.regions.every(region =>
+        hasStringFields(region, ['id', 'label', 'note'])
+        && ['x', 'y', 'width', 'height'].every(field => Number.isFinite(region[field]))));
+}
+
 export function CulturalHeritagePanel({locale='en',storageKey='default'}:Props){
  const t=words[normalizeModuleLocale(locale)];
- const [project,setProject]=useLocalWorkspace(`omi:cultural-heritage:v1:${storageKey}`,()=>({records:[] as HeritageRecord[]}));
+ const [project,setProject, recovery]=useLocalWorkspace(`omi:cultural-heritage:v1:${storageKey}`,()=>({records:[] as HeritageRecord[]}), isProject);
  const [selectedId,setSelectedId]=useState('');
  const [region,setRegion]=useState({x:'0',y:'0',width:'10',height:'10',label:'',note:''});
  const [error,setError]=useState('');
@@ -27,6 +38,7 @@ export function CulturalHeritagePanel({locale='en',storageKey='default'}:Props){
   const item:Region={id:newWorkspaceId(),x,y,width,height,label:region.label,note:region.note};
   update(selected.id,{regions:[...selected.regions,item]});setRegion(v=>({...v,label:'',note:''}));setError('');
  };
+ if (recovery) return <WorkspaceRecovery key={storageKey} locale={locale} recovery={recovery} />;
  return <div className="discipline-workspace"><p className="discipline-intro">{t.intro}</p>
   <section className="discipline-card"><div className="discipline-heading"><h5>{t.records}</h5><div className="discipline-actions"><button type="button" onClick={addRecord}>＋ {t.add}</button><button type="button" onClick={()=>downloadWorkspaceJson(safeWorkspaceFileName('cultural-heritage','heritage')+'.json',project)}>{t.export}</button></div></div>
    {project.records.length===0?<p className="discipline-empty">{t.empty}</p>:<div className="discipline-list">{project.records.map(record=>{const sourceUrl=safeExternalUrl(record.sourceUrl);return <article className="discipline-card" key={record.id}>
