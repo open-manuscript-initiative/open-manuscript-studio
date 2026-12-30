@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 import { sanitizeReviewManuscript, authorVisibleReviewManuscript } from '../server/src/services/reviewManuscriptModel.ts';
 import { buildReviewDocx } from '../server/src/integrations/ojs/reviewDocument.ts';
+import { parseDocxSource } from '../server/src/integrations/ojs/docxSource.ts';
 import { readDocxReviewAnnotations } from '../server/src/integrations/ojs/docxReviewAnnotations.ts';
 import { createReviewSnapshotFromOjs } from '../server/src/integrations/ojs/reviewSnapshot.ts';
 import { createManuscriptFromOjsLaunch } from '../src/integrations/ojs/importOjsLaunch.ts';
@@ -104,4 +105,94 @@ test('paired snapshot restores public comment IDs and status through both OJS re
   assert.equal(reviewerCopy.authorIdentity, 'hidden');
   assert.equal(reviewerCopy.authors, undefined);
   assert.equal(reviewerCopy.annotations?.[0]?.id, 'public');
+});
+
+for (const importer of [createManuscriptFromOjsLaunch, importLocalized]) {
+  const mode = importer === importLocalized ? 'localized' : 'base';
+  const repeated = 'Same text and same text.';
+  const comment = { id: 'a', type: 'comment' as const, targetBlockId: 'p2', targetText: 'same', targetStart: 14,
+    visibility: 'editor_only' as const, status: 'resolved' as const, body: 'Second paragraph' };
+  const snapshot = sanitizeReviewManuscript({ title: 'Paper', blocks: ['p1', 'p2'].map(id => ({
+    id, type: 'paragraph', text: repeated,
+  })), annotations: [comment, { ...comment, id: 'b', body: 'Reply', status: 'open', replyToCommentId: 'a' }] });
+  const launch = { protocol: 'omi-integration/1', profile: 'omi-integration/1/ojs',
+    submission: { externalId: '42', title: { en: 'Paper' }, primaryLocale: 'en' } };
+  test(`${mode} keeps the second identical paragraph and its thread after title removal`, () => {
+    const manuscript = importer({ ...launch, sourceDocument: { kind: 'docx', reviewSnapshot: snapshot,
+      paragraphs: [{ text: 'Paper' }, { text: repeated }, { text: repeated }] } })!;
+    const blocks = manuscript.sections.flatMap(section => section.blocks).filter(block => block.content.includes(repeated));
+    assert.equal(blocks.length, 2);
+    const notes = manuscript.annotations;
+    assert.equal(notes.length, 2);
+    assert.ok(notes.every(note => note.targetBlockId === blocks[1]!.id));
+    assert.deepEqual(notes[0]!.targetRange, { from: 14, to: 18 });
+    assert.equal(notes[1]!.replyToCommentId, notes[0]!.id);
+  });
+  test(`${mode} holds stale, ambiguous or explicitly unresolved comments for manual assignment`, () => {
+    for (const [paragraphs, reviewSnapshot] of [
+      [['First.', 'Rewritten.'], snapshot],
+      [[repeated], snapshot],
+      [[repeated, repeated], { ...snapshot, annotations: snapshot.annotations!.map(note => ({ ...note, anchorStatus: 'unresolved' as const })) }],
+    ] as const) {
+      const manuscript = importer({ ...launch, sourceDocument: { kind: 'docx', reviewSnapshot,
+        paragraphs: paragraphs.map(text => ({ text })) } })!;
+      assert.equal(manuscript.annotations.length, 0);
+      const pending = manuscript.proofing?.pendingComments;
+      assert.equal(pending?.length, 2);
+      assert.equal(pending[0].status, 'resolved');
+      assert.equal(pending[1].replyToCommentId, pending[0].id);
+      assert.equal(pending[1].visibility, 'editor_only');
+      assert.equal(pending[1].body, 'Reply');
+    }
+  });
+  test(`${mode} does not guess when old Word metadata has duplicate text without a source position`, () => {
+    const manuscript = importer({ ...launch, sourceDocument: { kind: 'docx',
+      paragraphs: [{ text: repeated }, { text: repeated }],
+      reviewAnnotations: [{ id: 'w', body: 'Word', paragraphText: repeated, targetText: 'same', status: 'open' }] } })!;
+    assert.equal(manuscript.annotations.length, 0);
+    assert.equal(manuscript.proofing?.pendingComments?.[0]?.visibility, 'editor_only');
+  });
+}
+
+test('Word comment position survives an empty paragraph, a table and identical surrounding paragraphs', async () => {
+  const snapshot = sanitizeReviewManuscript({ title: 'Paper', blocks: [
+    { type: 'paragraph', text: 'Repeated.', id: 'one' },
+    { type: 'table', headerRows: 0, cells: [['Repeated.']], id: 'table' },
+    { type: 'paragraph', text: '', id: 'empty' },
+    { type: 'paragraph', text: 'Repeated.', id: 'two' },
+  ], annotations: [{ ...input.annotations[0], targetBlockId: 'two', targetText: 'Repeated' }] });
+  const docx = await buildReviewDocx(snapshot, false, 'Reviewer');
+  const source = parseDocxSource(docx, '1', 'test.docx', '');
+  const notes = source.reviewAnnotations!;
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]!.paragraphIndex, source.paragraphs.length - 1);
+  const review = createReviewSnapshotFromOjs({ submission: {}, contributors: [], files: [], sourceDocument: source });
+  assert.equal(review.annotations![0]!.targetBlockId, review.blocks.at(-1)!.id);
+  for (const importer of [createManuscriptFromOjsLaunch, importLocalized]) {
+    const manuscript = importer({ protocol: 'omi-integration/1', profile: 'omi-integration/1/ojs',
+      submission: { externalId: '123', title: { en: 'Paper' } }, sourceDocument: source })!;
+    const blocks = manuscript.sections.flatMap(section => section.blocks);
+    assert.equal(manuscript.annotations[0]!.targetBlockId, blocks.at(-1)!.id);
+    assert.equal(manuscript.annotations[0]!.visibility, 'editor_only');
+  }
+  delete notes[0]!.paragraphIndex;
+  const ambiguous = createReviewSnapshotFromOjs({ submission: {}, contributors: [], files: [], sourceDocument: source });
+  assert.equal(ambiguous.annotations![0]!.anchorStatus, 'unresolved');
+  assert.ok(!ambiguous.blocks.some(block => block.id === ambiguous.annotations![0]!.targetBlockId));
+});
+
+test('list conversion follows the new block ID and drops paragraph-relative offsets', () => {
+  const reviewSnapshot = sanitizeReviewManuscript({
+    title: 'Paper', blocks: ['First item', 'Second item'].map((text, i) => ({ id: 'p' + i, type: 'paragraph', text })),
+    annotations: [{ ...input.annotations[0], targetBlockId: 'p1', targetText: 'Second', targetStart: 0 }],
+  });
+  const paragraphs = [{ text: 'First item' }, { text: 'Second item' }];
+  const sourceDocument = { kind: 'docx' as const, paragraphs, reviewSnapshot,
+    structuredBlocks: paragraphs.map(item => ({ ...item, kind: 'paragraph', ordered: true, listLevel: 0 })) };
+  const manuscript = importLocalized({ protocol: 'omi-integration/1', profile: 'omi-integration/1/ojs',
+    submission: { externalId: '55', title: { en: 'Paper' } }, sourceDocument })!;
+  const list = manuscript.sections.flatMap(section => section.blocks).find(block => block.content.includes('orderedList'));
+  assert.ok(list);
+  assert.equal(manuscript.annotations[0]!.targetBlockId, list.id);
+  assert.equal(manuscript.annotations[0]!.targetRange, undefined);
 });

@@ -10,6 +10,7 @@ import type { OmiAsset } from '../types/assets';
 import type {
   OmiBlock,
   OmiManuscriptState,
+  PendingProofingComment,
   OmiSection,
 } from '../types/omi';
 
@@ -36,6 +37,7 @@ interface ImportPayload {
   agents: OmiManuscriptState['agents'];
   contributions: OmiManuscriptState['contributions'];
   annotations: OmiManuscriptState['annotations'];
+  pendingComments: PendingProofingComment[];
   bibliographicRecords: NonNullable<OmiManuscriptState['bibliographicRecords']>;
   citations: OmiManuscriptState['citations'];
   citationClusters: NonNullable<OmiManuscriptState['citationClusters']>;
@@ -62,7 +64,7 @@ export function mergeOmiDocumentAsStudy(
   const { additions, ...result } = prepareStudyImport(source, options, collectReservedIds(volume));
   const collections = copyImportPayload(volume);
   appendImportPayload(collections, additions);
-  return { state: { ...volume, ...collections }, ...result };
+  return { state: assembleImport(volume, collections), ...result };
 }
 
 /** Private, one-shot assembly for an ordered sequence of studies. The
@@ -96,7 +98,7 @@ export function createOmiStudyImportBatch(volume: OmiManuscriptState) {
     finish(): OmiManuscriptState {
       if (finished) throw new Error('Study import batch is already finished.');
       finished = true;
-      return collections ? { ...volume, ...collections } : volume;
+      return collections ? assembleImport(volume, collections) : volume;
     },
   };
 }
@@ -201,12 +203,25 @@ function prepareStudyImport(
   };
 }
 
+// Keep unresolved threads in the same ID remapping pass as their replies.
+// Only the destination owns the volume's change-tracking settings.
+function assembleImport(volume: OmiManuscriptState, collections: ImportPayload): OmiManuscriptState {
+  const { pendingComments, ...content } = collections;
+  return {
+    ...volume, ...content,
+    ...(pendingComments.length ? {
+      proofing: { ...(volume.proofing ?? { trackChanges: false, changes: [] }), pendingComments },
+    } : {}),
+  };
+}
+
 function importPayload(source: OmiManuscriptState): ImportPayload {
   return {
     sections: source.sections,
     agents: source.agents,
     contributions: source.contributions,
     annotations: source.annotations,
+    pendingComments: source.proofing?.pendingComments ?? [],
     bibliographicRecords: source.bibliographicRecords ?? [],
     citations: source.citations ?? [],
     citationClusters: source.citationClusters ?? [],
@@ -228,6 +243,7 @@ function copyImportPayload(state: OmiManuscriptState): ImportPayload {
     agents: [...payload.agents],
     contributions: [...payload.contributions],
     annotations: [...payload.annotations],
+    pendingComments: [...payload.pendingComments],
     bibliographicRecords: [...payload.bibliographicRecords],
     citations: [...payload.citations],
     citationClusters: [...payload.citationClusters],
@@ -251,6 +267,7 @@ function appendImportPayload(target: ImportPayload, additions: ImportPayload): v
   append(target.agents, additions.agents);
   append(target.contributions, additions.contributions);
   append(target.annotations, additions.annotations);
+  append(target.pendingComments, additions.pendingComments);
   append(target.bibliographicRecords, additions.bibliographicRecords);
   append(target.citations, additions.citations);
   append(target.citationClusters, additions.citationClusters);

@@ -1,6 +1,8 @@
+import { DOMParser } from '@xmldom/xmldom';
+import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import {
   assetPath,
-  collectReferencedAssetIds,
+  collectReferencedAssetIdsInSections,
   externalizeImageBlock,
   sha256Hex,
 } from '../model/assets';
@@ -9,7 +11,7 @@ import {
   type OmiPublicationProfile,
 } from '../model/publicationProfile';
 import type { OmiAsset } from '../types/assets';
-import type { OmiBlock, OmiManuscript } from '../types/omi';
+import type { OmiManuscript } from '../types/omi';
 import { getAssetPayload } from './assetRepository';
 import {
   jatsFileName,
@@ -30,12 +32,6 @@ export interface JatsPackageExportResult {
   validForExport: boolean;
 }
 
-interface PreparedImages {
-  blocks: OmiBlock[];
-  assets: OmiAsset[];
-  payloads: Map<string, Uint8Array>;
-}
-
 /**
  * Creates a JATS XML-and-media ZIP. Inline image data URIs are externalized
  * into package assets without changing the manuscript working state.
@@ -44,28 +40,31 @@ export async function buildJatsPackage(
   manuscript: OmiManuscript,
   profile: OmiPublicationProfile = resolvePublicationProfile(manuscript),
 ): Promise<JatsPackageExportResult> {
-  const prepared = await prepareImages(
-    manuscript.sections.flatMap((section) => section.blocks),
-  );
-  const nextBlocksById = new Map(prepared.blocks.map((block) => [block.id, block]));
-  const sections = manuscript.sections.map((section) => ({
-    ...section,
-    blocks: section.blocks.map((block) => nextBlocksById.get(block.id) ?? block),
-  }));
-  const packagedManuscript: OmiManuscript = {
-    ...manuscript,
-    sections,
-    assets: [...(manuscript.assets ?? []), ...prepared.assets],
-  };
-  const render = renderJatsArticle(packagedManuscript, profile);
+  const sections = structuredClone(manuscript.sections);
+  const assets = [...(manuscript.assets ?? [])];
+  const payloads = new Map<string, Uint8Array>();
+  for (const item of walkManuscriptStructure(sections)) {
+    if (item.kind !== 'block' || item.block.visual?.kind !== 'image') continue;
+    const externalized = await externalizeImageBlock(item.block);
+    if (!externalized) continue;
+    item.block.visual = externalized.block.visual;
+    assets.push(externalized.asset);
+    payloads.set(externalized.asset.id, externalized.bytes);
+  }
+
+  const render = renderJatsArticle({ ...manuscript, sections, assets }, profile);
   const diagnostics = [...render.diagnostics];
-  const assetsById = new Map(
-    (packagedManuscript.assets ?? []).map((asset) => [asset.id, asset]),
-  );
-  const entries: Array<{ name: string; bytes: Uint8Array }> = [];
-  const assetIds = collectReferencedAssetIds(
-    packagedManuscript.sections.flatMap((section) => section.blocks),
-  );
+  const assetIds = collectReferencedAssetIdsInSections(sections);
+  const assetsById = new Map<string, OmiAsset>();
+  for (const asset of assets) {
+    if (!assetIds.has(asset.id)) continue;
+    if (assetsById.has(asset.id)) {
+      diagnostics.push({ code: 'jats-package-duplicate-asset', severity: 'error',
+        message: `Multiple assets have the same JATS image ID: ${asset.id}.`, targetId: asset.id });
+    }
+    assetsById.set(asset.id, asset);
+  }
+  const entries = new Map<string, Uint8Array>();
 
   for (const assetId of assetIds) {
     const asset = assetsById.get(assetId);
@@ -79,9 +78,9 @@ export async function buildJatsPackage(
       continue;
     }
 
-    const bytes = prepared.payloads.get(assetId)
+    const bytes = payloads.get(assetId)
       ?? await getAssetPayload(manuscript.id, assetId);
-    if (!bytes) {
+    if (!bytes?.length) {
       diagnostics.push({
         code: 'jats-package-asset-payload-missing',
         severity: 'error',
@@ -106,15 +105,31 @@ export async function buildJatsPackage(
     }
 
     if (asset.mediaType === 'image/svg+xml') inspectSvgImage(bytes);
-    entries.push({ name: assetPath(asset), bytes });
+    const name = assetPath(asset);
+    if (entries.has(name) || !/^media\/(?:images|assets|datasets)\/[^/\\?#%]+$/.test(name)) {
+      diagnostics.push({ code: 'jats-package-invalid-path', severity: 'error',
+        message: `Duplicate or invalid JATS media path: ${name}.`, targetId: assetId });
+      continue;
+    }
+    entries.set(name, bytes);
   }
 
+  // Check the actual output, including references that have no assetId.
+  // Never return a partial archive or a downloadable XML fallback on failure.
+  diagnostics.push(...checkMediaReferences(render.xml, entries));
   const xmlFileName = jatsFileName(manuscript);
-  const packageEntries = entries.length > 0;
+  if (diagnostics.some(item => item.severity === 'error')) {
+    return {
+      xml: render.xml, render: { ...render, diagnostics, validForExport: false },
+      blob: new Blob(), fileName: xmlFileName, mediaType: 'application/xml',
+      diagnostics, validForExport: false,
+    };
+  }
+  const packageEntries = entries.size > 0;
   const zipBytes = packageEntries
     ? createStoreZip([
         { name: xmlFileName, bytes: new TextEncoder().encode(render.xml) },
-        ...entries,
+        ...Array.from(entries, ([name, bytes]) => ({ name, bytes })),
       ])
     : undefined;
   const artifact = zipBytes
@@ -134,33 +149,33 @@ export async function buildJatsPackage(
       : xmlFileName,
     mediaType: packageEntries ? 'application/zip' : 'application/xml',
     diagnostics,
-    validForExport: !diagnostics.some((item) => item.severity === 'error'),
+    validForExport: true,
   };
 }
 
-async function prepareImages(blocks: readonly OmiBlock[]): Promise<PreparedImages> {
-  const assets: OmiAsset[] = [];
-  const payloads = new Map<string, Uint8Array>();
-  const output: OmiBlock[] = [];
-
-  for (const block of blocks) {
-    const externalized = await externalizeImageBlock(block);
-    const current = externalized?.block ?? block;
-    if (externalized) {
-      assets.push(externalized.asset);
-      payloads.set(externalized.asset.id, externalized.bytes);
+function checkMediaReferences(xml: string, entries: ReadonlyMap<string, Uint8Array>): JatsDiagnostic[] {
+  const diagnostics: JatsDiagnostic[] = [];
+  const unused = new Set(entries.keys());
+  try {
+    const document = new DOMParser({ onError: () => { throw new Error('Invalid XML'); } })
+      .parseFromString(xml, 'application/xml');
+    for (const tag of ['graphic', 'inline-graphic', 'media', 'supplementary-material', 'inline-supplementary-material']) {
+      for (const node of Array.from(document.getElementsByTagName(tag))) {
+        const path = node.getAttributeNS('http://www.w3.org/1999/xlink', 'href') ?? '';
+        if (/^https?:\/\//i.test(path) || (tag === 'media' && /^data:/i.test(path))) continue;
+        if (!entries.has(path)) {
+          diagnostics.push({ code: 'jats-package-media-missing', severity: 'error',
+            message: `JATS media reference has no verified file in the package: ${path.slice(0, 200) || '(empty)'}.` });
+        }
+        unused.delete(path);
+      }
     }
-    const children = current.children?.length
-      ? await prepareImages(current.children)
-      : undefined;
-    if (children) {
-      assets.push(...children.assets);
-      for (const [id, bytes] of children.payloads) payloads.set(id, bytes);
-    }
-    output.push(children
-      ? { ...current, children: children.blocks }
-      : current);
+  } catch {
+    return [{ code: 'jats-package-invalid-xml', severity: 'error', message: 'Cannot verify media references in malformed JATS XML.' }];
   }
-
-  return { blocks: output, assets, payloads };
+  for (const path of unused) {
+    diagnostics.push({ code: 'jats-package-media-unused', severity: 'error',
+      message: `JATS package contains an unreferenced media file: ${path}.` });
+  }
+  return diagnostics;
 }

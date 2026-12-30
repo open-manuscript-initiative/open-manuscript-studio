@@ -1,3 +1,4 @@
+import { commentAssignmentCopy } from '../i18n/commentAssignment';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { AssignmentTranslationEditor } from './AssignmentTranslationEditor';
@@ -560,6 +561,16 @@ function RevisionEditor({
     setActiveChangedIndex(0);
   }
 
+  function attachToSelection(commentId: string): void {
+    if (disabled || !selection?.text.trim()) return;
+    const block = revision.blocks[selection.blockIndex];
+    if (!block || !isReviewTextBlock(block) || block.text.slice(selection.from, selection.from + selection.text.length) !== selection.text) return;
+    onChange({ ...revision, annotations: revision.annotations?.map(note => note.id !== commentId ? note : {
+      ...note, targetBlockId: block.id ?? `review-block-${selection.blockIndex}`,
+      targetText: selection.text, targetStart: selection.from, anchorStatus: 'resolved',
+    }) });
+  }
+
   async function submitSelectionComment(): Promise<void> {
     if (!selection?.text.trim() || !comment.trim()) return;
     const block = revision.blocks[selection.blockIndex];
@@ -607,8 +618,12 @@ function RevisionEditor({
         </div>
       </div>
 
-      {(revision.annotations ?? []).filter(note => !revision.blocks.some(block => block.id === note.targetBlockId)).map(note => <aside key={note.id} className="review-mode__feedback">
+      {(revision.annotations ?? []).filter(note => note.anchorStatus === 'unresolved' || !revision.blocks.some(block => block.id === note.targetBlockId)).map(note => <aside key={note.id} className="review-mode__feedback">
         <strong>{workflowCopy(locale).unresolvedAnchor}</strong><blockquote>{note.targetText}</blockquote><p>{note.body}</p>
+        <small>{note.visibility === 'editor_only' ? copy.confidential : copy.visibleToAuthor}</small>
+        <button type="button" disabled={disabled || !selection?.text.trim()} onClick={() => attachToSelection(note.id)}>
+          {commentAssignmentCopy(locale).attach}
+        </button>
       </aside>)}
       {revision.blocks.map((block, index) => {
         const originalBlock = original.blocks[index];
@@ -625,11 +640,10 @@ function RevisionEditor({
               <span>{blockLabel(block, copy)}</span>
               {changed ? <strong>{copy.revised}</strong> : null}
             </div>
-            {(revision.annotations ?? []).filter(item => item.targetBlockId === (block.id ?? `review-block-${index}`)).map(item => <aside key={item.id} className="review-mode__feedback">
+            {(revision.annotations ?? []).filter(item => item.anchorStatus !== 'unresolved' && item.targetBlockId === (block.id ?? `review-block-${index}`)).map(item => <aside key={item.id} className="review-mode__feedback">
               <strong>{item.visibility === 'editor_only' ? copy.confidential : copy.visibleToAuthor}</strong>
               {item.authorName && revision.authorIdentity === 'visible' ? <span> — {item.authorName}</span> : null}
               <blockquote>{item.targetText}</blockquote><p>{item.body}</p>
-              {item.anchorStatus === 'unresolved' ? <p role="status">{workflowCopy(locale).unresolvedAnchor}</p> : null}
               <select disabled={disabled} value={item.visibility} onChange={event => onChange({ ...revision, annotations: (revision.annotations ?? []).map(note => note.id === item.id ? { ...note, visibility: event.target.value as 'editor_only' | 'author_and_editor' } : note) })} aria-label={proofingCopy.visibility}>
                 <option value="author_and_editor">{proofingCopy.authorAndEditor}</option><option value="editor_only">{proofingCopy.editorOnly}</option>
               </select>

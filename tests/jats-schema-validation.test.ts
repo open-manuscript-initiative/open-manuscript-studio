@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createRequire } from 'node:module';
+import { assetPath, createAssetMetadata } from '../src/model/assets.ts';
+import { putAssetPayload } from '../src/services/assetRepository.ts';
+import { evaluateJatsPublicationRelease } from '../src/services/jatsReleaseGate.ts';
 import { createHash } from 'node:crypto';
 import { executeWorkstationJatsValidation } from '../server/src/services/workstationPublicationValidation.ts';
 
@@ -303,4 +307,87 @@ test('local JATS validator uses the actual pinned DTD and binds exact XML bytes'
   assert.equal(invalid.diagnostics[0]?.code, 'unsafe-xml');
   assert.equal(invalid.xmlSha256, createHash('sha256').update(invalidXml).digest('hex'));
   await assert.rejects(executeWorkstationJatsValidation(Buffer.from([0xff])));
+});
+
+const testPng = Uint8Array.from(Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64',
+));
+const image = { kind: 'image' as const, mediaType: 'image/png', fileName: 'figure.png', alt: 'Sample', caption: 'Example' };
+
+for (const depth of [0, 1, 2]) test(`JATS packages verified media at section depth ${depth}, including nested inline blocks`, async () => {
+  const manuscript = createVersionedTestManuscript();
+  const asset = await createAssetMetadata(testPng, { id: 'fig-one', ...image, role: 'figure' });
+  manuscript.assets = [asset];
+  await putAssetPayload(manuscript.id, asset.id, testPng);
+  let section = manuscript.sections[0]!;
+  for (let i = 0; i < depth; i++) {
+    section.children = [{ id: 'nested-' + i, title: 'Nested', blocks: [] }];
+    section = section.children[0]!;
+  }
+  const figure = { type: 'image', content: '', visual: { ...image, assetId: asset.id, src: '' } };
+  const src = 'data:image/png;base64,' + Buffer.from(testPng).toString('base64');
+  section.blocks.push({ ...figure, id: 'fig-a' }, { ...figure, id: 'fig-b', children: [
+    { ...figure, id: 'fig-c', visual: { ...image, src } },
+  ] });
+  const original = structuredClone(manuscript);
+  const pkg = await buildJatsPackage(manuscript);
+  assert.deepEqual(manuscript, original);
+  assert.equal(pkg.validForExport, true, JSON.stringify(pkg.diagnostics));
+  assert.equal(pkg.mediaType, 'application/zip');
+  assert.doesNotMatch(pkg.xml, /data:image/);
+  const refs = [...pkg.xml.matchAll(/<graphic xlink:href="([^"]+)"/g)].map(match => match[1]);
+  assert.equal(refs.length, 3);
+  assert.deepEqual(refs.slice(0, 2), [assetPath(asset), assetPath(asset)]);
+  assert.notEqual(refs[2], refs[0]);
+  const zip = await createRequire(new URL('../server/package.json', import.meta.url))('jszip')
+    .loadAsync(await pkg.blob.arrayBuffer(), { checkCRC32: true });
+  assert.equal(Object.keys(zip.files).length, 3);
+  for (const path of new Set(refs)) assert.deepEqual(await zip.file(path).async('uint8array'), testPng);
+  assert.equal(await zip.file(/\.jats\.xml$/)[0].async('string'), pkg.xml);
+  const dtd = await validateJats14ArticleAuthoring(pkg.xml);
+  assert.equal(evaluateJatsPublicationRelease(pkg.render, dtd, validateJats4rProfile(pkg.xml)).releasable, true);
+});
+
+test('missing, corrupt or ambiguous local media block JATS release even with valid XML', async () => {
+  for (const fault of ['missing', 'corrupt', 'duplicate', 'local-path', 'empty']) {
+    const manuscript = createVersionedTestManuscript();
+    const asset = await createAssetMetadata(testPng, { id: 'figure-' + fault, ...image, role: 'figure' });
+    manuscript.assets = fault === 'duplicate' ? [asset, { ...asset }] : [asset];
+    if (fault !== 'missing') await putAssetPayload(manuscript.id, asset.id, fault === 'corrupt' ? testPng.slice().reverse() : testPng);
+    const visual = fault === 'local-path' || fault === 'empty'
+      ? { ...image, src: fault === 'empty' ? '' : 'media/images/absent.png' }
+      : { ...image, src: '', assetId: asset.id };
+    manuscript.sections[0]!.children = [{ id: 'sub', title: 'Sub', blocks: [{ id: 'pic', type: 'image', content: '', visual }] }];
+    const pkg = await buildJatsPackage(manuscript);
+    assert.equal(pkg.validForExport, false, fault);
+    assert.equal(pkg.blob.size, 0, fault);
+    const dtd = await validateJats14ArticleAuthoring(pkg.xml);
+    assert.equal(evaluateJatsPublicationRelease(pkg.render, dtd, validateJats4rProfile(pkg.xml)).releasable, false, fault);
+  }
+});
+
+test('two distinct JATS assets cannot overwrite the same archive path', async () => {
+  const manuscript = createVersionedTestManuscript();
+  manuscript.assets = [];
+  for (const [id, fileName] of [['fig-1', 'figure.png'], ['fig', '1-figure.png']]) {
+    const asset = await createAssetMetadata(testPng, { id, fileName, mediaType: 'image/png', role: 'figure' });
+    manuscript.assets.push(asset);
+    await putAssetPayload(manuscript.id, asset.id, testPng);
+    manuscript.sections[0]!.blocks.push({ id: 'block-' + id, type: 'image', content: '',
+      visual: { ...image, fileName, assetId: asset.id, src: '' } });
+  }
+  assert.equal(assetPath(manuscript.assets[0]!), assetPath(manuscript.assets[1]!));
+  const pkg = await buildJatsPackage(manuscript);
+  assert.equal(pkg.validForExport, false);
+  assert.ok(pkg.diagnostics.some(item => item.code === 'jats-package-invalid-path'));
+});
+
+test('remote JATS images remain external and do not require a ZIP', async () => {
+  const manuscript = createVersionedTestManuscript();
+  manuscript.sections[0]!.blocks.push({ id: 'remote', type: 'image', content: '',
+    visual: { ...image, src: 'https://example.org/diagram.png' } });
+  const pkg = await buildJatsPackage(manuscript);
+  assert.equal(pkg.validForExport, true);
+  assert.equal(pkg.mediaType, 'application/xml');
+  assert.match(pkg.xml, /https:\/\/example\.org\/diagram\.png/);
 });

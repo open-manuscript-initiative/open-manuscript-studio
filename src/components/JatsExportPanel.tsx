@@ -124,8 +124,8 @@ export function JatsExportPanel() {
       committedProfile,
     );
     if (!packageResult.validForExport) {
-      setSchemaError({
-        xml: packageResult.xml,
+      setDownloadError({
+        manuscriptId: committedManuscript.id,
         message: packageResult.diagnostics
           .filter((diagnostic) => diagnostic.severity === 'error')
           .map((diagnostic) => diagnostic.message)
