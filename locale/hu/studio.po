@@ -21048,12 +21048,12 @@ msgstr "Írj természetesen! Egyszer szerkeszd meg! Közzéteheted bárhol!"
 #. OMI translation key: /interface/uiLabels/cloudStorageSettings.restore-assets-from-an-omi-package-e054f73
 msgctxt "/interface/uiLabels/cloudStorageSettings.restore-assets-from-an-omi-package-e054f73"
 msgid "Restore assets from an OMI package"
-msgstr "Eszközök visszaállítása OMI-csomagból"
+msgstr "Mellékletek helyreállítása OMI-csomagból"
 
 #. OMI translation key: /interface/uiLabels/cloudStorageSettings.inspect-manuscript-media-a4b313a
 msgctxt "/interface/uiLabels/cloudStorageSettings.inspect-manuscript-media-a4b313a"
 msgid "Inspect manuscript media"
-msgstr "Vizsgálja meg a kéziratos médiát"
+msgstr "Képek és mellékletek ellenőrzése"
 
 #. OMI translation key: /interface/uiLabels/cloudStorageSettings.inspect-referenced-images-before-saving--9439c66
 msgctxt "/interface/uiLabels/cloudStorageSettings.inspect-referenced-images-before-saving--9439c66"
@@ -21063,7 +21063,7 @@ msgstr "Mentés előtt ellenőrizze a hivatkozott képeket. A hiányzó bájtok 
 #. OMI translation key: /interface/uiLabels/cloudStorageSettings.manuscript-media-integrity-and-recovery-63c5eb2
 msgctxt "/interface/uiLabels/cloudStorageSettings.manuscript-media-integrity-and-recovery-63c5eb2"
 msgid "Manuscript media integrity and recovery"
-msgstr "Kézikönyv média integritása és helyreállítása"
+msgstr "Képek és mellékletek helyreállítása"
 
 #. OMI translation key: /interface/uiLabels/continuousManuscriptEditor.cancel-77dfd21
 msgctxt "/interface/uiLabels/continuousManuscriptEditor.cancel-77dfd21"

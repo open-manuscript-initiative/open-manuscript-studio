@@ -1,3 +1,5 @@
+import { assetRecoveryCopy } from '../i18n/assetRecovery';
+import { captureDocumentScope } from '../services/documentScope';
 import { tCatalog } from '../i18n/translate';
 import {
   Cloud,
@@ -54,7 +56,7 @@ import {
   OMI_CONTAINER_VERSION,
 } from '../services/omiContainer';
 import { restoreOmiContainerBytes } from '../services/restoreOmiContainer';
-import { inspectMissingManuscriptAssets, restoreMissingAssetsFromVerifiedPackage, type MissingManuscriptAsset } from '../services/assetRecovery';
+import { inspectManuscriptAssets, restoreMissingAssetsFromVerifiedPackage } from '../services/assetRecovery';
 import { getCurrentUser, useAuthStore } from '../store/authStore';
 
 function formatBytes(value: string): string {
@@ -121,7 +123,9 @@ export function CloudStorageSettings({ view = 'connections', onOpened }: {
   const [rootPath, setRootPath] = useState('OMI');
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState('');
-  const [missingAssets, setMissingAssets] = useState<MissingManuscriptAsset[]>([]);
+  const assetCopy = assetRecoveryCopy(locale);
+  const [assetReport, setAssetReport] = useState<Awaited<ReturnType<typeof inspectManuscriptAssets>>>();
+  useEffect(() => { setAssetReport(undefined); }, [manuscript.id]);
 
   useEffect(() => {
     setDeviceMode(getDeviceStorageMode(userId));
@@ -326,26 +330,26 @@ export function CloudStorageSettings({ view = 'connections', onOpened }: {
     }
   }
 
-  async function inspectAssets(): Promise<void> {
-    setBusy('inspect-assets');
+  async function inspectAssets(file?: File): Promise<void> {
+    const current = useStudioStore.getState().manuscript;
+    const checkAccount = captureDocumentScope();
+    setBusy(file ? 'recover-assets' : 'inspect-assets');
+    setMessage('');
+    setAssetReport(undefined);
     try {
-      const missing = await inspectMissingManuscriptAssets(useStudioStore.getState().manuscript);
-      setMissingAssets(missing);
-      setMessage(missing.length ? `${missing.length} referenced media asset(s) need recovery.` : 'All referenced media assets are available and verified.');
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function recoverAssets(file: File): Promise<void> {
-    setBusy('recover-assets');
-    try {
-      const current = useStudioStore.getState().manuscript;
-      const count = await restoreMissingAssetsFromVerifiedPackage(current, new Uint8Array(await file.arrayBuffer()));
-      setMissingAssets(await inspectMissingManuscriptAssets(current));
-      setMessage(`Restored ${count} verified media asset(s). The manuscript and its revisions were not modified.`);
+      let count: number | undefined;
+      if (file) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        checkAccount();
+        if (useStudioStore.getState().manuscript !== current) return;
+        count = await restoreMissingAssetsFromVerifiedPackage(current, bytes);
+      }
+      checkAccount();
+      const report = await inspectManuscriptAssets(current);
+      if (useStudioStore.getState().manuscript !== current) return;
+      setAssetReport(report);
+      if (count !== undefined) setMessage(assetCopy.restored(count));
+      else if (!report.missing.length && !report.memoryOnly.length) setMessage(assetCopy.verified);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -360,10 +364,11 @@ export function CloudStorageSettings({ view = 'connections', onOpened }: {
     try {
       checkpoint('manual');
       const current = useStudioStore.getState().manuscript;
-      const unavailable = await inspectMissingManuscriptAssets(current);
-      if (unavailable.length > 0) {
-        setMissingAssets(unavailable);
-        throw new Error(`Cloud save blocked: ${unavailable.length} referenced media asset(s) are missing or corrupt. Restore the indicated assets before saving.`);
+      const report = await inspectManuscriptAssets(current);
+      setAssetReport(report);
+      if (report.missing.length > 0) {
+        setMessage('');
+        return;
       }
       const packaged = await buildOmiContainer(current);
       if (!packaged.validForExport) {
@@ -429,21 +434,32 @@ export function CloudStorageSettings({ view = 'connections', onOpened }: {
 
   return (
     <section className="studio-settings-card" aria-labelledby="studio-cloud-storage-title">
-            <div className="studio-settings-hint" data-manuscript-asset-recovery="true">
+      <div className="studio-settings-hint" data-manuscript-asset-recovery="true">
         <strong>{tCatalog("/interface/uiLabels/cloudStorageSettings.manuscript-media-integrity-and-recovery-63c5eb2")}</strong>
-        <p>{tCatalog("/interface/uiLabels/cloudStorageSettings.inspect-referenced-images-before-saving--9439c66")}</p>
+        <p>{assetCopy.hint}</p>
         <button type="button" className="studio-menu-secondary-action" disabled={busy !== null} onClick={() => void inspectAssets()}>{tCatalog("/interface/uiLabels/cloudStorageSettings.inspect-manuscript-media-a4b313a")}</button>
-        {missingAssets.length > 0 ? (
-          <ul>{missingAssets.map((asset) => <li key={asset.id}>{asset.fileName} — {asset.reason} ({asset.id})</li>)}</ul>
-        ) : null}
+        {assetReport && assetReport.missing.length > 0 && (
+          <div role="alert">
+            <p>{assetCopy.blocked}</p>
+            <ul>{assetReport.missing.map(asset =>
+              <li key={asset.id}>{asset.fileName} — {assetCopy[asset.reason]} ({asset.id})</li>
+            )}</ul>
+          </div>
+        )}
+        {assetReport && assetReport.memoryOnly.length > 0 && (
+          <div role="alert">
+            <p>{assetCopy.temporary}</p>
+            <ul>{assetReport.memoryOnly.map(asset => <li key={asset.id}>{asset.fileName}</li>)}</ul>
+          </div>
+        )}
         <label>{tCatalog("/interface/uiLabels/cloudStorageSettings.restore-assets-from-an-omi-package-e054f73")}<input type="file" accept=".omi,.zip,application/zip" disabled={busy !== null} onChange={(event) => {
             const file = event.currentTarget.files?.[0];
-            if (file) void recoverAssets(file);
+            if (file) void inspectAssets(file);
             event.currentTarget.value = '';
           }} />
         </label>
       </div>
-<div className="studio-settings-card-header">
+      <div className="studio-settings-card-header">
         <div>
           <h4 id="studio-cloud-storage-title"><Cloud size={18} aria-hidden="true" /> {view === 'documents' ? copy.backupTitle : copy.title}</h4>
           <p>{view === 'documents' ? copy.backupDescription : copy.description}</p>

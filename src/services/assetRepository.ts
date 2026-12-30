@@ -1,7 +1,14 @@
 let databaseName: string | null = 'open-manuscript-studio-assets';
 const DATABASE_VERSION = 1;
 const STORE_NAME = 'payloads';
-let memoryStore = new Map<string, Uint8Array>();
+
+type AssetStorage = 'stored' | 'memory-only';
+interface AssetPayload {
+  bytes: Uint8Array;
+  storage: AssetStorage;
+}
+
+let memoryStore = new Map<string, AssetPayload>();
 
 export function setAssetDatabase(name: string | null): void {
   databaseName = name;
@@ -16,50 +23,64 @@ export async function putAssetPayload(
   manuscriptId: string,
   assetId: string,
   bytes: Uint8Array,
-): Promise<void> {
+): Promise<AssetStorage> {
   if (!databaseName) throw new Error('NO_DOCUMENT_ACCOUNT');
+  const cache = memoryStore;
   const key = assetKey(manuscriptId, assetId);
-  memoryStore.set(key, new Uint8Array(bytes));
+  const snapshot = new Uint8Array(bytes);
+  if (typeof indexedDB === 'undefined') {
+    cache.set(key, { bytes: snapshot, storage: 'memory-only' });
+    return 'memory-only';
+  }
 
-  if (typeof indexedDB === 'undefined') return;
-  const database = await openDatabase();
-  await runRequest(
-    database
-      .transaction(STORE_NAME, 'readwrite')
-      .objectStore(STORE_NAME)
-      .put(new Uint8Array(bytes), key),
-  );
-  database.close();
+  await runTransaction('readwrite', store => store.put(snapshot, key));
+  // Only a committed transaction can replace the last known good copy.
+  if (cache !== memoryStore) throw new Error('DOCUMENT_ACCOUNT_CHANGED');
+  cache.set(key, { bytes: snapshot, storage: 'stored' });
+  return 'stored';
 }
 
 export async function getAssetPayload(
   manuscriptId: string,
   assetId: string,
 ): Promise<Uint8Array | undefined> {
+  const cached = memoryStore.get(assetKey(manuscriptId, assetId));
+  if (cached) return new Uint8Array(cached.bytes);
+  return (await inspectAssetPayload(manuscriptId, assetId))?.bytes;
+}
+
+/** Integrity checks must observe the repository even if a preview was cached
+ * before another window removed or replaced the stored payload. */
+export async function inspectAssetPayload(
+  manuscriptId: string,
+  assetId: string,
+): Promise<AssetPayload | undefined> {
   if (!databaseName) return undefined;
   const cache = memoryStore;
   const key = assetKey(manuscriptId, assetId);
-  const cached = memoryStore.get(key);
-  if (cached) return new Uint8Array(cached);
+  const previous = cache.get(key);
+  if (typeof indexedDB === 'undefined') {
+    return previous && { bytes: new Uint8Array(previous.bytes), storage: 'memory-only' };
+  }
 
-  if (typeof indexedDB === 'undefined') return undefined;
-  const database = await openDatabase();
-  const result = await runRequest<unknown>(
-    database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key),
-  );
-  database.close();
-
+  const result = await runTransaction('readonly', store => store.get(key));
   if (cache !== memoryStore) return undefined;
   const bytes = normalizeStoredBytes(result);
-  if (bytes) memoryStore.set(key, bytes);
-  return bytes ? new Uint8Array(bytes) : undefined;
+  if (!bytes) {
+    if (previous?.storage === 'memory-only') return { ...previous, bytes: new Uint8Array(previous.bytes) };
+    cache.delete(key);
+    return undefined;
+  }
+  cache.set(key, { bytes, storage: 'stored' });
+  return { bytes: new Uint8Array(bytes), storage: 'stored' };
 }
 
+/** A volatile copy is usable for a portable export, but cannot survive reload. */
 export async function hasAssetPayload(
   manuscriptId: string,
   assetId: string,
 ): Promise<boolean> {
-  return Boolean(await getAssetPayload(manuscriptId, assetId));
+  return (await inspectAssetPayload(manuscriptId, assetId))?.storage === 'stored';
 }
 
 export async function deleteAssetPayload(
@@ -67,15 +88,13 @@ export async function deleteAssetPayload(
   assetId: string,
 ): Promise<void> {
   if (!databaseName) throw new Error('NO_DOCUMENT_ACCOUNT');
+  const cache = memoryStore;
   const key = assetKey(manuscriptId, assetId);
-  memoryStore.delete(key);
-  if (typeof indexedDB === 'undefined') return;
-
-  const database = await openDatabase();
-  await runRequest(
-    database.transaction(STORE_NAME, 'readwrite').objectStore(STORE_NAME).delete(key),
-  );
-  database.close();
+  if (typeof indexedDB !== 'undefined') {
+    await runTransaction('readwrite', store => store.delete(key));
+  }
+  if (cache !== memoryStore) throw new Error('DOCUMENT_ACCOUNT_CHANGED');
+  cache.delete(key);
 }
 
 export function clearMemoryAssetCache(): void {
@@ -97,11 +116,26 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-function runRequest<T = IDBValidKey>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('OMI asset repository operation failed.'));
-  });
+async function runTransaction<T>(
+  mode: IDBTransactionMode,
+  operation: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  const cache = memoryStore;
+  const database = await openDatabase();
+  try {
+    if (cache !== memoryStore) throw new Error('DOCUMENT_ACCOUNT_CHANGED');
+    return await new Promise<T>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, mode);
+      const request = operation(transaction.objectStore(STORE_NAME));
+      // A successful request can still be rolled back, for example on quota
+      // exhaustion at commit time. Only completion publishes its result.
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error ?? new Error('OMI asset transaction aborted.'));
+      request.onerror = () => reject(request.error ?? new Error('OMI asset repository operation failed.'));
+    });
+  } finally {
+    database.close();
+  }
 }
 
 function normalizeStoredBytes(value: unknown): Uint8Array | undefined {
