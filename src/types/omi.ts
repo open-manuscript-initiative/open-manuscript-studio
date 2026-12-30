@@ -110,7 +110,16 @@ export interface OmiProofingChange {
   modifiedAt: string;
 }
 
+// A portable annotation must refer to a real block. Keep unmatched Word
+// comments in proofing until the editor explicitly assigns a selection.
+export type PendingProofingComment = Omit<OmiAnnotation, 'targetBlockId' | 'targetRange'> & {
+  type: 'comment';
+  anchorStatus: 'unresolved';
+  sourceBlockId?: string;
+};
+
 export interface OmiProofingState {
+  pendingComments?: PendingProofingComment[];
   trackChanges: boolean;
   changes: OmiProofingChange[];
 }

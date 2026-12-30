@@ -40,6 +40,7 @@ export function normalizeProofingState(
 ): OmiProofingState {
   return {
     trackChanges: value?.trackChanges ?? false,
+    ...(value?.pendingComments?.length ? { pendingComments: value.pendingComments } : {}),
     changes: Array.isArray(value?.changes)
       ? value.changes.map((change) => ({ ...change }))
       : [],

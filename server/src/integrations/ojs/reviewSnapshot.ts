@@ -87,7 +87,14 @@ export function createReviewSnapshotFromOjs(
   const documentLocale = pickDocumentLocale(submission);
   const bibliographyCopy = bibliographyLocaleCopy[documentLocale];
 
-  const paragraphQueues = buildParagraphQueues(source?.paragraphs ?? []);
+  const paragraphs = source?.paragraphs ?? [];
+  const paragraphBlocks = new Map<SourceParagraph, number>();
+  const paragraphQueues = buildParagraphQueues(paragraphs);
+  const unique = new Map<string, SourceParagraph | undefined>();
+  for (const paragraph of paragraphs) {
+    const key = normalize(paragraph.text);
+    if (key) unique.set(key, unique.has(key) ? undefined : paragraph);
+  }
   const structured = source?.structuredBlocks ?? [];
 
   if (structured.length) {
@@ -95,6 +102,7 @@ export function createReviewSnapshotFromOjs(
     for (const item of structured) {
       if (item.kind === 'paragraph') {
         const paragraph = takeParagraph(paragraphQueues, item.text);
+        if (paragraph) paragraphBlocks.set(paragraph, blocks.length);
         const richText = paragraph ? paragraphRichText(paragraph) : [];
         const level = item.headingLevel ?? paragraph?.headingLevel ??
           (typeof paragraph?.outlineLevel === 'number' ? paragraph.outlineLevel + 1 : undefined);
@@ -170,9 +178,10 @@ export function createReviewSnapshotFromOjs(
       }
     }
   } else {
-    for (const paragraph of source?.paragraphs ?? []) {
+    for (const paragraph of paragraphs) {
       const text = paragraph.text.trim();
       if (!text) continue;
+      paragraphBlocks.set(paragraph, blocks.length);
       const richText = paragraphRichText(paragraph);
       const level = paragraph.headingLevel ??
         (typeof paragraph.outlineLevel === 'number' ? paragraph.outlineLevel + 1 : undefined);
@@ -213,9 +222,12 @@ export function createReviewSnapshotFromOjs(
     documentKind: 'article',
     authorIdentity: 'hidden',
     annotations: (source?.reviewAnnotations ?? []).map(item => {
-      const index = blocks.findIndex(block => 'text' in block && item.paragraphText && normalize(block.text) === normalize(item.paragraphText));
+      const key = normalize(item.paragraphText);
+      const paragraph = item.paragraphIndex === undefined ? unique.get(key) : paragraphs[item.paragraphIndex];
+      const index = paragraph && key && normalize(paragraph.text) === key ? paragraphBlocks.get(paragraph) : undefined;
       return { ...item, type: 'comment' as const, visibility: 'editor_only' as const,
-        targetBlockId: `review-block-${Math.max(0, index)}`, anchorStatus: index < 0 ? 'unresolved' as const : 'resolved' as const };
+        targetBlockId: index === undefined ? `unresolved-${item.id}` : `review-block-${index}`,
+        anchorStatus: index === undefined ? 'unresolved' as const : 'resolved' as const };
     }),
     title,
     ...(subtitle ? { subtitle } : {}),

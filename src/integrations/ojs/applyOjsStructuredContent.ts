@@ -14,7 +14,9 @@ type VisualFallback = {
   anchorBlockId?: string;
 };
 
-export function applyOjsStructuredContent(manuscript: OmiManuscript, launch: OjsLaunchPayload): OmiManuscript {
+export function applyOjsStructuredContent(
+  manuscript: OmiManuscript, launch: OjsLaunchPayload, mergedBlocks?: Map<string, string>,
+): OmiManuscript {
   const source = launch.sourceDocument as unknown as { structuredBlocks?: unknown[] } | undefined;
   const structured = Array.isArray(source?.structuredBlocks) ? source.structuredBlocks as StructuredBlock[] : [];
   if (!structured.length) return manuscript;
@@ -114,8 +116,10 @@ export function applyOjsStructuredContent(manuscript: OmiManuscript, launch: Ojs
         continue;
       }
 
-      output.push(buildListBlock(items));
+      const list = buildListBlock(items);
+      output.push(list);
       for (const item of items) {
+        mergedBlocks?.set(item.block.id, list.id);
         output.push(...takeVisuals(visualsByAfter, item.text));
         const cleanup = takeTableCleanup(tableCleanupByAfter, item.text);
         cursor = skipStructuredTableCellParagraphs(section.blocks, cursor, cleanup);

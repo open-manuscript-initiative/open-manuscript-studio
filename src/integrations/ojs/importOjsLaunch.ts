@@ -1,3 +1,4 @@
+import { createInitialVersioningEnvelope, extractManuscriptState } from '../../model/versioning';
 import type { ReviewManuscriptSnapshot } from '../../services/peerReviewApi';
 import { applyOjsReviewAnnotations } from './applyOjsReviewAnnotations';
 import { noteBodyPlainText, type NoteJsonNode } from '../../model/noteRichText';
@@ -93,7 +94,7 @@ interface OjsSourceNote {
 export interface OjsSourceDocument {
   kind?: 'docx';
   reviewSnapshot?: ReviewManuscriptSnapshot;
-  reviewAnnotations?: Array<{ id: string; body: string; paragraphText: string; targetText: string; status: 'open' | 'resolved'; replyToCommentId?: string; createdAt?: string }>;
+  reviewAnnotations?: Array<{ id: string; body: string; paragraphText: string; paragraphIndex?: number; targetText: string; status: 'open' | 'resolved'; replyToCommentId?: string; createdAt?: string }>;
   fileExternalId?: string;
   fileName?: string;
   mediaType?: string;
@@ -238,6 +239,31 @@ export function consumeOjsLaunchPayload(): OjsLaunchPayload | null {
 export function createManuscriptFromOjsLaunch(
   launch: OjsLaunchPayload,
 ): OmiManuscript | null {
+  const imported = createOjsImportBase(launch);
+  return imported ? finalizeOjsImport(imported.manuscript, launch, imported.paragraphBlockIds) : null;
+}
+
+/** Start the imported history with the final content, including pending
+ * comments, instead of carrying the sample document's unrelated snapshot. */
+export function finalizeOjsImport(
+  manuscript: OmiManuscript, launch: OjsLaunchPayload, paragraphBlockIds: ReadonlyMap<number, string>,
+  mergedBlocks?: ReadonlyMap<string, string>,
+): OmiManuscript {
+  const result = applyOjsReviewAnnotations(manuscript, launch, paragraphBlockIds, mergedBlocks);
+  return {
+    ...result,
+    ...createInitialVersioningEnvelope(extractManuscriptState(result), {
+      summary: 'Imported OJS manuscript', timestamp: result.updatedAt, completeness: 'shallow',
+    }),
+  };
+}
+
+/** Keep source positions through title removal and heading inference. They
+ * are import-local and must never be serialized as manuscript identifiers. */
+export function createOjsImportBase(launch: OjsLaunchPayload): {
+  manuscript: OmiManuscript;
+  paragraphBlockIds: Map<number, string>;
+} | null {
   const submission = launch.submission;
   if (!submission?.externalId) return null;
 
@@ -317,7 +343,7 @@ export function createManuscriptFromOjsLaunch(
     now,
   );
 
-  return applyOjsReviewAnnotations({
+  const manuscript: OmiManuscript = {
     ...base,
     // An OJS submission is one study, even when its source has many sections.
     documentStructure: createDocumentStructureProfile('study'),
@@ -334,7 +360,8 @@ export function createManuscriptFromOjsLaunch(
     annotations: imported.annotations,
     createdAt: now,
     updatedAt: submission.updatedAt || now,
-  }, launch);
+  };
+  return { manuscript, paragraphBlockIds: imported.paragraphBlockIds };
 }
 
 export function buildSourceContent(
@@ -346,9 +373,11 @@ export function buildSourceContent(
 ): {
   sections: OmiManuscript['sections'];
   annotations: OmiAnnotation[];
+  paragraphBlockIds: Map<number, string>;
 } {
+  const paragraphBlockIds = new Map<number, string>();
   if (source?.kind !== 'docx' || !Array.isArray(source.paragraphs)) {
-    return { sections: [], annotations: [] };
+    return { sections: [], annotations: [], paragraphBlockIds };
   }
 
   const sections: OmiManuscript['sections'] = [];
@@ -364,7 +393,7 @@ export function buildSourceContent(
     if (current.blocks.length || sections.length === 0) sections.push(current);
   };
 
-  for (const paragraph of source.paragraphs) {
+  for (const [index, paragraph] of source.paragraphs.entries()) {
     const text = paragraph.text?.trim() ?? '';
     const hasNoteReference = paragraph.inline?.some(isSourceNoteReference) ?? false;
     if (!text && !hasNoteReference) continue;
@@ -386,6 +415,7 @@ export function buildSourceContent(
     }
 
     const blockId = crypto.randomUUID();
+    paragraphBlockIds.set(index, blockId);
     const built = buildParagraphContent(
       paragraph,
       blockId,
@@ -407,6 +437,7 @@ export function buildSourceContent(
   if (current.blocks.length) pushCurrent();
   return {
     sections: sections.filter((section) => section.blocks.length > 0),
+    paragraphBlockIds,
     annotations,
   };
 }
