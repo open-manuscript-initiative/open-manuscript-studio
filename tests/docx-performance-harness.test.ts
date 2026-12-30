@@ -11,6 +11,11 @@ import {
 import {
   createSyntheticDocxBytes,
 } from '../scripts/generate-docx-stress-fixture.ts';
+import {
+  LARGE_DOCX_THRESHOLD_BYTES,
+  MONOGRAPH_DOCUMENT_XML_THRESHOLD_BYTES,
+} from '../src/services/docxImportStrategy.ts';
+import { createZipFixture } from './zipFixture.ts';
 
 function digest(...children: unknown[]) {
   const content = JSON.stringify({ type: 'doc', content: children });
@@ -80,5 +85,46 @@ test('synthetic DOCX benchmark reports only metrics and preserves editor semanti
     assert.doesNotMatch(serialized, /manuscript archive metadata/);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('DOCX routing uses the central directory even for small compressed packages', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'omi-docx-route-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const namespace = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const footnotes = `<w:footnotes xmlns:w="${namespace}"><w:footnote w:id="1"><w:p><w:r><w:t>Note</w:t></w:r></w:p></w:footnote></w:footnotes>`;
+  const start = `<w:document xmlns:w="${namespace}">`;
+  const body = '<w:body><w:p><w:r><w:t>First</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>Second</w:t><w:footnoteReference w:id="1"/></w:r></w:p></w:body></w:document>';
+  const threshold = MONOGRAPH_DOCUMENT_XML_THRESHOLD_BYTES;
+  for (const [xmlBytes, deflate, route] of [
+    [threshold, true, 'monograph'],
+    [threshold, false, 'monograph'],
+    [threshold - 1, true, 'regular'],
+    [LARGE_DOCX_THRESHOLD_BYTES, false, 'large'],
+  ] as const) {
+    await t.test(`${xmlBytes} bytes, ${deflate ? 'DEFLATE' : 'STORE'} → ${route}`, async () => {
+      // XML whitespace keeps the content identical. Data descriptors leave local sizes unset.
+      const xml = start + ' '.repeat(xmlBytes - Buffer.byteLength(start + body)) + body;
+      const bytes = createZipFixture([
+        { name: 'word/footnotes.xml', text: footnotes },
+        { name: 'word/document.xml', text: xml, deflate, descriptor: true },
+      ]);
+      assert.equal(bytes.length < LARGE_DOCX_THRESHOLD_BYTES, deflate);
+      const input = join(directory, 'route.docx');
+      await writeFile(input, bytes);
+      const result = await benchmarkDocxImport({ input, assertRoundTrip: true });
+      // Only the monograph reader reports paragraph progress.
+      const paragraphs = route === 'monograph' ? 2 : 0;
+      assert.equal(result.progress.processedParagraphs, paragraphs);
+      assert.equal(result.progress.totalParagraphs, paragraphs);
+      assert.equal(result.input.route, route);
+      assert.equal(result.input.documentXmlBytes, xmlBytes);
+      assert.equal(result.input.monographMode, route === 'monograph');
+      assert.equal(result.input.largeDocumentMode, route !== 'regular');
+      assert.equal(result.import.stats.notes, 1);
+      assert.equal(result.import.annotations, 1);
+      assert.equal(result.roundTrip.ok, true);
+    });
   }
 });
