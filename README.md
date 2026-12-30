@@ -4,7 +4,7 @@ The Validation view includes experimental OMI-SPEC-350 capability disclosures an
 
 **Open Manuscript Studio** is the open-source reference implementation of the **Open Manuscript Initiative (OMI)**: a structured, multilingual scholarly authoring environment for writing, reviewing, exchanging and preparing manuscripts for publication without locking the manuscript to one application, operating system or publishing platform.
 
-> **Current release** [1.0.0](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/tag/v1.0.0). [1.0.1](docs/release/1.0.1.md) is in preparation. Public distribution requires acceptance of the final main commit and the release owner's approval.
+> **Current status:** `1.0.1` is in [release preparation](docs/release/1.0.1.md). [1.0.0](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/tag/v1.0.0) remains the current public release. Public distribution requires acceptance of the final main commit and the release owner's approval.
 >
 > The patch addresses unsaved work, session recovery, review comment placement, JATS images and compressed Word manuscripts. See the [1.0 support scope](docs/release/1.0-scope.md) for Stable, Preview and Experimental targets.
 
