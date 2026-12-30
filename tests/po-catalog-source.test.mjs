@@ -93,3 +93,14 @@ test('primary PO catalogs are complete and drive the runtime dictionaries', asyn
     assert.deepEqual([...runtimeKeys.keys()].sort(), expectedKeys, `${locale} runtime key set must match PO`);
   }
 });
+
+test('every primary privacy notice identifies the supported optional personal sign-ins', async () => {
+  const expected = ['ORCID', 'Google', 'Microsoft', 'GitHub', 'Apple', 'Facebook', 'LinkedIn', 'Discord', 'GitLab', 'X'];
+  for (const locale of primaryLocales) {
+    const runtime = JSON.parse(await readFile(path.join(repositoryRoot, 'src', 'i18n', 'locales', locale, 'studio.json'), 'utf8'));
+    const notice = runtime.interface.privacy.externalIdentityInfo;
+    for (const provider of expected) {
+      assert.ok(notice.includes(provider), `${locale}: privacy notice omits ${provider}`);
+    }
+  }
+});

@@ -376,3 +376,19 @@ execution and physical-device tests are separate from cargo test evidence.
 ### Windows CI correction: FileRenameInfo destination
 
 The Windows run 46799511368 compiled successfully but the successful-publication and process-boundary tests failed with Win32 error 87. Switch the rename request from a relative name and non-null RootDirectory to the documented absolute UTF-16 destination with RootDirectory NULL (Microsoft FILE_RENAME_INFO). Keep the source handle, no-replace semantics, directory pin and identity check. The destination path is resolved by Win32, not relative to the directory handle; this is not protection against arbitrary ancestor namespace substitution. Collision tests now reject error 87 as false evidence of collision protection; add a Unicode directory/name test. No fallback to overwrite or direct write. The new Windows runtime result is pending.
+
+### Account-scoped recovery upgrade (2026-12-30)
+
+Before upgrading from a build predating account-scoped recovery, save every open
+manuscript as an ordinary portable `.omi` file, verify that it reopens with its
+assets, and retain the original files. The new build retains the old unowned
+recovery/asset stores but does not automatically attach them to a signed-in
+account. On a shared device there is no trustworthy account ID in that cache.
+Do not clear browser/WebView site data if an unsaved document is missing. Preserve
+the original profile and any backups; obtain operator-assisted offline recovery
+from an isolated copy only after ownership has been established independently.
+Never transplant the entire old database into a newly signed-in account or expose
+ambiguous cached manuscripts. A recovered portable file can be opened normally
+by its authorized owner. Existing `.omi` files remain supported. The legacy
+cache is not a verified backup and an unsaved or truncated record may not be
+recoverable. Current account-scoped sessions retain their normal recovery path.
