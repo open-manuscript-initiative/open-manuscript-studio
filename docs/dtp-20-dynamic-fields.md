@@ -27,3 +27,24 @@ in place. English, Hungarian and German new interface labels are supplied,
 with English fallback. Model regression coverage is included; full browser,
 PDF and production acceptance tests remain necessary. No new dependencies
 or document schema changes.
+
+## Computed word count
+
+The `word-count` field includes the manuscript title, subtitle, abstract,
+section titles and text blocks. It follows both flat sections linked by
+`parentSectionId` and embedded section and block children. Moving text
+between levels leaves the count unchanged.
+
+A section title and its matching first editable heading count once. A distinct
+heading contributes its own words. Inline formatting can split a word across
+text runs without changing the count. Paragraphs, explicit breaks and tabs
+separate words.
+
+The field excludes note anchors and bodies, comments, hidden text, source code
+marked for exclusion from publication and private LaTeX recovery data. Visible
+code output and independently editable child blocks still count. Visual
+metadata such as image descriptions stays outside the text count.
+
+`tests/computed-fields.test.ts` covers the counting rules. The JATS regression
+in `tests/jats-schema-validation.test.ts` moves one illustrated paragraph through
+three section levels and checks both the count and the packaged image bytes.

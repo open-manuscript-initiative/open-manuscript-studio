@@ -1,4 +1,9 @@
 import type { OmiCrossReferenceDisplayStyle, OmiManuscriptState } from '../types/omi';
+import { privateLatexSource } from '../../scripts/code-tools/privateArchive.mjs';
+import { isSectionHeadingBlock } from './atomicTextBlocks';
+import type { FormattingMark } from './directFormatting';
+import { walkManuscriptStructure } from './manuscriptTreeTraversal';
+import { hasHiddenTextMark, isExcludedPublicationCode } from './publicationTextVisibility';
 import { formatCrossReferenceLabel, resolveCrossReferenceTarget } from './crossReferences';
 import type { OmiSemanticField } from './semanticFields';
 
@@ -146,14 +151,36 @@ export function validateComputedFields(
 }
 
 export function countManuscriptWords(manuscript: Pick<OmiManuscriptState, 'title' | 'subtitle' | 'abstract' | 'sections'>): number {
-  const text = [
-    manuscript.title,
-    manuscript.subtitle ?? '',
-    manuscript.abstract ?? '',
-    ...manuscript.sections.flatMap((section) => [section.title, ...section.blocks.map((block) => plainText(block.content))]),
-  ].join(' ');
-  const words = text.trim().match(/[\p{L}\p{N}]+(?:['’.-][\p{L}\p{N}]+)*/gu);
-  return words?.length ?? 0;
+  let total = wordsIn(manuscript.title) + wordsIn(manuscript.subtitle) + wordsIn(manuscript.abstract);
+  // Count one block at a time. Notes and visual metadata live outside the body.
+  for (const entry of walkManuscriptStructure(manuscript.sections)) {
+    const { section } = entry;
+    if (entry.kind === 'section') {
+      if (!isSectionHeadingBlock(section.blocks[0])) total += wordsIn(section.title);
+      continue;
+    }
+    const { block } = entry;
+    const node = parseTextBlock(block.content);
+    const text = typeof node === 'string' ? node : collectNodeText(node);
+    total += wordsIn(text);
+    // A synchronized section label can contain hidden runs. Compare both
+    // forms of the first heading before counting a distinct title separately.
+    if (block === section.blocks[0] && isSectionHeadingBlock(block) && section.title) {
+      const title = normalizeLabel(section.title);
+      if (normalizeLabel(text) === title) continue;
+      if (typeof node !== 'string' && normalizeLabel(collectNodeText(node, true)) === title) continue;
+      total += wordsIn(section.title);
+    }
+  }
+  return total;
+}
+
+function wordsIn(text = ''): number {
+  return text.match(/[\p{L}\p{N}]+(?:['’.-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+}
+
+function normalizeLabel(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 function resolveDocumentProperty(
@@ -178,15 +205,33 @@ function formatDate(value: Date, locale: string, style: NonNullable<OmiComputedF
   return new Intl.DateTimeFormat(locale, { dateStyle: style }).format(value);
 }
 
-function plainText(content: string): string {
-  try { return collectNodeText(JSON.parse(content) as unknown); }
-  catch { return content.replace(/<[^>]+>/g, ' '); }
+interface TextNode {
+  type?: string;
+  text?: string;
+  marks?: FormattingMark[];
+  attrs?: Record<string, unknown>;
+  content?: TextNode[];
 }
 
-function collectNodeText(value: unknown): string {
-  if (!value || typeof value !== 'object') return '';
-  const node = value as { text?: unknown; content?: unknown };
-  return `${typeof node.text === 'string' ? node.text : ''}${Array.isArray(node.content) ? node.content.map(collectNodeText).join('') : ''}`;
+function parseTextBlock(content: string): string | TextNode {
+  if (privateLatexSource('', content)) return '';
+  if (content.trimStart().startsWith('{')) {
+    try { return JSON.parse(content) as TextNode; }
+    catch { /* Legacy text may start with a brace. */ }
+  }
+  return content.replace(/<[^>]+>/g, ' ');
+}
+
+function collectNodeText(node: TextNode, includeHidden = false): string {
+  if (!node || node.type === 'omiNote') return '';
+  if (!includeHidden && (hasHiddenTextMark(node.marks) || isExcludedPublicationCode(node))) return '';
+  if (node.type === 'hardBreak' || node.type === 'omiTab') return ' ';
+  if (node.type === 'omiCrossReference' && typeof node.attrs?.label === 'string') return node.attrs.label;
+  if (typeof node.text === 'string') return node.text;
+  if (!Array.isArray(node.content)) return '';
+  const text = node.content.map(child => collectNodeText(child, includeHidden)).join('');
+  // Inline formatting can split a single word across several text runs.
+  return node.type === 'paragraph' || node.type === 'heading' || node.type === 'codeBlock' ? text + ' ' : text;
 }
 
 function validateDefinition(input: CreateComputedFieldInput): void {

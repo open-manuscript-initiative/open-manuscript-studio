@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import { createComputedField, resolveComputedField } from '../src/model/computedFields.ts';
 import { assetPath, createAssetMetadata } from '../src/model/assets.ts';
 import { putAssetPayload } from '../src/services/assetRepository.ts';
 import { evaluateJatsPublicationRelease } from '../src/services/jatsReleaseGate.ts';
@@ -346,6 +347,35 @@ for (const depth of [0, 1, 2]) test(`JATS packages verified media at section dep
   assert.equal(await zip.file(/\.jats\.xml$/)[0].async('string'), pkg.xml);
   const dtd = await validateJats14ArticleAuthoring(pkg.xml);
   assert.equal(evaluateJatsPublicationRelease(pkg.render, dtd, validateJats4rProfile(pkg.xml)).releasable, true);
+});
+
+test('moving an illustrated paragraph across three section levels preserves word count and JATS media', async () => {
+  const manuscript = createVersionedTestManuscript();
+  const field = createComputedField({ kind: 'word-count', label: 'Words' });
+  const asset = await createAssetMetadata(testPng, { id: 'moving-image', ...image, role: 'figure' });
+  manuscript.assets = [asset];
+  await putAssetPayload(manuscript.id, asset.id, testPng);
+  const root = manuscript.sections[0]!;
+  root.children = [{ id: 'middle', title: 'Middle', blocks: [], children: [
+    { id: 'inner', title: 'Inner', blocks: [] },
+  ] }];
+  const expected = String(Number(resolveComputedField(manuscript, field)) + 4);
+  const paragraph = {
+    id: 'illustrated', type: 'paragraph', content: 'Four words with illustration',
+    children: [{ id: 'illustration', type: 'image', content: '', visual: { ...image, src: '', assetId: asset.id } }],
+  };
+  const middle = root.children[0]!;
+  for (const section of [root, middle, middle.children![0]!]) {
+    section.blocks.push(paragraph);
+    assert.equal(resolveComputedField(manuscript, field), expected, section.id);
+    const pkg = await buildJatsPackage(manuscript);
+    assert.equal(pkg.validForExport, true, JSON.stringify(pkg.diagnostics));
+    const zip = await createRequire(new URL('../server/package.json', import.meta.url))('jszip')
+      .loadAsync(await pkg.blob.arrayBuffer(), { checkCRC32: true });
+    assert.deepEqual(Object.keys(zip.files).filter(path => !path.endsWith('.jats.xml')), [assetPath(asset)]);
+    assert.deepEqual(await zip.file(assetPath(asset)).async('uint8array'), testPng);
+    section.blocks.pop();
+  }
 });
 
 test('missing, corrupt or ambiguous local media block JATS release even with valid XML', async () => {
