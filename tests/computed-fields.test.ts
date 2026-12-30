@@ -7,6 +7,8 @@ import {
   resolveComputedField,
   validateComputedFields,
 } from '../src/model/computedFields.ts';
+import { createSectionHeadingBlock } from '../src/model/atomicTextBlocks.ts';
+import type { OmiSection } from '../src/types/omi.ts';
 import { createSemanticField } from '../src/model/semanticFields.ts';
 
 function manuscript() {
@@ -26,7 +28,7 @@ test('document property and count fields resolve from live manuscript state', ()
   const sections = createComputedField({ label: 'Sections', kind: 'section-count' }, '2026-01-01T00:00:00.000Z');
   assert.equal(resolveComputedField(doc, title, 'en'), 'A semantic title');
   assert.equal(resolveComputedField(doc, sections, 'en'), '1');
-  assert.ok(countManuscriptWords(doc) >= 8);
+  assert.equal(countManuscriptWords(doc), 10);
 });
 
 test('semantic-field computed values follow the source field', () => {
@@ -54,4 +56,98 @@ test('validation reports missing dynamic sources instead of silently retargeting
 test('current date uses deterministic supplied time and ISO presentation when requested', () => {
   const field = createComputedField({ label: 'Today', kind: 'current-date', dateStyle: 'iso' }, '2026-01-01T00:00:00.000Z');
   assert.equal(resolveComputedField(manuscript(), field, 'en', new Date('2026-08-26T07:00:00.000Z')), '2026-08-26');
+});
+
+const words = createComputedField({ label: 'Words', kind: 'word-count' });
+const paragraph = (id: string, content: string) => ({ id, type: 'paragraph', content });
+const body = (sections: OmiSection[]) => ({ ...manuscript(), title: '', subtitle: '', abstract: '', sections });
+
+test('moving the same text through flat sections, nested sections and block children preserves the live count', () => {
+  const first = paragraph('a', 'Két szó');
+  const second = paragraph('b', 'Ez itt négy szó.');
+  const one = { id: 'one', title: '', blocks: [first] };
+  const two = { id: 'two', title: '', blocks: [second] };
+  const doc = body([one, two]);
+  for (const sections of [
+    [one, two],
+    [one, { ...two, parentSectionId: one.id }],
+    [{ ...one, children: [two] }],
+    [{ ...one, children: [{ id: 'middle', title: '', blocks: [], children: [two] }] }],
+    [{ ...one, blocks: [{ ...first, children: [{ ...paragraph('group', ''), children: [second] }] }] }],
+  ]) {
+    doc.sections = sections;
+    const before = structuredClone(doc);
+    assert.equal(resolveComputedField(doc, words), '6');
+    assert.deepEqual(doc, before);
+  }
+  second.content = 'Öt szó van itt most.';
+  assert.equal(resolveComputedField(doc, words), '7');
+});
+
+test('section titles count once with or without a matching editable heading, and distinct headings count too', () => {
+  const section: OmiSection = { id: 'inner', title: 'Two words', blocks: [] };
+  const doc = body([{ id: 'outer', title: 'Introduction', blocks: [], children: [section] }]);
+  assert.equal(resolveComputedField(doc, words), '3');
+  section.blocks.push(createSectionHeadingBlock(section.title, 2));
+  assert.equal(resolveComputedField(doc, words), '3');
+  section.blocks[0] = createSectionHeadingBlock('Independent heading', 3);
+  assert.equal(resolveComputedField(doc, words), '5');
+});
+
+test('a synchronized title never restores hidden heading text or duplicates a linked label', () => {
+  const heading = createSectionHeadingBlock('Public private Figure 1');
+  heading.content = JSON.stringify({ type: 'doc', content: [{ type: 'heading', content: [
+    { type: 'text', text: 'Public ' },
+    { type: 'text', text: 'private ', marks: [{ type: 'omiHiddenText', attrs: { value: true } }] },
+    { type: 'omiCrossReference', attrs: { label: 'Figure 1' } },
+  ] }] });
+  const doc = body([{ id: 's', title: 'Public private Figure 1', blocks: [heading] }]);
+  assert.equal(resolveComputedField(doc, words), '3');
+  doc.sections[0]!.title = 'Public Figure 1';
+  assert.equal(resolveComputedField(doc, words), '3');
+});
+
+test('note references, footnotes, endnotes and editorial comments do not add words to body text', () => {
+  const content = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: 'Visible' }, { type: 'omiNote', attrs: { noteId: 'n1', label: '1' } },
+    { type: 'text', text: ' words' }, { type: 'omiNote', attrs: { noteId: 'n2', label: 'ii' } },
+  ] }] });
+  const doc = {
+    ...body([{ id: 's', title: '', blocks: [paragraph('b', content)] }]),
+    annotations: [
+      { id: 'n1', type: 'note', renderingHint: 'footnote', body: 'Footnote body', targetBlockId: 'b' },
+      { id: 'n2', type: 'note', renderingHint: 'endnote', body: 'Endnote body', targetBlockId: 'b' },
+      { id: 'c', type: 'comment', renderingHint: 'hidden', body: 'Private comment', targetBlockId: 'b' },
+    ] as const,
+  };
+  assert.equal(countManuscriptWords(doc), 2);
+});
+
+test('hidden runs and excluded source are omitted while visible text, output and child blocks remain', () => {
+  const run = (text: string, value: boolean | string) => ({
+    type: 'text', text, marks: [{ type: 'omiHiddenText', attrs: { value } }],
+  });
+  const content = JSON.stringify({ type: 'doc', content: [
+    { type: 'paragraph', content: [run('Hidden ', true), run('also hidden ', 'true'), run('Visible', false)] },
+    { type: 'codeBlock', attrs: { omiHideFromPublication: true }, content: [{ type: 'text', text: 'excluded source' }] },
+    { type: 'codeBlock', attrs: { omiSourceName: 'saved.omi.tex' }, content: [{ type: 'text', text: 'private archive' }] },
+    { type: 'codeBlock', attrs: { language: 'output' }, content: [{ type: 'text', text: 'Result' }] },
+  ] });
+  const doc = body([{ id: 's', title: '', blocks: [
+    { ...paragraph('b', content), children: [paragraph('child', 'Child')] },
+  ] }]);
+  assert.equal(resolveComputedField(doc, words), '3');
+});
+
+test('inline formatting preserves words, while paragraphs, breaks and tabs separate them', () => {
+  const content = JSON.stringify({ type: 'doc', content: [
+    { type: 'paragraph', content: [
+      { type: 'text', text: 'kéz' }, { type: 'text', text: 'irat', marks: [{ type: 'bold' }] },
+      { type: 'hardBreak' }, { type: 'text', text: 'O’Brien' }, { type: 'omiTab' }, { type: 'text', text: '17.5' },
+    ] },
+    { type: 'paragraph', content: [{ type: 'text', text: 'north-west' }] },
+  ] });
+  assert.equal(countManuscriptWords(body([{ id: 's', title: '', blocks: [
+    paragraph('a', content), paragraph('b', '<p>Legacy text</p>'), paragraph('c', '2026'),
+  ] }])), 7);
 });
