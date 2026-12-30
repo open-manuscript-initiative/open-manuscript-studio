@@ -12,25 +12,27 @@ const android = json('src-tauri/tauri.android.conf.json');
 const ios = json('src-tauri/tauri.ios.conf.json');
 
 test('stable release uses one shared version across JS, native and lockfiles', () => {
-  assert.equal(app.version, '1.0.0');
+  assert.equal(app.version, '1.0.1');
+  assert.equal(json('docs/release/readiness.config.json').targetVersion, app.version);
   assert.equal(lock.version, app.version);
   assert.equal(lock.packages[''].version, app.version);
   assert.equal(tauri.version, app.version);
   assert.equal(android.version, app.version);
-  assert.match(read('src-tauri/Cargo.toml'), /^version = "1\.0\.0"$/m);
-  assert.match(read('src-tauri/Cargo.lock'), /\[\[package\]\]\nname = "open-manuscript-studio"\nversion = "1\.0\.0"/);
+  assert.equal(read('src-tauri/Cargo.toml').match(/^version = "([^"]+)"$/m)?.[1], app.version);
+  const crate = read('src-tauri/Cargo.lock').match(/\[\[package\]\]\nname = "open-manuscript-studio"\nversion = "([^"]+)"/);
+  assert.equal(crate?.[1], app.version);
 });
 
 test('mobile and Windows package counters are incremented coherently', () => {
-  assert.equal(android.bundle.android.versionCode, 7500);
+  assert.equal(android.bundle.android.versionCode, 8000);
   assert.equal(ios.version, app.version);
-  assert.equal(ios.bundle.iOS.bundleVersion, '41');
-  assert.equal(tauri.bundle.windows.wix.version, '1.0.15.0');
+  assert.equal(ios.bundle.iOS.bundleVersion, '42');
+  assert.equal(tauri.bundle.windows.wix.version, '1.0.16.0');
   const offset = Number(read('.github/workflows/android-release.yml').match(/ANDROID_VERSION_CODE_RUN_OFFSET: '(\d+)'/)[1]);
-  // Bound RC15 codes through Android Release run 394, including skipped builds.
+  // Bound 1.0.0 through Android Release run 424, including skipped builds.
   // The actual Play catalog maximum still needs a separate check.
   const current = android.bundle.android.versionCode;
-  const previousCeiling = calculateAndroidVersionCode({ current: 7000, runNumber: 394, runOffset: 7000 });
+  const previousCeiling = calculateAndroidVersionCode({ current: 7500, runNumber: 424, runOffset: 7500 });
   assert.ok(current > previousCeiling);
   assert.equal(offset, current);
   assert.equal(calculateAndroidVersionCode({ current, runNumber: 1, runOffset: offset }), current + 1);

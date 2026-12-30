@@ -11,7 +11,7 @@ import {
 } from '../scripts/release-readiness.mjs';
 
 test('main 1.0 RC and stable use strict readiness automatically without publishing', () => {
-  for (const version of ['1.0.0-rc.15', '1.0.0-rc.16', '1.0.0']) {
+  for (const version of ['1.0.0-rc.15', '1.0.0-rc.16', '1.0.0', '1.0.1', '1.0.1-rc.2', '1.0.12']) {
     for (const eventName of ['push', 'workflow_dispatch']) {
       const event = { version, eventName, ref: 'refs/heads/main' };
       assert.equal(requiresStrictReadiness(event), true);
@@ -49,6 +49,13 @@ test('the committed Route A release-readiness files pass local structural gates'
     result.local.gates.every((gate) => gate.status === 'pass'),
     true,
   );
+});
+
+test('the readiness target must match the package being checked', async () => {
+  const config = JSON.parse(readFileSync('docs/release/readiness.config.json', 'utf8'));
+  const result = await evaluateLocalReadiness(undefined, { ...config, targetVersion: '0.0.0' });
+  assert.equal(result.local.passed, false);
+  assert.equal(result.local.gates.find(gate => gate.id === 'version-parity')?.status, 'fail');
 });
 
 test('a missing required file is a failed local gate', async () => {
@@ -139,7 +146,7 @@ test('1.0 RC/stable tag creation requires exact SHA owner approval and the stric
   const workflow = readFileSync(
     new URL('../.github/workflows/tauri-desktop.yml', import.meta.url), 'utf8',
   );
-  assert.ok(workflow.includes(String.raw`if [[ "$version" =~ ^1\.0\.0(-rc\.[0-9]+)?$ ]]`),
+  assert.ok(workflow.includes(String.raw`if [[ "$version" == 1.0.* ]]`),
     '1.0 stable and RC versions require a dedicated publish guard');
   assert.match(workflow, /INPUT_REVIEWED_SHA/);
   assert.match(workflow, /INPUT_RELEASE_APPROVAL/);

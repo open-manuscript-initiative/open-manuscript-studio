@@ -44,6 +44,20 @@ test('stable Android builds cannot be republished by changing only the code or r
   }
 });
 
+test('the first stable patch needs a higher Android counter and its own approval', () => {
+  const readVersion = ref => ref === 'HEAD^1'
+    ? { version: '1.0.0', code: 7500 }
+    : { version: '1.0.1', code: 8000 };
+  for (const internalReview of ['', 'artifacts_only', 'automatic:' + 'b'.repeat(40)]) {
+    assert.deepEqual(playPlan({}, undefined, { readVersion, internalReview }), artifacts);
+  }
+  assert.deepEqual(playPlan({}, undefined, { readVersion, ...approved }),
+    { build: true, track: 'internal', reviewMode: 'automatic' });
+  assert.throws(() => playPlan({}, undefined, {
+    readVersion: ref => ({ ...readVersion(ref), code: 7500 }),
+  }), /versionCode/);
+});
+
 test('CI recovery releases once and later successful CI replays do not publish again', () => {
   const priorConclusion = (id, attempt) => {
     assert.equal(id, 32);
@@ -178,7 +192,7 @@ test('Android Play summary distinguishes a pending review from a failed commit',
 });
 
 test('RC and 1.0 main/tag builds remain evidence-only until explicit main dispatch', () => {
-  for (const version of ['1.0.0-rc.1', '1.0.0-rc.12', '1.0.0-rc.14', '1.0.0-rc.15', '1.0.0']) {
+  for (const version of ['1.0.0-rc.1', '1.0.0-rc.12', '1.0.0-rc.14', '1.0.0-rc.15', '1.0.0', '1.0.1', '1.0.1-rc.2', '1.0.12']) {
     const context = { version, eventName: 'push', ref: 'refs/heads/main' };
     assert.equal(shouldAttemptPublication(context), false);
     assert.equal(shouldAttemptPublication({ ...context, ref: `refs/tags/v${version}` }), false);
@@ -217,6 +231,31 @@ test('policy CLI and workflow gate retain the separate exact-source/manual relea
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('the final tag step rejects patch pushes, stale approval and missing evidence before any tag operation', () => {
+  const workflow = readFileSync('.github/workflows/tauri-desktop.yml', 'utf8');
+  // Run only the local checks. Stop before writing evidence or contacting GitHub.
+  const start = workflow.indexOf('sanitize_tag() {');
+  const end = workflow.indexOf('evidence_file="$(mktemp)"', start);
+  assert.ok(start >= 0 && end > start);
+  const checks = workflow.slice(start, end).replace(/^ +version=.*package\.json.*$/m, '');
+  assert.ok(checks.includes('INPUT_RC_EVIDENCE'));
+  const script = 'set -eu\n' + checks + '\necho reached-evidence-check\nfi';
+  for (const version of ['1.0.0', '1.0.1', '1.0.12-rc.2']) {
+    const env = {
+      version, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_SHA: sha, INPUT_TAG: 'v' + version, INPUT_RELEASE_APPROVAL: 'APPROVE_1_0_RELEASE',
+      INPUT_REVIEWED_SHA: sha, INPUT_BUILD_RUN_ID: '123', INPUT_RC_EVIDENCE: '{}',
+    };
+    const run = overrides => execFileSync('bash', ['-c', script], { env: { ...env, ...overrides }, stdio: 'pipe' });
+    assert.match(run({}).toString(), /reached-evidence-check/);
+    for (const invalid of [{ GITHUB_EVENT_NAME: 'push' }, { INPUT_REVIEWED_SHA: 'b'.repeat(40) },
+      { GITHUB_REF: 'refs/heads/another' }, { GITHUB_REF: 'refs/tags/v' + version }, { INPUT_TAG: '' },
+      { INPUT_RELEASE_APPROVAL: '' }, { INPUT_BUILD_RUN_ID: '' }, { INPUT_RC_EVIDENCE: '' }]) {
+      assert.throws(() => run(invalid), error => error.status === 1 && error.stderr.toString().includes('No tag was created.'));
+    }
+  }
+});
+
 test('each native build exposes its download independently and only reviewed releases skip rebuilding', () => {
   const workflow = readFileSync('.github/workflows/tauri-desktop.yml', 'utf8');
   const job = name => workflow.split(`\n  ${name}:\n`)[1].split(/\n {2}[\w-]+:\n/)[0];
@@ -252,7 +291,7 @@ test('actual promotion shell preserves RC prerelease while beta and stable remai
     // Exercise the committed shell with a local GitHub stub, no credentials
     // or requests. Dispatch mode covers the manual promotion entry point too.
     writeFileSync(join(directory, 'gh'), '#!/bin/sh\ncase "$*" in\n  *".object.sha"*) printf "%s\\n" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;\n  *".object.type"*) printf "%s\\n" commit ;;\n  *"releases/tags/"*) exit 0 ;;\n  *) exit 90 ;;\nesac\n', { mode: 0o755 });
-    for (const [tag, expected] of [['v1.0.0-rc.1', false], ['v1.0.0-rc.12', false], ['v1.0.0-rc.15', false], ['v0.3.0-beta.13', true], ['v1.0.0', true]]) {
+    for (const [tag, expected] of [['v1.0.0-rc.1', false], ['v1.0.0-rc.12', false], ['v1.0.0-rc.15', false], ['v0.3.0-beta.13', true], ['v1.0.0', true], ['v1.0.1-rc.1', false], ['v1.0.1', true]]) {
       const output = join(directory, 'output');
       writeFileSync(output, '');
       execFileSync('bash', ['-c', script], { env: { ...process.env,

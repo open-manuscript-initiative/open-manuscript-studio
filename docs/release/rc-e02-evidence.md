@@ -12,7 +12,7 @@ duplicate result or a result from the Intel job cannot satisfy that requirement.
 
 ## Main-branch checks
 
-Every push and manual Readiness run on main for `1.0.0-rc.N` or `1.0.0`
+Every push and manual Readiness run on main for the entire `1.0.x` line, including patch release candidates,
 runs the strict issue and label checks. The `strict_release` switch can also
 request them on other main versions. Pull requests remain diagnostic.
 The workflow checks the clean input commit before installing dependencies.
