@@ -40,11 +40,17 @@ export function AuthorSignaturePanel() {
     return () => { current = false; };
   }, []);
 
-  function applyEvidence(previous: OmiPublicationSignature, next: OmiPublicationSignature) {
-    const current = useStudioStore.getState().manuscript;
-    // The operator may have switched tabs or reopened the file during issuance.
-    if (current.revisionHistory !== manuscript.revisionHistory || current.publicationSignatures !== manuscript.publicationSignatures)
+  function assertCurrent() {
+    const { hasOpenDocument, manuscript: current } = useStudioStore.getState();
+    if (!hasOpenDocument || current.id !== manuscript.id || current.revisionHistory !== manuscript.revisionHistory ||
+        current.publicationSignatures !== manuscript.publicationSignatures)
       throw Error('Document changed.');
+    return current;
+  }
+
+  function applyEvidence(previous: OmiPublicationSignature, next: OmiPublicationSignature) {
+    const current = assertCurrent();
+    if (!signatures.includes(previous)) throw Error('Signature changed.');
     const updated = signatures.map(s => s === previous ? next : s);
     useStudioStore.setState({ manuscript: { ...current, publicationSignatures: readSignatures(updated, current.id) } });
     setMessage(t.save);
@@ -278,7 +284,7 @@ export function AuthorSignaturePanel() {
                   {verdict && ['trusted', 'unknown', 'revoked'].includes(verdict) &&
                     <TimestampCheck key={signature.signatureId + signature.evidence.challenge + signature.timestamp?.response + review.generation} signature={signature} />}
                   {signature.version === '0.3.0' && verdict && ['trusted', 'unknown', 'revoked'].includes(verdict) &&
-                    <SignaturePreservation signature={signature} options={options} onUpdate={applyEvidence}
+                    <SignaturePreservation signature={signature} options={options} onUpdate={applyEvidence} assertCurrent={assertCurrent}
                       canCancel={verdict === 'revoked' && status?.identity.issuer === signature.payload.signer.issuer &&
                         status?.identity.subject === signature.payload.signer.subject}
                       owner={verdict === 'trusted' && status?.identity.issuer === signature.payload.signer.issuer &&
