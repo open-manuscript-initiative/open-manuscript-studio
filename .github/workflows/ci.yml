@@ -691,13 +691,14 @@ jobs:
           fi
           image="ghcr.io/open-manuscript-initiative/open-manuscript-studio-$IMAGE_KIND"
           source scripts/build-deployment-image.sh
+          # A failed cache export may slow the next build. The image push must still succeed.
           build_deployment_image buildx \
             --platform "linux/$ARCH" \
             --file "deployment/Dockerfile.$IMAGE_KIND" \
             --tag "$image:sha-$GITHUB_SHA-$ARCH" \
             --label org.opencontainers.image.source=https://github.com/open-manuscript-initiative/open-manuscript-studio \
             --cache-from "type=registry,ref=$image:buildcache-$ARCH" \
-            --cache-to "type=registry,ref=$image:buildcache-$ARCH,mode=max" \
+            --cache-to "type=registry,ref=$image:buildcache-$ARCH,mode=max,ignore-error=true" \
             --push .
           docker logout ghcr.io
 

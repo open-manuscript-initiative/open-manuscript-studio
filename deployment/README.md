@@ -60,4 +60,6 @@ Native desktop and mobile clients can select a custom Studio server from the sig
 
 ### CI image publication
 
-After the existing quality gates, Plesk SSH deployment and GHCR container builds run independently. API and web images build on native AMD64 and ARM64 GitHub-hosted runners, with separate registry caches per image and architecture. The manifest job verifies both architectures for each immutable commit tag before promoting the existing `beta` tags. A container failure no longer blocks Plesk deployment. Promotion of two distinct registry tags is not a cross-image atomic operation; use matching commit tags for reproducible deployments.
+After the existing quality gates, Plesk SSH deployment and GHCR container builds run independently. API and web images build on native AMD64 and ARM64 GitHub-hosted runners, with separate registry caches per image and architecture.
+
+Only the BuildKit cache export uses `ignore-error=true`. If GHCR rejects a cache manifest, the next build may reuse fewer layers. An image build or push failure still blocks publication. The manifest job verifies both architectures for each commit tag before promoting the existing `beta` tags. Use matching commit tags for reproducible deployments because GHCR updates the two `beta` tags separately.
