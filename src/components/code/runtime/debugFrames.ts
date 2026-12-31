@@ -5,7 +5,7 @@ export type Scalar = string | number | boolean | null;
 export type StackEntry = { file: string; name: string; line: number };
 export type ObjectTree = { kind: string; items: [string, Scalar | ObjectTree][]; cut?: boolean };
 export type Point = { exception?: string; objects?: [string, ObjectTree][]; stack: StackEntry[]; locals: [string, Scalar][] };
-export type Stop = { log?: string; file: string; line: number; condition?: { key: string; op: string; value: Scalar } };
+export type Stop = { every?: number; log?: string; file: string; line: number; condition?: { key: string; op: string; value: Scalar } };
 export type Settings = { exceptions?: boolean; stops: Stop[]; watches: string[] };
 export const rowLimit = 32768;
 
@@ -15,15 +15,18 @@ const scalar = (v: unknown) => v === null || typeof v === 'boolean' ||
   (typeof v === 'string' && v.length <= 128);
 
 export function settings(entry: string, lines: Set<number>, watches: string,
-  rows: { file: string; line: number; condition: string; log?: string }[], limits: Map<string, number>): Settings | undefined {
+  rows: { file: string; line: number; condition: string; log?: string; every?: number }[], limits: Map<string, number>): Settings | undefined {
   const stops: Stop[] = [...lines].map(line => ({ file: entry, line }));
   const names = [...new Set(watches.split(',').flatMap(text => {
     const words = text.trim().split(/\s+/);
     return words.every(word => identifier.test(word)) ? words : [text.trim()];
   }).filter(Boolean))];
   if (names.length > 12 || names.some(name => !watchValue(name))) return;
-  for (const { file, line, condition, log } of rows) {
-    const target = log?.trim() ? { file, line, log } : { file, line };
+  for (const { file, line, condition, log, every } of rows) {
+    if (every !== undefined && (!Number.isInteger(every) || every < 1 || every > 1000000)) return;
+    const target: Stop = { file, line };
+    if (log?.trim()) target.log = log;
+    if (every !== undefined) target.every = every;
     if (log && (log.length > 192 || placeholders(log).some(expr => !watchValue(expr)))) return;
     if (!Number.isInteger(line) || line < 1 || line > (limits.get(file) ?? 0)) return;
     if (!condition.trim()) { stops.push(target); continue; }
@@ -40,6 +43,25 @@ export function settings(entry: string, lines: Set<number>, watches: string,
     stops.push({ ...target, condition: { key: key!, op: op!, value } });
   }
   return { stops, watches: names };
+}
+
+// One count per requested location and visit, even when several rules
+// share a line. Evaluate conditions only on eligible visits.
+export function hitCounter() {
+  const counts = new Map<string, number>();
+  return (matches: Stop[]) => {
+    if (!matches.some(rule => rule.every)) return matches;
+    const visited = new Set<string>();
+    return matches.filter(rule => {
+      if (!rule.every) return true;
+      const key = rule.file + ':' + rule.line;
+      if (!visited.has(key)) {
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        visited.add(key);
+      }
+      return counts.get(key)! % rule.every === 0;
+    });
+  };
 }
 
 export function matchesStop({ stack, locals }: Point, stops: Stop[]) {

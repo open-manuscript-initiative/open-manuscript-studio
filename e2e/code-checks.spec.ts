@@ -1555,6 +1555,28 @@ for (const [main, entry, file, body] of [
   });
 }
 
+test('live hit intervals count repeated visits separately for breakpoints and logpoints', async ({ page }) => {
+  await createProject(page, [['main.ts', 'let x=40;\nwhile(x<44){\n  console.log(x);\n  x++;\n}']]);
+  const trace = controls(page).panel.locator('.code-trace');
+  await trace.locator('summary').click();
+  await trace.getByText('Add breakpoint').click();
+  await trace.getByLabel('Line number', { exact: true }).fill('3');
+  await trace.getByLabel('Every Nth hit').fill('3');
+  await trace.getByLabel('Watch variables').fill('x');
+  await trace.getByText('Add breakpoint').click();
+  await trace.getByLabel('Line number', { exact: true }).last().fill('3');
+  await trace.getByLabel('Every Nth hit').last().fill('2');
+  await trace.getByLabel('Log message').last().fill('x={x}');
+  await trace.getByText('Start live debugging').click();
+  await expect(trace.getByRole('region', { name: 'Watch variables' })).toContainText('x = 42', { timeout: 15000 });
+  const logs = trace.getByRole('region', { name: 'Logpoints' });
+  await expect(logs).toContainText('x=41');
+  await trace.getByText('Continue execution').click();
+  await expect(trace.getByRole('status')).toContainText('Completed 40 41 42 43');
+  await expect(logs).toContainText('x=43');
+  await expect(logs).not.toContainText('x=42');
+});
+
 test('debug controls step over and out across files, highlight the stop and run to the cursor once', async ({ page }) => {
   await createProject(page, [['main.ts', 'import {inc} from "./calc";\nlet n=1;\nn=inc(n);\nn=inc(n);\nn++;\nn++;\nconsole.log(n);'],
     ['calc.ts', 'export function inc(x:number){\n const result=x+1;\n return result;\n}']]);

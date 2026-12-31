@@ -3,8 +3,10 @@ import { fileLimit, projectLimit } from '../checks/project';
 import { editorText, fingerprint, validTerminalText, type FileSync } from './terminalFiles';
 
 export type Draft = { id: string; name: string; source: string };
-export type Incoming = { kind: 'incoming'; name: string; draft: Draft; digest: string; text: string };
-export type Change = Incoming | { name: string; kind: 'outgoing' | 'diverged' | 'projectOnly' | 'terminalOnly' | 'unavailable' };
+type Transfer<K> = { kind: K; name: string; draft: Draft; digest: string; text: string };
+export type Incoming = Transfer<'incoming'>;
+export type Outgoing = Transfer<'outgoing'>;
+export type Change = Incoming | Outgoing | { name: string; kind: 'diverged' | 'projectOnly' | 'terminalOnly' | 'unavailable' };
 type Target = { files: Draft[]; pullMany: (edits: SourceChange[]) => boolean };
 
 export function findDraft(files: Draft[], name: string) {
@@ -21,7 +23,8 @@ export async function scanChanges(sync: FileSync, files: Draft[], progress: (don
   if (files.length > fileLimit || new Set(list.names.map(name => name.normalize())).size !== list.names.length)
     throw Error('Ambiguous or oversized list');
   const changes: Change[] = [];
-  let size = 0, same = 0, done = 0;
+  const size = { incoming: 0, outgoing: 0 };
+  let same = 0, done = 0;
   const paths = new Set([...names, ...files.map(f => f.name)]);
   for (const name of paths) {
     progress(done++, paths.size);
@@ -38,23 +41,22 @@ export async function scanChanges(sync: FileSync, files: Draft[], progress: (don
       const text = editorText(source), local = editorText(draft.source);
       if (text === local) { same++; continue; }
       const base = sync.baseline.get(name);
-      if (base === fingerprint(local)) {
-        size += new TextEncoder().encode(text).length;
-        if (size > projectLimit) throw Error('Preview limit');
-        changes.push({ name, kind: 'incoming', draft, text, digest });
-      } else {
-        changes.push({ name, kind: base === fingerprint(text) ? 'outgoing' : 'diverged' });
-      }
+      const kind = base === fingerprint(local) ? 'incoming' : base === fingerprint(text) ? 'outgoing' : 'diverged';
+      if (kind === 'diverged') { changes.push({ name, kind }); continue; }
+      const bytes = new TextEncoder().encode(kind === 'incoming' ? text : draft.source).length;
+      if (size[kind] + bytes > projectLimit) throw Error('Preview limit');
+      size[kind] += bytes;
+      changes.push({ name, kind, draft, text, digest });
     } catch { changes.push({ name, kind: 'unavailable' }); }
   }
   progress(done, paths.size);
   return { list, changes, same };
 }
 
-// Re-read all the chosen copies before one editor transaction. The shell
-// stays independent and may change again after its last read.
-export async function pullIncoming(sync: FileSync, selected: Incoming[], target: () => Target) {
+// Validate the full selection before either direction can change a file.
+async function preflight(sync: FileSync, selected: (Incoming | Outgoing)[], target: () => Target) {
   if (!selected.length || selected.length > fileLimit ||
+      new Set(selected.map(row => row.name.normalize())).size !== selected.length ||
       new Set(selected.map(row => row.draft.id)).size !== selected.length) throw Error('Invalid selection');
   for (const row of selected) {
     target();
@@ -62,13 +64,44 @@ export async function pullIncoming(sync: FileSync, selected: Incoming[], target:
     if (copy.digest !== row.digest || copy.source === undefined || editorText(copy.source) !== row.text ||
         !validTerminalText(row.name, row.text)) throw Error('Stale terminal file');
   }
+}
+
+function checkDraft(sync: FileSync, { kind, draft, name, text }: Incoming | Outgoing, files: Draft[]) {
+  const current = findDraft(files, name);
+  if (!current || current.id !== draft.id || current.source !== draft.source ||
+      !validTerminalText(name, current.source) ||
+      sync.baseline.get(name) !== fingerprint(kind === 'incoming' ? editorText(current.source) : text))
+    throw Error('Stale draft');
+}
+
+export async function pullIncoming(sync: FileSync, selected: Incoming[], target: () => Target) {
+  await preflight(sync, selected, target);
   const latest = target();
-  const edits = selected.map(({ draft, name, text }) => {
-    const current = findDraft(latest.files, name);
-    if (!current || current.id !== draft.id || current.source !== draft.source ||
-        sync.baseline.get(name) !== fingerprint(editorText(current.source))) throw Error('Stale draft');
-    return { id: draft.id, before: draft.source, after: text };
-  });
+  for (const row of selected) checkDraft(sync, row, latest.files);
+  const edits = selected.map(({ draft, text }) => ({ id: draft.id, before: draft.source, after: text }));
   if (!latest.pullMany(edits)) throw Error('Stale workspace');
   for (const { name, text } of selected) sync.remember(name, text);
+}
+
+export type SendResult = { name: string; status: 'sent' | 'unconfirmed' | 'unsent' };
+
+// Each shell write checks the exact raw digest again. A lost acknowledgement
+// may mean the write succeeded. Never retry or roll back over concurrent edits.
+export async function pushOutgoing(sync: FileSync, selected: Outgoing[], target: () => Target,
+  progress: (index: number) => void): Promise<SendResult[]> {
+  await preflight(sync, selected, target);
+  const latest = target();
+  for (const row of selected) checkDraft(sync, row, latest.files);
+  const results: SendResult[] = selected.map(({ name }) => ({ name, status: 'unsent' }));
+  for (const [index, row] of selected.entries()) {
+    const result = results[index]!;
+    try {
+      progress(index);
+      checkDraft(sync, row, target().files);
+      result.status = 'unconfirmed';
+      await sync.write(row.name, row.draft.source, row.digest);
+      result.status = 'sent';
+    } catch { break; }
+  }
+  return results;
 }

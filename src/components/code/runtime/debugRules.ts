@@ -1,5 +1,5 @@
 import { parseLines, type Breakpoints } from '../checks/breakpoints';
-import { matchesStop, settings, type Point, type Stop } from './debugFrames';
+import { hitCounter, matchesStop, settings, type Point, type Stop } from './debugFrames';
 import { showingLocals, snapshot, watchList } from './debugInspection';
 import type { Breakpoint, PythonState } from './pythonDebugger';
 import { formatLog, placeholders } from './watch';
@@ -48,7 +48,7 @@ function conditionMatches(state: Paused, point: Point, rule: Stop) {
   return matchesStop({ stack: point.stack, locals: [[condition.key, actual]] }, [rule]);
 }
 
-export function evaluateRules(plan: BreakpointPlan, state: Paused) {
+export function evaluateRules(plan: BreakpointPlan, state: Paused, eligible = hitCounter()) {
   const top = state.frames[0];
   const logs: string[] = [];
   if (!top || state.selected !== 0 || state.reason !== 'breakpoint') return { resume: false, logs };
@@ -58,7 +58,7 @@ export function evaluateRules(plan: BreakpointPlan, state: Paused) {
   if (!rules.length) return { resume: false, logs };
   const point = snapshot(state);
   let stop = false, unknown = false;
-  for (const rule of rules) {
+  for (const rule of eligible(rules)) {
     // Python can move a requested breakpoint to an executable line.
     const hit = conditionMatches(state, point, { ...rule, line: top.line, log: undefined });
     if (hit === undefined) { unknown = true; continue; }
@@ -72,6 +72,7 @@ export function evaluateRules(plan: BreakpointPlan, state: Paused) {
 // A repeated poll, a scope change or an updated breakpoint at the same stop
 // must never append a second log or resume a user-visible pause.
 export function ruleSession() {
+  const eligible = hitCounter();
   let last = 0, skipped = 0;
   let notice: RuleNotice | undefined;
   let logs: string[] = [];
@@ -79,7 +80,7 @@ export function ruleSession() {
     let resume = false, hidden = 0;
     if (state.status === 'stopped' && state.stop !== last) {
       last = state.stop;
-      const decision = evaluateRules(plan, state);
+      const decision = evaluateRules(plan, state, eligible);
       if (decision.logs.length) logs = [...logs, ...decision.logs].slice(-100);
       notice = decision.unknown ? 'unknownCondition' : undefined;
       if (canResume && decision.resume) {

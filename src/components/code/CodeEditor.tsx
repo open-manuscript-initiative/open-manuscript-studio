@@ -1,5 +1,5 @@
 import { debugShortcut } from './runtime/debugInspection';
-import { debugModes } from '../../../scripts/code-tools/debug-modes.mjs';
+import { debugFile, debugModes } from '../../../scripts/code-tools/debug-modes.mjs';
 import { DebuggerPanel, useDebugger } from './InteractiveDebugger';
 import { debuggerCopy } from '../../i18n/pythonDebugger';
 import { TerminalPanel, useTerminal } from './InteractiveTerminal';
@@ -468,6 +468,23 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
   const frame = python.visible && paused ? paused.frames[paused.selected] : undefined;
   const stoppedFile = frame && python.run?.files.find(item => item.name === frame.file);
   const stoppedLine = frame?.line;
+  function runToCursor() {
+    if (!paused || !python.run || python.display?.busy || busy || !current || invalidPath) return;
+    const split = !!secondary && !!side.current && lastPane.current === side.current;
+    const editor = split ? side.current : view.current;
+    const id = split ? secondary!.unit.id : markId;
+    const snapshot = python.run.files.find(file => file.id === id);
+    const stale = python.run.files.some(file => !actionFiles.some(source =>
+      source.id === file.id && source.source === file.source && source.language === file.language &&
+      (!file.id || source.name === file.name)));
+    if (!editor || !snapshot || stale || editor.state.doc.toString() !== snapshot.source ||
+        !debugFile(python.run.files[0]!.language, snapshot.name)) {
+      python.toCursor();
+      return;
+    }
+    const line = editor.state.doc.lineAt(editor.state.selection.main.head).number;
+    python.toCursor({ file: snapshot.name, line });
+  }
   useLayoutEffect(() => {
     if (!stoppedFile || !stoppedLine || !current) return;
     const editor = stoppedFile.id === markId ? view.current : stoppedFile.id === secondary?.unit.id ? side.current : null;
@@ -1079,6 +1096,13 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
           if (event.key === 'Escape') event.preventDefault();
           return;
         }
+        if (python.visible && paused && event.key === 'F10' && event.ctrlKey && !event.shiftKey &&
+            !event.metaKey && !event.altKey && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) runToCursor();
+          return;
+        }
         if (python.visible && python.run && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing) {
           const op = debugShortcut(event.key, event.shiftKey, python.run.files[0]?.language === 'sql');
           if (op) {
@@ -1448,7 +1472,7 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
               side={side} debug={debug} bookmarks={bookmarks} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
               promote={() => switchTab(secondary.unit.id)} />}
           </div>
-          {python.visible && <DebuggerPanel session={python} lang={lang} tools={external} files={actionFiles} debug={debug}
+          {python.visible && <DebuggerPanel session={python} lang={lang} tools={external} files={actionFiles} debug={debug} runToCursor={runToCursor}
             disabled={busy || !current || !!invalidPath} configure={() => chooseTool('tools')}
             go={(file, from) => {
               if (file.id && file.id !== markId) jump(file.id, { from, to: from });

@@ -26,6 +26,9 @@ export function BreakpointRows({ lang, debug, id, candidates, limits }: {
           onChange={event => change({ log: event.target.value })} />
         <input aria-label={copy.condition} placeholder="x >= 2" maxLength={192} value={row.condition}
           onChange={event => change({ condition: event.target.value })} />
+        <input aria-label={copy.every} title={copy.every} type="number" min={1} max={1000000}
+          placeholder={copy.every} value={row.every ?? ''}
+          onChange={event => change({ every: event.target.value ? Number(event.target.value) : undefined })} />
         <button type="button" aria-label={copy.removeStop} onClick={() => update(rows.filter(item => item !== row))}>×</button>
       </div>;
     })}
