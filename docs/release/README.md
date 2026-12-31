@@ -1,7 +1,15 @@
 # Release-readiness evidence
 
-[1.0.0](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/tag/v1.0.0)
-was released on 28 December 2026. [1.0.1](./1.0.1.md) is in preparation.
+[Studio 1.0.1](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/tag/v1.0.1) was published on 31 December 2026 from
+[commit 4e5c8b7](https://github.com/open-manuscript-initiative/open-manuscript-studio/commit/4e5c8b76fc08cb9ebc9d06218574094c49c10833).
+The [release notes](./1.0.1.md) cover upgrading from [1.0.0](./1.0.0.md),
+package identifiers and the [checksums for all seven direct downloads](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/download/v1.0.1/SHA256SUMS.txt).
+The [native build](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/52817062882),
+[E02 review](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/52901985219) and
+[publication run](https://github.com/open-manuscript-initiative/open-manuscript-studio/actions/runs/52903099640) are separate records for this commit.
+
+## Preparing the next release
+
 Each patch requires fresh evidence for the final main commit, including
 manual acceptance and an explicit release decision.
 Earlier candidates include [RC15](./1.0.0-rc.15.md), [RC14](./1.0.0-rc.14.md), [RC13](./1.0.0-rc.13.md), [RC12](./1.0.0-rc.12.md), [RC11](./1.0.0-rc.11.md), [RC10](./1.0.0-rc.10.md), [RC9](./1.0.0-rc.9.md), [RC8](./1.0.0-rc.8.md), [RC7](./1.0.0-rc.7.md), [RC6](./1.0.0-rc.6.md), [RC5](./1.0.0-rc.5.md), [RC4](./1.0.0-rc.4.md) and [RC3](./1.0.0-rc.3.md).
