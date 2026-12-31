@@ -1,6 +1,8 @@
 ## Unreleased
 
-## 1.0.1 — in preparation
+## 1.0.1 — 2026-12-31
+
+[GitHub release](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/tag/v1.0.1) · [SHA-256 checksums](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/download/v1.0.1/SHA256SUMS.txt)
 
 - Save, discard or cancel when closing a document or signing out. Keep the workspace locked if the server cannot confirm sign-out.
 - Recover local work from 1.0.0, preserve unreadable research records and restore verified attachments without replacing subsequent edits.
