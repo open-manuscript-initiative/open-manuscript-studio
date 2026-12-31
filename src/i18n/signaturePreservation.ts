@@ -1,4 +1,11 @@
 const en = {
+  transfer: 'Transfer archive timestamps', sender: 'Confirm the sender separately. Applying the update only changes this copy.',
+  share: 'Verify and save timestamp update', receive: 'Check a timestamp update file',
+  transferHint: 'Share archive timestamps for this signature without sending the manuscript. Studio sends hashes and timestamps to its configured server for verification. A covered .p7s signature must already be present in the receiving copy.',
+  preview: 'Verified update preview', apply: 'Apply to this copy', cancel: 'Cancel',
+  wrongFile: 'Select an unmodified .omi-archive.json file that extends this signature’s current chain.',
+  wrongCades: 'This update requires a manuscript copy containing the same detached CAdES signature.',
+  archiveError: 'The archive operation failed. Check the timestamps and the server’s trusted timestamp authorities.',
   enable: 'Enable automatic renewal', disable: 'Stop automatic renewal', automatic: 'Automatic renewal enabled',
   optIn: 'Allow Studio to request new archive timestamps for this signature in the background? The service may charge for each request. Retrieve and save updates to keep local copies current.',
   next: 'Next automatic request', last: 'Last automatic renewal', expires: 'Timestamp signing certificate expires',
@@ -20,6 +27,13 @@ const en = {
   pending: 'Working…', qualification: 'Qualified signature confirmed by DSS', unverified: 'Not yet verified',
 };
 const hu: typeof en = {
+  transfer: 'Archív időbélyegek átadása', sender: 'A küldő személyét külön ellenőrizze. A frissítés csak ezt a példányt módosítja.',
+  share: 'Időbélyeg-frissítés ellenőrzése és mentése', receive: 'Időbélyeg-frissítés ellenőrzése fájlból',
+  transferHint: 'Az archív időbélyegeket a kézirat nélkül is átadhatja. Ellenőrzéskor a Stúdió a lenyomatokat és az időbélyegeket küldi a beállított szervernek. Ha a lánc .p7s aláírást is lefed, annak már szerepelnie kell a fogadó példányban.',
+  preview: 'Az ellenőrzött frissítés előnézete', apply: 'Alkalmazás erre a példányra', cancel: 'Mégse',
+  wrongFile: 'Ehhez az aláíráshoz tartozó, változatlan .omi-archive.json fájlt válasszon, amely folytatja a meglévő láncot.',
+  wrongCades: 'A frissítéshez olyan kéziratpéldány szükséges, amelyben már szerepel ugyanaz a különálló CAdES-aláírás.',
+  archiveError: 'Az archív művelet nem sikerült. Ellenőrizze az időbélyegeket és a szerveren beállított hitelesítőket.',
   enable: 'Automatikus megújítás bekapcsolása', disable: 'Automatikus megújítás leállítása', automatic: 'Automatikus megújítás bekapcsolva',
   optIn: 'Engedélyezi, hogy a Stúdió a háttérben új archív időbélyegeket kérjen ehhez az aláíráshoz? A szolgáltató kérésenként díjat számíthat fel. A helyi példány frissítéséhez kérje le a bizonyítékokat, majd mentse a kéziratot.',
   next: 'Következő automatikus kérés', last: 'Legutóbbi automatikus megújítás', expires: 'Az időbélyegző tanúsítvány lejárata',
@@ -41,6 +55,13 @@ const hu: typeof en = {
   pending: 'Feldolgozás…', qualification: 'A DSS minősített aláírást igazolt', unverified: 'Még nincs ellenőrizve',
 };
 const de: typeof en = {
+  transfer: 'Archivzeitstempel übertragen', sender: 'Prüfen Sie den Absender separat. Die Aktualisierung ändert nur diese Kopie.',
+  share: 'Zeitstempel prüfen und als Datei sichern', receive: 'Zeitstempel aus einer Datei prüfen',
+  transferHint: 'Archivzeitstempel lassen sich ohne Manuskript weitergeben. Studio sendet Prüfsummen und Zeitstempel zur Prüfung an den konfigurierten Server. Eine abgedeckte .p7s-Signatur muss in der Zielkopie bereits vorliegen.',
+  preview: 'Vorschau der geprüften Aktualisierung', apply: 'Auf diese Kopie anwenden', cancel: 'Abbrechen',
+  wrongFile: 'Bitte eine unveränderte .omi-archive.json-Datei auswählen, die die vorhandene Kette dieser Signatur fortsetzt.',
+  wrongCades: 'Die Manuskriptkopie muss dieselbe separate CAdES-Signatur enthalten.',
+  archiveError: 'Archivvorgang fehlgeschlagen. Prüfen Sie die Zeitstempel und die vertrauenswürdigen Zeitstempelstellen auf dem Server.',
   enable: 'Automatische Erneuerung aktivieren', disable: 'Automatische Erneuerung beenden', automatic: 'Automatische Erneuerung aktiviert',
   optIn: 'Darf Studio im Hintergrund neue Archivzeitstempel für diese Signatur anfordern? Der Dienst kann je Anfrage Gebühren berechnen. Aktualisieren und speichern Sie lokale Kopien separat.',
   next: 'Nächste automatische Anfrage', last: 'Letzte automatische Erneuerung', expires: 'Ablauf des Zeitstempelzertifikats',

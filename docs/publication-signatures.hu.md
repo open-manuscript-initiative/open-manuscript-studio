@@ -96,6 +96,19 @@ Az **Újabb bizonyítékok lekérése** után ellenőrizze az archív láncot é
 
 Az **Automatikus megújítás leállítása** korábbi fájlpéldányból is használható. A már elküldött kérésnek lehet díja. A leállítás után beérkező válasz nem írhatja át a láncot.
 
+### Megújított időbélyegek átadása egy másik példányhoz
+
+Ha a szerkesztőnél már megvan az aláírt kézirat, elég átadni az új időbélyegeket tartalmazó `.omi-archive.json` fájlt. A frissítés egyetlen, már létező hibrid aláíráshoz tartozik. Korábbi revízióhoz is használható, ha a fogadó példány megőrizte az aláírt revíziót és az aláírást.
+
+1. A szerző a **Menü → Aláírások → Archiválás és külső aláírás** részben válassza az **Újabb bizonyítékok lekérése** gombot. A Stúdió ellenőrzi a szerverről érkező hosszabb láncot, mielőtt átveszi. Mentse a saját kéziratát.
+2. Az **Archív időbélyegek átadása** részben válassza az **Időbélyeg-frissítés ellenőrzése és mentése** gombot. Ez a megnyitott példány ellenőrzött láncát menti külön fájlba. Küldje el a fájlt a szerkesztőnek megbízható csatornán.
+3. A szerkesztő ugyanazon aláírásnál válassza az **Időbélyeg-frissítés ellenőrzése fájlból** lehetőséget. A fogadáshoz nincs szükség a szerző bejelentkezésére. A beállított Stúdió-szervernek elérhetőnek kell lennie, és az `OMI_TSA_CA_FILE` tárnak tartalmaznia kell a szükséges hitelesítőket. Az ellenőrzés a lenyomatokat és az időbélyegeket küldi a szervernek. Új időbélyeget nem igényel.
+4. Ellenőrizze a küldő személyét, a régi és új darabszámot és az utolsó igazolt időpontot. Az **Alkalmazás erre a példányra** gombbal fogadja el a frissítést, majd mentse a kéziratot `.omi` vagy `.omi.json` formátumban. A **Mégse** változatlanul hagyja a kéziratot.
+
+Az átadás kizárólag az archív láncot bővíti. Azonos, rövidebb, eltérő előzményű vagy nem ellenőrizhető lánc esetén a frissítés leáll. Ha egy időbélyeg különálló CAdES-aláírást is lefed, ugyanaz a CAdES már legyen a fogadó példányban. Ilyenkor egy régebbi, még CAdES nélküli példány helyett kérje el a szerzőtől a CAdES-t is tartalmazó kéziratot. Az időbélyeg ellenőrzése önmagában nem igazolja a fájl küldőjét, a kibocsátó megbízhatóságát, a kulcs jelenlegi állapotát vagy a CAdES minősítését. A szerveren tárolt lánc és a megújítási engedély változatlan marad.
+
+A fájl a Stúdió tömör, rendezett kulcsú, UTF-8 kódolású kanonikus JSON-formátumát használja. A négy mező a `model` (`OMI-ARCHIVE-UPDATE`), a `version` (`1.0` szövegként), a `target` (az eredeti `OMI-QES-1` igazolás bájtjainak SHA-256 lenyomata kisbetűs hexadecimális alakban) és a `chain` (a teljes `archive` tömb). A célazonosító az egyeztetést segíti. A Stúdió külön ellenőrzi a teljes időbélyegláncot a fogadó aláírás alapján. A fájl nem tartalmaz kéziratszöveget, szerzői fiókadatokat, különálló aláírást vagy mentett ellenőrzési eredményt. A lenyomatok alapján az azonos aláíráshoz tartozó frissítések összekapcsolhatók.
+
 ### Hibák és felügyelet
 
 A feldolgozó a mentett aláírásból számítja a lenyomatot. Újból ellenőrzi a fiók aktív állapotát, az ORCID-kapcsolatot, a szerzői és kibocsátói kulcs visszavonását. A munka foglalása 15 perc után lejár. Párhuzamos feldolgozáskor a régi foglalás eredménye nem írhatja felül az újabbat. Ha a szolgáltató már megkapta a kérést, de a szerver mentés előtt leállt, az ismétlés újabb díjjal járhat.

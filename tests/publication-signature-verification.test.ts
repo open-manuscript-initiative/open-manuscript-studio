@@ -16,6 +16,9 @@ import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import { parseOmiJson } from '../src/services/omiPortableFormat.ts';
 import { serializeOmiJson } from '../src/services/exportOmi.ts';
 import { readSignatures, savePublicationSignature } from '../src/services/signatureStorage.ts';
+import {
+  ArchiveCadesMismatch, ArchiveFileError, exportArchiveUpdate, previewArchiveUpdate, updateEvidence,
+} from '../src/services/signaturePreservation.ts';
 import { registerPqKey, signWithPqKey } from '../src/services/authorPqKey.ts';
 import { inspectPublicationSignature, verifyPortablePublicationSignature } from '../src/services/publicationSignatureVerification.ts';
 
@@ -305,4 +308,87 @@ test('local ML-DSA-65 key needs the correct password and matching public key', a
   await assert.rejects(signWithPqKey('id', secret + '!', proof.pqPublicKey, 'message'));
   await assert.rejects(signWithPqKey('id', secret, 'different-key', 'message'));
   assert.ok(await signWithPqKey('id', secret, proof.pqPublicKey, 'message'));
+});
+
+// Exercise only the file/transport boundary here. The browser integration uses
+// the actual hybrid signature, OpenSSL verifier and two isolated user contexts.
+function archiveFixture() {
+  const { signature } = createPortableSignature(manuscriptFixture());
+  const chain = [{ response: 'AQ' }, { response: 'Ag' }];
+  const current: OmiPublicationSignature = {
+    ...signature, version: '0.3.0', payload: { ...signature.payload, version: '0.3.0', timestampRequired: false },
+    archive: chain.slice(0, 1),
+  };
+  const report = { times: ['2026-10-01T10:00:00.000Z', '2026-11-02T10:00:00.000Z'], coversCades: false };
+  return { current, latest: { ...current, archive: chain }, report };
+}
+
+test('archive file binds the original proof and only extends the local prefix', async t => {
+  const { current, latest, report } = archiveFixture();
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    requests.push(path);
+    return Response.json(report);
+  });
+  const { blob } = await exportArchiveUpdate(latest);
+  const input = JSON.parse(await blob.text());
+  const file = (changes: object) => new Blob([canonicalJson({ ...input, ...changes })]);
+  const attempt = (signature: OmiPublicationSignature, update = blob) =>
+    assert.rejects(previewArchiveUpdate(signature, update), ArchiveFileError);
+  await attempt(latest);
+  await attempt(latest, file({ chain: current.archive }));
+  await attempt({ ...current, archive: [{ response: 'BA' }] });
+  await attempt({ ...current, version: '0.2.0' });
+  await attempt({ ...current, timestamp: { format: 'RFC3161', response: 'AQ' } });
+  await attempt({ ...current, evidence: { ...current.evidence, signature: 'BA' } });
+  await attempt(current, file({ version: '2.0' }));
+  await attempt(current, file({ verified: true }));
+  await attempt(current, file({ chain: Array(25).fill(input.chain[0]) }));
+  await attempt(current, file({ chain: [...input.chain, { response: 'Ag', url: 'https://example.invalid' }] }));
+  await attempt(current, new Blob([new Uint8Array(524545)]));
+  await attempt(current, new Blob([new Uint8Array([0xff, 0xfe])]));
+  await attempt(current, new Blob(['{"target":"duplicate",' + (await blob.text()).slice(1)]));
+  assert.equal(requests.length, 1);
+  const preview = await previewArchiveUpdate(current, blob);
+  assert.deepEqual(preview.next, latest);
+  assert.equal(preview.previous, current);
+  assert.equal(current.archive?.length, 1);
+  assert.deepEqual(requests, Array(2).fill('/api/signatures/evidence/archive/verify'));
+});
+
+test('a timestamp update cannot import or replace a detached signature', async t => {
+  const { current, latest, report } = archiveFixture();
+  const cades = Buffer.from('synthetic detached signature');
+  const cadesDigest = createHash('sha256').update(cades).digest('hex');
+  const signed = { ...latest, qualifiedCades: cades.toString('base64url'),
+    archive: [latest.archive[0], { ...latest.archive[1], cadesDigest }] };
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    requests++;
+    return Response.json({ ...report, coversCades: true });
+  });
+  const { blob } = await exportArchiveUpdate(signed);
+  assert.ok(!(await blob.text()).includes(signed.qualifiedCades));
+  await assert.rejects(previewArchiveUpdate(current, blob), ArchiveCadesMismatch);
+  await assert.rejects(previewArchiveUpdate({ ...current, qualifiedCades: 'B'.repeat(16) }, blob), ArchiveCadesMismatch);
+  assert.equal(requests, 1);
+  assert.deepEqual((await previewArchiveUpdate({ ...current, qualifiedCades: signed.qualifiedCades }, blob)).next, signed);
+});
+
+test('a missing or inconsistent verification report blocks both local import and server refresh', async t => {
+  const { current, latest, report } = archiveFixture();
+  let reply: unknown = report;
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path.endsWith('/update')) return Response.json({ chain: latest.archive, cades: null });
+    return reply ? Response.json(reply) : Response.json({ available: false }, { status: 503 });
+  });
+  const { blob } = await exportArchiveUpdate(latest);
+  for (reply of [null, {}, { ...report, times: report.times.slice(1) },
+    { ...report, times: report.times.toReversed() }, { ...report, coversCades: true },
+    { ...report, signerExpiresAt: 'invalid' }, { ...report, originalTime: report.times[0] }]) {
+    await assert.rejects(previewArchiveUpdate(current, blob));
+    await assert.rejects(exportArchiveUpdate(latest));
+    await assert.rejects(updateEvidence(current, 'load'));
+  }
+  assert.equal(current.archive?.length, 1);
 });

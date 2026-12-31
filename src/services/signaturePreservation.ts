@@ -61,37 +61,97 @@ export async function renewalSchedule(signature: Signature, action: ScheduleActi
   return post<RenewalStatus>('/schedule', { ...await evidenceReference(signature), action });
 }
 
-export async function updateEvidence(signature: Signature, action: PreservationAction, file?: Blob) {
-  if (file && (file.size < 12 || file.size > 98304)) throw Error('Invalid detached signature size.');
+// Neither a download nor a file may replace a prefix already in the manuscript.
+// Check the shape and bounds before comparing or sending anything for verification.
+function extendEvidence(signature: Signature, result: Evidence): Signature {
   const chain = signature.archive ?? [];
-  const cades = signature.qualifiedCades ?? null;
-  const incoming = file && toBase64Url(await file.arrayBuffer());
-  const result = await post<Evidence>('/update', {
-    ...await evidenceReference(signature), action,
-    ...(incoming && { cades: incoming }),
-  });
-  // Only extend the local record, including after a lost response. An older
-  // backup or another document with a reused ID must never roll it back.
   if (!Array.isArray(result.chain) || result.chain.length < chain.length ||
-      canonicalJson(result.chain.slice(0, chain.length)) !== canonicalJson(chain) ||
-      (cades && cades !== result.cades) || (action === 'attach' && result.cades !== incoming) ||
-      (action === 'renew' && result.chain.length !== chain.length + 1)) throw Error('Conflicting evidence.');
+      (result.cades !== null && (typeof result.cades !== 'string' || !result.cades)) ||
+      (signature.qualifiedCades && signature.qualifiedCades !== result.cades)) throw Error('Conflicting evidence.');
   const next = {
     ...signature, ...(result.chain.length && { archive: result.chain }),
     ...(result.cades && { qualifiedCades: result.cades }),
   };
   readSignatures([next], signature.payload.manuscriptId);
+  if (canonicalJson(result.chain.slice(0, chain.length)) !== canonicalJson(chain)) throw Error('Conflicting archive.');
   return next;
 }
 
+export async function updateEvidence(signature: Signature, action: PreservationAction, file?: Blob) {
+  if (file && (file.size < 12 || file.size > 98304)) throw Error('Invalid detached signature size.');
+  const chain = signature.archive ?? [];
+  const incoming = file && toBase64Url(await file.arrayBuffer());
+  const result = await post<Evidence>('/update', {
+    ...await evidenceReference(signature), action,
+    ...(incoming && { cades: incoming }),
+  });
+  const next = extendEvidence(signature, result);
+  if ((action === 'attach' && result.cades !== incoming) ||
+      (action === 'renew' && result.chain.length !== chain.length + 1)) throw Error('Conflicting evidence.');
+  if (action === 'load' && result.chain.length > chain.length) await verifyArchive(next);
+  return next;
+}
+
+function validInstant(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+
 export async function verifyArchive(signature: Signature) {
+  const chain = signature.archive;
+  if (!chain?.length) throw Error('No archive.');
   const report = await post<ArchiveReport>('/archive/verify', {
-    base: await baseOf(signature), chain: signature.archive,
+    base: await baseOf(signature), chain,
     ...(signature.qualifiedCades && { cadesDigest: await sha256Hex(decodeBase64Url(signature.qualifiedCades)) }),
   });
-  if (!report.times?.length || report.times.length !== signature.archive?.length ||
-      !report.times.every(time => Number.isFinite(Date.parse(time)))) throw Error('Invalid archive report.');
+  if (!Array.isArray(report.times) || report.times.length !== chain.length ||
+      report.times.some((time, i) => !validInstant(time) || (i > 0 && Date.parse(time) < Date.parse(report.times[i - 1]))) ||
+      (signature.timestamp ? !validInstant(report.originalTime) || Date.parse(report.originalTime) > Date.parse(report.times[0])
+        : report.originalTime !== undefined) ||
+      (report.signerExpiresAt !== undefined && !validInstant(report.signerExpiresAt)) ||
+      report.coversCades !== !!chain.at(-1)?.cadesDigest) throw Error('Invalid archive report.');
   return report;
+}
+
+const archiveModel = 'OMI-ARCHIVE-UPDATE';
+const archiveVersion = '1.0';
+const maxUpdateBytes = 524288 + 256; // existing chain limit plus the compact envelope
+
+// The receipt fingerprint selects an existing signature, including its original
+// timestamp. Only the verified timestamp chain authenticates the extension.
+async function archiveTarget(signature: Signature) {
+  if (signature.version !== '0.3.0') throw Error('Unsupported signature.');
+  return sha256Hex(encoder.encode(await signingReceipt(signature)));
+}
+
+export async function exportArchiveUpdate(signature: Signature) {
+  readSignatures([signature], signature.payload.manuscriptId);
+  const target = await archiveTarget(signature);
+  const report = await verifyArchive(signature);
+  // Never send the manuscript, CAdES, author identity or server preferences to a recipient.
+  const data = canonicalJson({ model: archiveModel, version: archiveVersion, target, chain: signature.archive });
+  return { blob: new Blob([data], { type: 'application/json' }), name: target.slice(0, 16) + '.omi-archive.json', report };
+}
+
+export class ArchiveFileError extends Error {}
+export class ArchiveCadesMismatch extends Error {}
+
+export async function previewArchiveUpdate(signature: Signature, file: Blob) {
+  let next: Signature;
+  try {
+    if (!file.size || file.size > maxUpdateBytes) throw Error();
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+    const input = JSON.parse(text);
+    if (input?.model !== archiveModel || input.version !== archiveVersion ||
+        Object.keys(input).length !== 4 || !Array.isArray(input.chain) ||
+        input.chain.length <= (signature.archive?.length ?? 0) || input.target !== await archiveTarget(signature))
+      throw Error();
+    next = extendEvidence(signature, { chain: input.chain, cades: signature.qualifiedCades ?? null });
+    if (text !== canonicalJson(input)) throw Error();
+  } catch { throw new ArchiveFileError('Expected a matching, strictly newer archive update.'); }
+  const cades = signature.qualifiedCades && await sha256Hex(decodeBase64Url(signature.qualifiedCades));
+  if (next.archive?.some(entry => entry.cadesDigest && entry.cadesDigest !== cades)) throw new ArchiveCadesMismatch();
+  const report = await verifyArchive(next);
+  return { previous: signature, next, report };
 }
 
 export async function verifyQualified(signature: Signature) {

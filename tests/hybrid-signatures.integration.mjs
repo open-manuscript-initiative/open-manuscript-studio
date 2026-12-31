@@ -197,8 +197,9 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   const stop = startArchiveRenewals();
   await stop();
   await page.evaluate(async () => {
-    const { showEvidence } = await import('/tests/signature-preservation-harness.tsx');
-    await showEvidence(globalThis.fixture.renewed);
+    const { showManuscript } = await import('/tests/signature-preservation-harness.tsx');
+    const f = globalThis.fixture;
+    f.current = showManuscript({ ...f.manuscript, publicationSignatures: [f.renewed] });
   });
   page.setDefaultTimeout(10000);
   await page.locator('summary').click();
@@ -279,11 +280,8 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   assert.equal(annual.lastRenewedAt, instants.renewed_auto_at.toISOString());
   assert.ok(Math.abs(Date.parse(annual.nextAt) - Date.now() - 365 * 86400000) < 60000);
   assert.equal((await renewDueArchives()).renewed, 0);
-  assert.equal(await page.evaluate(async () => {
-    const f = globalThis.fixture;
-    f.renewed = await f.preserve.updateEvidence(f.renewed, 'load');
-    return (await f.preserve.verifyArchive(f.renewed)).times.length;
-  }), 4);
+  await checkArchiveTransfer({ page, browser, api, origin });
+  assert.equal(tsa.requests, beforeRotation + 1);
   const requestsBeforeRevocation = tsa.requests;
   await sql.query('UPDATE publication_signature_evidence SET renew_next_at = now() WHERE auto_renew');
   accountActive = false;
@@ -312,3 +310,84 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   assert.equal((await schedule('disable')).enabled, false);
   assert.equal((await sql.query('SELECT count(*) FROM publication_signature_evidence')).rows[0].count, '2');
 });
+
+async function checkArchiveTransfer({ page, browser, api, origin }) {
+  // The issuer's copy still has two timestamps. The worker has added two.
+  const older = await page.evaluate(() => globalThis.fixture.current());
+  assert.equal(older.publicationSignatures[0].archive.length, 2);
+  await page.getByRole('button', { name: 'Újabb bizonyítékok lekérése' }).click();
+  await page.getByText('Az aláírás fájlba írásához', { exact: false }).waitFor();
+  const updated = await page.evaluate(() => {
+    const f = globalThis.fixture;
+    f.renewed = f.current().publicationSignatures[0];
+    return f.renewed;
+  });
+  assert.equal(updated.archive.length, 4);
+  const summary = page.locator('summary');
+  await summary.waitFor();
+  if (!await summary.evaluate(el => el.parentElement.open)) await summary.click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Időbélyeg-frissítés ellenőrzése és mentése' }).click(),
+  ]);
+  assert.match(download.suggestedFilename(), /^[0-9a-f]{16}\.omi-archive\.json$/);
+  const buffer = await readFile(await download.path());
+  const data = JSON.parse(buffer);
+  assert.deepEqual(Object.keys(data).sort(), ['chain', 'model', 'target', 'version']);
+  assert.deepEqual(data.chain, updated.archive);
+  assert.ok(!buffer.toString().includes(updated.qualifiedCades));
+
+  // A separate browser context gets no credentials or access to the owner's
+  // database entry. Only the pre-existing copy and the update file cross over.
+  const reader = await browser.newPage();
+  reader.setDefaultTimeout(10000);
+  const operations = [];
+  await reader.route(origin + '/fixture', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+  await reader.route(origin + '/api/signatures/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() === 'POST') operations.push(path);
+    const response = await route.fetch({ url: 'http://127.0.0.1:' + api.address().port + path });
+    await route.fulfill({ response });
+  });
+  await reader.goto(origin + '/fixture');
+  await reader.evaluate(async manuscript => {
+    const { showManuscript } = await import('/tests/signature-preservation-harness.tsx');
+    globalThis.current = showManuscript(manuscript);
+  }, older);
+  await reader.locator('summary').click();
+  assert.equal(await reader.getByRole('button', { name: 'Újabb bizonyítékok lekérése' }).count(), 0);
+  const upload = bytes => reader.getByLabel('Időbélyeg-frissítés ellenőrzése fájlból').setInputFiles({
+    name: download.suggestedFilename(), mimeType: 'application/json', buffer: bytes,
+  });
+  const tampered = structuredClone(data);
+  tampered.chain.at(-1).response = tampered.chain.at(-2).response;
+  await upload(Buffer.from(JSON.stringify(tampered)));
+  await reader.getByText('Az archív művelet nem sikerült', { exact: false }).waitFor();
+  const apply = reader.getByRole('button', { name: 'Alkalmazás erre a példányra' });
+  assert.equal(await apply.count(), 0);
+  await upload(buffer);
+  await reader.getByText('Archív időbélyegek 2 → 4', { exact: false }).waitFor();
+  await reader.getByRole('button', { name: 'Mégse' }).click();
+  assert.deepEqual(await reader.evaluate(() => globalThis.current()), older);
+  await upload(buffer);
+  await apply.click();
+  await reader.getByText('Az aláírás fájlba írásához', { exact: false }).waitFor();
+  assert.deepEqual(await reader.evaluate(() => globalThis.current()), { ...older, publicationSignatures: [updated] });
+  assert.deepEqual(operations, Array(3).fill('/api/signatures/evidence/archive/verify'));
+  assert.deepEqual(await reader.evaluate(async () => {
+    const { serializeOmiJson } = await import('/src/services/exportOmi.ts');
+    const { parseOmiJson } = await import('/src/services/omiPortableFormat.ts');
+    const { buildOmiContainer } = await import('/src/services/omiContainer.ts');
+    const { inspectOmiContainer } = await import('/src/services/omiContainerImport.ts');
+    const { verifyArchive } = await import('/src/services/signaturePreservation.ts');
+    const { inspectPublicationSignature } = await import('/src/services/publicationSignatureVerification.ts');
+    const { requestJson } = await import('/src/services/authorSignatureApi.ts');
+    const doc = globalThis.current();
+    const json = parseOmiJson(serializeOmiJson(doc));
+    const native = await inspectOmiContainer((await buildOmiContainer(doc)).bytes);
+    const saved = native.manuscript.publicationSignatures[0];
+    return [json.publicationSignatures[0].archive.length, (await verifyArchive(saved)).times.length,
+      await inspectPublicationSignature(native.manuscript, saved, await requestJson('/api/signatures/trust'))];
+  }), [4, 4, 'trusted']);
+  await reader.close();
+}
