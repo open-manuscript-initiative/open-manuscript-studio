@@ -1,7 +1,7 @@
 // Guest-only cooperative debugger. The child stays alive while stopped.
 // The project never receives the broker token or a channel to the host.
-import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { closeSync, constants, openSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundled, debugFile } from './debug-modes.mjs';
@@ -19,7 +19,7 @@ async function launch(language, root, files, sites, command) {
   if (language === 'go') prepareGo(root, files);
   if (bundled.includes(language)) return runners.jsx(root, paths, command);
   if (Object.hasOwn(runners, language)) return runners[language](root, paths, command);
-  if (language === 'julia') return command('julia', ['--startup-file=no', '--history-file=no', entry], dirname(entry));
+  if (language === 'julia') return command('julia', ['--startup-file=no', '--history-file=no', '--compile=min', '-O0', entry], dirname(entry));
   if (language === 'r') return command('Rscript', ['--vanilla', entry], dirname(entry));
   if (language === 'lua') return command('lua5.4', [entry], dirname(entry));
   const binary = join(root, '.program');
@@ -31,9 +31,29 @@ async function launch(language, root, files, sites, command) {
   return command(binary, [], root);
 }
 
+// Give native console runtimes a blocking, one-way POSIX input pipe. Node's
+// standard 'pipe' stdio uses a duplex Unix socket on Linux. Unlink the FIFO
+// before launching the program so the project never needs a control path.
+function nativeProcess(program, args, cwd, root) {
+  const path = join(root, '.omi-debug-input');
+  execFileSync('mkfifo', ['-m', '600', path], { stdio: 'ignore' });
+  const control = openSync(path, constants.O_RDWR | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  let reader;
+  try {
+    reader = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    unlinkSync(path);
+    const child = spawn(program, args, { cwd, detached: true, stdio: [reader, 'pipe', 'pipe'] });
+    child.once('close', () => closeSync(control));
+    return { child, resume: () => writeSync(control, '\n') };
+  } catch (error) {
+    closeSync(control);
+    throw error;
+  } finally { if (reader !== undefined) closeSync(reader); }
+}
+
 export function sourceSession({ language, files }, root) {
   const sites = [], stack = new Map(), locations = new Set();
-  let child, mode = 'entry', depth = 0, stop = 0, selected = 0, reason, exitCode, points = [];
+  let child, resume, mode = 'entry', depth = 0, stop = 0, selected = 0, reason, exitCode, points = [];
   let output = '', truncated = false, closed = false, frames = [];
   function append(text) {
     output += text;
@@ -83,7 +103,7 @@ export function sourceSession({ language, files }, root) {
     if (hit) reason = 'breakpoint';
     else if (mode === 'pause' || (mode === 'entry' && !points.some(p => p.verified))) reason = mode;
     else if (mode === 'stepIn' || (mode === 'next' && level <= depth) || (mode === 'stepOut' && level < depth)) reason = 'step';
-    if (!reason) return child.stdin.write('\n');
+    if (!reason) return resume();
     frames = [...stack.values()].reverse();
     depth = level;
     selected = 0;
@@ -96,13 +116,19 @@ export function sourceSession({ language, files }, root) {
       (program === 'dotnet' && args.length > 1);
     if (!compile) ready();
     return new Promise(resolve => {
-      const process = child = spawn(program, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+      if (program === 'julia' || program === 'pwsh') {
+        ({ child, resume } = nativeProcess(program, args, cwd, root));
+      } else {
+        child = spawn(program, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+        resume = () => child.stdin.write('\n');
+      }
+      const process = child;
       let result = '', pending = '', discarding = false;
       process.on('error', error => { append(error.message); resolve({ status: 'failed' }); });
       // A runtime can close a pipe before Node drains the final output.
       // Keep errors in this session and let the close event report its exit.
       for (const stream of [process.stdin, process.stdout, process.stderr]) {
-        stream.on('error', error => {
+        stream?.on('error', error => {
           if (!['EPIPE', 'ECONNRESET'].includes(error.code)) append(error.message);
         });
       }
@@ -163,7 +189,7 @@ export function sourceSession({ language, files }, root) {
       else if (['next', 'stepIn', 'stepOut', 'continue'].includes(op)) {
         reason = undefined;
         mode = op;
-        child.stdin.write('\n');
+        resume();
       } else throw Error('Invalid command');
       return state();
     },
