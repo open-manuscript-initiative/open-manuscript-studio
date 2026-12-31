@@ -200,7 +200,16 @@ test('interactive DAP probe, sandbox and explicit stop remove the paused contain
 for (const language of (await import('./debug-modes.mjs')).debugModes.filter(id => id !== 'python')) {
   test('live source breakpoint, variable, step and resume: ' + language, async t => {
     const { checkSourceDebugger } = await import('./debug-check.mjs');
-    const run = localRunner(async () => imageId);
+    // Only the fixed smoke fixtures emit guest diagnostics to CI. Production
+    // sessions keep Docker stderr private to the disposable container.
+    const run = localRunner(async () => imageId, (program, args, options) => {
+      if (!args.includes('/opt/omi/dap-guest.mjs')) return spawn(program, args, options);
+      const child = spawn(program, args, { ...options, stdio: ['pipe', 'pipe', 'inherit'] });
+      child.once('exit', (code, signal) => {
+        if (code && !child.killed) t.diagnostic(language + ' guest exit ' + (signal || code));
+      });
+      return child;
+    });
     t.after(run.close);
     await checkSourceDebugger(run, imageId, language);
   });

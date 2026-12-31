@@ -97,9 +97,15 @@ export function sourceSession({ language, files }, root) {
     if (!compile) ready();
     return new Promise(resolve => {
       const process = child = spawn(program, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
-      let result = '', pending = '';
+      let result = '', pending = '', discarding = false;
       process.on('error', error => { append(error.message); resolve({ status: 'failed' }); });
-      process.stdin.on('error', () => {});
+      // A runtime can close a pipe before Node drains the final output.
+      // Keep errors in this session and let the close event report its exit.
+      for (const stream of [process.stdin, process.stdout, process.stderr]) {
+        stream.on('error', error => {
+          if (!['EPIPE', 'ECONNRESET'].includes(error.code)) append(error.message);
+        });
+      }
       process.stdout.setEncoding('utf8');
       process.stderr.setEncoding('utf8');
       if (compile) {
@@ -115,11 +121,21 @@ export function sourceSession({ language, files }, root) {
       } else {
         process.stdout.on('data', append);
         process.stderr.on('data', data => {
-          pending += data;
-          const lines = pending.split('\n');
-          pending = lines.pop();
-          for (const line of lines) event(line.replace(/\r$/, ''));
-          if (pending.length > 65536) { append(pending); pending = ''; }
+          // Keep the start of an oversized value frame so its child can
+          // still be resumed. Never accumulate an unbounded line of stderr.
+          for (let at = 0; at < data.length;) {
+            const end = data.indexOf('\n', at);
+            const part = data.slice(at, end < 0 ? data.length : end);
+            if (!discarding) {
+              pending += part.slice(0, 65536 - pending.length);
+              if (pending.length === 65536) discarding = truncated = true;
+            }
+            if (end < 0) break;
+            event(pending.replace(/\r$/, ''));
+            pending = '';
+            discarding = false;
+            at = end + 1;
+          }
         });
       }
       process.on('close', code => {

@@ -529,7 +529,7 @@ guarantee that arbitrary code is safe.
   image (for example GCC, Node or Python).
 - **Python DAP snapshots** remain available for older pairings and SSH
   previews. They capture a single breakpoint and zero to five step-overs.
-  For interactive control use the [local debugger](#interactive-python-debugging).
+  For interactive control use the [local debugger](#interactive-debugging-in-all-runnable-modes).
 - **Project LSP diagnostics:** manually check selected files or explicitly
   enable refresh after editing (debounced). Closing the workspace or changing
   the file selection revokes automatic refresh; edits abort stale requests.

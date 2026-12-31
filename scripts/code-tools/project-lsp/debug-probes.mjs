@@ -16,6 +16,7 @@ function executable(lang, node) {
   const type = node.type;
   if (!node.isNamed || !containers[lang].includes(node.parent?.type) ||
       /comment|^preproc|^hash_bang|^attribute|^ERROR|^empty_statement/.test(type)) return false;
+  if (lang === 'javascript' && type === 'export_statement' && /^(function|class|type|interface)/.test(node.firstNamedChild?.type)) return false;
   if (lang === 'javascript') return /^(lexical_declaration|variable_declaration|export_statement|.*_statement)$/.test(type) &&
     !['import_statement', 'empty_statement'].includes(type) && node.firstNamedChild?.type !== 'string';
   if (lang === 'csharp' && node.parent.type === 'compilation_unit') return type === 'global_statement';
@@ -38,6 +39,31 @@ const bindings = {
   r: /^(\w+)\s*(?:<-|=)/, julia: /^(\w+)\s*=/, lua: /^(?:local\s+)?(\w+)\s*=/,
   php: /^(\$\w+)\s*=/, powershell: /^(\$\w+)\s*=/, ruby: /^([a-z_]\w*)\s*=/, shell: /^(\w+)=/,
 };
+
+const identifier = /^\$?[a-zA-Z_]\w{0,62}$/;
+const callable = /^(function_definition|function_item|function_declaration|method|method_declaration|method_definition|function_expression|function_statement|arrow_function)$/;
+
+function parameters(node, lang) {
+  const declaration = node.childForFieldName('declarator');
+  const signature = lang === 'julia' ? node.firstNamedChild?.firstNamedChild : undefined;
+  const args = node.childForFieldName('parameters') ?? declaration?.childForFieldName('parameters') ??
+    signature?.namedChildren.find(child => child.type === 'argument_list');
+  const names = new Set();
+  for (const arg of args?.namedChildren ?? []) {
+    const type = arg.childForFieldName('type')?.text;
+    if (['c', 'cpp', 'csharp', 'java', 'rust', 'go'].includes(lang) &&
+        !/^(?:int|short|long|unsigned|char|double|float|byte|bool|boolean|[iuf]\d+)$/.test(type)) continue;
+    const candidate = arg.childForFieldName('name') ?? arg.childForFieldName('pattern') ??
+      arg.childForFieldName('declarator') ?? arg.childForFieldName('left') ?? arg;
+    if (!['identifier', 'variable_name'].includes(candidate.type)) continue;
+    const name = candidate.text;
+    if (name !== '_' && identifier.test(name)) names.add(name);
+  }
+  const single = node.childForFieldName('parameter');
+  if (single?.type === 'identifier' && identifier.test(single.text)) names.add(single.text);
+  const name = node.childForFieldName('name') ?? declaration?.childForFieldName('declarator') ?? signature?.firstNamedChild;
+  return { name: name?.text ?? '<function>', names: new Map([...names].map(key => [key, node.startIndex])), end: node.endIndex };
+}
 
 // Only lexical identifiers enter templates. No expressions from the client.
 // Fields are positional, delimited by tabs, and never interpreted as commands.
@@ -70,7 +96,7 @@ function probe(lang, id, names, helper) {
     case 'julia':
       return `println(stderr,"${head}",length(stacktrace())${fields(n => ',"\\t",repr('+n+')')});flush(stderr);readline(stdin);`;
     case 'r':
-      return `cat("${head}",sys.nframe()${fields(n => ',"\\t",as.character('+n+')[1]')},"\\n",file=stderr(),sep="");invisible(readLines(.omi_input,n=1L));`;
+      return `cat("${head}",sys.nframe()${fields(n => ',"\\t",if(is.atomic('+n+')) as.character('+n+')[1] else "[value]"')},"\\n",file=stderr(),sep="");invisible(readLines(.omi_input,n=1L));`;
     default: throw Error('Unsupported language');
   }
 }
@@ -93,22 +119,30 @@ function instrument(tree, source, file, lang, sites, index) {
         const line = node.startPosition.row + 1;
         if (!lines.has(line)) {
           lines.add(line);
-          const names = [...new Set(scopes.flatMap(scope => [...scope.names]))].slice(-12);
+          // Do not reference the caller's locals or a binding still in its initializer.
+          const names = new Set();
+          for (let i = scopes.length - 1; i >= 0 && names.size < 12; i--) {
+            const scope = scopes[i];
+            for (const [key, after] of scope.names) {
+              if (after <= node.startIndex) names.add(key);
+              if (names.size === 12) break;
+            }
+            if (scope.name) break;
+          }
+          const visible = [...names];
           const name = scopes.findLast(scope => scope.name)?.name ?? '<main>';
-          const id = sites.push({ file, line, name: name.slice(0, 128), names }) - 1;
-          const code = probe(lang, id, names, helper);
+          const id = sites.push({ file, line, name: name.slice(0, 128), names: visible }) - 1;
+          const code = probe(lang, id, visible, helper);
           generated += code.length;
           if (generated > 4 * 1024 * 1024) throw Error('Debug source too large');
           inserts.push([node.startIndex, code]);
         }
         const variable = bindings[lang === 'cpp' ? 'c' : lang]?.exec(source.slice(node.startIndex, Math.min(node.endIndex, node.startIndex + 200)))?.[1];
-        if (variable && /^\$?[a-zA-Z_]\w{0,62}$/.test(variable) && variable !== '_' && scopes.length)
-          scopes.at(-1).names.add(variable);
+        if (variable && identifier.test(variable) && variable !== '_' && scopes.length)
+          scopes.at(-1).names.set(variable, node.endIndex);
       }
-      if (containers[lang].includes(node.type) || /^(function_definition|function_item|function_declaration|method|method_declaration|function_expression|function_statement|arrow_function)$/.test(node.type)) {
-        const name = node.childForFieldName('name') ?? node.childForFieldName('declarator');
-        scopes.push({ name: name?.text, end: node.endIndex, names: new Set() });
-      }
+      if (callable.test(node.type)) scopes.push(parameters(node, lang));
+      else if (containers[lang].includes(node.type)) scopes.push({ end: node.endIndex, names: new Map() });
       if (cursor.gotoFirstChild()) continue;
       while (!cursor.gotoNextSibling()) if (!cursor.gotoParent()) return render();
     }

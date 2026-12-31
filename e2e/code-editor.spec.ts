@@ -1267,3 +1267,61 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   expect(starts).toBe(1);
   await button('Stop terminal').click();
 });
+
+test('interactive debugger sends F9 breakpoints for a compiled mode and steps without replay', async ({ page }) => {
+  const imageId = 'sha256:' + 'b'.repeat(64), session = 'd'.repeat(64);
+  const commands: string[] = [];
+  const file = 'main.cpp';
+  let line = 3, sequence = 0;
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const job = route.request().postDataJSON();
+    const reply = (data: object) => route.fulfill({ json: { ...data, imageId }, headers: { 'Access-Control-Allow-Origin': '*' } });
+    if (job.action === 'probe') return reply({ version: 1, interactiveLanguages: ['cpp'], servers: [], compilers: ['cpp'] });
+    expect(job.action).toBe('dap');
+    if (job.operation === 'close') return reply({ status: 'closed' });
+    if (job.operation === 'open') {
+      expect(job.language).toBe('cpp');
+      expect(job.points).toEqual([{ file, line: 3 }]);
+      expect(job.files).toHaveLength(1);
+    } else {
+      expect(job.session).toBe(session);
+      expect(job.sequence).toBe(sequence);
+      expect(job.files).toBeUndefined();
+      expect(job.stop).toBe(line - 2);
+      commands.push(job.op);
+      if (job.op === 'next') line++;
+    }
+    const base = { stop: line - 2, output: '', truncated: false, breakpoints: [{ file, line: 3, actual: 3, verified: true }] };
+    return reply({ session, sequence: sequence++, state: job.op === 'continue'
+      ? { ...base, status: 'closed', exitCode: 0, output: 'finished' }
+      : { ...base, status: 'stopped', reason: line === 3 ? 'breakpoint' : 'step', selected: 0, reference: 1,
+        frames: [{ file, line, name: 'main' }], scopes: [{ name: 'Locals', ref: 1 }],
+        variables: [{ name: 'x', type: 'number', value: line === 3 ? '40' : '42', ref: 0 }] } });
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  await dialog.getByLabel('File name').fill(file);
+  const buffer = dialog.locator('.cm-content');
+  await buffer.click();
+  await page.keyboard.insertText('int main() {\nint x=40;\nx+=2;\nreturn x;\n}');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('F9');
+  await dialog.getByRole('button', { name: 'Interactive C++ debugger' }).click();
+  const panel = dialog.locator('.code-dap');
+  const button = (name: string) => panel.getByRole('button', { name, exact: true });
+  await expect(button('Start C++')).toBeDisabled();
+  await button('Local tools').click();
+  await dialog.getByLabel('Pairing key').fill('a'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Interactive C++ debugger' }).click();
+  await button('Start C++').click();
+  await expect(panel.locator('.code-dap-inspect code')).toHaveText('40');
+  await button('Step over').click();
+  await expect(panel.locator('.code-dap-location')).toContainText('main.cpp:4');
+  await expect(panel.locator('.code-dap-inspect code')).toHaveText('42');
+  await button('Continue').click();
+  await expect(panel).toContainText('finished');
+  expect(commands).toEqual(['next', 'continue']);
+});

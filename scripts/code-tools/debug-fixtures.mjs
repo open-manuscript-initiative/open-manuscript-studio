@@ -1,6 +1,6 @@
 // Each fixture changes a live value between two distinct stops.
 export const fixtures = {
-  javascript: ['main.js', 'let x = 40;\nx += 2;\nconsole.log(x);'],
+  javascript: ['main.js', 'import { add } from "./lib.js";\nlet x = 40;\nx = add(x);\nconsole.log(x);', 3],
   typescript: ['main.ts', 'let x: number = 40;\nx += 2;\nconsole.log(x);'],
   jsx: ['main.jsx', 'let x = 40;\nx += 2;\nconsole.log(<b>{x}</b>.props.children);'],
   tsx: ['main.tsx', 'let x: number = 40;\nx += 2;\nconsole.log(<b>{x}</b>.props.children);'],

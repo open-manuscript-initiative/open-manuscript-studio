@@ -1,3 +1,4 @@
+import { projectFileName, languageForFile } from '../../model/codeFiles';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { syncCopy } from '../../i18n/terminalSync';
 import { fingerprint, type FileSync } from './runtime/terminalFiles';
@@ -41,6 +42,8 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
   const base = sync.baseline.get(name);
   const local = preview?.file;
   const remote = preview?.source;
+  const targetName = projectFileName(name, languageForFile(name));
+  const collision = !local && files.some(f => f.name.normalize() === targetName.normalize());
   const localHash = local && fingerprint(local.source);
   const equal = !!preview && localHash === (preview.digest ?? undefined);
   const conflict = preview && !equal && base !== localHash && base !== (preview.digest ?? undefined);
@@ -60,9 +63,9 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
       const copy = await sync.read(name);
       const latest = checked();
       const text = remote.replace(/\r\n?/g, '\n');
-      if (copy.digest !== preview.digest || !(local ? latest.pull(local, text) : latest.create?.(name, text)))
-        throw Error('Stale file');
-      sync.baseline.set(name, fingerprint(text));
+      if (copy.digest !== preview.digest || (!local && latest.files.some(f => f.name.normalize() === targetName.normalize())) ||
+          !(local ? latest.pull(local, text) : latest.create?.(targetName, text))) throw Error('Stale file');
+      if (local || targetName === name) sync.baseline.set(name, fingerprint(text));
     } else throw Error('Missing file');
     show(undefined);
     report(t.saved);
@@ -97,8 +100,9 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
       <div className="code-tools">
         {local && <button type="button" disabled={disabled || busy} onClick={() => void perform(() => transfer(true))}>{t.push}</button>}
         {remote !== undefined && (local || (props.project && remote.length > 0)) &&
-          <button type="button" disabled={disabled || busy || (!local && !props.create)}
-            onClick={() => void perform(() => transfer(false))}>{local ? t.pull : t.create}</button>}
+          <button type="button" disabled={disabled || busy || collision || (!local && !props.create)}
+            onClick={() => void perform(() => transfer(false))}>{local ? t.pull : t.create}{!local && targetName !== name && ' (' + targetName + ')'}</button>}
+        {collision && <span>{t.collision}</span>}
         {!local && props.project && !props.create && <span>{t.clean}</span>}
       </div>
     </>}
