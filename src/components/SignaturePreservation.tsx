@@ -1,0 +1,84 @@
+import { useState } from 'react';
+import { useTranslation } from '../i18n';
+import { preservationCopy } from '../i18n/signaturePreservation';
+import type { OmiPublicationSignature as Signature } from '../services/authorSignatureApi';
+import { saveExportBlob } from '../services/exportFileDelivery';
+import { decodeBase64Url } from '../services/publicationSignatureVerification';
+import {
+  signingReceipt, updateEvidence, verifyArchive, verifyQualified,
+  type PreservationOptions, type PreservationAction, type ArchiveReport, type Qualification,
+} from '../services/signaturePreservation';
+
+interface Props {
+  signature: Signature;
+  options?: PreservationOptions;
+  owner: boolean;
+  onUpdate: (previous: Signature, next: Signature) => void;
+}
+
+export function SignaturePreservation({ signature, options, owner, onUpdate }: Props) {
+  const { locale } = useTranslation();
+  const t = preservationCopy(locale);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const [report, setReport] = useState<ArchiveReport>();
+  const [signer, setSigner] = useState<Qualification>();
+  const count = signature.archive?.length ?? 0;
+  const cms = signature.qualifiedCades;
+  const name = 'omi-' + signature.payload.stateDigest.value.slice(0, 16);
+
+  async function run(task: () => Promise<unknown>) {
+    if (busy) return;
+    setBusy(true);
+    setError(false);
+    try { await task(); }
+    catch { setError(true); }
+    finally { setBusy(false); }
+  }
+  function change(action: PreservationAction, file?: File) {
+    if (file && !window.confirm(t.consent)) return;
+    void run(async () => onUpdate(signature, await updateEvidence(signature, action, file)));
+  }
+
+  return <details>
+    <summary>{t.title} · {t.stamps} {count}{cms ? ' · CAdES' : ''}</summary>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'start', gap: '0.5rem', paddingBlock: '0.5rem' }}>
+      {count > 0 && <>
+        <small>{report ? t.checked + ' · ' + new Date(report.times[count - 1]).toLocaleString(locale) : t.unverified}</small>
+        {report && cms && <small>{report.coversCades ? t.covered : t.uncovered}</small>}
+        <button type="button" disabled={busy} onClick={() => void run(async () => {
+          setReport(undefined);
+          setReport(await verifyArchive(signature));
+        })}>{t.check}</button>
+      </>}
+      {owner && options?.renewal && <button type="button" disabled={busy || count >= 24}
+        onClick={() => change('renew')}>{t.renew}</button>}
+      {owner && <button type="button" disabled={busy} onClick={() => change('load')}>{t.load}</button>}
+      <small>{t.hint}</small>
+      <button type="button" disabled={busy} onClick={() => void run(async () =>
+        saveExportBlob(new Blob([await signingReceipt(signature)], { type: 'text/plain' }), name + '.txt'))}>{t.prepare}</button>
+      {owner && options?.portal && !cms &&
+        <a target="_blank" rel="noopener noreferrer" href={options.portal}>{t.portal} · {new URL(options.portal).hostname}</a>}
+      {cms && <>
+        {signer ? <small style={{ overflowWrap: 'anywhere' }}>{t.qualification} · <bdi>{signer.signedBy}</bdi>
+          <br />SHA-256 · {signer.certificate}</small> : <small>{t.external}</small>}
+        <button type="button" disabled={busy} onClick={() => void run(() =>
+          saveExportBlob(new Blob([new Uint8Array(decodeBase64Url(cms))], { type: 'application/pkcs7-signature' }), name + '.p7s'))}>{t.export}</button>
+        {options?.validation && <button type="button" disabled={busy} onClick={() => {
+          if (!window.confirm(t.consent)) return;
+          void run(async () => { setSigner(undefined); setSigner(await verifyQualified(signature)); });
+        }}>{t.validate}</button>}
+      </>}
+      {owner && options?.validation && !cms &&
+        <label>{t.upload}<input type="file" accept=".p7s,application/pkcs7-signature" disabled={busy}
+          onChange={event => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) change('attach', file);
+          }} /></label>}
+      {!options?.validation && <small>{t.unavailable}</small>}
+      {busy && <small role="status">{t.pending}</small>}
+      {error && <small role="alert">{t.error}</small>}
+    </div>
+  </details>;
+}

@@ -12,7 +12,7 @@ Az aláírás egy rögzített kéziratrevízióhoz és az abban szereplő szerz�
 
 ## Fájlok és ellenőrzés
 
-Az `.omi.json` fájl felső szintű `publicationSignatures` mezője és a csomagolt `.omi` ellenőrzőösszeggel védett `manuscript/history.json` bejegyzése hordozza a bizonyítékokat. Az aláírások kívül maradnak a revízió lenyomatán. A Stúdió legfeljebb 128 bejegyzést fogad el, egyenként 128 KiB, összesen 4 MiB mérethatárral. A fájlban lévő lista elsőbbséget élvez a régi helyi gyorsítótárral szemben.
+Az `.omi.json` fájl felső szintű `publicationSignatures` mezője és a csomagolt `.omi` ellenőrzőösszeggel védett `manuscript/history.json` bejegyzése hordozza a bizonyítékokat. Az aláírások kívül maradnak a revízió lenyomatán. A Stúdió legfeljebb 128 bejegyzést fogad el, aláírásonként 128 KiB alapbizonyítékkal. A kiegészítő bizonyítékokkal együtt a teljes lista legfeljebb 4 MiB lehet. A fájlban lévő lista elsőbbséget élvez a régi helyi gyorsítótárral szemben.
 
 Megnyitáskor a Stúdió helyben ellenőrzi a revíziót, az ORCID-kötést, a WebAuthn-bizonyítékot és a kibocsátó igazolását. A `0.3.0` aláírási formátumban a szerző ES256 és ML-DSA-65, a kibocsátó Ed25519 és ML-DSA-65 aláírása egyaránt kötelező. A `0.2.0` bizonyítékok klasszikus ellenőrzése megmarad. A hiányos vagy nem támogatott formátum nem kaphat megbízható minősítést. Az aláírások teljes eltávolítása önmagában nem észlelhető a megmaradt kéziratból.
 
@@ -52,6 +52,47 @@ services:
 ```
 
 A HTTPS-cím megadása kötelezővé teszi az időbélyeget. Az `OMI_TSA_REQUIRED=true` hiányzó cím esetén is megakadályozza az időbélyeg nélküli aláírást. A szerver a kanonikus `{payload, evidence, issuerAttestation}` SHA-256 lenyomatára kér időbélyeget. Az OpenSSL ellenőrzi a tanúsítványláncot, az időbélyegzési rendeltetést, az aláírást, a lenyomatot és kiadáskor a kérés egyszeri azonosítóját. Hiba esetén nem ment aláírást. A korábbi időbélyegek ellenőrzéséhez a kapcsolódó hitelesítőket meg kell őrizni. A szolgáltatás nem végez automatikus archív megújítást vagy online tanúsítvány-visszavonási ellenőrzést.
+
+## Archív időbélyegek megújítása
+
+A `20261231225000_signature_preservation` migráció az alkalmazás adatbázisában az eredeti aláírás mellett tárolja az archív láncot és a különálló szolgáltatói aláírást. Az eredeti revízió, a szerzői aláírás és a kibocsátó igazolása változatlan marad.
+
+1. Az eredeti szerző jelentkezzen be ugyanazzal a kapcsolt ORCID-fiókkal a kiállító Stúdióban. A Menü aláírási paneljén nyissa ki az **Archiválás és külső aláírás** részt az érintett hibrid aláírásnál.
+2. Ha van frissebb szerverpéldány, válassza az **Újabb bizonyítékok lekérése** műveletet. A kliens csak a meglevő lánc folytatását fogadja el. Párhuzamos frissítésnél az elavult írás leáll.
+3. Beállított időbélyegzővel kérjen új archív időbélyeget, majd mentse a kéziratot. Az eredeti időbélyeg hiányában az első archív időbélyeg az attól kezdődő megőrzést igazolja. A korábbi aláírási időt nem igazolja visszamenőleg.
+4. Az **Archív lánc ellenőrzése** a helyi Stúdió szerverének küldi a lenyomatokat és a lánc időbélyegeit. Nincs szükség a kiállító adatbázisára. Az ellenőrzést a legújabb időbélyeggel kezdi, a korábbi tanúsítványláncokat a már ellenőrzött következő időbélyeg időpontjára vizsgálja. A hitelesítői tanúsítványtárat továbbra is az üzemeltető biztosítja.
+5. A következő megújítást még a legutóbbi időbélyeg tanúsítványának lejárata előtt végezze el. Őrizze meg a korábbi, ellenőrzött fájlokat és a hitelesítőket. Az ütemezés kézi. A Stúdió legfeljebb 24 megújítást és 512 KiB méretű láncot kezel aláírásonként.
+
+Az `OMI-ARCHIVE-1` a Stúdió saját hordozható formátuma. A SHA-256 lenyomat bemenete az alábbi hét UTF-8 mező egy-egy LF karakterrel elválasztva, záró LF nélkül.
+
+1. `OMI-ARCHIVE-1`
+2. A revízió lenyomata
+3. Az eredeti szerzői bizonyíték RFC 3161-hez használt lenyomata
+4. Az eredeti időbélyeg base64url válasza, ennek hiányában üres mező
+5. A megújítás sorszáma nullától, tízes számrendszerben
+6. Az előző megújítás base64url válaszszövegének SHA-256 lenyomata, az elsőnél üres mező
+7. A csatolt CAdES bináris állomány SHA-256 lenyomata, csatolás előtt üres mező
+
+A lenyomatok kisbetűs hexadecimális szövegek. A lánc az aláírás `archive` mezőjében található. Az utolsó elemek eltávolítása csak egy frissebb példánnyal összevetve ismerhető fel. A formátum nem RFC 4998 szerinti ASN.1 EvidenceRecord. A szolgáltatás nem tárol teljes történeti OCSP-, CRL- vagy bizalmi listaállapotot.
+
+## Külső minősített aláírás
+
+A szolgáltatói kapcsolat fájlátadással működik. A minősítést külön, a Stúdió üzemeltetője által felügyelt EU DSS kompatibilis ellenőrző szolgáltatás vizsgálja. A szolgáltatói belépés, az aláírás jóváhagyása és a magánkulcs kezelése a szolgáltatónál marad. A Stúdió nem indít önállóan fizetős aláírást.
+
+```dotenv
+OMI_QES_PORTAL_URL=https://sign.example.invalid/portal
+OMI_QES_DSS_URL=https://validator.example.invalid/services/rest/validation/validateSignature
+```
+
+Ezek helyőrzők. Mindkét cím önállóan beállítható. Csak előre beállított HTTPS-cím használható, felhasználónév, jelszó, lekérdezési paraméter és töredékazonosító nélkül. A validátor megbízhatóságáért, az uniós bizalmi listák frissítéséért, a visszavonás ellenőrzéséért, a hálózati elkülönítésért és az adatkezelésért az üzemeltető felel. Ne küldjön éles adatot nyilvános demóba.
+
+1. Töltse le az aláírandó `.txt` igazolást. Az `OMI-QES-1` rögzíti a revízió, az aláírási bizonyíték és az esetleges eredeti időbélyeg lenyomatát. A dokumentum szövege nem kerül bele.
+2. Nyissa meg a szolgáltató portálját. Válasszon különálló, egyetlen aláíróval készült, DER kódolású CAdES-aláírást. Az igazolást bájtonként változatlanul kell aláírni. A szolgáltató minősített aláírása erre az igazolásra vonatkozik. A PDF és a teljes OMI-csomag külön állomány.
+3. Csatolja a legfeljebb 96 KiB méretű `.p7s` fájlt. Jóváhagyás után az OpenSSL helyben ellenőrzi a kötést. A konfigurált DSS szerver az igazolást és a tanúsítványt is tartalmazó CAdES-állományt kapja meg. Csak egyetlen, érvényes, `TOTAL_PASSED` és `QESIG` vagy `QESig` minősítésű CAdES Baseline aláírás csatolható. A nem egyértelmű eredmény elutasítást jelent.
+4. Mentse a kéziratot. Az aláírás `qualifiedCades` mezője az eredeti DER állomány base64url kódolását tartalmazza. Újabb archív időbélyeg kérésekor ez a bizonyíték is bekerül a láncba. A korábbi megújítások változatlanok maradnak.
+5. Újranyitáskor a minősítés külön, bejelentkezve ellenőrizhető. A fájlban tárolt állítás önmagában nem igazolja a minősítést. Az igazolt név és a tanúsítvány lenyomata külön jelenik meg. A tanúsítvány alanyának és az ORCID-fiók tulajdonosának azonosságát az olvasónak külön kell megítélnie.
+
+Az ellenőrző interfész a DSS REST `validateSignature` műveletének `signedDocument` és `originalDocuments` mezőit használja. A támogatott válasz a `simpleReport.signatureOrTimestampOrEvidenceRecord` tömbben tartalmazza az egyetlen aláírás `indication`, `signatureFormat`, `signedBy` és `signatureLevel.value` értékeit. A bevezetés előtt saját tesztkörnyezetben ellenőrizze a szolgáltató kimenetét és a DSS-példány válaszformátumát.
 
 ## Regressziós próbák
 

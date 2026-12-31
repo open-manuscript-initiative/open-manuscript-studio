@@ -29,22 +29,26 @@ async function openssl(cwd: string, ...args: string[]) {
   return stdout;
 }
 
-async function verify(dir: string, ca: string, digest: string, response: Buffer, fresh: boolean) {
+async function verify(dir: string, ca: string, digest: string, response: Buffer, fresh: boolean, witnessedAt?: number) {
   if (!response.length || response.length > maxBytes) throw Error('Invalid timestamp length.');
   await writeFile(join(dir, 'response.tsr'), response, { mode: 0o600 });
   const args = ['-verify', '-in', 'response.tsr', '-CAfile', ca];
+  // Only an already verified successor can witness an older token.
+  if (witnessedAt !== undefined) args.push('-attime', String(Math.floor(witnessedAt / 1000)));
   if (fresh) await openssl(dir, ...args, '-queryfile', 'request.tsq');
   await openssl(dir, ...args, '-digest', digest, '-sha256');
   const text = await openssl(dir, '-reply', '-in', 'response.tsr', '-text');
   const date = /^Time stamp: (.+ GMT)$/m.exec(text)?.[1];
   if (!/^Hash Algorithm: sha256$/im.test(text) || !date || !Number.isFinite(Date.parse(date))) throw Error('Invalid timestamp.');
-  return new Date(date).toISOString();
+  const instant = Date.parse(date);
+  if (instant > (witnessedAt ?? Date.now() + 300000)) throw Error('Timestamp chronology mismatch.');
+  return new Date(instant).toISOString();
 }
 
-export async function verifyTimestamp(digest: string, token: string) {
+export async function verifyTimestamp(digest: string, token: string, witnessedAt?: number) {
   const bytes = Buffer.from(token, 'base64url');
   if (bytes.toString('base64url') !== token) throw Error('Invalid timestamp.');
-  return withTimestamp(digest, (dir, ca) => verify(dir, ca, digest, bytes, false));
+  return withTimestamp(digest, (dir, ca) => verify(dir, ca, digest, bytes, false, witnessedAt));
 }
 
 export async function issueTimestamp(digest: string) {

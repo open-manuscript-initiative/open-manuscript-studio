@@ -25,6 +25,9 @@ export interface OmiCredentialIssuerAttestation {
 export interface OmiPublicationSignature {
   model: 'OMI-PUBLICATION-SIGNATURE';
   version: '0.1.0' | '0.2.0' | '0.3.0';
+  // Detached evidence. Never trust a validation status imported from a file.
+  archive?: { response: string; cadesDigest?: string }[];
+  qualifiedCades?: string;
   timestamp?: { format: 'RFC3161'; response: string };
   signatureId: string;
   payload: {
@@ -321,7 +324,7 @@ function isNativeRuntime(): boolean {
   return location.protocol === 'tauri:' || location.hostname === 'tauri.localhost';
 }
 
-function toBase64Url(value: ArrayBuffer): string {
+export function toBase64Url(value: ArrayBuffer): string {
   const bytes = new Uint8Array(value);
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);

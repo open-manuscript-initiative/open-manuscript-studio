@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // All certificates and the timestamp response exist only for this test.
-export function localTsa(t) {
+export function localTsa(t, validator) {
   const cwd = mkdtempSync(join(tmpdir(), 'omi-test-tsa-'));
   const env = process.env;
   process.env = { ...env };
@@ -41,6 +41,7 @@ ess_cert_id_alg=sha256
   process.env.OMI_TSA_CA_FILE = join(cwd, 'ca.pem');
   let replay = false;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (validator && url.href === 'https://validator.example.test/') return validator();
     assert.equal(url.href, 'https://tsa.example.test/');
     assert.equal(init.redirect, 'error');
     if (!replay) {
