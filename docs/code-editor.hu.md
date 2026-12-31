@@ -43,7 +43,7 @@ A verziók és a futtatási profilok az adott felhasználó böngészőprofiljá
 
 Nyiss meg egy már felvett forrást a Projektben. A fülek bal szélén a **Projektfájlok** gombbal nyithatod meg a mappafát. Válassz egy forrást az új fül megnyitásához. A fülek az útvonalat mutatják. Keskeny kijelzőn oldalra görgetheted a fülsort.
 
-- A ponttal jelölt füleken még nem alkalmazott módosítás van. Fájlváltáskor megmarad a szöveg, a kijelölés, a behúzás és a saját visszavonási előzmény. A fájlváltás megszakítja az egyszeri futtatást és a böngészős hibakeresést. Az interaktív terminál és a konténeres Python-hibakereső tovább fut.
+- A ponttal jelölt füleken még nem alkalmazott módosítás van. Fájlváltáskor megmarad a szöveg, a kijelölés, a behúzás és a saját visszavonási előzmény. A fájlváltás megszakítja az egyszeri futtatást és a böngészős hibakeresést. Az interaktív terminál és a konténeres hibakereső tovább fut.
 - A helyi futtatás, a projektellenőrzés és a keresés a megnyitott fülek piszkozatait használja. Ha például megváltoztatod a `lib/count.ts` fájlt, a `main.ts` fülön indított program már az új változatot tölti be.
 - Ha egy másik fülön is maradt módosítás, válaszd az **Összes piszkozat alkalmazása** gombot. A frissítés a projekt összes érintett kódblokkját együtt módosítja. A kéziratszerkesztőben egy visszavonással helyreállíthatod a korábbi állapotot. Eredmények beillesztéséhez, projektszintű cseréhez vagy átnevezéshez előbb alkalmazd a piszkozatokat.
 - A **Fájl mentése** csak az aktív fájlt menti külön az eszközödre. Szabályos bezárás előtt alkalmazd a megőrzendő piszkozatokat. Ha közben társszerző módosította a kéziratot, a Stúdió letiltja az elavult módosítások alkalmazását. A nyitott fülekről kimásolhatod a saját szövegedet, majd a szerkesztő újbóli megnyitásával ellenőrizheted a friss változatot.
@@ -761,6 +761,22 @@ A **Cella futtatása** gombbal vagy a nyitott munkafüzetben a **Shift+Enter** b
 
 Az **Összes cella futtatása** sorrendben halad, az első hibánál megáll. A kimenetek ideiglenesek, a forrás módosításakor törlődnek. A **Cellakimenet beszúrása szövegként** a forrást is menti a kéziratba. Kapcsolt, frissíthető táblázathoz vagy grafikonhoz a teljes programot futtasd.
 
+### Interaktív hibakeresés mind a 19 futtatható módban
+
+Építsd újra a helyi Docker-képet, indítsd újra a hidat, majd párosítsd a Stúdióval. A **Helyi eszközök** között jelöld ki a szükséges fájlokat. A sorszám mellett vagy az **F9** billentyűvel tegyél töréspontot a második sorba. A **Hibakeresés** panelen indítsd el például ezt a JavaScript-programot.
+
+```js
+let x = 40;
+x += 2;
+console.log(x);
+```
+
+A második sor előtt az `x` értéke 40. Az **Átlépés** után 42-re változik. A **Folytatás** kiírja az eredményt. Futás közben is átállíthatod a töréspontokat. A forrás módosítása után indíts új hibakeresést.
+
+- A Python a debugpy hibakeresőt használja. Az SQL egyetlen SQLite-kapcsolaton, utasításonként lép. Láthatod az utolsó eredménysort és a módosítások számát.
+- A JavaScript, TypeScript, JSX, TSX, C, C++, C#, Java, Go, Rust, PHP, Ruby, Bash, PowerShell, R, Julia és Lua ideiglenes forrásába a Stúdió a szintaxis alapján megállási pontokat illeszt. Soronként az első támogatott utasításnál állhat meg. A **Szünet** a következő ilyen pontnál hat. A szabványos bemenetet a hibakereső használja.
+- A hívási verem a megfigyelt hívásokból épül fel, a változók közül az egyszerű értékek egy része látható. Makrók, generált kód, párhuzamos futás és összetett nyelvi szerkezetek esetén a nézet hiányos lehet, vagy a módosított program nem fordul le. A mérési eredményeket a szokásos futtatással állítsd elő.
+
 ### Interaktív Python-hibakereső
 
 A **Hibakeresés** gombbal ugyanazt a Python-folyamatot vezérelheted fájlváltás és a panel elrejtése után is. A terminál és a hibakereső külön konténert kap. Az egyikben létrehozott fájlokat a másik nem látja.
@@ -811,7 +827,18 @@ A második parancs a `/work/proba` könyvtárat, majd kétszer a `42` értéket 
 
 A **Terminál elrejtése** mellett a folyamatok tovább futnak. A **Terminál leállítása**, a párosítás bontása és a kódszerkesztő bezárása megszünteti a konténert. A munkamenet 20 percnyi beviteli szünet után, de legkésőbb 4 óra elteltével véget ér. Ha a böngésző és a híd között 90 másodpercig nincs kapcsolat, a híd lezárja a munkamenetet.
 
-**A terminál az induláskor kiválasztott fájlok ideiglenes másolatán dolgozik.** A szerkesztőben végzett későbbi módosítások átvételéhez indíts új munkamenetet. A terminálban létrehozott és megváltoztatott fájlok a munkamenet végén elvesznek. A kézirathoz kapcsolt eredmények készítéséhez továbbra is a kódszerkesztő futtatási parancsát használd. A terminál helyi, hálózat nélküli Linux-konténerben fut. Az SSH-alagúton keresztül az egyszeri parancsfuttatás marad elérhető.
+**A terminál az induláskor kiválasztott fájlok ideiglenes másolatán dolgozik.** A munkamenet végén a terminálban maradt, át nem vett változtatások elvesznek.
+
+#### Projektfájlok szinkronizálása
+
+1. A futó terminálban nyisd le a **Projektfájlok szinkronizálása** részt. A **Lista frissítése** után az új fájlok is választhatók, például a fenti `proba/eredmeny.txt`.
+2. Válassz fájlt, majd kattints a **Fájlok összehasonlítása** gombra. A **Küldés a terminálba** az aktuális piszkozatot másolja a futó munkamenetbe.
+3. A **Szerkesztői piszkozat frissítése** átveszi a terminálbeli példányt. A módosítás visszavonható, a piszkozatot külön mentsd. Új, nem üres fájlt a piszkozatok mentése után közvetlenül hozzáadhatsz a projekthez a kiadványból elrejtett forrásként.
+4. Átvitel előtt állítsd le a fájlba író programot. Ha mindkét példány megváltozott, erősítsd meg az irányt. Ha az előnézet időközben elavult, hasonlítsd össze újra a két fájlt.
+
+Az átvitel fájlonként, külön kérésre történik. Automatikus törlés nincs. Legfeljebb 256 KiB méretű UTF-8 szöveg vihető át. Rejtett útvonal, hivatkozás és privát LaTeX-helyreállító csomag nem vihető át.
+
+A kézirathoz kapcsolt eredmények készítéséhez továbbra is a kódszerkesztő futtatási parancsát használd. A terminál helyi, hálózat nélküli Linux-konténerben fut. Az SSH-alagúton keresztül az egyszeri parancsfuttatás marad elérhető.
 
 ### Futtatási profilok és interaktív konzol
 

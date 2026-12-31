@@ -1,3 +1,4 @@
+import { transfer } from './terminal-transfer.mjs';
 import { randomBytes } from 'node:crypto';
 import { validate } from './validate.mjs';
 
@@ -21,6 +22,7 @@ export function terminals(launch, daemon, dockerArgs) {
     // Keep Docker's stdin/stdout as pipes. Only the guest owns a PTY.
     const child = launch('docker', [...local, ...args.slice(0, -1), '--entrypoint', 'python3',
       imageId, '-I', '-u', '/opt/omi/terminal.py'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const lifetime = new AbortController();
     const ready = Promise.withResolvers();
     let started = false, ended = false, sequence = 0, output = Buffer.alloc(0);
     let size = { cols: job.cols, rows: job.rows };
@@ -33,6 +35,7 @@ export function terminals(launch, daemon, dockerArgs) {
 
     function stop() {
       if (!sessions.delete(session)) return;
+      lifetime.abort();
       clearInterval(watchdog);
       ready.reject(Error('Terminal unavailable'));
       if (ended) return;
@@ -65,7 +68,18 @@ export function terminals(launch, daemon, dockerArgs) {
       return { session, sequence: sequence++, status: done ? 'closed' : 'running', data: chunk.toString('base64') };
     }
 
-    sessions.set(session, { sync, stop });
+    let transferring = false;
+    async function files(frame, abort) {
+      if (!started || ended || transferring) throw Error('Terminal unavailable');
+      transferring = true;
+      seen = typed = Date.now();
+      try {
+        const reply = await transfer(launch, local, name, frame, AbortSignal.any([abort, lifetime.signal]));
+        if (ended || lifetime.signal.aborted) throw Error('Closed terminal');
+        return { session, reply };
+      } finally { transferring = false; }
+    }
+    sessions.set(session, { sync, files, stop });
     child.on('error', stop);
     child.stdin.on('error', stop);
     child.stdout.on('error', stop);
@@ -106,6 +120,7 @@ export function terminals(launch, daemon, dockerArgs) {
         entry?.stop();
         return { status: 'closed' };
       }
+      if (entry && job.operation === 'files') return entry.files(job, signal);
       if (!entry || job.operation !== 'sync') throw Error('Unknown terminal');
       return entry.sync(job);
     },

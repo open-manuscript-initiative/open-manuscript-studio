@@ -109,7 +109,14 @@ test('OJS keeps an uncertain comment off the manuscript until the editor assigns
 
   await second.click();
   await page.keyboard.press('Home');
-  for (let i = 0; i < 'Rewritten'.length; i++) await page.keyboard.press('Shift+ArrowRight');
+  // The attach button is enabled as soon as the first letter is selected.
+  // Wait for each selection transaction before extending the range again.
+  const word = 'Rewritten';
+  const preview = panel.locator('.proofing-panel__selection');
+  for (let end = 1; end <= word.length; end++) {
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(preview).toHaveText(`“${word.slice(0, end)}”`);
+  }
   await expect(attach).toBeEnabled();
   await attach.click();
   await expect(attach).toHaveCount(0);

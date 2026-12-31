@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ clangd 
 COPY project-lsp/package*.json /opt/omi/project-lsp/
 RUN npm ci --prefix /opt/omi/project-lsp --omit=dev --ignore-scripts --no-audit --no-fund
 COPY project-lsp/compiler/*.java project-lsp/compiler/*.cs project-lsp/compiler/*.mjs /opt/omi/project-lsp/compiler/
-COPY project-lsp/includeSql.mjs project-lsp/rename.mjs project-lsp/observe.mjs project-lsp/packages.mjs project-lsp/resolve.mjs project-lsp/type-rules.mjs project-lsp/sql.mjs project-lsp/semantic.mjs project-lsp/compiler.mjs project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
+COPY project-lsp/debug-probes.mjs project-lsp/includeSql.mjs project-lsp/rename.mjs project-lsp/observe.mjs project-lsp/packages.mjs project-lsp/resolve.mjs project-lsp/type-rules.mjs project-lsp/sql.mjs project-lsp/semantic.mjs project-lsp/compiler.mjs project-lsp/server.mjs project-lsp/languages.mjs project-lsp/index.mjs /opt/omi/project-lsp/
 COPY --from=rust /opt/rust /opt/rust
 COPY --from=julia /usr/local/julia /usr/local/julia
 COPY --from=golang /usr/local/go /usr/local/go
@@ -38,7 +38,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/*
 COPY --from=texlab /usr/local/cargo/bin/texlab /usr/local/bin/texlab
 RUN texlab --version && pdflatex --version && lualatex --version && xelatex --version
-COPY guest.mjs validate.mjs terminal.py latex.mjs privateArchive.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs workspace-plan.mjs workspace.mjs dap.mjs dap-guest.mjs notebook.py servers.json /opt/omi/
+COPY debug-modes.mjs debug-sql.py source-debug.mjs terminal-files.py guest.mjs validate.mjs terminal.py latex.mjs privateArchive.mjs importNames.mjs import-script.mjs import-sql.mjs observeImports.mjs rename.mjs runners.mjs lsp.mjs workspace-plan.mjs workspace.mjs dap.mjs dap-guest.mjs notebook.py servers.json /opt/omi/
 RUN node /opt/omi/project-lsp/compiler/build.mjs
 WORKDIR /work
 USER 10001:10001

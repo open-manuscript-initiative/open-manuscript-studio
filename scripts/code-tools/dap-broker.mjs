@@ -1,3 +1,4 @@
+import { debugFile } from './debug-modes.mjs';
 import { randomBytes } from 'node:crypto';
 import { validate } from './validate.mjs';
 
@@ -29,16 +30,19 @@ export function debuggers(launch, daemon, dockerArgs) {
   const sessions = new Map();
   function open(job, imageId, signal) {
     validate(job);
-    if (sessions.size >= 2 || job.language !== 'python' || !/\.py$/i.test(job.files[0].name)) throw Error('Cannot open debugger');
+    if (sessions.size >= 2 || !debugFile(job.language, job.files[0].name, true)) throw Error('Cannot open debugger');
     const files = job.files.map(({ name, source }) => ({ name, source }));
-    const lines = new Map(files.filter(f => /\.py$/i.test(f.name)).map(f => [f.name, f.source.split('\n').length]));
+    const lines = new Map(files.filter(f => debugFile(job.language, f.name)).map(f => [f.name, f.source.split('\n').length]));
     const points = checkedPoints(job.points, lines);
     const session = randomBytes(32).toString('hex');
     const name = 'omi-dap-' + randomBytes(16).toString('hex');
     const local = daemon();
     const args = dockerArgs(name, imageId);
+    // As in project-lsp/observe.mjs, optimizing these Tree-sitter grammars can
+    // exhaust 1 GiB after parsing. Limit only the guest Node process, not the debuggee.
+    const nodeArgs = job.language === 'julia' || job.language === 'powershell' ? ['--liftoff-only'] : [];
     const child = launch('docker', [...local, ...args.slice(0, -1), '--entrypoint', 'node', imageId,
-      '/opt/omi/dap-guest.mjs'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+      ...nodeArgs, '/opt/omi/dap-guest.mjs'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     const born = Date.now();
     let seen = born, active = born, sequence = 0, pending, buffer = Buffer.alloc(0);
     const watchdog = setInterval(() => {
@@ -92,7 +96,7 @@ export function debuggers(launch, daemon, dockerArgs) {
       return exchange(instruction(job, lines), signal);
     }
     sessions.set(session, { sync, stop });
-    return exchange({ files, points }, signal);
+    return exchange({ files, points, ...(job.language !== 'python' && { language: job.language }) }, signal);
   }
   return {
     async request(job, imageId, signal) {

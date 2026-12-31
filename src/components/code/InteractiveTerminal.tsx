@@ -1,3 +1,5 @@
+import { TerminalSync, type SyncProps } from './TerminalSync';
+import type { FileSync } from './runtime/terminalFiles';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, Eraser, Maximize2, Minimize2, Square, SquareTerminal } from 'lucide-react';
 import type { Terminal } from '@xterm/xterm';
@@ -14,6 +16,7 @@ class Shell {
   terminal?: Terminal;
   fit?: FitAddon;
   names: string[] = [];
+  sync?: FileSync;
   private phase: Phase = 'idle';
   private active?: AbortController;
   private listeners = new Set<() => void>();
@@ -29,12 +32,14 @@ class Shell {
   stop = () => {
     this.active?.abort();
     this.active = undefined;
+    this.sync = undefined;
     if (this.terminal) this.terminal.options.disableStdin = true;
     this.publish('closed');
   };
   dispose = () => {
     this.active?.abort();
     this.active = undefined;
+    this.sync = undefined;
     this.terminal?.dispose();
     this.terminal = undefined;
     this.fit = undefined;
@@ -63,6 +68,7 @@ class Shell {
       const size = () => ({ cols: term.cols, rows: term.rows });
       const exchange = await openTerminal(tools, size(), signal);
       if (signal.aborted) return;
+      this.sync = exchange.sync;
       let keys = new Uint8Array(), resized = false, idle = 0;
       let wake: (() => void) | undefined;
       const input = (bytes: Uint8Array) => {
@@ -123,7 +129,8 @@ export function useTerminal(pairing: Pairing | undefined, owner: string | null) 
   return { shell, visible, show, phase };
 }
 
-export function TerminalPanel({ session, lang, tools, configure, disabled, hide }: {
+export function TerminalPanel({ session, lang, tools, configure, disabled, hide, projectSync }: {
+  projectSync: SyncProps;
   session: ReturnType<typeof useTerminal>; lang: string; tools?: Toolchain;
   configure: () => void; disabled: boolean; hide: () => void;
 }) {
@@ -176,6 +183,7 @@ export function TerminalPanel({ session, lang, tools, configure, disabled, hide 
           <ul>{names?.map((name, i) => <li key={i}>{name}</li>)}</ul>
         </details>
       </div>}
+    {phase === 'running' && shell.sync && <TerminalSync {...projectSync} lang={lang} sync={shell.sync} disabled={disabled} />}
     {term && <div className="terminal-screen" ref={root} dir="ltr"
       onPasteCapture={event => {
         if (/[\r\n]/.test(event.clipboardData.getData('text/plain')) && !window.confirm(copy.paste)) {

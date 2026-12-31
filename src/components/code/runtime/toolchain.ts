@@ -1,3 +1,5 @@
+import { debugModes } from '../../../../scripts/code-tools/debug-modes.mjs';
+import { terminalFiles } from './terminalFiles';
 import { privateLatexSource } from '../../../../scripts/code-tools/privateArchive.mjs';
 import { importLanguages } from '../../../../scripts/code-tools/importNames.mjs';
 import type { ImportRun } from './importSamples';
@@ -11,7 +13,7 @@ import { decodeResult, maxSource } from './protocol';
 import type { LocalOutcome } from './localRun';
 
 export const compiledLanguages = [...toolRuntimes.keys()];
-export type Pairing = { remote?: boolean; interactiveTerminal?: boolean; interactivePython?: boolean; extensionTools?: boolean; notebookTools?: boolean; workspaceTools?: boolean; latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
+export type Pairing = { remote?: boolean; interactiveTerminal?: boolean; terminalFiles?: boolean; interactiveLanguages?: string[]; interactivePython?: boolean; extensionTools?: boolean; notebookTools?: boolean; workspaceTools?: boolean; latexMeasurements?: boolean; latex?: string[]; key: string; imageId: string; compilers: string[]; servers: string[]; references?: boolean; renameServers?: string[]; projectServers?: string[]; typeServers?: string[]; typePackages?: boolean; importLanguages?: string[]; observationServers?: string[] };
 export type Toolchain = { pairing: Pairing; files: ProjectFile[]; lsp: boolean };
 const endpoint = 'http://127.0.0.1:39761/v1';
 type Reply = Record<string, unknown>;
@@ -35,13 +37,13 @@ async function request(key: string, message: object, signal: AbortSignal): Promi
 }
 
 export async function connectTools(key: string, signal: AbortSignal, transport: 'local' | 'ssh-tunnel' = 'local'): Promise<Pairing> {
-  const { version, imageId, transport: reportedTransport, interactivePython, interactiveTerminal, extensionTools, notebookTools, workspaceTools, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
+  const { version, imageId, transport: reportedTransport, terminalFiles, interactiveLanguages = [], interactivePython, interactiveTerminal, extensionTools, notebookTools, workspaceTools, latexMeasurements, latex = [], servers, compilers, references = false, renameServers = [], projectServers = [], typeServers = [], typePackages = false, importLanguages: imports = [], observationServers = [] } = await request(key, { action: 'probe' }, signal);
   const remote = transport === 'ssh-tunnel';
   if (remote ? reportedTransport !== 'ssh-tunnel' || workspaceTools !== true : reportedTransport !== undefined && reportedTransport !== 'local')
     throw Error('Tool transport mismatch');
   const valid = (value: unknown): value is string[] => Array.isArray(value) && value.length <= 64 &&
     value.every(id => typeof id === 'string' && /^[a-z0-9]{1,32}$/.test(id));
-  if (!valid(latex) || version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
+  if (!valid(interactiveLanguages) || !interactiveLanguages.every(id => debugModes.includes(id) && id !== 'python') || !valid(latex) || version !== 1 || !validToolImage(imageId) || typeof references !== 'boolean' || typeof typePackages !== 'boolean' || !valid(servers) || !valid(compilers) || !valid(projectServers) ||
       !valid(renameServers) || !renameServers.every(id => servers.includes(id) && renameLanguages.includes(id)) ||
       !projectServers.every(id => servers.includes(id)) || !valid(typeServers) ||
       !typeServers.every(id => projectServers.includes(id)) || !valid(observationServers) ||
@@ -49,7 +51,10 @@ export async function connectTools(key: string, signal: AbortSignal, transport: 
       !observationServers.every(id => typeServers.includes(id) && packageLanguages.includes(id))) throw Error('Incompatible toolchain');
   // Older images still support the original four languages. Never send a run
   // to an image that did not advertise the active language during pairing.
-  return { key, imageId, ...(remote && { remote }), ...(!remote && interactivePython === true && { interactivePython }), ...(!remote && interactiveTerminal === true && { interactiveTerminal }), ...(extensionTools === true && { extensionTools }), ...(notebookTools === true && { notebookTools }), ...(workspaceTools === true && { workspaceTools }), ...(!remote && latexMeasurements === true && { latexMeasurements }), ...(!remote && latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: remote ? [] : compiledLanguages.filter(id => compilers.includes(id)) };
+  return { key, imageId,
+    ...(!remote && interactiveLanguages.length && { interactiveLanguages }),
+    ...(!remote && interactiveTerminal === true && terminalFiles === true && { terminalFiles }),
+    ...(remote && { remote }), ...(!remote && interactivePython === true && { interactivePython }), ...(!remote && interactiveTerminal === true && { interactiveTerminal }), ...(extensionTools === true && { extensionTools }), ...(notebookTools === true && { notebookTools }), ...(workspaceTools === true && { workspaceTools }), ...(!remote && latexMeasurements === true && { latexMeasurements }), ...(!remote && latex.length && { latex }), servers, references, renameServers, projectServers, typeServers, typePackages, observationServers, importLanguages: imports, compilers: remote ? [] : compiledLanguages.filter(id => compilers.includes(id)) };
 }
 
 // All results must belong to the image admitted by the source-free probe.
@@ -346,7 +351,7 @@ export async function diagnoseTools(tools: Toolchain, signal: AbortSignal): Prom
 
 type TerminalSize = { cols: number; rows: number };
 
-// An open is the only message carrying a source snapshot. Never retry a
+// Keyboard frames never carry source files. Never retry a
 // frame after an ambiguous failure: it might already have executed.
 export async function openTerminal(tools: Toolchain, size: TerminalSize, signal: AbortSignal) {
   const { pairing } = tools;
@@ -365,7 +370,7 @@ export async function openTerminal(tools: Toolchain, size: TerminalSize, signal:
   }
   signal.addEventListener('abort', close, { once: true });
   if (signal.aborted) close();
-  return async (input: Uint8Array, { cols, rows }: TerminalSize) => {
+  const exchange = async (input: Uint8Array, { cols, rows }: TerminalSize) => {
     if (closed || input.length > 16384) throw Error('Invalid terminal input');
     const frame = sequence++;
     const reply = await pairedRequest(pairing, { ...base, operation: 'sync', session, sequence: frame, cols, rows,
@@ -380,4 +385,11 @@ export async function openTerminal(tools: Toolchain, size: TerminalSize, signal:
     }
     return { output, closed };
   };
+  const sync = pairing.terminalFiles ? terminalFiles(async job => {
+    if (closed) throw Error('Terminal closed');
+    const data = await pairedRequest(pairing, { ...base, operation: 'files', session, ...job }, signal);
+    if (closed || data.session !== session) throw Error('Terminal changed');
+    return data.reply;
+  }, files) : undefined;
+  return Object.assign(exchange, { sync });
 }

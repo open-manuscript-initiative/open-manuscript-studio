@@ -82,7 +82,7 @@ export function pythonSession(files, root, launch = spawn) {
     for (const file of new Set([...installed, ...points].map(p => p.file))) {
       const path = join(root, file);
       const source = paths.get(path);
-      if (!source || file !== source.name || !/\.py$/i.test(file)) throw Error('Invalid source');
+      if (!source || file !== source.name || !/\.pyw?$/i.test(file)) throw Error('Invalid source');
       const lines = source.source.split('\n').length;
       const breakpoints = points.filter(p => p.file === file).map(({ line }) => {
         if (!positive(line) || line > lines) throw Error('Invalid line');
@@ -184,7 +184,7 @@ export function pythonSession(files, root, launch = spawn) {
 // Compatibility for the original bounded, one-shot workspace API.
 export async function debugPython(job, root, launch = spawn) {
   const { files, line, steps } = job;
-  if (job.language !== 'python' || !/\.py$/i.test(files[0].name) || !positive(line) ||
+  if (job.language !== 'python' || !/\.pyw?$/i.test(files[0].name) || !positive(line) ||
       line > files[0].source.split('\n').length || !Number.isSafeInteger(steps) || steps < 0 || steps > 5)
     return { status: 'failed', output: 'Invalid Python breakpoint or step count' };
   const session = pythonSession(files, root, launch);

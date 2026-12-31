@@ -1,3 +1,4 @@
+import { debugFile } from '../../../../scripts/code-tools/debug-modes.mjs';
 import { pairedRequest, sources, type Toolchain } from './toolchain';
 
 export type Breakpoint = { file: string; line: number };
@@ -33,15 +34,21 @@ function valid(state: unknown, lines: Map<string, number>): state is PythonState
     s.variables.every(v => scope(v) && string(v.value, 512) && string(v.type, 64));
 }
 
-export async function openPython(tools: Toolchain, points: Breakpoint[], signal: AbortSignal) {
+export function supportsDebugger(tools?: Toolchain) {
+  const file = tools?.files[0];
+  return !!tools && !!file && !tools.pairing.remote && debugFile(file.language, file.name, true) &&
+    (file.language === 'python' ? tools.pairing.interactivePython : tools.pairing.interactiveLanguages?.includes(file.language));
+}
+
+export async function openDebugger(tools: Toolchain, points: Breakpoint[], signal: AbortSignal) {
   const { pairing } = tools;
   const files = sources(tools.files);
-  if (!pairing.interactivePython || pairing.remote || tools.files[0]?.language !== 'python' ||
-      !files?.length || !/\.py$/i.test(files[0]!.name)) throw Error('Debugger unavailable');
+  if (!supportsDebugger(tools) || !files?.length) throw Error('Debugger unavailable');
+  const language = tools.files[0]!.language;
   const lines = new Map(files.map(f => [f.name, f.source.split('\n').length]));
   const base = { action: 'dap', imageId: pairing.imageId };
   const { session, sequence, state } = await pairedRequest(pairing,
-    { ...base, operation: 'open', language: 'python', files, points }, signal);
+    { ...base, operation: 'open', language, files, points }, signal);
   if (typeof session !== 'string' || !/^[a-f0-9]{64}$/.test(session)) throw Error('Invalid debugger session');
   let closed = false, pending = false, next = 1;
   function close() {
@@ -71,3 +78,5 @@ export async function openPython(tools: Toolchain, points: Breakpoint[], signal:
   }
   return { state, send };
 }
+
+export const openPython = openDebugger;

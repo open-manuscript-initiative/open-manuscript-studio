@@ -1,3 +1,4 @@
+import { debugModes } from '../../../scripts/code-tools/debug-modes.mjs';
 import { DebuggerPanel, useDebugger } from './InteractiveDebugger';
 import { debuggerCopy } from '../../i18n/pythonDebugger';
 import { TerminalPanel, useTerminal } from './InteractiveTerminal';
@@ -174,7 +175,6 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
   const lang = locale.toLowerCase().split('-')[0] ?? 'en';
   const copy = codeEditorCopy(lang);
   const tools = editorTools(lang);
-  const dapCopy = debuggerCopy(lang);
   const shellCopy = terminalCopy(lang);
   const commands = editorCommands(lang);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -188,6 +188,7 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
   const [file, setFile] = useState(restored?.file ?? initial.file);
   const [name, setName] = useState(restored?.name ?? file.name);
   const [language, setLanguage] = useState(restored?.language ?? initial.language);
+  const dapCopy = debuggerCopy(lang, python.run?.files[0]?.language ?? language);
   const [indent, setIndent] = useState(restored?.indent ?? '  ');
   const [autoFormat, setAutoFormat] = useState(restored?.autoFormat ?? false);
   const [wrap, setWrap] = useState(restored?.wrap ?? !!latex);
@@ -425,7 +426,7 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
       EditorView.contentAttributes.of({ 'aria-label': editorLabel, 'data-empty-hint': copy.workspace.emptyHint, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       language === 'text' ? [] : lintGutter(), syntax(language), suggests, indentUnit.of(indent), EditorState.tabSize.of(indent === '\t' ? 4 : indent.length),
       bookmarkGutter(markId, bookmarks, development(lang).bookmarks),
-      (sourceId || language === 'python') && canRun(language) && language !== 'sql' ? debugGutter(sourceId ?? markId, debug, projectTools(lang).toggleStop) : [],
+      debugModes.includes(language) ? debugGutter(sourceId ?? markId, debug, projectTools(lang).toggleStop) : [],
       wrap ? EditorView.lineWrapping : [],
     ]) });
   }, [file, settings, language, indent, wrap, lang, editorLabel, copy.workspace.emptyHint, suggests, sourceId, debug, bookmarks, markId]);
@@ -1288,7 +1289,7 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
             aria-pressed={terminal.visible} data-running={terminal.phase === 'running'} onClick={toggleTerminal}>
             <SquareTerminal aria-hidden="true" /><span>{shellCopy.short}</span>
           </button>
-          {!latex && (language === 'python' || python.run || python.visible) &&
+          {!latex && (debugModes.includes(language) || python.run || python.visible) &&
             <button type="button" aria-label={dapCopy.title} title={dapCopy.title} aria-pressed={python.visible}
               data-running={!!python.run} onClick={() => python.show(!python.visible)}>
               <Bug aria-hidden="true" /><span>{dapCopy.short}</span>
@@ -1428,6 +1429,20 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
               }
             }} />}
           {terminal.visible && <TerminalPanel session={terminal} lang={lang} tools={external}
+            projectSync={{
+              files: !project && external?.files[0] ? [{ ...external.files[0], id: markId }] : actionFiles,
+              pull: (file, after) => writeTabs([{ id: file.id, before: file.source, after }]),
+              project: !!workspace && !!sourceId && !latex,
+              create: workspace && sourceId && !latex && !draft && !otherDrafts ? (name, text) => {
+                const next = workspace.addDependency(name, sourceId);
+                if (!next?.newSource || !next.apply({ kind: 'source', appendId: next.newSource.id,
+                  language: languageForFile(name), sourceName: name, text, hideFromPublication: true })) return false;
+                const updated = next.recapture()?.workspace?.select(sourceId);
+                if (!updated) return false;
+                setDestination(updated);
+                return true;
+              } : undefined,
+            }}
             disabled={busy || !current || !!invalidPath} configure={() => chooseTool('tools')} hide={toggleTerminal} />}
           {checks.panel}
           {execution.panel}

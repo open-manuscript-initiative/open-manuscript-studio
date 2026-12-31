@@ -19,7 +19,7 @@ import { completions } from './checks/complete';
 import { debugGutter } from './checks/debugGutter';
 import type { DebugSession } from './checks/breakpoints';
 import { syntax } from './codeLanguages';
-import { canRun } from './runtime/protocol';
+import { debugModes } from '../../../scripts/code-tools/debug-modes.mjs';
 
 interface Props {
   lang: string; tab: BufferState; files: SourceUnit[]; busy: boolean; automatic: boolean;
@@ -69,7 +69,7 @@ export function SplitEditor({ lang, tab, files, busy, automatic, debug, save, si
       EditorView.contentAttributes.of({ 'aria-label': copy.secondPane, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       syntax(language), suggests, indentUnit.of(seed.indent), EditorState.tabSize.of(seed.indent === '\t' ? 4 : seed.indent.length),
       bookmarkGutter(id, bookmarks, development(lang).bookmarks),
-      canRun(language) && language !== 'sql' ? debugGutter(id, debug, projectTools(lang).toggleStop) : [],
+      debugModes.includes(language) ? debugGutter(id, debug, projectTools(lang).toggleStop) : [],
       seed.wrap ? EditorView.lineWrapping : [],
     ]) });
   }, [settings, side, lang, language, seed, id, debug, bookmarks, busy, copy, suggests]);

@@ -1,6 +1,6 @@
 # Studio local tools
 
-The optional bridge runs on the computer where you use Studio. Each job starts a new Linux container. Interactive terminals and Python debuggers each keep a separate container for the session. The standard in-browser engines work independently.
+The optional bridge runs on the computer where you use Studio. Each job starts a new Linux container. Interactive terminals and debuggers each keep a separate container for the session. The standard in-browser engines work independently.
 
 ## Start
 
@@ -48,18 +48,65 @@ At the Python prompt, use Ctrl+D to return to Bash. Ctrl+C interrupts the foregr
 program. The terminal supports command history, tab completion, ANSI output, job
 control and size changes. **Hide terminal** preserves the process and scrollback.
 **Stop terminal**, exiting Bash, disconnecting or closing the editor ends the session.
-Starting again makes a fresh copy of the current selection. Changes inside the
-container are temporary and never written back to project files. Use the existing
+Starting again makes a fresh copy of the current selection. Use the existing
 run controls to produce linked publication results.
+
+### Sync project files
+
+Expand **Sync project files** and click **Refresh list** to discover new files.
+Select a path, click **Compare files**, review both versions and choose a direction.
+**Send to terminal** writes the displayed draft into the running session.
+**Update editor draft** is undoable. Save the draft to persist it. A new, nonempty
+file can be added directly as a source hidden from publication in a saved project.
+Stop any program writing the file before transferring. Concurrent edits since
+the last common snapshot require confirmation. If the preview goes stale,
+compare again. There is no background upload, deletion or filesystem mount.
+
+The bridge runs one fixed helper via Docker exec in the session's /work directory.
+It compares SHA-256 digests before replacing existing files and uses exclusive
+creation for missing paths. UTF-8 transfers are limited to 256 KiB per file.
+Links, special files, hidden paths and private recovery archives are excluded.
+The list is bounded to 256 candidates and 2,048 directory entries. Untransferred
+files disappear when the container closes.
 
 The local broker allows two terminal sessions alongside ordinary jobs. They use
 the same pinned image and Docker restrictions. A session expires after 20 minutes
 without input or 4 hours in total. Abandoned sessions are reaped after 90 seconds
 without contact. A suspended browser tab may exceed this limit. Keys, dimensions
 and terminal bytes travel through the same authenticated loopback POST endpoint.
-Only the open request sends files. Session tokens stay in memory. Ordered frames
+Only open and explicit file transfers carry sources. Session tokens stay in memory. Ordered frames
 carry up to 16 KiB of input and 32 KiB of output. The broker pauses the guest
 output stream when the reader falls behind. The editor keeps 3,000 scrollback lines.
+
+## Interactive debugging in all runnable modes
+
+Rebuild the local image and restart and pair the bridge. Select dependencies
+in **Local tools**, mark a line with F9 and choose **Debug** in the editor rail.
+Use **Apply gutter breakpoints** to update a running session. Without verified
+breakpoints the debugger stops at entry. Restart after editing source files.
+Sessions are local only and separate from any open terminal.
+
+Python uses debugpy as described below. JavaScript, TypeScript, JSX, TSX, C, C++,
+C#, Go, Java, Rust, PHP, Ruby, Bash, PowerShell, R, Julia and Lua use cooperative
+checkpoints inserted into the temporary sources using Tree-sitter. SQL steps
+through SQLite statements on one connection and reports the last row and
+the number of changes. For example, set a breakpoint on the second line of
+this JavaScript program and step once to see x change from 40 to 42.
+
+```js
+let x = 40;
+x += 2;
+console.log(x);
+```
+
+The cooperative debugger reserves standard input. It stops before the first
+supported statement on a line. Pause takes effect at the next checkpoint.
+Verification means a checkpoint was placed, not that control will reach it.
+The stack is reconstructed from observed calls and local values are limited
+to simple bindings. Generated code, concurrency, optimized calls, macros and
+unsupported syntax can give incomplete results or fail to build. Instrumentation
+and formatting values can affect program behavior. Use normal runs for results.
+Treat project code and diagnostic output as untrusted.
 
 ## Interactive Python debugging
 
@@ -482,7 +529,7 @@ guarantee that arbitrary code is safe.
   image (for example GCC, Node or Python).
 - **Python DAP snapshots** remain available for older pairings and SSH
   previews. They capture a single breakpoint and zero to five step-overs.
-  For interactive control use the [local debugger](#interactive-python-debugging).
+  For interactive control use the [local debugger](#interactive-debugging-in-all-runnable-modes).
 - **Project LSP diagnostics:** manually check selected files or explicitly
   enable refresh after editing (debounced). Closing the workspace or changing
   the file selection revokes automatic refresh; edits abort stale requests.

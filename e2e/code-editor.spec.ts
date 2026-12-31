@@ -1188,3 +1188,140 @@ test('interactive terminal keeps the same running session across hiding and swit
   await button('Close').click();
   await expect.poll(() => closes).toBe(2);
 });
+
+test('interactive terminal synchronizes reviewed versions and imports a new source without restarting Bash', async ({ page }) => {
+  const { createHash } = await import('node:crypto');
+  const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+  const imageId = 'sha256:' + 'b'.repeat(64), session = 'd'.repeat(64);
+  const copies = new Map<string, string>([['result.py', 'print(42)']]);
+  let starts = 0;
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const job = route.request().postDataJSON();
+    const reply = (data: object) => route.fulfill({ json: { ...data, imageId }, headers: { 'Access-Control-Allow-Origin': '*' } });
+    if (job.action === 'probe') return reply({ version: 1, interactiveTerminal: true, terminalFiles: true, servers: [], compilers: [] });
+    expect(job.action).toBe('pty');
+    if (job.operation === 'open') {
+      starts++;
+      copies.set(job.files[0].name, job.files[0].source);
+      return reply({ session, status: 'running' });
+    }
+    expect(job.session).toBe(session);
+    if (job.operation === 'close') return reply({ status: 'closed' });
+    if (job.operation === 'sync') return reply({ session, sequence: job.sequence, status: 'running', data: '' });
+    expect(job.operation).toBe('files');
+    const ok = (fields: object) => reply({ session, reply: { status: 'ok', ...fields } });
+    if (job.op === 'list') return ok({ names: [...copies.keys()], truncated: false });
+    const text = copies.get(job.name)!;
+    if (job.op === 'read') return ok({ digest: hash(text), data: Buffer.from(text).toString('base64') });
+    expect(job.op).toBe('write');
+    expect(job.expected).toBe(hash(text));
+    copies.set(job.name, job.source);
+    return ok({ digest: hash(job.source) });
+  });
+  await page.getByRole('button', { name: /^New project/ }).click();
+  const form = page.locator('.omi-project-form');
+  await form.getByLabel('Project name').fill('Review');
+  await form.getByLabel('First code block').selectOption('sql');
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  await page.getByRole('group', { name: 'Project sources' }).getByRole('button', { name: 'Edit source' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  await button('Interactive terminal').click();
+  await dialog.locator('.code-terminal').getByRole('button', { name: 'Local tools' }).click();
+  await dialog.getByLabel('Pairing key').fill('a'.repeat(64));
+  await button('Connect').click();
+  await expect(button('Start Bash')).toBeVisible();
+  await button('Local tools').click();
+  await button('Start Bash').click();
+  await dialog.getByText('Sync project files', { exact: true }).click();
+  await button('Refresh list').click();
+  const select = dialog.getByLabel('File to compare');
+  await select.selectOption('result.py');
+  await button('Compare files').click();
+  await button('Add hidden project source').click();
+  await expect(dialog.getByText('Transfer complete.')).toBeVisible();
+  await select.selectOption('main.sql');
+  const editor = dialog.locator('.cm-content').first();
+  await editor.click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('SELECT 41;');
+  await button('Compare files').click();
+  await button('Send to terminal').click();
+  await expect.poll(() => copies.get('main.sql')).toBe('SELECT 41;');
+  copies.set('main.sql', 'SELECT 42;');
+  await button('Compare files').click();
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.insertText(' -- draft');
+  await button('Update editor draft').click();
+  await expect(dialog.getByText('File changed or unavailable. Compare again.')).toBeVisible();
+  await expect(editor).toContainText('draft');
+  await button('Compare files').click();
+  await expect(dialog.getByText(/Both copies changed/)).toBeVisible();
+  page.once('dialog', d => d.accept());
+  await button('Update editor draft').click();
+  await expect(editor).toContainText('SELECT 42;');
+  await editor.click();
+  await page.keyboard.press('Control+z');
+  await expect(editor).toContainText('draft');
+  expect(starts).toBe(1);
+  await button('Stop terminal').click();
+});
+
+test('interactive debugger sends F9 breakpoints for a compiled mode and steps without replay', async ({ page }) => {
+  const imageId = 'sha256:' + 'b'.repeat(64), session = 'd'.repeat(64);
+  const commands: string[] = [];
+  const file = 'main.cpp';
+  let line = 3, sequence = 0;
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const job = route.request().postDataJSON();
+    const reply = (data: object) => route.fulfill({ json: { ...data, imageId }, headers: { 'Access-Control-Allow-Origin': '*' } });
+    if (job.action === 'probe') return reply({ version: 1, interactiveLanguages: ['cpp'], servers: [], compilers: ['cpp'] });
+    expect(job.action).toBe('dap');
+    if (job.operation === 'close') return reply({ status: 'closed' });
+    if (job.operation === 'open') {
+      expect(job.language).toBe('cpp');
+      expect(job.points).toEqual([{ file, line: 3 }]);
+      expect(job.files).toHaveLength(1);
+    } else {
+      expect(job.session).toBe(session);
+      expect(job.sequence).toBe(sequence);
+      expect(job.files).toBeUndefined();
+      expect(job.stop).toBe(line - 2);
+      commands.push(job.op);
+      if (job.op === 'next') line++;
+    }
+    const base = { stop: line - 2, output: '', truncated: false, breakpoints: [{ file, line: 3, actual: 3, verified: true }] };
+    return reply({ session, sequence: sequence++, state: job.op === 'continue'
+      ? { ...base, status: 'closed', exitCode: 0, output: 'finished' }
+      : { ...base, status: 'stopped', reason: line === 3 ? 'breakpoint' : 'step', selected: 0, reference: 1,
+        frames: [{ file, line, name: 'main' }], scopes: [{ name: 'Locals', ref: 1 }],
+        variables: [{ name: 'x', type: 'number', value: line === 3 ? '40' : '42', ref: 0 }] } });
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  await dialog.getByLabel('File name').fill(file);
+  const buffer = dialog.locator('.cm-content');
+  await buffer.click();
+  await page.keyboard.insertText('int main() {\nint x=40;\nx+=2;\nreturn x;\n}');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('F9');
+  await dialog.getByRole('button', { name: 'Interactive C++ debugger' }).click();
+  const panel = dialog.locator('.code-dap');
+  const button = (name: string) => panel.getByRole('button', { name, exact: true });
+  await expect(button('Start C++')).toBeDisabled();
+  await button('Local tools').click();
+  await dialog.getByLabel('Pairing key').fill('a'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Interactive C++ debugger' }).click();
+  await button('Start C++').click();
+  await expect(panel.locator('.code-dap-inspect code')).toHaveText('40');
+  await button('Step over').click();
+  await expect(panel.locator('.code-dap-location')).toContainText('main.cpp:4');
+  await expect(panel.locator('.code-dap-inspect code')).toHaveText('42');
+  await button('Continue').click();
+  await expect(panel).toContainText('finished');
+  expect(commands).toEqual(['next', 'continue']);
+});
