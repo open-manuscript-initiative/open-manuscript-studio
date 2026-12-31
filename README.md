@@ -4,7 +4,7 @@ The Validation view includes experimental OMI-SPEC-350 capability disclosures an
 
 **Open Manuscript Studio** is the open-source reference implementation of the **Open Manuscript Initiative (OMI)**: a structured, multilingual scholarly authoring environment for writing, reviewing, exchanging and preparing manuscripts for publication without locking the manuscript to one application, operating system or publishing platform.
 
-> **Current release** · [Studio 1.0.1](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/tag/v1.0.1) · 31 December 2026
+> **Current status:** `1.0.1` was released on 31 December 2026.
 >
 > [Upgrade instructions and release notes](docs/release/1.0.1.md) · [Seven direct downloads](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/tag/v1.0.1) · [SHA-256 checksums](https://github.com/open-manuscript-initiative/open-manuscript-studio/releases/download/v1.0.1/SHA256SUMS.txt)
 >
