@@ -25,7 +25,7 @@ ENV NODE_ENV=production
 WORKDIR /opt/omi-studio/server
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates chromium msmtp-mta fonts-liberation fonts-noto-core \
+    && apt-get install -y --no-install-recommends ca-certificates openssl chromium msmtp-mta fonts-liberation fonts-noto-core \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global @vivliostyle/cli@11.0.4
 

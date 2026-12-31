@@ -1,5 +1,5 @@
 import type { OmiManuscript } from '../types/omi';
-import { getPublicationSignatures } from './authorSignatureApi';
+import { manuscriptSignatures } from './signatureStorage';
 import {
   assertPortableOmiManuscript,
   toPortableOmiManuscript,
@@ -10,7 +10,7 @@ export function serializeOmiJson(
 ): string {
   const portableManuscript = {
     ...toPortableOmiManuscript(manuscript),
-    publicationSignatures: getPublicationSignatures(manuscript.id),
+    publicationSignatures: manuscriptSignatures(manuscript),
   };
 
   assertPortableOmiManuscript(portableManuscript);

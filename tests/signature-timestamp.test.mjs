@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { localTsa } from './rfc3161-fixture.mjs';
+import { issueTimestamp, verifyTimestamp } from '../server/src/signatures/timestamp.ts';
+
+test('RFC 3161 requires a trusted TSA, matching digest and fresh nonce', async t => {
+  const env = process.env;
+  process.env = { ...env };
+  t.after(() => { process.env = env; });
+  const digest = '3b'.repeat(32);
+  delete process.env.OMI_TSA_URL;
+  delete process.env.OMI_TSA_REQUIRED;
+  delete process.env.OMI_TSA_CA_FILE;
+  assert.equal(await issueTimestamp(digest), undefined);
+  process.env.OMI_TSA_REQUIRED = 'true';
+  await assert.rejects(issueTimestamp(digest));
+  process.env.OMI_TSA_URL = 'https://tsa.example.test/';
+  await assert.rejects(issueTimestamp(digest));
+  const tsa = localTsa(t);
+  const token = await issueTimestamp(digest);
+  assert.ok(token);
+  assert.equal(token.format, 'RFC3161');
+  assert.ok(Date.parse(await verifyTimestamp(digest, token.response)));
+  await assert.rejects(verifyTimestamp('ab'.repeat(32), token.response));
+  await assert.rejects(verifyTimestamp(digest, token.response.slice(12)));
+  tsa.replay();
+  await assert.rejects(issueTimestamp(digest));
+  tsa.changeAuthority();
+  await assert.rejects(verifyTimestamp(digest, token.response));
+});

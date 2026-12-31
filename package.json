@@ -197,6 +197,7 @@
     "@lezer/rust": "1.0.3",
     "@lezer/xml": "1.0.7",
     "@lezer/yaml": "1.1.0",
+    "@noble/post-quantum": "0.8.2",
     "@prettier/plugin-php": "0.26.0",
     "@simplewebauthn/browser": "^14.0.0",
     "@tauri-apps/api": "^2.13.0",

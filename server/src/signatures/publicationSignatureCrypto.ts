@@ -1,7 +1,10 @@
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { issuerFingerprint } from './hybrid.js';
 import {
   createHash,
   createPrivateKey,
   generateKeyPairSync,
+  randomBytes,
   randomUUID,
   sign as signBytes,
 } from 'node:crypto';
@@ -15,9 +18,9 @@ import {
 } from '../integrations/secretCrypto.js';
 
 export const PUBLICATION_SIGNATURE_MODEL = 'OMI-PUBLICATION-SIGNATURE' as const;
-export const PUBLICATION_SIGNATURE_VERSION = '0.2.0' as const;
+export const PUBLICATION_SIGNATURE_VERSION = '0.3.0' as const;
 export const CREDENTIAL_ATTESTATION_MODEL = 'OMI-SIGNING-CREDENTIAL-ATTESTATION' as const;
-export const CREDENTIAL_ATTESTATION_VERSION = '0.1.0' as const;
+export const CREDENTIAL_ATTESTATION_VERSION = '0.2.0' as const;
 export const STATE_CANONICALIZATION = 'omi-manuscript-state-json-v1' as const;
 
 interface IssuerKeyRow {
@@ -26,6 +29,8 @@ interface IssuerKeyRow {
   key_id: string;
   public_key_spki: string;
   encrypted_private_key: string;
+  encrypted_pq_seed: string;
+  pq_public_key: string;
   algorithm: string;
 }
 
@@ -42,10 +47,12 @@ export interface OmiCredentialAttestation {
   protected: string;
   payload: string;
   signature: string;
+  pqSignature: string;
   issuerKey: {
     issuer: string;
     keyId: string;
     algorithm: 'Ed25519';
+    pqPublicKey: string;
     publicKeySpki: string;
     fingerprint: string;
   };
@@ -59,6 +66,7 @@ export interface CredentialAttestationPayload {
   credential: {
     credentialId: string;
     algorithm: 'ES256';
+    pqPublicKey: string;
     publicKeySpki: string;
   };
   identity: {
@@ -159,21 +167,23 @@ export function assertSignerIsAuthor(
 
 export async function getSignatureIssuerDescriptor() {
   const issuerKey = await getOrCreateIssuerKey();
-  const publicKeyBytes = Buffer.from(issuerKey.public_key_spki, 'base64url');
   return {
     model: 'OMI-SIGNATURE-ISSUER',
-    version: '0.1.0',
+    version: '0.2.0',
     issuer: issuerKey.issuer,
     keyId: issuerKey.key_id,
     algorithm: 'Ed25519' as const,
+    pqAlgorithm: 'ML-DSA-65' as const,
     publicKeySpki: issuerKey.public_key_spki,
-    fingerprint: sha256(publicKeyBytes),
+    pqPublicKey: issuerKey.pq_public_key,
+    fingerprint: issuerFingerprint(issuerKey.public_key_spki, issuerKey.pq_public_key),
   };
 }
 
 export async function createCredentialAttestation(input: {
   credentialId: string;
   publicKeySpki: string;
+  pqPublicKey: string;
   identity: VerifiedSigningIdentity;
 }): Promise<OmiCredentialAttestation> {
   const issuerKey = await getOrCreateIssuerKey();
@@ -186,6 +196,7 @@ export async function createCredentialAttestation(input: {
       credentialId: input.credentialId,
       algorithm: 'ES256',
       publicKeySpki: input.publicKeySpki,
+      pqPublicKey: input.pqPublicKey,
     },
     identity: {
       provider: 'ORCID',
@@ -196,6 +207,7 @@ export async function createCredentialAttestation(input: {
   };
   const protectedHeader = {
     alg: 'EdDSA',
+    pqAlg: 'ML-DSA-65',
     typ: 'omi-signing-credential-attestation+jws',
     kid: issuerKey.key_id,
   };
@@ -208,9 +220,15 @@ export async function createCredentialAttestation(input: {
     type: 'pkcs8',
   });
   const signature = signBytes(null, signingInput, privateKey).toString('base64url');
-  const publicKeyBytes = Buffer.from(issuerKey.public_key_spki, 'base64url');
 
+  const seed = Buffer.from(decryptPrivateKey(issuerKey.encrypted_pq_seed), 'base64url');
+  const keys = ml_dsa65.keygen(seed);
+  let pqSignature: string;
+  try {
+    pqSignature = Buffer.from(ml_dsa65.sign(signingInput, keys.secretKey)).toString('base64url');
+  } finally { keys.secretKey.fill(0); seed.fill(0); }
   return {
+    pqSignature,
     model: CREDENTIAL_ATTESTATION_MODEL,
     version: CREDENTIAL_ATTESTATION_VERSION,
     protected: protectedEncoded,
@@ -221,54 +239,65 @@ export async function createCredentialAttestation(input: {
       keyId: issuerKey.key_id,
       algorithm: 'Ed25519',
       publicKeySpki: issuerKey.public_key_spki,
-      fingerprint: sha256(publicKeyBytes),
+      pqPublicKey: issuerKey.pq_public_key,
+      fingerprint: issuerFingerprint(issuerKey.public_key_spki, issuerKey.pq_public_key),
     },
   };
 }
 
+const origin = new URL(env.FRONTEND_ORIGIN).origin;
+
 async function getOrCreateIssuerKey(): Promise<IssuerKeyRow> {
-  const existing = await activeIssuerKey();
-  if (existing) return existing;
-
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  const publicKeyDer = publicKey.export({ format: 'der', type: 'spki' });
-  const privateKeyDer = privateKey.export({ format: 'der', type: 'pkcs8' });
-  const fingerprint = sha256(publicKeyDer);
-  const keyId = `omi-ed25519-${fingerprint.slice(0, 32)}`;
-  const issuer = new URL(env.FRONTEND_ORIGIN).origin;
-  const encryptedPrivateKey = JSON.stringify(
-    encryptSecret(privateKeyDer.toString('base64url')),
-  );
-
-  try {
-    await prisma.$executeRaw`
-      INSERT INTO signature_issuer_keys
-        (id, issuer, key_id, public_key_spki, encrypted_private_key, algorithm, active)
-      VALUES
-        (${randomUUID()}::uuid, ${issuer}, ${keyId}, ${publicKeyDer.toString('base64url')}, ${encryptedPrivateKey}, 'Ed25519', TRUE)
-    `;
-  } catch {
-    const raced = await activeIssuerKey();
-    if (raced) return raced;
-    throw new Error('Could not initialize the installation publication-signature issuer key.');
-  }
-
-  const created = await activeIssuerKey();
-  if (!created) {
-    throw new Error('Could not load the installation publication-signature issuer key.');
-  }
-  return created;
+  const [active] = await prisma.$queryRaw<IssuerKeyRow[]>`
+    SELECT * FROM signature_issuer_keys WHERE issuer = ${origin} AND active AND revoked_at IS NULL`;
+  return active ?? manageIssuer();
 }
 
-async function activeIssuerKey(): Promise<IssuerKeyRow | undefined> {
-  const rows = await prisma.$queryRaw<IssuerKeyRow[]>`
-    SELECT id, issuer, key_id, public_key_spki, encrypted_private_key, algorithm
-    FROM signature_issuer_keys
-    WHERE active = TRUE
-    ORDER BY created_at ASC
-    LIMIT 1
-  `;
-  return rows[0];
+// Operator-only entry point. The expected key ID prevents two concurrent
+// rotations from silently retiring the newly generated pair.
+export async function manageIssuer(change?: { action: 'rotate' | 'revoke'; keyId: string }) {
+  return prisma.$transaction(async tx => {
+    await tx.$executeRaw`LOCK TABLE signature_issuer_keys IN SHARE ROW EXCLUSIVE MODE`;
+    if (change) {
+      const revoked = change.action === 'revoke';
+      const count = await tx.$executeRaw`UPDATE signature_issuer_keys SET active = FALSE,
+        retired_at = COALESCE(retired_at, CURRENT_TIMESTAMP),
+        revoked_at = CASE WHEN ${revoked} THEN CURRENT_TIMESTAMP ELSE revoked_at END
+        WHERE issuer = ${origin} AND key_id = ${change.keyId} AND revoked_at IS NULL AND (active OR ${revoked})`;
+      if (count !== 1) throw Error('Unknown or already replaced issuer key.');
+    }
+    const [existing] = await tx.$queryRaw<IssuerKeyRow[]>`
+      SELECT * FROM signature_issuer_keys WHERE issuer = ${origin} AND active AND revoked_at IS NULL`;
+    if (existing) return existing;
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const spki = publicKey.export({ format: 'der', type: 'spki' }).toString('base64url');
+    const encrypted = JSON.stringify(encryptSecret(privateKey.export({format: 'der', type: 'pkcs8'}).toString('base64url')));
+    const seed = randomBytes(32);
+    const keys = ml_dsa65.keygen(seed);
+    keys.secretKey.fill(0);
+    const pq = Buffer.from(keys.publicKey).toString('base64url');
+    const encryptedPq = JSON.stringify(encryptSecret(seed.toString('base64url')));
+    seed.fill(0);
+    const kid = 'omi-hybrid-' + issuerFingerprint(spki, pq).slice(0, 32);
+    const [created] = await tx.$queryRaw<IssuerKeyRow[]>`INSERT INTO signature_issuer_keys
+      (id, issuer, key_id, public_key_spki, encrypted_private_key, algorithm, active, pq_public_key, encrypted_pq_seed)
+      VALUES (${randomUUID()}::uuid, ${origin}, ${kid}, ${spki}, ${encrypted}, 'Ed25519+ML-DSA-65', TRUE, ${pq}, ${encryptedPq})
+      RETURNING *`;
+    if (!created) throw Error('Signing issuer initialization failed.');
+    return created;
+  });
+}
+
+export async function signingTrustDirectory() {
+  const issuers = await prisma.$queryRaw<Array<{ key_id: string; public_key_spki: string; pq_public_key: string | null;
+    active: boolean; revoked_at: Date | null }>>`
+    SELECT key_id, public_key_spki, pq_public_key, active, revoked_at FROM signature_issuer_keys WHERE issuer = ${origin}`;
+  const revoked = await prisma.$queryRaw<Array<{credential_id: string}>>`
+    SELECT credential_id FROM author_signing_credentials WHERE revoked_at IS NOT NULL`;
+  return { issuer: origin, keys: issuers.map(row => ({
+    keyId: row.key_id, fingerprint: issuerFingerprint(row.public_key_spki, row.pq_public_key),
+    state: row.revoked_at ? 'revoked' : row.active ? 'active' : 'retired',
+  })), revokedCredentials: revoked.map(row => sha256(row.credential_id)) };
 }
 
 function decryptPrivateKey(serialized: string): string {

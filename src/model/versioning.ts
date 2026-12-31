@@ -148,7 +148,7 @@ export interface CommitRevisionInput {
 // A portable file can carry producer metadata outside the revision model.
 // Older snapshots can also carry it, so strip it on the way into a new
 // revision, including when reverting. Never edit an existing snapshot.
-function snapshotState({ omi: _omi, ...state }: OmiManuscriptState & Pick<OmiManuscript, 'omi'>): OmiManuscriptState {
+function snapshotState({ omi: _omi, publicationSignatures: _signatures, ...state }: OmiManuscriptState & Pick<OmiManuscript, 'omi' | 'publicationSignatures'>): OmiManuscriptState {
   return state;
 }
 
@@ -280,6 +280,7 @@ export function commitManuscriptRevision(
   return {
     ...normalizedState,
     ...(manuscript.omi && { omi: manuscript.omi }),
+    ...(manuscript.publicationSignatures && { publicationSignatures: manuscript.publicationSignatures }),
     versioningModelVersion: OMI_VERSIONING_MODEL_VERSION,
     headRevisionId: revisionId,
     revisionHistory: {
@@ -360,6 +361,7 @@ export function extractManuscriptState(
 export function manuscriptStateView(manuscript: OmiManuscript): Readonly<OmiManuscriptState> {
   const {
     omi: _omi,
+    publicationSignatures: _signatures,
     versioningModelVersion: _versioningModelVersion,
     headRevisionId: _headRevisionId,
     revisionHistory: _revisionHistory,

@@ -21,6 +21,8 @@
     "prisma:migrate:identity:deploy": "prisma migrate deploy --config prisma.identity.config.ts",
     "prisma:studio": "prisma studio",
     "prisma:studio:identity": "prisma studio --config prisma.identity.config.ts",
+    "test:signatures": "node --import tsx --test ../tests/signature-timestamp.test.mjs",
+    "test:signatures:integration": "tsc -p tsconfig.json && node --experimental-test-module-mocks --test ../tests/hybrid-signatures.integration.mjs",
     "test:jats-validation": "node --import tsx --test ../tests/jats-schema-validation.test.ts",
     "test:collaboration-availability": "node --import tsx --test src/config/collaborationAvailability.test.ts",
     "test:api-bind-host": "node --import tsx --test src/config/apiBindHost.test.ts",
@@ -40,6 +42,7 @@
   "dependencies": {
     "@hocuspocus/server": "4.7.0",
     "@jats4r/dtds": "0.0.10",
+    "@noble/post-quantum": "0.8.2",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@simplewebauthn/server": "^14.0.3",

@@ -9,7 +9,15 @@ import test from 'node:test';
 import { calculateManuscriptStateDigestValue } from '../src/model/stateDigest.ts';
 import type { OmiManuscript } from '../src/types/omi.ts';
 import type { OmiPublicationSignature } from '../src/services/authorSignatureApi.ts';
-import { verifyPortablePublicationSignature } from '../src/services/publicationSignatureVerification.ts';
+import { createTestManuscript } from './testManuscriptFixture.ts';
+import { extractManuscriptState, createInitialVersioningEnvelope } from '../src/model/versioning.ts';
+import { buildOmiContainer } from '../src/services/omiContainer.ts';
+import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
+import { parseOmiJson } from '../src/services/omiPortableFormat.ts';
+import { serializeOmiJson } from '../src/services/exportOmi.ts';
+import { readSignatures, savePublicationSignature } from '../src/services/signatureStorage.ts';
+import { registerPqKey, signWithPqKey } from '../src/services/authorPqKey.ts';
+import { inspectPublicationSignature, verifyPortablePublicationSignature } from '../src/services/publicationSignatureVerification.ts';
 
 const ORCID = '0000-0002-1825-0097';
 const ISSUER = 'https://studio.example.org';
@@ -226,4 +234,75 @@ test('detects tampering with the signed revision without contacting the issuer',
   });
   assert.equal(result.valid, false);
   assert.equal(result.revision, 'mismatch');
+});
+
+function mockStorage(t: test.TestContext) {
+  const values = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  return values;
+}
+
+test('legacy evidence survives both portable formats and a second save on another device', async t => {
+  const values = mockStorage(t);
+  const draft = createTestManuscript();
+  draft.agents = manuscriptFixture().agents;
+  draft.contributions[0]!.agentId = draft.agents[0]!.id;
+  const state = extractManuscriptState(draft);
+  const manuscript = { ...state, ...createInitialVersioningEnvelope(state, {
+    summary: 'Test manuscript', timestamp: draft.createdAt, completeness: 'complete',
+  }) };
+  const { signature, fingerprint } = createPortableSignature(manuscript);
+  savePublicationSignature(signature);
+  const json = serializeOmiJson(manuscript);
+  const pack = await buildOmiContainer(manuscript);
+  values.clear();
+  const result = await inspectOmiContainer(pack.bytes);
+  assert.equal(result.validForImport, true, JSON.stringify(result.diagnostics));
+  for (const copy of [parseOmiJson(json), result.manuscript!]) {
+    assert.deepEqual(copy.publicationSignatures, [signature]);
+    assert.deepEqual(parseOmiJson(serializeOmiJson(copy)).publicationSignatures, [signature]);
+    assert.ok(!('publicationSignatures' in extractManuscriptState(copy)));
+    assert.equal((await verifyPortablePublicationSignature(copy, signature, { [ISSUER]: [fingerprint] })).valid, true);
+  }
+  assert.equal(values.size, 0);
+  assert.throws(() => readSignatures([signature, signature], manuscript.id));
+  assert.throws(() => readSignatures([signature], 'another-document'));
+  assert.throws(() => readSignatures([{ ...signature, other: 'x'.repeat(131072) }], manuscript.id));
+});
+
+test('trust is independent of the file and retired keys remain verifiable unless revoked', async () => {
+  const manuscript = manuscriptFixture();
+  const { signature, fingerprint } = createPortableSignature(manuscript);
+  const keyId = signature.credential.issuerAttestation!.issuerKey.keyId;
+  const directory = { issuer: ISSUER, keys: [{ keyId, fingerprint, state: 'retired' as const }], revokedCredentials: [] };
+  assert.equal(await inspectPublicationSignature(manuscript, signature), 'unknown');
+  assert.equal(await inspectPublicationSignature(manuscript, signature, directory), 'trusted');
+  assert.equal(await inspectPublicationSignature(manuscript, signature, { ...directory, issuer: 'https://other.example' }), 'unknown');
+  assert.equal(await inspectPublicationSignature(manuscript, signature, {
+    ...directory, keys: [{ keyId, fingerprint, state: 'revoked' }],
+  }), 'revoked');
+  assert.equal(await inspectPublicationSignature(manuscript, signature, {
+    ...directory, revokedCredentials: [createHash('sha256').update(signature.credential.credentialId).digest('hex')],
+  }), 'revoked');
+  signature.payload.signer.displayName = 'Changed name';
+  assert.equal(await inspectPublicationSignature(manuscript, signature, directory), 'invalid');
+});
+
+test('local ML-DSA-65 key needs the correct password and matching public key', async t => {
+  const values = mockStorage(t);
+  const secret = 'fixture signing passphrase';
+  const proof = await registerPqKey('id', secret, 'challenge', 'spki');
+  assert.deepEqual(Object.keys(proof).sort(), ['pqProof', 'pqPublicKey']);
+  assert.ok(![...values.values()].join('').includes(secret));
+  await assert.rejects(signWithPqKey('id', secret + '!', proof.pqPublicKey, 'message'));
+  await assert.rejects(signWithPqKey('id', secret, 'different-key', 'message'));
+  assert.ok(await signWithPqKey('id', secret, proof.pqPublicKey, 'message'));
 });

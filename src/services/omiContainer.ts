@@ -10,6 +10,7 @@ import { extractManuscriptState } from '../model/versioning';
 import { resolvePublicationProfile } from '../model/publicationProfile';
 import { renderHtmlArticle } from './exportHtml';
 import { renderJatsArticle } from './exportJats';
+import { manuscriptSignatures } from './signatureStorage';
 import { getAssetPayload } from './assetRepository';
 import { readInlineImageAsset } from './imageAssetPortability';
 import { fitsSerializedUtf8Limit } from './nativeSaveUtf8';
@@ -169,6 +170,7 @@ export async function buildOmiContainer(
     })),
   );
 
+  const signatures = manuscriptSignatures(manuscript);
   const entries: PackageEntry[] = [
     textEntry('META-INF/mimetype', OMI_CONTAINER_MEDIA_TYPE, 'text/plain', 'container-mimetype'),
     textEntry(
@@ -185,6 +187,7 @@ export async function buildOmiContainer(
         // Preserve exact historical snapshots, including any legacy preview
         // fields covered by an existing v1 digest or external signature.
         revisionHistory: manuscript.revisionHistory,
+        ...(signatures.length && { publicationSignatures: signatures }),
       }),
       'application/json',
       'manuscript-history',

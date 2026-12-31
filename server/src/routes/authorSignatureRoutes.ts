@@ -1,3 +1,6 @@
+import { rateLimit } from 'express-rate-limit';
+import { verifyPq, verifyRegistration } from '../signatures/hybrid.js';
+import { issueTimestamp, timestampRequired, verifyTimestamp, TimestampUnavailableError } from '../signatures/timestamp.js';
 import { readOmiSessionCookie as readSessionCookie } from '../middleware/sessionCookie.js';
 import {
   createHash,
@@ -20,6 +23,7 @@ import {
   canonicalJson,
   createCredentialAttestation,
   getSignatureIssuerDescriptor,
+  signingTrustDirectory,
   PUBLICATION_SIGNATURE_MODEL,
   PUBLICATION_SIGNATURE_VERSION,
   STATE_CANONICALIZATION,
@@ -38,6 +42,10 @@ const registrationSchema = z.object({
   credentialId: z.string().min(16).max(1024),
   publicKeySpki: z.string().min(32).max(8192),
   clientDataJSON: z.string().min(16).max(8192),
+  pqPublicKey: z.string().length(2603),
+  pqProof: z.string().length(4412),
+  attestationObject: z.string().min(16).max(32768),
+  replaces: z.string().min(16).max(1024).optional(),
   label: z.string().max(200).optional(),
 });
 
@@ -62,6 +70,7 @@ const signingFinishSchema = z.object({
   clientDataJSON: z.string().min(16).max(8192),
   authenticatorData: z.string().min(16).max(8192),
   signature: z.string().min(16).max(8192),
+  pqSignature: z.string().length(4412),
 });
 
 interface CredentialRow {
@@ -70,7 +79,10 @@ interface CredentialRow {
   credential_id: string;
   public_key_spki: string;
   algorithm: string;
-  issuer_attestation: unknown | null;
+  issuer_attestation: OmiCredentialAttestation | null;
+  pq_public_key: string | null;
+  retired_at: Date | null;
+  revoked_at: Date | null;
 }
 
 interface ChallengeRow {
@@ -113,12 +125,40 @@ interface SigningPayload {
     credentialId: string;
     algorithm: 'ES256';
     issuerAttestationKeyId: string;
+    issuerFingerprint: string;
+    pqPublicKey: string;
   };
   signedAt: string;
+  timestampRequired: boolean;
 }
 
 authorSignatureRouter.get('/signatures/issuer', async (_request, response) => {
   response.status(200).json(await getSignatureIssuerDescriptor());
+});
+
+authorSignatureRouter.get('/signatures/trust', async (_request, response) => {
+  response.set('Cache-Control', 'no-store').json(await signingTrustDirectory());
+});
+
+authorSignatureRouter.post('/signatures/timestamp/verify',
+  rateLimit({ windowMs: 60000, limit: 32, standardHeaders: 'draft-8', legacyHeaders: false }),
+  async (request, response) => {
+    if (!process.env.OMI_TSA_CA_FILE) { response.status(503).json({ available: false }); return; }
+    try {
+      const input = z.object({ digest: z.string().regex(/^[a-f0-9]{64}$/), response: z.string().max(65536) }).parse(request.body);
+      const time = await verifyTimestamp(input.digest, input.response);
+      response.json({ valid: true, time });
+    } catch { response.status(400).json({ valid: false }); }
+  });
+
+authorSignatureRouter.post('/signatures/credentials/revoke', async (request, response) => {
+  const identity = await authenticatedOrcidIdentity(request.headers.cookie, request.headers.authorization);
+  if (!identity) { response.sendStatus(401); return; }
+  const input = z.object({ credentialId: z.string().min(16).max(1024) }).safeParse(request.body);
+  if (!input.success) { response.sendStatus(400); return; }
+  const count = await prisma.$executeRaw`UPDATE author_signing_credentials SET revoked_at = CURRENT_TIMESTAMP
+    WHERE user_id = ${identity.userId}::uuid AND credential_id = ${input.data.credentialId} AND revoked_at IS NULL`;
+  response.status(count === 1 ? 200 : 404).json({ revoked: count === 1 });
 });
 
 authorSignatureRouter.get('/signatures/status', async (request, response) => {
@@ -129,7 +169,7 @@ authorSignatureRouter.get('/signatures/status', async (request, response) => {
   }
 
   const credentials = await credentialRows(identity.userId);
-  const hydrated = await Promise.all(credentials.map((credential) => ensureCredentialAttestation(credential, identity)));
+
   response.status(200).json({
     identity: {
       provider: 'ORCID',
@@ -138,7 +178,9 @@ authorSignatureRouter.get('/signatures/status', async (request, response) => {
       orcid: identity.subject,
       displayName: identity.displayName,
     },
-    credentials: hydrated.map((credential) => ({
+    timestampRequired: timestampRequired(),
+    credentials: credentials.map((credential) => ({
+      retired: !!credential.retired_at, hybrid: !!credential.pq_public_key,
       credentialId: credential.credential_id,
       algorithm: credential.algorithm,
       issuerAttestation: credential.issuer_attestation,
@@ -170,43 +212,31 @@ authorSignatureRouter.post('/signatures/credentials', async (request, response) 
     if (!challenge) throw new Error('The signing credential challenge is invalid or expired.');
     verifyClientData(input.clientDataJSON, input.challenge, 'webauthn.create');
 
-    const publicKeyDer = fromBase64Url(input.publicKeySpki);
-    const publicKey = createPublicKey({ key: publicKeyDer, format: 'der', type: 'spki' });
-    if (publicKey.asymmetricKeyType !== 'ec' || publicKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
-      throw new Error('Only P-256 WebAuthn signing credentials are currently supported.');
-    }
-
-    const existing = await credentialById(input.credentialId);
-    if (existing && existing.user_id !== identity.userId) {
-      throw new Error('This signing credential is already bound to another account.');
-    }
-
-    const issuerAttestation = await createCredentialAttestation({
-      credentialId: input.credentialId,
-      publicKeySpki: input.publicKeySpki,
-      identity,
+    await verifyRegistration(input, ORIGIN);
+    const issuerAttestation = await createCredentialAttestation({ ...input, identity });
+    await prisma.$transaction(async tx => {
+      const active = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM signature_issuer_keys
+        WHERE key_id = ${issuerAttestation.issuerKey.keyId} AND issuer = ${ORIGIN} AND active AND revoked_at IS NULL
+        FOR SHARE`;
+      if (!active.length) throw Error('Issuer changed during key registration.');
+      if (input.replaces) {
+        const count = await tx.$executeRaw`UPDATE author_signing_credentials SET retired_at = CURRENT_TIMESTAMP
+          WHERE user_id = ${identity.userId}::uuid AND credential_id = ${input.replaces}
+          AND revoked_at IS NULL AND retired_at IS NULL`;
+        if (count !== 1) throw Error('Cannot replace this signing key.');
+      }
+      await tx.$executeRaw`
+        INSERT INTO author_signing_credentials
+          (id, user_id, credential_id, public_key_spki, algorithm, label, issuer_attestation, pq_public_key)
+        VALUES
+          (${randomUUID()}::uuid, ${identity.userId}::uuid, ${input.credentialId}, ${input.publicKeySpki}, 'ES256',
+            ${input.label ?? null}, ${JSON.stringify(issuerAttestation)}::jsonb, ${input.pqPublicKey})
+      `;
     });
 
-    if (existing) {
-      await prisma.$executeRaw`
-        UPDATE author_signing_credentials
-        SET public_key_spki = ${input.publicKeySpki},
-            label = ${input.label ?? null},
-            issuer_attestation = ${JSON.stringify(issuerAttestation)}::jsonb
-        WHERE id = ${existing.id}::uuid
-      `;
-    } else {
-      await prisma.$executeRaw`
-        INSERT INTO author_signing_credentials
-          (id, user_id, credential_id, public_key_spki, algorithm, label, issuer_attestation)
-        VALUES
-          (${randomUUID()}::uuid, ${identity.userId}::uuid, ${input.credentialId}, ${input.publicKeySpki}, 'ES256', ${input.label ?? null}, ${JSON.stringify(issuerAttestation)}::jsonb)
-      `;
-    }
-
     response.status(201).json({ credentialId: input.credentialId, algorithm: 'ES256', issuerAttestation });
-  } catch (error) {
-    response.status(400).json({ error: { code: 'SIGNING_CREDENTIAL_REGISTRATION_FAILED', message: error instanceof Error ? error.message : 'Signing credential registration failed.' } });
+  } catch {
+    response.status(400).json({ error: { code: 'SIGNING_CREDENTIAL_REGISTRATION_FAILED', message: 'Signing credential registration failed.' } });
   }
 });
 
@@ -237,7 +267,7 @@ authorSignatureRouter.post('/signatures/revisions/commit', async (request, respo
         INSERT INTO publication_revision_commits
           (id, manuscript_id, revision_id, state_digest, snapshot_state, snapshot_created_at, committed_by_user_id)
         VALUES
-          (${randomUUID()}::uuid, ${input.manuscriptId}, ${input.revisionId}, ${stateDigest}, ${JSON.stringify(input.snapshotState)}::jsonb, ${new Date(input.snapshotCreatedAt)}, ${identity.userId}::uuid)
+          (${randomUUID()}::uuid, ${input.manuscriptId}, ${input.revisionId}, ${stateDigest}, ${JSON.stringify(input.snapshotState)}::jsonb, ${input.snapshotCreatedAt}::timestamptz, ${identity.userId}::uuid)
       `;
     }
 
@@ -249,8 +279,8 @@ authorSignatureRouter.post('/signatures/revisions/commit', async (request, respo
       signerOrcid: signer.orcid,
       immutable: true,
     });
-  } catch (error) {
-    response.status(400).json({ error: { code: 'REVISION_COMMIT_FAILED', message: error instanceof Error ? error.message : 'Could not commit the revision for signing.' } });
+  } catch {
+    response.status(400).json({ error: { code: 'REVISION_COMMIT_FAILED', message: 'Could not commit the revision for signing.' } });
   }
 });
 
@@ -300,7 +330,10 @@ authorSignatureRouter.post('/signatures/sign/challenge', async (request, respons
         credentialId: hydratedCredential.credential_id,
         algorithm: 'ES256',
         issuerAttestationKeyId: attestation.issuerKey.keyId,
+        issuerFingerprint: attestation.issuerKey.fingerprint,
+        pqPublicKey: hydratedCredential.pq_public_key,
       },
+      timestampRequired: timestampRequired(),
       signedAt: new Date().toISOString(),
     };
     const nonce = randomBytes(24).toString('base64url');
@@ -315,8 +348,8 @@ authorSignatureRouter.post('/signatures/sign/challenge', async (request, respons
       nonce,
       credentialIds: [hydratedCredential.credential_id],
     });
-  } catch (error) {
-    response.status(400).json({ error: { code: 'SIGNING_CHALLENGE_FAILED', message: error instanceof Error ? error.message : 'Could not prepare the signature.' } });
+  } catch {
+    response.status(400).json({ error: { code: 'SIGNING_CHALLENGE_FAILED', message: 'Could not prepare the signature.' } });
   }
 });
 
@@ -352,7 +385,10 @@ authorSignatureRouter.post('/signatures/sign', async (request, response) => {
     if (payload.signer.subject !== identity.subject || payload.signer.issuer !== identity.issuer) throw new Error('The signing identity no longer matches the prepared payload.');
     const hydratedCredential = await ensureCredentialAttestation(credential, identity);
     const issuerAttestation = hydratedCredential.issuer_attestation as OmiCredentialAttestation;
-    if (payload.credential.issuerAttestationKeyId !== issuerAttestation.issuerKey.keyId) {
+    if (payload.version !== PUBLICATION_SIGNATURE_VERSION || payload.timestampRequired !== timestampRequired() ||
+        payload.credential.pqPublicKey !== hydratedCredential.pq_public_key ||
+        payload.credential.issuerFingerprint !== issuerAttestation.issuerKey.fingerprint ||
+        payload.credential.issuerAttestationKeyId !== issuerAttestation.issuerKey.keyId) {
       throw new Error('The issuer attestation no longer matches the prepared signing payload.');
     }
 
@@ -366,14 +402,30 @@ authorSignatureRouter.post('/signatures/sign', async (request, response) => {
       throw new Error('The WebAuthn signature could not be verified.');
     }
 
+    verifyPq(hydratedCredential.pq_public_key, input.pqSignature,
+      'OMI-AUTHOR-1\n' + canonicalJson(payload) + '\n' + challengeRow.nonce);
     const evidenceId = randomUUID();
-    await prisma.$executeRaw`
-      INSERT INTO publication_signature_evidence
-        (id, user_id, signing_credential_id, manuscript_id, revision_id, state_digest, signer_agent_id, signer_name, signer_orcid, identity_issuer, signed_payload, nonce, authenticator_data, client_data_json, signature, credential_attestation)
-      VALUES
-        (${evidenceId}::uuid, ${identity.userId}::uuid, ${hydratedCredential.id}::uuid, ${payload.manuscriptId}, ${payload.revisionId}, ${payload.stateDigest.value}, ${payload.signer.agentId}, ${payload.signer.displayName}, ${payload.signer.orcid}, ${payload.signer.issuer}, ${JSON.stringify(payload)}::jsonb, ${challengeRow.nonce}, ${input.authenticatorData}, ${input.clientDataJSON}, ${input.signature}, ${JSON.stringify(issuerAttestation)}::jsonb)
-    `;
-    await prisma.$executeRaw`UPDATE author_signing_credentials SET last_used_at = CURRENT_TIMESTAMP WHERE id = ${hydratedCredential.id}::uuid`;
+    const evidence = {
+      format: 'webauthn-assertion', origin: ORIGIN, rpId: RP_ID,
+      nonce: challengeRow.nonce, challenge: input.challenge, authenticatorData: input.authenticatorData,
+      clientDataJSON: input.clientDataJSON, signature: input.signature, pqSignature: input.pqSignature,
+    };
+    const timestamp = await issueTimestamp(sha256(canonicalJson({ payload, evidence, issuerAttestation })));
+    // Issuance can take seconds. Serialize with revocation and rotation before committing.
+    await prisma.$transaction(async tx => {
+      const keys = await tx.$queryRaw<Array<{id:string}>>`SELECT c.id FROM author_signing_credentials c
+        JOIN signature_issuer_keys i ON i.key_id = ${issuerAttestation.issuerKey.keyId} AND i.issuer = ${ORIGIN}
+        WHERE c.id = ${hydratedCredential.id}::uuid AND c.revoked_at IS NULL AND c.retired_at IS NULL
+          AND i.active AND i.revoked_at IS NULL FOR UPDATE OF c, i`;
+      if (!keys.length) throw Error('Signing key no longer active.');
+      await tx.$executeRaw`
+        INSERT INTO publication_signature_evidence
+          (id, user_id, signing_credential_id, manuscript_id, revision_id, state_digest, signer_agent_id, signer_name, signer_orcid, identity_issuer, signed_payload, nonce, authenticator_data, client_data_json, signature, credential_attestation, pq_signature, timestamp_response)
+        VALUES
+          (${evidenceId}::uuid, ${identity.userId}::uuid, ${hydratedCredential.id}::uuid, ${payload.manuscriptId}, ${payload.revisionId}, ${payload.stateDigest.value}, ${payload.signer.agentId}, ${payload.signer.displayName}, ${payload.signer.orcid}, ${payload.signer.issuer}, ${JSON.stringify(payload)}::jsonb, ${challengeRow.nonce}, ${input.authenticatorData}, ${input.clientDataJSON}, ${input.signature}, ${JSON.stringify(issuerAttestation)}::jsonb, ${input.pqSignature}, ${timestamp?.response ?? null})
+      `;
+      await tx.$executeRaw`UPDATE author_signing_credentials SET last_used_at = CURRENT_TIMESTAMP WHERE id = ${hydratedCredential.id}::uuid`;
+    });
 
     response.status(201).json({
       signature: {
@@ -387,16 +439,8 @@ authorSignatureRouter.post('/signatures/sign', async (request, response) => {
           publicKeySpki: hydratedCredential.public_key_spki,
           issuerAttestation,
         },
-        evidence: {
-          format: 'webauthn-assertion',
-          origin: ORIGIN,
-          rpId: RP_ID,
-          nonce: challengeRow.nonce,
-          challenge: input.challenge,
-          authenticatorData: input.authenticatorData,
-          clientDataJSON: input.clientDataJSON,
-          signature: input.signature,
-        },
+        evidence,
+        ...(timestamp && { timestamp }),
         identityBinding: {
           provider: 'ORCID',
           issuer: identity.issuer,
@@ -407,7 +451,11 @@ authorSignatureRouter.post('/signatures/sign', async (request, response) => {
       verification: { cryptographic: 'verified', identity: 'verified', immutableRevision: 'verified' },
     });
   } catch (error) {
-    response.status(400).json({ error: { code: 'PUBLICATION_SIGNING_FAILED', message: error instanceof Error ? error.message : 'Publication signing failed.' } });
+    if (error instanceof TimestampUnavailableError) {
+      response.status(503).json({ error: { code: 'TIMESTAMP_UNAVAILABLE', message: error.message } });
+      return;
+    }
+    response.status(400).json({ error: { code: 'PUBLICATION_SIGNING_FAILED', message: 'Publication signing failed.' } });
   }
 });
 
@@ -448,16 +496,16 @@ function readBearerToken(header: string | undefined): string | undefined {
 
 async function credentialRows(userId: string): Promise<CredentialRow[]> {
   return prisma.$queryRaw<CredentialRow[]>`
-    SELECT id, user_id, credential_id, public_key_spki, algorithm, issuer_attestation
+    SELECT id, user_id, credential_id, public_key_spki, algorithm, issuer_attestation, pq_public_key, retired_at, revoked_at
     FROM author_signing_credentials
-    WHERE user_id = ${userId}::uuid
-    ORDER BY created_at ASC
+    WHERE user_id = ${userId}::uuid AND revoked_at IS NULL
+    ORDER BY created_at DESC
   `;
 }
 
 async function credentialById(credentialId: string): Promise<CredentialRow | undefined> {
   const rows = await prisma.$queryRaw<CredentialRow[]>`
-    SELECT id, user_id, credential_id, public_key_spki, algorithm, issuer_attestation
+    SELECT id, user_id, credential_id, public_key_spki, algorithm, issuer_attestation, pq_public_key, retired_at, revoked_at
     FROM author_signing_credentials
     WHERE credential_id = ${credentialId}
     LIMIT 1
@@ -468,19 +516,30 @@ async function credentialById(credentialId: string): Promise<CredentialRow | und
 async function ensureCredentialAttestation(
   credential: CredentialRow,
   identity: VerifiedSigningIdentity,
-): Promise<CredentialRow> {
-  if (credential.issuer_attestation) return credential;
+) {
+  const pq = credential.pq_public_key;
+  const previous = credential.issuer_attestation;
+  if (!pq || !previous || credential.retired_at || credential.revoked_at) throw Error('Register an active hybrid signing key.');
+  const binding = JSON.parse(Buffer.from(previous.payload, 'base64url').toString('utf8')).identity;
+  if (binding.issuer !== identity.issuer || binding.subject !== identity.subject) throw Error('Signing identity changed.');
+  const issuer = await getSignatureIssuerDescriptor();
+  if (previous.issuerKey.keyId === issuer.keyId) return { ...credential, pq_public_key: pq, issuer_attestation: previous };
   const attestation = await createCredentialAttestation({
-    credentialId: credential.credential_id,
-    publicKeySpki: credential.public_key_spki,
-    identity,
+    credentialId: credential.credential_id, publicKeySpki: credential.public_key_spki, pqPublicKey: pq, identity,
   });
-  await prisma.$executeRaw`
-    UPDATE author_signing_credentials
-    SET issuer_attestation = ${JSON.stringify(attestation)}::jsonb
-    WHERE id = ${credential.id}::uuid
-  `;
-  return { ...credential, issuer_attestation: attestation };
+  await prisma.$transaction(async tx => {
+    const issuers = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM signature_issuer_keys
+      WHERE issuer = ${ORIGIN} AND revoked_at IS NULL AND
+        (key_id = ${previous.issuerKey.keyId} OR (key_id = ${attestation.issuerKey.keyId} AND active))
+      FOR SHARE`;
+    if (issuers.length !== 2) throw Error('Signing issuer unavailable.');
+    const updated = await tx.$executeRaw`UPDATE author_signing_credentials
+      SET issuer_attestation = ${JSON.stringify(attestation)}::jsonb
+      WHERE id = ${credential.id}::uuid AND retired_at IS NULL AND revoked_at IS NULL
+        AND issuer_attestation = ${JSON.stringify(previous)}::jsonb`;
+    if (!updated) throw Error('Signing credential changed.');
+  });
+  return { ...credential, pq_public_key: pq, issuer_attestation: attestation };
 }
 
 async function revisionCommit(manuscriptId: string, revisionId: string): Promise<RevisionCommitRow | undefined> {
@@ -506,7 +565,7 @@ async function insertChallenge(
     INSERT INTO author_signing_challenges
       (id, user_id, challenge_hash, purpose, payload_hash, payload_json, nonce, expires_at)
     VALUES
-      (${randomUUID()}::uuid, ${userId}::uuid, ${sha256(challenge)}, ${purpose}, ${payloadHash}, ${payload === null ? null : JSON.stringify(payload)}::jsonb, ${nonce}, ${new Date(Date.now() + CHALLENGE_TTL_MS)})
+      (${randomUUID()}::uuid, ${userId}::uuid, ${sha256(challenge)}, ${purpose}, ${payloadHash}, ${payload === null ? null : JSON.stringify(payload)}::jsonb, ${nonce}, CURRENT_TIMESTAMP + ${CHALLENGE_TTL_MS} * INTERVAL '1 millisecond')
   `;
 }
 
@@ -536,7 +595,7 @@ function verifyClientData(
     challenge?: string;
     origin?: string;
   };
-  if (clientData.type !== expectedType || clientData.challenge !== expectedChallenge || clientData.origin !== ORIGIN) {
+  if (('crossOrigin' in clientData && clientData.crossOrigin !== false) || clientData.type !== expectedType || clientData.challenge !== expectedChallenge || clientData.origin !== ORIGIN) {
     throw new Error('The WebAuthn client data does not match this Studio installation or signing ceremony.');
   }
 }
