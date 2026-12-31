@@ -1,0 +1,23 @@
+[
+  {
+    "id": "pending-comment-1",
+    "type": "comment",
+    "anchorStatus": "unresolved",
+    "body": "Synthetic note awaiting manual assignment.",
+    "renderingHint": "popup",
+    "status": "open",
+    "visibility": "editor_only",
+    "sourceBlockId": "old-source-block",
+    "targetText": "Removed passage"
+  },
+  {
+    "id": "pending-comment-2",
+    "type": "comment",
+    "anchorStatus": "unresolved",
+    "body": "Synthetic reply.",
+    "renderingHint": "popup",
+    "status": "resolved",
+    "visibility": "editor_only",
+    "replyToCommentId": "pending-comment-1"
+  }
+]

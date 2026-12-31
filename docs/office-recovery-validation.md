@@ -418,3 +418,17 @@ ambiguous cached manuscripts. A recovered portable file can be opened normally
 by its authorized owner. Existing `.omi` files remain supported. The legacy
 cache is not a verified backup and an unsaved or truncated record may not be
 recoverable. Current account-scoped sessions retain their normal recovery path.
+
+## 2026-12-31 — Retained attachments and conflict-safe repair
+
+The full OMI container preserves all declared attachments, including those not
+referenced by the current text. Save/reopen verifies their raw-byte SHA-256 and
+size. An IndexedDB write is durable only after transaction completion; memory-only
+bytes may still be exported. A read failure is not absence. Restore only from a
+verified package with the same manuscript ID, matching asset ID, media type,
+size and SHA-256. The recovery operation compares the bytes it observed with
+the stored bytes and writes in the same read/write transaction. A concurrent
+change is skipped rather than overwritten; inspect again before retrying. This
+does not replace text, metadata or revision history. The account generation
+boundary remains in force. Unknown or invalid research workspace records are
+retained for explicit recovery, not replaced with default state.

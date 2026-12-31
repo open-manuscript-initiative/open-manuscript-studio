@@ -1,3 +1,6 @@
+import { assertPortableOmiManuscript, parsePortableOmiManuscript, toPortableOmiManuscript } from '../src/services/omiPortableFormat.ts';
+import { buildOmiContainer } from '../src/services/omiContainer.ts';
+import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import { createOjsIssueHandoffFixture } from './fixtures/ojsIssueHandoff.ts';
 import { migrateIdentityModel } from '../src/document/migrateIdentityModel.ts';
 import { migrateVersioningModel } from '../src/document/migrateVersioningModel.ts';
@@ -539,4 +542,24 @@ test('unplaced Word threads with identical source IDs stay distinct across OJS a
   }
   assert.equal(publicPublicationManuscript(issue).proofing?.pendingComments, undefined);
   assert.equal(issue.proofing!.pendingComments!.length, pending.length);
+  const portable = toPortableOmiManuscript(issue);
+  assert.deepEqual(parsePortableOmiManuscript(portable).proofing?.pendingComments, pending);
+  const packaged = await buildOmiContainer(issue);
+  assert.equal(packaged.validForExport, true, JSON.stringify(packaged.diagnostics));
+  const reopened = await inspectOmiContainer(packaged.bytes);
+  assert.equal(reopened.validForImport, true, JSON.stringify(reopened.diagnostics));
+  assert.deepEqual(reopened.manuscript?.proofing?.pendingComments, pending);
+  assert.deepEqual(reopened.manuscript?.revisionHistory.revisions[0]?.snapshot.state.proofing?.pendingComments, pending);
+  assert.doesNotMatch(renderHtmlArticle(issue).html, /Private review|Follow-up/);
+  assert.doesNotMatch(renderJatsArticle(issue).xml, /Private review|Follow-up/);
+  for (const bad of [null, {}, [{ ...pending[0], body: {} }],
+    [{ ...pending[0], targetBlockId: issue.sections[0]!.blocks[0]?.id ?? 'not-live' }],
+    [{ ...pending[0], visibility: 'public' }], [pending[0], pending[0]]]) {
+    const altered = structuredClone(portable);
+    Object.assign(altered.proofing!, { pendingComments: bad });
+    assert.throws(() => assertPortableOmiManuscript(altered), /proofing\/pendingComments/);
+    const historical = structuredClone(portable);
+    Object.assign(historical.revisionHistory.revisions[0]!.snapshot.state.proofing!, { pendingComments: bad });
+    assert.throws(() => assertPortableOmiManuscript(historical), /proofing\/pendingComments/);
+  }
 });

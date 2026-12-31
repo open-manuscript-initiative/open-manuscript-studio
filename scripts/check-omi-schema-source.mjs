@@ -24,6 +24,8 @@ const requiredSources = new Map([
   ['src/schemas/fixtures/studio-latex-authoring-1.json', 'static/examples/studio-latex-authoring/1.json'],
   ['src/schemas/studio-latex-authoring-2.schema.json', 'static/schemas/studio-latex-authoring-2.schema.json'],
   ['src/schemas/fixtures/studio-latex-authoring-2.json', 'static/examples/studio-latex-authoring/2.json'],
+  ['src/schemas/studio-pending-proofing-1.schema.json', 'static/schemas/studio-pending-proofing-1.schema.json'],
+  ['src/schemas/fixtures/studio-pending-proofing-1.json', 'static/examples/studio-pending-proofing/1.json'],
   ['src/schemas/studio-code-authoring-1.schema.json', 'static/schemas/studio-code-authoring-1.schema.json'],
   ['src/schemas/fixtures/studio-code-authoring-1.json', 'static/examples/studio-code-authoring/1.json'],
 ]);

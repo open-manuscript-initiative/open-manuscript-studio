@@ -14,7 +14,7 @@ import {
   type OmiContainerDiagnostic,
   type OmiContainerManifest,
 } from './omiContainer';
-import { parsePortableOmiSnapshot, readLegacySnapshotEnvelope } from './omiPortableFormat';
+import { parsePortableOmiSnapshot, readLegacySnapshotEnvelope, validatePendingProofingState } from './omiPortableFormat';
 import { inspectSvgImage } from './svgImageEditing';
 import type { OmiAsset } from '../types/assets';
 import type {
@@ -192,6 +192,16 @@ export async function inspectOmiContainer(
     summary.headRevisionId = manuscript.headRevisionId;
     summary.revisionCount = manuscript.revisionHistory?.revisions?.length ?? 0;
     validateManuscriptEnvelope(manuscript, manifest, diagnostics);
+    if (!diagnostics.some(item => item.severity === 'error')) {
+      try {
+        for (const revision of manuscript.revisionHistory.revisions) {
+          validatePendingProofingState(revision.snapshot.state);
+        }
+      } catch (error) {
+        diagnostics.push(errorDiagnostic('invalid-retained-proofing',
+          error instanceof Error ? error.message : 'Invalid retained pending proofing profile.'));
+      }
+    }
     // Study imports and restore previews also consume this plan. Verify the
     // unmodified revision states before any caller can accept a recovered file.
     if (!diagnostics.some(item => item.severity === 'error')) {

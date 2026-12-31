@@ -1,6 +1,7 @@
 import { validWordCells, validCellPath } from '../model/wordCellContent';
 import { isFootnoteNumber } from '../model/footnoteNumbering';
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
+import validatePendingProofing from '../schemas/generated/pendingProofing.js';
 import validateImageAuthoringTone from '../schemas/generated/imageAuthoringTone.js';
 import validateImageAuthoringScan from '../schemas/generated/imageAuthoringScan.js';
 import validateImageAuthoring from '../schemas/generated/imageAuthoring.js';
@@ -371,7 +372,7 @@ export function assertPortableOmiManuscript(
   validateImageEditingProfiles(value);
   validateCodeAuthoringProfile(value);
   validateReferences(value, indexes);
-  validateStudioExtensions(value);
+  validateStudioExtensions(value, indexes.all);
   validateHistory(value, indexes);
   assertNoPortableCredentials(value);
 }
@@ -403,7 +404,27 @@ function validateSection(
   );
 }
 
-function validateStudioExtensions(value: Record<string, unknown>): void {
+export function validatePendingProofingState(value: unknown, knownIds?: ReadonlyMap<string, string>): void {
+  if (!isRecord(value)) return;
+  // Pending comments are private Studio state, not canonical live annotations.
+  // Check known fields in the current document AND each retained snapshot.
+  if (isRecord(value.proofing) && value.proofing.pendingComments !== undefined) {
+    const pending = value.proofing.pendingComments;
+    if (!validatePendingProofing(pending)) invalid('Invalid /proofing/pendingComments profile.');
+    const ids = new Set<string>();
+    const annotations = Array.isArray(value.annotations) ? value.annotations : [];
+    for (const note of annotations) if (isRecord(note) && typeof note.id === 'string') ids.add(note.id);
+    for (const note of pending as Array<{ id: string }>) {
+      if (ids.has(note.id) || knownIds?.has(note.id)) invalid('Duplicate /proofing/pendingComments identifier.');
+      ids.add(note.id);
+    }
+    // Source and reply IDs can be stale or missing; they are context for review,
+    // not live block anchors or verified identity claims.
+  }
+}
+
+function validateStudioExtensions(value: Record<string, unknown>, knownIds?: ReadonlyMap<string, string>): void {
+  validatePendingProofingState(value, knownIds);
   if(value.tableOfContents!==undefined){
     const toc=value.tableOfContents;
     if(!isRecord(toc)||typeof toc.id!=='string'||!toc.id.trim()||typeof toc.minLevel!=='number'||typeof toc.maxLevel!=='number'||!Number.isInteger(toc.minLevel)||!Number.isInteger(toc.maxLevel)||toc.minLevel<1||toc.maxLevel>9||toc.minLevel>toc.maxLevel||typeof toc.hyperlinks!=='boolean'||typeof toc.useOutlineLevels!=='boolean'||(toc.omitPageNumbers!==undefined&&typeof toc.omitPageNumbers!=='boolean')||(toc.title!==undefined&&typeof toc.title!=='string'))invalid('Invalid table of contents definition.');

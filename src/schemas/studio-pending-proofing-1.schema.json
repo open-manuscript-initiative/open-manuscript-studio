@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmanuscript.org/schemas/studio-pending-proofing-1.schema.json",
+  "title": "Studio pending proofing comments compatibility profile 1",
+  "description": "Experimental shape of the existing private proofing.pendingComments array; not a new OMI core or container version.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "id",
+      "type",
+      "anchorStatus",
+      "body",
+      "renderingHint",
+      "status",
+      "visibility"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "type": {
+        "const": "comment"
+      },
+      "anchorStatus": {
+        "const": "unresolved"
+      },
+      "body": {
+        "type": "string"
+      },
+      "renderingHint": {
+        "const": "popup"
+      },
+      "status": {
+        "enum": [
+          "open",
+          "resolved"
+        ]
+      },
+      "visibility": {
+        "enum": [
+          "editor_only",
+          "author_and_editor"
+        ]
+      },
+      "targetText": {
+        "type": "string"
+      },
+      "sourceBlockId": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "replyToCommentId": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "creatorAgentId": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "modifiedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "resolvedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "targetBlockId": false,
+      "targetRange": false
+    },
+    "additionalProperties": true
+  }
+}
