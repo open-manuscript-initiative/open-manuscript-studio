@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -29,6 +30,20 @@ async function openssl(cwd: string, ...args: string[]) {
   return stdout;
 }
 
+// Extract the actual CMS signer, not the first certificate in a possibly
+// unordered bag. This runs only after openssl ts verified the signature,
+// imprint, timeStamping purpose and chain against the configured CA file.
+async function signerExpiry(dir: string) {
+  await openssl(dir, '-reply', '-in', 'response.tsr', '-token_out', '-out', 'token.der');
+  await run('openssl', ['cms', '-verify', '-binary', '-inform', 'DER', '-in', 'token.der',
+    '-noverify', '-signer', 'signer.pem', '-out', 'content.der'], {
+    cwd: dir, timeout: 5000, maxBuffer: 131072, env: { PATH: process.env.PATH, LC_ALL: 'C' },
+  });
+  const pem = await readFile(join(dir, 'signer.pem'), 'utf8');
+  if (pem.match(/-----BEGIN CERTIFICATE-----/g)?.length !== 1) throw Error('Ambiguous TSA signer.');
+  return new X509Certificate(pem).validToDate.toISOString();
+}
+
 async function verify(dir: string, ca: string, digest: string, response: Buffer, fresh: boolean, witnessedAt?: number) {
   if (!response.length || response.length > maxBytes) throw Error('Invalid timestamp length.');
   await writeFile(join(dir, 'response.tsr'), response, { mode: 0o600 });
@@ -45,10 +60,19 @@ async function verify(dir: string, ca: string, digest: string, response: Buffer,
   return new Date(instant).toISOString();
 }
 
-export async function verifyTimestamp(digest: string, token: string, witnessedAt?: number) {
+export async function inspectTimestamp(digest: string, token: string, witnessedAt?: number, includeSigner = false) {
   const bytes = Buffer.from(token, 'base64url');
   if (bytes.toString('base64url') !== token) throw Error('Invalid timestamp.');
-  return withTimestamp(digest, (dir, ca) => verify(dir, ca, digest, bytes, false, witnessedAt));
+  return withTimestamp(digest, async (dir, ca) => {
+    const time = await verify(dir, ca, digest, bytes, false, witnessedAt);
+    // Unsupported metadata extraction must not prevent manual verification.
+    const expiresAt = includeSigner ? await signerExpiry(dir).catch(() => undefined) : undefined;
+    return { time, expiresAt };
+  });
+}
+
+export async function verifyTimestamp(digest: string, token: string, witnessedAt?: number) {
+  return (await inspectTimestamp(digest, token, witnessedAt)).time;
 }
 
 export async function issueTimestamp(digest: string) {

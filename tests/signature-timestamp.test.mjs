@@ -91,3 +91,31 @@ test('detached CAdES must bind the exact receipt and pass explicit QES qualifica
   await assert.rejects(validateQualified(base, cms));
   assert.equal(requests, 3);
 });
+
+test('renewal uses the actual verified TSA signer expiry and stops on a short replacement', async t => {
+  const { inspectArchive, renewArchive } = await import('../server/src/signatures/archive.ts');
+  const { planRenewal } = await import('../server/src/signatures/renewalPolicy.ts');
+  localTsa(t);
+  const digest = '2e'.repeat(32);
+  const base = { digest, revisionDigest: 'a0'.repeat(32), original: (await issueTimestamp(digest)).response };
+  const report = await inspectArchive(base, []);
+  const now = Date.now();
+  assert.ok(Math.abs(Date.parse(report.signerExpiresAt) - now - 2 * 86400000) < 60000);
+  assert.equal(planRenewal(report, false, false, now).next, new Date(now).toISOString());
+  const renewed = await renewArchive(base, []);
+  assert.equal(planRenewal(renewed.report, false, true).issue, 'short');
+  assert.equal(planRenewal(renewed.report, false, true).next, null);
+});
+
+test('schedule chooses earlier deadline, respects limits and prioritizes an uncovered external signature', async () => {
+  const { planRenewal } = await import('../server/src/signatures/renewalPolicy.ts');
+  const now = Date.UTC(2026, 0, 1);
+  const date = days => new Date(now + days * 86400000).toISOString();
+  const report = { times: [date(0)], signerExpiresAt: date(700), coversCades: true };
+  const plan = overrides => planRenewal({ ...report, ...overrides }, true, false, now);
+  assert.equal(plan({}).next, date(365));
+  assert.equal(plan({ signerExpiresAt: date(180) }).next, date(150));
+  assert.equal(plan({ signerExpiresAt: undefined }).issue, 'expiry');
+  assert.equal(plan({ coversCades: false }).next, date(0));
+  assert.equal(plan({ times: Array(24).fill(date(0)) }).issue, 'capacity');
+});

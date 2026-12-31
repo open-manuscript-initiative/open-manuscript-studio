@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from '../i18n';
 import { preservationCopy } from '../i18n/signaturePreservation';
 import type { OmiPublicationSignature as Signature } from '../services/authorSignatureApi';
 import { saveExportBlob } from '../services/exportFileDelivery';
 import { decodeBase64Url } from '../services/publicationSignatureVerification';
 import {
-  signingReceipt, updateEvidence, verifyArchive, verifyQualified,
+  signingReceipt, updateEvidence, verifyArchive, verifyQualified, renewalSchedule, type RenewalStatus,
   type PreservationOptions, type PreservationAction, type ArchiveReport, type Qualification,
 } from '../services/signaturePreservation';
 
@@ -13,12 +13,15 @@ interface Props {
   signature: Signature;
   options?: PreservationOptions;
   owner: boolean;
+  canCancel?: boolean;
   onUpdate: (previous: Signature, next: Signature) => void;
 }
 
-export function SignaturePreservation({ signature, options, owner, onUpdate }: Props) {
+export function SignaturePreservation({ signature, options, owner, canCancel, onUpdate }: Props) {
   const { locale } = useTranslation();
   const t = preservationCopy(locale);
+  const [open, setOpen] = useState(false);
+  const [schedule, setSchedule] = useState<RenewalStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [report, setReport] = useState<ArchiveReport>();
@@ -27,6 +30,17 @@ export function SignaturePreservation({ signature, options, owner, onUpdate }: P
   const cms = signature.qualifiedCades;
   const name = 'omi-' + signature.payload.stateDigest.value.slice(0, 16);
 
+  useEffect(() => {
+    setSchedule(undefined);
+    if (!open || (!owner && !canCancel)) return;
+    let current = true;
+    void renewalSchedule(signature).then(value => {
+      if (current) setSchedule(value);
+    }).catch(() => { if (current) setError(true); });
+    return () => { current = false; };
+  }, [open, owner, canCancel, signature]);
+
+  const date = (value: string) => new Date(value).toLocaleString(locale);
   async function run(task: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -40,18 +54,39 @@ export function SignaturePreservation({ signature, options, owner, onUpdate }: P
     void run(async () => onUpdate(signature, await updateEvidence(signature, action, file)));
   }
 
-  return <details>
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t.title} · {t.stamps} {count}{cms ? ' · CAdES' : ''}</summary>
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'start', gap: '0.5rem', paddingBlock: '0.5rem' }}>
       {count > 0 && <>
         <small>{report ? t.checked + ' · ' + new Date(report.times[count - 1]).toLocaleString(locale) : t.unverified}</small>
+        {report?.signerExpiresAt && <small>{t.expires} · {date(report.signerExpiresAt)}</small>}
         {report && cms && <small>{report.coversCades ? t.covered : t.uncovered}</small>}
         <button type="button" disabled={busy} onClick={() => void run(async () => {
           setReport(undefined);
           setReport(await verifyArchive(signature));
         })}>{t.check}</button>
       </>}
-      {owner && options?.renewal && <button type="button" disabled={busy || count >= 24}
+      {schedule && (owner || canCancel) && <>
+        {schedule.newer && <strong role="status">{t.newer}</strong>}
+        {schedule.lastRenewedAt && <small>{t.last} · {date(schedule.lastRenewedAt)}</small>}
+        {schedule.enabled && <>
+          <strong>{t.automatic}</strong>
+          {!schedule.available && <small>{t.paused}</small>}
+          {schedule.issue && <small role="alert">{t[schedule.issue]}</small>}
+          {schedule.available && schedule.nextAt && <small>{t.next} · {date(schedule.nextAt)}</small>}
+          {schedule.expiresAt && !report && <small>{t.expires} · {date(schedule.expiresAt)}</small>}
+          <button type="button" disabled={busy} onClick={() => void run(async () =>
+            setSchedule(await renewalSchedule(signature, 'disable')))}>{t.disable}</button>
+        </>}
+        {owner && schedule.available && !schedule.enabled && !schedule.newer && count < 24 &&
+          <button type="button" disabled={busy} onClick={() => {
+            if (window.confirm(t.optIn)) void run(async () => setSchedule(await renewalSchedule(signature, 'enable')));
+          }}>{t.enable}</button>}
+        {(schedule.enabled || schedule.available) &&
+          <button type="button" disabled={busy} onClick={() => void run(async () =>
+            setSchedule(await renewalSchedule(signature)))}>{t.refresh}</button>}
+      </>}
+      {owner && options?.renewal && <button type="button" disabled={busy || count >= 24 || schedule?.newer}
         onClick={() => change('renew')}>{t.renew}</button>}
       {owner && <button type="button" disabled={busy} onClick={() => change('load')}>{t.load}</button>}
       <small>{t.hint}</small>
@@ -70,7 +105,7 @@ export function SignaturePreservation({ signature, options, owner, onUpdate }: P
         }}>{t.validate}</button>}
       </>}
       {owner && options?.validation && !cms &&
-        <label>{t.upload}<input type="file" accept=".p7s,application/pkcs7-signature" disabled={busy}
+        <label>{t.upload}<input type="file" accept=".p7s,application/pkcs7-signature" disabled={busy || schedule?.newer}
           onChange={event => {
             const file = event.target.files?.[0];
             event.target.value = '';

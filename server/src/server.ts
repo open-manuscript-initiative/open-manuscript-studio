@@ -3,7 +3,9 @@ import { env } from './config/env.js';
 import { startCollaborationServer, stopCollaborationServer } from './collaboration/collaborationServer.js';
 import { prisma } from './lib/prisma.js';
 import { startServerRegistryHeartbeat } from './serverRegistry/heartbeat.js';
+import { startArchiveRenewals } from './signatures/renewalWorker.js';
 
+let stopRenewals: ReturnType<typeof startArchiveRenewals>;
 let stopRegistryHeartbeat: (() => void) | null = null;
 
 const collaborationServer = env.MANUSCRIPT_COLLABORATION_ENABLED
@@ -15,6 +17,7 @@ const server = app.listen(
   env.API_BIND_HOST,
   () => {
     stopRegistryHeartbeat = startServerRegistryHeartbeat();
+    stopRenewals = startArchiveRenewals();
     console.log(
       `Open Manuscript Studio API listening on ${env.API_BIND_HOST}:${env.PORT}.`,
     );
@@ -23,6 +26,7 @@ const server = app.listen(
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
   stopRegistryHeartbeat?.();
+  const renewalsStopped = stopRenewals?.();
   console.log(
     `Received ${signal}. Shutting down gracefully.`,
   );
@@ -38,6 +42,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
     }
 
     await stopCollaborationServer(collaborationServer);
+    await renewalsStopped;
     await prisma.$disconnect();
 
     process.exit();

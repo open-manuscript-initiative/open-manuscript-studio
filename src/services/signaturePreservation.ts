@@ -5,10 +5,10 @@ import { readSignatures } from './signatureStorage';
 const endpoint = '/api/signatures/evidence';
 const encoder = new TextEncoder();
 type Signature = OmiPublicationSignature;
-export type PreservationOptions = { renewal: boolean; validation: boolean; portal?: string };
+export type PreservationOptions = { renewal: boolean; automatic: boolean; validation: boolean; portal?: string };
 type Evidence = { chain: NonNullable<Signature['archive']>; cades: string | null };
 export type PreservationAction = 'load' | 'renew' | 'attach';
-export type ArchiveReport = { times: string[]; originalTime?: string; coversCades: boolean };
+export type ArchiveReport = { times: string[]; signerExpiresAt?: string; originalTime?: string; coversCades: boolean };
 export type Qualification = { certificate: string; signedBy: string; qualification: 'QESig' };
 
 export async function preservationOptions() {
@@ -39,14 +39,35 @@ function post<T>(path: string, input: unknown) {
   return requestJson<T>(endpoint + path, { method: 'POST', body: JSON.stringify(input) });
 }
 
+export type ScheduleAction = 'status' | 'enable' | 'disable';
+export interface RenewalStatus {
+  available: boolean;
+  enabled: boolean;
+  newer: boolean;
+  nextAt: string | null;
+  expiresAt: string | null;
+  lastRenewedAt: string | null;
+  issue: 'retry' | 'failed' | 'authorization' | 'short' | 'capacity' | 'expiry' | null;
+}
+
+async function evidenceReference(signature: Signature) {
+  const head = await sha256Hex(encoder.encode(canonicalJson({
+    chain: signature.archive ?? [], cades: signature.qualifiedCades ?? null,
+  })));
+  return { signatureId: signature.signatureId, base: await baseOf(signature), head };
+}
+
+export async function renewalSchedule(signature: Signature, action: ScheduleAction = 'status') {
+  return post<RenewalStatus>('/schedule', { ...await evidenceReference(signature), action });
+}
+
 export async function updateEvidence(signature: Signature, action: PreservationAction, file?: Blob) {
   if (file && (file.size < 12 || file.size > 98304)) throw Error('Invalid detached signature size.');
   const chain = signature.archive ?? [];
   const cades = signature.qualifiedCades ?? null;
-  const head = await sha256Hex(encoder.encode(canonicalJson({ chain, cades })));
   const incoming = file && toBase64Url(await file.arrayBuffer());
   const result = await post<Evidence>('/update', {
-    signatureId: signature.signatureId, action, base: await baseOf(signature), head,
+    ...await evidenceReference(signature), action,
     ...(incoming && { cades: incoming }),
   });
   // Only extend the local record, including after a lost response. An older

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { issueTimestamp, verifyTimestamp } from './timestamp.js';
+import { issueTimestamp, inspectTimestamp } from './timestamp.js';
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const token = z.string().min(1).max(65536).regex(/^[A-Za-z0-9_-]+$/);
@@ -34,22 +34,27 @@ export async function inspectArchive(base: ArchiveBase, chain: ArchiveChain, cad
   // Start with a current trust anchor. Validate each older certificate chain
   // at the time its token was witnessed, never at an untrusted claimed date.
   let witnessedAt: number | undefined;
+  let signerExpiresAt: string | undefined;
   const times = new Array<string>(chain.length);
   for (let i = chain.length - 1; i >= 0; i--) {
     const entry = chain[i]!;
     const imprint = renewalDigest(base, chain, i, entry.cadesDigest);
-    const time = await verifyTimestamp(imprint, entry.response, witnessedAt);
+    const latest = witnessedAt === undefined;
+    const { time, expiresAt } = await inspectTimestamp(imprint, entry.response, witnessedAt, latest);
+    if (latest) signerExpiresAt = expiresAt;
     witnessedAt = Date.parse(time);
     times[i] = time;
   }
-  const originalTime = base.original ? await verifyTimestamp(base.digest, base.original, witnessedAt) : undefined;
-  return { times, originalTime, coversCades: covered };
+  const original = base.original ? await inspectTimestamp(base.digest, base.original, witnessedAt, !chain.length) : undefined;
+  return { times, originalTime: original?.time, coversCades: covered, signerExpiresAt: signerExpiresAt ?? original?.expiresAt };
 }
 
-export async function renewArchive(base: ArchiveBase, chain: ArchiveChain, cadesDigest?: string) {
+export async function renewArchive(base: ArchiveBase, chain: ArchiveChain, cadesDigest?: string,
+  beforeIssue?: () => Promise<void>) {
   if (chain.length >= 24) throw Error('Archive limit reached.');
   await inspectArchive(base, chain, cadesDigest);
   const imprint = renewalDigest(base, chain, chain.length, cadesDigest);
+  await beforeIssue?.();
   const stamp = await issueTimestamp(imprint);
   if (!stamp) throw Error('Archive renewal requires a TSA.');
   const next = archiveSchema.parse([...chain, { response: stamp.response, ...(cadesDigest && { cadesDigest }) }]);
