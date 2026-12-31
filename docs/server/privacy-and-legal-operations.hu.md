@@ -55,6 +55,31 @@ konfigurációnál a felület jelzi, hogy az üzemeltető nem adott meg tájéko
 A teljes tájékoztató elkészüléséig ne nyisson nyilvános regisztrációt. A jogi szöveg
 nyelvét a fájl `language` mezője adja meg; a felület nem fordítja át automatikusan.
 
+### Ellenőrzés fájlcsere előtt
+
+Az új fájlt a webgyökéren kívül, a jelenlegi konfigurációtól elkülönítve
+ellenőrizze. A `server` könyvtárban futtassa az alábbi parancsot a tényleges
+elérési úttal.
+
+```sh
+OMI_PRIVACY_CONFIG_PATH=/absolute/path/to/new-notice.json npm run privacy:check
+```
+
+A parancs a szerkezeti ellenőrzés mellett az ismert, szögletes zárójeles
+munkajegyzeteket is keresi a szövegben, például `[ELLENŐRIZENDŐ]` és
+`[DÖNTÉS SZÜKSÉGES]`. Találat esetén hibával lép ki. A nyitott kérdést
+rendezze, majd a javított szöveget vizsgálja felül. A jelölés törlése
+önmagában nem oldja meg a kérdést. A szűrés kizárólag az ellenőrző parancs
+része, a szerver meglévő fájlját és indulását nem érinti.
+
+Sikeres ellenőrzés után őrizze meg a korábbi fájl visszaállítható példányát,
+tartsa meg a fájl jogosultságait, és az API szabályos újraindítása után
+hasonlítsa össze az `/api/v1/privacy` válasz teljes `notice` objektumát a
+jóváhagyott fájllal. A tájékoztató címsorai lehetőség szerint a megadott
+szöveg nyelvét követik. Az önálló nézet kihagyja az önmagára mutató
+hivatkozást. A más címre vezető teljes tájékoztató és a beágyazott nézet
+hivatkozása továbbra is elérhető.
+
 ## Érintetti kérelmek
 
 A felület a megadott adatvédelmi címre nyit levelet. A felhasználó küldi el;

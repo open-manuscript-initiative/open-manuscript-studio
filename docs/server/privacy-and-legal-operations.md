@@ -73,6 +73,27 @@ external recipient, DPO, authority, retention duration or operator approval has
 been invented. Text is rendered as text, not authored HTML; public URLs must be
 HTTPS without embedded credentials. Notices are not fetched by the server.
 
+### Check a replacement file before switching
+
+Keep the candidate outside the web root and separate from the running file.
+Run the following command from `server` with the actual candidate path.
+
+```sh
+OMI_PRIVACY_CONFIG_PATH=/absolute/path/to/new-notice.json npm run privacy:check
+```
+
+In addition to schema validation, this command rejects known bracketed
+editorial notes such as `[TODO]`, `[ELLENŐRIZENDŐ]` and `[DÖNTÉS SZÜKSÉGES]`.
+Resolve the outstanding questions and review the resulting text. The check is
+a limited preflight. It cannot certify the legal content, edit the live file
+or change the API startup policy.
+
+Keep a rollback copy, preserve permissions and compare the entire
+`/api/v1/privacy` response's `notice` object to the approved file after a
+controlled restart. The standalone page uses the supplied language for its
+headings when supported and omits the link to the same notice route. Other
+full-notice links and the embedded link remain available.
+
 ## 2. Receive and fulfil data-subject requests
 
 The Account privacy section and the public notice provide a `mailto:` link to the

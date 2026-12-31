@@ -1,14 +1,35 @@
 .privacy-notice { margin-block: 1rem; max-width: 100%; overflow-wrap: anywhere; }
 .privacy-notice > summary { cursor: pointer; font-weight: 600; }
 .privacy-notice__body { padding-block: .5rem; }
-.privacy-notice__body h3 { font-size: 1rem; margin-block: 1rem .25rem; }
+.privacy-notice__body h2 { font-size: 1rem; margin-block: 1rem .25rem; line-height: 1.35; }
 .privacy-notice__body p { white-space: pre-line; }
-.privacy-notice__body dl { border-block-start: 1px solid #cbd5e1; padding-block-start: .75rem; }
+.privacy-notice__purpose { border-block-start: 1px solid #cbd5e1; }
 .privacy-notice__body dt { font-weight: 600; }
 .privacy-notice__body dd { margin-inline-start: 0; margin-block-end: .5rem; white-space: pre-line; }
 .account-privacy { margin-block: 1.5rem; }
 .account-privacy > button { width: fit-content; max-width: 100%; }
-.privacy-page { padding: 1.25rem; max-width: 55rem; margin-inline: auto; }
+.privacy-page {
+  padding: clamp(1rem, 4vw, 2.5rem);
+  max-width: 52rem;
+  margin: 0 auto;
+  background: var(--omi-academic-paper, white);
+  line-height: 1.65;
+}
+.privacy-page h1, .privacy-page h2 {
+  font-family: var(--omi-academic-serif, Georgia, serif);
+  color: var(--omi-academic-burgundy, #6d2130);
+}
+.privacy-page h1 { font-size: clamp(1.7rem, 5vw, 2.5rem); line-height: 1.15; margin: 0; }
+.privacy-page h2 { font-size: 1.35rem; margin-block: 1.5rem .5rem; }
+.privacy-page nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; margin-block: 1.5rem; }
+.privacy-page a { color: var(--omi-academic-focus, #275d70); text-underline-offset: .2em; }
+.privacy-page [id] { scroll-margin-block-start: 1rem; }
+.privacy-page dd { margin-block-end: 1rem; }
+@media print {
+  .privacy-page { padding: 0; max-width: none; }
+  .privacy-page nav, .privacy-page > a { display: none; }
+  .privacy-page h2, .privacy-page dt { break-after: avoid; }
+}
 
 
 .account-profile-restore{display:grid;gap:9px;margin-top:14px;padding-top:12px;border-top:1px solid #d0d5dd;max-width:100%;overflow-wrap:anywhere}
