@@ -838,3 +838,13 @@
 .omi-code-editor .terminal-sync select { max-width: 100%; }
 .omi-code-editor .terminal-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 .omi-code-editor .terminal-versions pre { margin: .25rem 0; max-height: 10rem; overflow: auto; background: #101923; color: #e5edf5; padding: .5rem; }
+.omi-code-editor .terminal-merge { padding: .5rem; border: 1px solid var(--code-border); border-radius: .4rem; }
+.omi-code-editor .terminal-merge pre { white-space: pre; overflow: auto; max-height: 12rem; margin: .25rem 0; }
+.omi-code-editor .terminal-merge textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; font-family: monospace; }
+.omi-code-editor .terminal-merge button[aria-pressed=true] { outline: 2px solid currentColor; }
+
+.omi-code-editor .cm-line.code-live-stop { background-color: #e8a71d36; box-shadow: inset 3px 0 #cf8400; }
+.omi-code-editor .debug-watches { margin: .4rem 0; }
+.omi-code-editor .debug-watches label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.omi-code-editor .debug-watches input { min-width: 0; flex: 1 1 12rem; font-family: monospace; }
+.omi-code-editor .debug-watches [data-changed=true] { border-inline-start: 3px solid #cf8400; padding-inline-start: .4rem; }

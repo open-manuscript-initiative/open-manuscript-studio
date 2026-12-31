@@ -1,6 +1,10 @@
 import { languageNames } from './codeLanguages';
 import type { CodeLanguage } from '../model/codeFiles';
 const en = {
+  watches: 'Watch expressions', watch: 'Watch', remove: 'Remove watch', missing: 'Unavailable',
+  watchHelp: 'Up to 12 local names or arithmetic expressions, separated by commas. Values come from the selected frame.',
+  watchError: 'Check the names and arithmetic operators. Function calls and property access are unavailable.',
+  changed: 'Changed since the previous stop',
   locals: 'Locals', globals: 'Globals', entry: 'Entry', breakpoint: 'Breakpoint', step: 'Step', unavailable: 'Connect an updated local bridge and image to start.',
   title: 'Interactive Python debugger', short: 'Debug', start: 'Start Python', stop: 'Stop', hide: 'Hide',
   hint: 'Select dependencies in Local tools. Set line breakpoints in the gutter. With no breakpoints, execution stops on entry.',
@@ -11,6 +15,10 @@ const en = {
   starting: 'Starting…', running: 'Running', stopped: 'Paused', closed: 'Finished', failed: 'Session unavailable or expired. Check the local bridge and image.',
 };
 const hu: typeof en = {
+  watches: 'Figyelt kifejezések', watch: 'Figyelés', remove: 'Figyelés törlése', missing: 'Nem érhető el',
+  watchHelp: 'Legfeljebb 12 helyi változónevet vagy számtani kifejezést adhatsz meg, vesszővel elválasztva. Az értékek a kijelölt híváshoz tartoznak.',
+  watchError: 'Ellenőrizd a neveket és a műveleti jeleket. Függvényhívás és tulajdonságolvasás nem használható.',
+  changed: 'Az előző megállás óta megváltozott',
   locals: 'Helyi', globals: 'Globális', entry: 'Programkezdet', breakpoint: 'Töréspont', step: 'Lépés', unavailable: 'Indításhoz csatlakoztasd a frissített helyi hidat és konténerképet.',
   title: 'Interaktív Python-hibakereső', short: 'Hibakeresés', start: 'Python indítása', stop: 'Leállítás', hide: 'Elrejtés',
   hint: 'A függőségeket a Helyi eszközökben jelöld ki. A sorszám mellett állíthatsz be töréspontokat. Töréspont nélkül a program az elején megáll.',
@@ -21,6 +29,10 @@ const hu: typeof en = {
   starting: 'Indítás…', running: 'Fut', stopped: 'Szünetel', closed: 'Befejeződött', failed: 'A munkamenet nem érhető el vagy lejárt. Ellenőrizd a helyi hidat és a konténerképet.',
 };
 const de: typeof en = {
+  watches: 'Überwachte Ausdrücke', watch: 'Überwachen', remove: 'Überwachung entfernen', missing: 'Nicht verfügbar',
+  watchHelp: 'Bis zu 12 lokale Namen oder Rechenausdrücke mit Komma trennen. Werte stammen aus dem ausgewählten Stapelrahmen.',
+  watchError: 'Namen und Rechenzeichen prüfen. Funktionsaufrufe und Eigenschaftszugriffe sind nicht verfügbar.',
+  changed: 'Seit dem letzten Halt geändert',
   locals: 'Lokal', globals: 'Global', entry: 'Einstieg', breakpoint: 'Haltepunkt', step: 'Schritt', unavailable: 'Zum Start aktualisierte lokale Brücke und Image verbinden.',
   title: 'Interaktiver Python-Debugger', short: 'Debuggen', start: 'Python starten', stop: 'Beenden', hide: 'Ausblenden',
   hint: 'Abhängigkeiten in den lokalen Werkzeugen auswählen. Haltepunkte am Zeilenrand setzen. Ohne Haltepunkte hält das Programm beim Einstieg.',

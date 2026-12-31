@@ -19,20 +19,25 @@ class BreakMarker extends GutterMarker {
 }
 
 export const highlightStop = StateEffect.define<number>();
-const activeStop = StateField.define({
-  create: () => Decoration.none,
-  update(value, tr) {
-    if (tr.docChanged) return Decoration.none;
-    for (const effect of tr.effects) {
-      if (!effect.is(highlightStop)) continue;
-      const line = effect.value;
-      if (!line || line > tr.newDoc.lines) return Decoration.none;
-      return Decoration.set(Decoration.line({ class: 'code-paused-line' }).range(tr.newDoc.line(line).from));
-    }
-    return value;
-  },
-  provide: field => EditorView.decorations.from(field),
-});
+export const highlightLiveStop = StateEffect.define<number>();
+function stopDecoration(effectType: typeof highlightStop, className: string) {
+  return StateField.define({
+    create: () => Decoration.none,
+    update(value, tr) {
+      if (tr.docChanged) return Decoration.none;
+      for (const effect of tr.effects) {
+        if (!effect.is(effectType)) continue;
+        const line = effect.value;
+        if (!line || line > tr.newDoc.lines) return Decoration.none;
+        return Decoration.set(Decoration.line({ class: className }).range(tr.newDoc.line(line).from));
+      }
+      return value;
+    },
+    provide: field => EditorView.decorations.from(field),
+  });
+}
+const activeStop = stopDecoration(highlightStop, 'code-paused-line');
+const liveStop = stopDecoration(highlightLiveStop, 'code-live-stop');
 
 export function debugGutter(id: string, [state, update]: DebugSession, label: string) {
   const lines = parseLines(state.lines.get(id));
@@ -46,7 +51,7 @@ export function debugGutter(id: string, [state, update]: DebugSession, label: st
     return true;
   };
   return [
-    activeStop, coverageLines,
+    activeStop, liveStop, coverageLines,
     gutter({
       class: 'code-break-gutter',
       initialSpacer: () => empty,

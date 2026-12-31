@@ -773,6 +773,14 @@ console.log(x);
 
 A második sor előtt az `x` értéke 40. Az **Átlépés** után 42-re változik. A **Folytatás** kiírja az eredményt. Futás közben is átállíthatod a töréspontokat. A forrás módosítása után indíts új hibakeresést.
 
+A megállás helyét a szerkesztő a megnyitott, változatlan forrásban is kiemeli. Ha a program másik fájlban áll meg, a **Hívási verem** megfelelő sorára kattintva ugorhatsz oda.
+
+A **Figyelt kifejezések** mezőbe írd be, hogy `x, x + 2`. Egy helyi változót a mellette lévő **Figyelés** gombbal is felvehetsz. Az **Átlépés** után az `x` mellett 40 → 42, az `x + 2` mellett 42 → 44 jelenik meg. A Stúdió az előző megálláskor ugyanazon a hívási útvonalon látott értékhez hasonlít. A **Nem érhető el** felirat azt jelenti, hogy a kijelölt híváshoz nincs megfelelő adat.
+
+Legfeljebb 12 kifejezést adhatsz meg vesszővel elválasztva. A Stúdió a már beolvasott helyi értékekből számol. Számokon használhatod a `+`, `-`, `*`, `/` és `%` műveletet, valamint zárójeleket. A tizedesjel pont. A figyelés nem hív meg függvényeket és nem olvas objektumtulajdonságokat.
+
+Nyitott hibakereső panel és aktív munkamenet mellett a kódszerkesztőben az **F5** folytatja, a **Shift+F5** leállítja a futást. Az **F10** átlép az utasításon, az **F11** belép a függvénybe, a **Shift+F11** kilép belőle. SQL-ben az utóbbi kettő nem használható. Ha a böngésző lefoglal egy billentyűt, használd a panel gombjait. A terminálban a billentyűk továbbra is a terminált vezérlik.
+
 - A Python a debugpy hibakeresőt használja. Az SQL egyetlen SQLite-kapcsolaton, utasításonként lép. Láthatod az utolsó eredménysort és a módosítások számát.
 - A JavaScript, TypeScript, JSX, TSX, C, C++, C#, Java, Go, Rust, PHP, Ruby, Bash, PowerShell, R, Julia és Lua ideiglenes forrásába a Stúdió a szintaxis alapján megállási pontokat illeszt. Soronként az első támogatott utasításnál állhat meg. A **Szünet** a következő ilyen pontnál hat. A szabványos bemenetet a hibakereső használja.
 - A hívási verem a megfigyelt hívásokból épül fel, a változók közül az egyszerű értékek egy része látható. Makrók, generált kód, párhuzamos futás és összetett nyelvi szerkezetek esetén a nézet hiányos lehet, vagy a módosított program nem fordul le. A mérési eredményeket a szokásos futtatással állítsd elő.
@@ -834,7 +842,15 @@ A **Terminál elrejtése** mellett a folyamatok tovább futnak. A **Terminál le
 1. A futó terminálban nyisd le a **Projektfájlok szinkronizálása** részt. A **Lista frissítése** után az új fájlok is választhatók, például a fenti `proba/eredmeny.txt`.
 2. Válassz fájlt, majd kattints a **Fájlok összehasonlítása** gombra. A **Küldés a terminálba** az aktuális piszkozatot másolja a futó munkamenetbe.
 3. A **Szerkesztői piszkozat frissítése** átveszi a terminálbeli példányt. A módosítás visszavonható, a piszkozatot külön mentsd. Új, nem üres fájlt a piszkozatok mentése után közvetlenül hozzáadhatsz a projekthez a kiadványból elrejtett forrásként.
-4. Átvitel előtt állítsd le a fájlba író programot. Ha mindkét példány megváltozott, erősítsd meg az irányt. Ha az előnézet időközben elavult, hasonlítsd össze újra a két fájlt.
+4. Átvitel előtt állítsd le a fájlba író programot. Ha mindkét példány megváltozott, a teljes fájl felülírását külön meg kell erősítened. Ha az előnézet időközben elavult, hasonlítsd össze újra a két fájlt.
+
+#### Párhuzamos módosítások egyesítése
+
+Ha a terminálban és a szerkesztőben is dolgoztál ugyanazon a fájlon, a **Módosítások egyesítése** részen együtt láthatod az egymástól független javításokat. A számításhoz a Stúdió a futó terminálban megismert utolsó közös változatokat őrzi meg, legfeljebb 256 fájlt és összesen 4 MiB szöveget. Ha a közös változat hiányzik, csak a teljes fájlt viheted át. Nagy összehasonlításnál a teljes fájl egyetlen ütközésként jelenhet meg.
+
+1. Ütközésenként válaszd a **Projekt sorai** vagy a **Terminál sorai** gombot, vagy írd át a szöveget a **Feloldás szerkesztése** mezőben. A **Közös változat** alatt megnézheted az eredeti sorokat is.
+2. Ha minden ütközést feloldottál, ellenőrizd az előnézetet. Az **Egyesített piszkozat alkalmazása** újra ellenőrzi mindkét példányt, majd frissíti a szerkesztőt. A módosítást visszavonhatod.
+3. A projekt megőrzéséhez mentsd a piszkozatot. A futó terminálban akkor változik meg a fájl, ha újra összehasonlítod a példányokat és a **Küldés a terminálba** gombra kattintasz.
 
 Az átvitel fájlonként, külön kérésre történik. Automatikus törlés nincs. Legfeljebb 256 KiB méretű UTF-8 szöveg vihető át. Rejtett útvonal, hivatkozás és privát LaTeX-helyreállító csomag nem vihető át.
 

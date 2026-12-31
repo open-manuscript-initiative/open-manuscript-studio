@@ -1,3 +1,4 @@
+import { debugShortcut } from './runtime/debugInspection';
 import { debugModes } from '../../../scripts/code-tools/debug-modes.mjs';
 import { DebuggerPanel, useDebugger } from './InteractiveDebugger';
 import { debuggerCopy } from '../../i18n/pythonDebugger';
@@ -29,7 +30,7 @@ import type { Backup } from './draftStorage';
 import { QuickNavigation } from './QuickNavigation';
 import { emptyTrail, mapTrail, remember, type Direction, type Mode, type Trail } from './navigation';
 import { SplitEditor } from './SplitEditor';
-import { debugGutter } from './checks/debugGutter';
+import { debugGutter, highlightLiveStop } from './checks/debugGutter';
 import { newSession, forgetFile, type DebugSession } from './checks/breakpoints';
 import { canFormat, formatSources, type FormatJob } from './checks/format';
 import { SymbolRenamePanel, type RenameLookup } from './checks/SymbolRenamePanel';
@@ -463,6 +464,22 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
   });
 
   const secondary = tabs.secondary ? tabs.parked.get(tabs.secondary) : undefined;
+  const paused = python.display?.state?.status === 'stopped' ? python.display.state : undefined;
+  const frame = python.visible && paused ? paused.frames[paused.selected] : undefined;
+  const stoppedFile = frame && python.run?.files.find(item => item.name === frame.file);
+  const stoppedLine = frame?.line;
+  useLayoutEffect(() => {
+    if (!stoppedFile || !stoppedLine || !current) return;
+    const editor = stoppedFile.id === markId ? view.current : stoppedFile.id === secondary?.unit.id ? side.current : null;
+    const source = actionFiles.find(file => file.id === stoppedFile.id);
+    if (!editor || !source || source.language !== stoppedFile.language || (source.id && source.name !== stoppedFile.name) ||
+        editor.state.doc.toString() !== stoppedFile.source || stoppedLine > editor.state.doc.lines) return;
+    const pos = editor.state.doc.line(stoppedLine).from;
+    editor.dispatch({ effects: [highlightLiveStop.of(stoppedLine), EditorView.scrollIntoView(pos, { y: 'nearest' })] });
+    return () => {
+      if (editor.dom.isConnected) editor.dispatch({ effects: highlightLiveStop.of(0) });
+    };
+  }, [stoppedFile, stoppedLine, markId, secondary?.unit.id, current, actionFiles]);
   const changeSide = useCallback((id: string, doc: Text, changes: ChangeDesc) => {
     setTrail(prev => mapTrail(prev, id, changes));
     setTabs(prev => {
@@ -1061,6 +1078,18 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
         if ((event.target as Element).closest('.code-terminal')) {
           if (event.key === 'Escape') event.preventDefault();
           return;
+        }
+        if (python.visible && python.run && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing) {
+          const op = debugShortcut(event.key, event.shiftKey, python.run.files[0]?.language === 'sql');
+          if (op) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) {
+              if (op === 'stop') python.stop();
+              else if (paused && !python.display?.busy) python.run.send?.({ op });
+            }
+            return;
+          }
         }
         if (event.key === 'F2' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
             !event.nativeEvent.isComposing && (host.current?.contains(event.target as Node) || side.current?.dom.contains(event.target as Node))) {
