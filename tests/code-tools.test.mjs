@@ -429,7 +429,8 @@ test('SSH tunnel broker declares preview-only transport and rejects direct publi
   const calls = [];
   const server = broker(origin, key, async body => {
     calls.push(JSON.parse(body));
-    return { version: 1, interactiveTerminal: true, interactivePython: true, pythonAdapter: 1 };
+    return { version: 1, interactiveTerminal: true, terminalWatch: true, terminalFiles: true, fileWatchAdapter: 1,
+      fileAdapter: 1, interactivePython: true, pythonAdapter: 1 };
   }, 'ssh-tunnel');
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());

@@ -72,7 +72,8 @@ export function terminals(launch, daemon, dockerArgs) {
     async function files(frame, abort) {
       if (!started || ended || transferring) throw Error('Terminal unavailable');
       transferring = true;
-      seen = typed = Date.now();
+      // Background change checks must not extend an idle session.
+      if (frame.op !== 'versions') seen = typed = Date.now();
       try {
         const reply = await transfer(launch, local, name, frame, AbortSignal.any([abort, lifetime.signal]));
         if (ended || lifetime.signal.aborted) throw Error('Closed terminal');

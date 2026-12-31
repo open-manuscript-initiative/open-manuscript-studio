@@ -1,3 +1,4 @@
+import { TerminalWatch, useTerminalWatch } from './TerminalWatch';
 import type { SourceChange } from '../../model/projectSearch';
 import { TerminalChanges } from './TerminalChanges';
 import { findDraft, pullIncoming, pushOutgoing, scanChanges, type Draft as File, type SendResult } from './runtime/terminalChanges';
@@ -27,6 +28,7 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
   const [preview, show] = useState<Preview>();
   const revision = useRef(0);
   const [busy, wait] = useState(false);
+  const watch = useTerminalWatch(sync, files, busy || disabled);
   const [message, report] = useState('');
   const current = useRef<typeof props | null>(null);
   useLayoutEffect(() => {
@@ -72,8 +74,10 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
     wait(true);
     setDelivery(undefined);
     report('');
-    try { await action(); }
-    catch { show(undefined); setReview(undefined); report(t.stale); }
+    try {
+      if (sync.watch) await sync.watch.review(async () => { target(); await action(); });
+      else await action();
+    } catch { show(undefined); setReview(undefined); report(t.stale); }
     finally { wait(false); }
   }
   const local = preview?.file;
@@ -108,7 +112,10 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
     report(message);
   }
   return <details className="terminal-sync">
-    <summary>{t.title}</summary>
+    <summary>{t.title}{watch.enabled && <span> · {watch.result === 'failed' ? t.watchFailed :
+      watch.result ? t.changes + ' · ' + watch.result.differences.length : t.checking}</span>}</summary>
+    {sync.watch && <TerminalWatch lang={props.lang} status={watch} disabled={disabled || busy}
+      compare={path => void perform(() => compare(path))} />}
     <p>{t.hint}</p>
     <div className="code-tools">
       <button type="button" disabled={busy || disabled} onClick={() => void perform(async () => {

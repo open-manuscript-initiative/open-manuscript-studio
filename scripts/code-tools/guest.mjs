@@ -43,7 +43,7 @@ export async function guest(job, root) {
   if (job.action === 'probe') return {
     version: 1, latex: engines, latexMeasurements: true, servers: Object.keys(servers), compilers,
     projectServers: Object.keys(servers).filter(id => servers[id] === 'project'),
-    typePackages: true, references: true, importLanguages, workspaceTools: true, terminalAdapter: 1, fileAdapter: 1, sourceDebugAdapter: 1, pythonAdapter: 1, extensionTools: true, notebookTools: true,
+    typePackages: true, references: true, importLanguages, workspaceTools: true, terminalAdapter: 1, fileAdapter: 1, fileWatchAdapter: 1, sourceDebugAdapter: 1, pythonAdapter: 1, extensionTools: true, notebookTools: true,
     renameServers: renameLanguages.filter(id => Object.hasOwn(servers, id) &&
       (!['java', 'csharp'].includes(id) || installed().includes(id))),
     observationServers: packageLanguages.filter(id => servers[id] === 'project'),

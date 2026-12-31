@@ -48,16 +48,18 @@ def directory(parent, path, create=False):
         os.close(fd)
 
 
-def read(fd, leaf):
+def read(fd, leaf, limit=LIMIT):
     try:
         handle = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except FileNotFoundError:
         return None, None, 0o644
     with os.fdopen(handle, "rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > LIMIT:
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
             raise ValueError()
-        data = checked(stream.read(LIMIT + 1))
+        data = checked(stream.read(limit + 1))
+        if len(data) > limit:
+            raise ValueError()
         return hashlib.sha256(data).hexdigest(), data, info.st_mode & 0o777
 
 
@@ -89,7 +91,38 @@ def listing(root):
     return dict(status="ok", names=sorted(names), truncated=visited > 2048 or len(names) >= 256)
 
 
+def versions(root, names):
+    # Only hash previously shared paths. Return no file content. Match the
+    # editor's LF normalization without changing raw write preconditions.
+    if not isinstance(names, list) or not 1 <= len(names) <= 256:
+        raise ValueError()
+    if any(not isinstance(name, str) or not valid(name) for name in names):
+        raise ValueError()
+    if len({unicodedata.normalize("NFC", name) for name in names}) != len(names):
+        raise ValueError()
+    remaining = 4194304
+    result = []
+    for name in names:
+        *parts, leaf = name.split("/")
+        try:
+            with directory(root, parts) as fd:
+                _, data, _ = read(fd, leaf, min(remaining, LIMIT))
+            if data is None:
+                result.append(None)
+            else:
+                remaining -= len(data)
+                text = checked(data.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+                result.append(hashlib.sha256(text).hexdigest())
+        except FileNotFoundError:
+            result.append(None)
+        except (ValueError, OSError):
+            result.append("blocked")
+    return dict(listing(root), versions=result)
+
+
 def transfer(root, job):
+    if job["op"] == "versions":
+        return versions(root, job["names"])
     if job["op"] == "list":
         return listing(root)
     name = job["name"]

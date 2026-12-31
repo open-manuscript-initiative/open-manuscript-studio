@@ -2,9 +2,14 @@ import { validate } from './validate.mjs';
 
 // A separate pipe keeps shell escape sequences and file transfers independent.
 // The session supplies the container name. No browser path reaches docker argv.
-export function transfer(launch, local, name, { op, name: path, expected, source }, signal) {
+export function transfer(launch, local, name, { op, name: path, expected, source, names }, signal) {
   let message = { op };
-  if (op !== 'list') {
+  if (op === 'versions') {
+    if (!Array.isArray(names) || !names.length || names.length > 256) throw Error('Invalid watch list');
+    validate({ files: names.map(name => ({ name, source: '' })) });
+    if (new Set(names.map(name => name.normalize())).size !== names.length) throw Error('Ambiguous watch list');
+    message.names = names;
+  } else if (op !== 'list') {
     if (op !== 'read' && op !== 'write') throw Error('Unsupported file transfer');
     validate({ files: [{ name: path, source: op === 'write' ? source : '' }] });
     message.name = path;

@@ -1,3 +1,5 @@
+import { DebugHistory } from './DebugHistory';
+import { prependStop, stopRecorder, type RecordedStop } from './runtime/debugHistory';
 import { projectTools } from '../../i18n/projectTools';
 import { cursorSession } from './runtime/debugCursor';
 import { debugKeys, inspectionHistory, showingLocals, toggleWatch, watchedValue, watchList, type Inspection } from './runtime/debugInspection';
@@ -26,6 +28,7 @@ type Display = {
 export function useDebugger(pairing: Pairing | undefined, owner: string | null) {
   const [visible, show] = useState(false);
   const [watch, setWatch] = useState('');
+  const [history, setHistory] = useState<RecordedStop[]>([]);
   const [display, setDisplay] = useState<Display>();
   const [run, setRun] = useState<Run>();
   const active = useRef<Run | undefined>(undefined);
@@ -35,6 +38,7 @@ export function useDebugger(pairing: Pairing | undefined, owner: string | null) 
       active.current = undefined;
       setRun(undefined);
       setDisplay(undefined);
+      setHistory([]);
       setWatch('');
       show(false);
     };
@@ -58,12 +62,14 @@ export function useDebugger(pairing: Pairing | undefined, owner: string | null) 
     active.current = current;
     const { signal } = current.controller;
     setRun(current);
+    setHistory([]);
     setDisplay({ phase: 'starting', output: '' });
     let timer: ReturnType<typeof setTimeout> | undefined;
     signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
     try {
       const session = await openDebugger(tools, plan.points, signal);
       const inspect = inspectionHistory();
+      const record = stopRecorder();
       const filter = ruleSession();
       const cursor = cursorSession(session.send);
       let runningToBreakpoint = true;
@@ -78,8 +84,12 @@ export function useDebugger(pairing: Pairing | undefined, owner: string | null) 
           void exchange({ op: 'continue' }, true);
           return;
         }
-        if (!silent) setDisplay({ phase: state.status, state, output, logs, notice, applied: plan,
-          cursor: cursor.target, cursorNote, inspection: inspect(state, decision.hidden) });
+        if (!silent) {
+          const entry = record(state, decision.hidden);
+          if (entry) setHistory(entries => prependStop(entries, entry));
+          setDisplay({ phase: state.status, state, output, logs, notice, applied: plan,
+            cursor: cursor.target, cursorNote, inspection: inspect(state, decision.hidden) });
+        }
         if (state.status === 'closed') {
           current.controller.abort();
           active.current = undefined;
@@ -137,7 +147,7 @@ export function useDebugger(pairing: Pairing | undefined, owner: string | null) 
       setDisplay(prev => ({ phase: 'failed', output: prev?.output ?? '', logs: prev?.logs }));
     }
   }
-  return { visible, show, run, start, stop, toCursor, display, watch, setWatch };
+  return { visible, show, run, start, stop, toCursor, display, watch, setWatch, history, clearHistory: () => setHistory([]) };
 }
 
 export function DebuggerPanel({ session, lang, tools, files, debug, disabled, configure, go, runToCursor }: {
@@ -221,6 +231,7 @@ export function DebuggerPanel({ session, lang, tools, files, debug, disabled, co
         </div>;
       })}
     </section>
+    {session.history.length > 0 && <DebugHistory entries={session.history} clear={session.clearHistory} expressions={expressions} t={t} />}
     {paused && run && <div className="code-dap-inspect">
       <div><strong>{t.stack}</strong>
         {!paused.frames.length && <p>{t.outside}</p>}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Fixed fixtures only. Exercised against the adapter and the real Docker image.
@@ -51,6 +52,17 @@ export async function checkTerminal(run, imageId) {
     assert.equal((await transfer('write', add)).status, 'ok');
     assert.equal((await transfer('write', add)).status, 'conflict');
     assert.match((await transfer('read', add)).digest, /^[0-9a-f]{64}$/);
+    const lines = { name: 'other/lines', source: 'árvíz\r\nnext\r', expected: null };
+    const raw = await transfer('write', lines);
+    const names = ['lib/value', name, 'lib/sym', 'lib/fifo', 'lib/bin', 'lib/hidden', 'absent/a', add.name, lines.name];
+    const observed = await transfer('versions', { names });
+    assert.deepEqual(Object.keys(observed).sort(), ['names', 'status', 'truncated', 'versions']);
+    assert.ok(observed.names.includes('lib/shell.pid'));
+    assert.deepEqual(observed.versions, [first.digest, first.digest, 'blocked', 'blocked', 'blocked', 'blocked',
+      null, (await transfer('read', add)).digest, createHash('sha256').update('árvíz\nnext\n').digest('hex')]);
+    assert.equal((await transfer('read', lines)).digest, raw.digest);
+    for (const invalid of [[], ['../outside'], ['a.omi.tex'], ['.env'], ['é', 'e\u0301'], Array.from({ length: 257 }, (_, i) => String(i))])
+      await assert.rejects(transfer('versions', { names: invalid }));
     for (const name of ['../outside', '/etc/passwd', '.env', 'a.omi.tex'])
       await assert.rejects(transfer('read', { name }));
     await assert.rejects(transfer('write', { ...update, source: '% OMI-ARCHIVE/1' }));

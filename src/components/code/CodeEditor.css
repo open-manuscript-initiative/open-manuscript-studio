@@ -850,6 +850,13 @@
 .omi-code-editor .debug-watches [data-changed=true] { border-inline-start: 3px solid #cf8400; padding-inline-start: .4rem; }
 .omi-code-editor .terminal-changes { max-height: 28vh; overflow: auto; padding: .5rem; border: 1px solid var(--code-border); }
 .omi-code-editor .terminal-changes .code-tools button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.omi-code-editor .debug-history select { min-width: 0; max-width: 100%; }
+.omi-code-editor .debug-record { max-height: 16rem; overflow: auto; overflow-wrap: anywhere; padding-inline-start: .5rem; border-inline-start: 2px solid currentColor; }
+.omi-code-editor .debug-history,
 .omi-code-editor .debug-rules { margin: .4rem 0; }
+.omi-code-editor .debug-history summary,
 .omi-code-editor .debug-rules summary { font-weight: 600; cursor: pointer; }
 .omi-code-editor .debug-logs { max-height: 10rem; overflow: auto; }
+.omi-code-editor .terminal-watch { margin-block: .4rem; }
+.omi-code-editor .terminal-watch :is(label, small) { display: block; margin-block: .25rem; }
+.omi-code-editor .terminal-watch .terminal-changes { max-height: 10rem; }

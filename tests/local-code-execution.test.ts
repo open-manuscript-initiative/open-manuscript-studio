@@ -1821,3 +1821,94 @@ test('cursor requests fail closed on relocation or capacity, retain earlier brea
   assert.equal(reused.reached(initial), true);
   await reused.finish(initial);
 });
+
+test('terminal watch requests only shared paths, classifies both directions and leaves the common versions untouched', async () => {
+  const { terminalFiles, fingerprint } = await import('../src/components/code/runtime/terminalFiles.ts');
+  const { watchedChanges } = await import('../src/components/code/runtime/terminalChanges.ts');
+  const paths = ['clean', 'pulled', 'pushed', 'both', 'blocked', 'gone', 'deleted', 'same'];
+  const files = paths.map(name => ({ name, source: 'old\n' }));
+  const common = fingerprint('old\n'), edited = fingerprint('new\n');
+  const calls: object[] = [];
+  const sync = terminalFiles(async job => {
+    calls.push(job);
+    return { status: 'ok', names: ['clean', 'pulled', 'pushed', 'both', 'same', 'new', 'shared'], truncated: true,
+      versions: [common, edited, common, edited, 'blocked', null, null, edited] };
+  }, files, true);
+  const observed = (await sync.watch!.poll())!;
+  const drafts = [...paths.filter(n => n !== 'deleted'), 'shared', 'unknown'].map(name => ({ id: name, name,
+    source: name === 'both' ? 'local' : ['same', 'pushed'].includes(name) ? 'new\n' : 'old\r\n' }));
+  const result = watchedChanges(sync, drafts, observed);
+  assert.deepEqual(result.differences.map(d => [d.name, d.kind]), [
+    ['pulled', 'incoming'], ['pushed', 'outgoing'], ['both', 'diverged'], ['blocked', 'unavailable'],
+    ['gone', 'projectOnly'], ['new', 'terminalOnly'], ['shared', 'untracked'], ['unknown', 'unavailable'],
+  ]);
+  assert.equal(result.truncated, true);
+  assert.deepEqual(calls, [{ op: 'versions', names: paths }]);
+  assert.deepEqual([...sync.baseline], paths.map(name => [name, common]));
+  assert.equal(terminalFiles(async () => assert.fail(), files).watch, undefined);
+});
+
+test('terminal watch rejects malformed replies and yields to manual transfers even after a failed poll', async () => {
+  const { terminalFiles } = await import('../src/components/code/runtime/terminalFiles.ts');
+  const file = { name: 'file.txt', source: 'saved' };
+  const ok = { status: 'ok', names: [file.name], truncated: false, versions: [null] };
+  for (const fields of [{ versions: [] }, { versions: ['invalid'] }, { versions: [1] }, { names: ['../other'] },
+    { names: ['é', 'e\u0301'] }, { truncated: 1 }]) {
+    const sync = terminalFiles(async () => ({ ...ok, ...fields }), [file], true);
+    await assert.rejects(sync.watch!.poll());
+  }
+  const reply = Promise.withResolvers<never>();
+  const calls: object[] = [];
+  const sync = terminalFiles(async job => {
+    calls.push(job);
+    return calls.length === 1 ? reply.promise : ok;
+  }, [file], true);
+  const watch = sync.watch!;
+  const poll = assert.rejects(watch.poll(), /interrupted/);
+  assert.equal(await watch.poll(), undefined);
+  const review = watch.review(async () => {
+    assert.equal(await watch.poll(), undefined);
+    await sync.list();
+  });
+  assert.equal(calls.length, 1);
+  reply.reject(Error('interrupted'));
+  await Promise.all([poll, review]);
+  assert.deepEqual(calls, [{ op: 'versions', names: [file.name] }, { op: 'list' }]);
+  assert.equal((await watch.poll())!.digests.get(file.name), null);
+});
+
+test('stop history is bounded, deduplicated and compares only consecutive visible stops in the same call path', async () => {
+  const { stopRecorder, recordedInspection, prependStop } = await import('../src/components/code/runtime/debugHistory.ts');
+  const { watchedValue } = await import('../src/components/code/runtime/debugInspection.ts');
+  const record = stopRecorder();
+  const pause = (stop: number, value: string, caller = 'main') => ({
+    status: 'stopped' as const, stop, reason: 'step', selected: 0, output: 'ignored', truncated: false, breakpoints: [],
+    frames: [{ file: 'sum.py', name: 'sum', line: stop }, { file: 'main.py', name: caller, line: 5 }],
+    scopes: [{ ref: 1, name: 'Locals' }], reference: 1, variables: [{ name: 'x', ref: 0, value, type: 'number' }],
+  });
+  const state = pause(1, '40');
+  const first = record(state, 0)!;
+  state.frames[0].line = 50;
+  state.variables[0].value = '999';
+  assert.equal(first.point.stack[0].line, 1);
+  assert.doesNotMatch(JSON.stringify(first), /ref|ignored|999/);
+  assert.equal(record(state, 0), undefined);
+  assert.equal(record({ ...state, selected: 1 }, 0), undefined);
+  const next = record(pause(4, '42'), 2)!;
+  assert.deepEqual(watchedValue('x + 2', recordedInspection(next, first)), { current: '44', previous: '42', changed: true });
+  assert.equal(recordedInspection(next).previous, undefined);
+  const other = record(pause(5, '43', 'different'), 0)!;
+  assert.equal(recordedInspection(other, next).previous, undefined);
+  const gap = record(pause(7, '44', 'different'), 0)!;
+  assert.equal(recordedInspection(gap, other).previous, undefined);
+  const foreign = record({ ...pause(8, 'secret'), reference: 2 }, 0)!;
+  assert.deepEqual(foreign.point.locals, []);
+  assert.equal(recordedInspection(foreign).current, undefined);
+  let entries = [foreign];
+  for (let stop = 9; stop <= 50; stop++) entries = prependStop(entries, record(pause(stop, '42'), 0)!);
+  assert.equal(entries.length, 30);
+  assert.equal(entries[0].stop, 50);
+  assert.equal(entries.at(-1)!.stop, 21);
+  assert.equal(record(pause(50, 'changed'), 0), undefined);
+  assert.ok(stopRecorder()(pause(1, '40'), 0));
+});
