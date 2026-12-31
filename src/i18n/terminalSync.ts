@@ -1,4 +1,7 @@
 const en = {
+  watch: 'Watch file changes', noChanges: 'No differences detected.', untracked: 'Compare manually',
+  watchHint: 'Checks shared file versions and lists new paths every 5 seconds while the terminal is visible. Transfers stay manual.',
+  watchFailed: 'File check unavailable. Retrying…',
   changes: 'File changes', scan: 'Scan changes', cancel: 'Cancel', identical: 'Unchanged',
   incoming: 'Changed in terminal', outgoing: 'Changed in editor', diverged: 'Review both versions',
   projectOnly: 'Listed only in project', terminalOnly: 'Listed only in terminal', unavailable: 'Not compared',
@@ -21,6 +24,9 @@ const en = {
   collision: 'A project file already uses this name.', clean: 'Save project drafts before adding a new file.',
 };
 const hu: typeof en = {
+  watch: 'Fájlváltozások figyelése', noChanges: 'Nincs észlelt eltérés.', untracked: 'Kézi összehasonlítás szükséges',
+  watchHint: 'Amíg a terminál látható, 5 másodpercenként ellenőrzi a közös fájlok változatait és az új fájlneveket. Az átvitel kézi marad.',
+  watchFailed: 'Az ellenőrzés nem sikerült. Újrapróbálkozás…',
   changes: 'Fájleltérések', scan: 'Változások keresése', cancel: 'Megszakítás', identical: 'Azonos',
   incoming: 'A terminálban módosult', outgoing: 'A szerkesztőben módosult', diverged: 'Mindkét változatot ellenőrizd',
   projectOnly: 'Csak a projekt listáján', terminalOnly: 'Csak a terminál listáján', unavailable: 'Összehasonlítás kimaradt',
@@ -43,6 +49,9 @@ const hu: typeof en = {
   collision: 'A projektben már van ilyen nevű fájl.', clean: 'Új fájl hozzáadása előtt mentsd el a projekt piszkozatait.',
 };
 const de: typeof en = {
+  watch: 'Dateiänderungen beobachten', noChanges: 'Keine Unterschiede erkannt.', untracked: 'Manuell vergleichen',
+  watchHint: 'Prüft bei sichtbarem Terminal alle 5 Sekunden gemeinsame Dateistände und neue Pfade. Die Übertragung bleibt manuell.',
+  watchFailed: 'Prüfung nicht verfügbar. Neuer Versuch…',
   changes: 'Dateiänderungen', scan: 'Änderungen suchen', cancel: 'Abbrechen', identical: 'Identisch',
   incoming: 'Im Terminal geändert', outgoing: 'Im Editor geändert', diverged: 'Beide Versionen prüfen',
   projectOnly: 'Nur im Projekt aufgeführt', terminalOnly: 'Nur im Terminal aufgeführt', unavailable: 'Nicht verglichen',

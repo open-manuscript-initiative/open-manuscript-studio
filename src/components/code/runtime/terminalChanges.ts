@@ -1,6 +1,6 @@
 import type { SourceChange } from '../../../model/projectSearch';
 import { fileLimit, projectLimit } from '../checks/project';
-import { editorText, fingerprint, validTerminalText, type FileSync } from './terminalFiles';
+import { editorText, fingerprint, validTerminalText, type FileSync, type Observed } from './terminalFiles';
 
 export type Draft = { id: string; name: string; source: string };
 type Transfer<K> = { kind: K; name: string; draft: Draft; digest: string; text: string };
@@ -104,4 +104,40 @@ export async function pushOutgoing(sync: FileSync, selected: Outgoing[], target:
     } catch { break; }
   }
   return results;
+}
+
+type Difference = { name: string; kind: Change['kind'] | 'untracked' };
+
+// Notifications are advisory. A click always requests a fresh, complete
+// single-file comparison before any transfer or merge becomes available.
+export function watchedChanges(sync: FileSync, files: Draft[], observed: Observed) {
+  if (files.length > fileLimit) throw Error('Oversized project');
+  const { names, digests, truncated } = observed;
+  const differences: Difference[] = [];
+  const paths = new Set([...digests.keys(), ...names, ...files.map(f => f.name)]);
+  const listed = new Set(names);
+  function classify(name: string): Difference['kind'] | undefined {
+    const draft = findDraft(files, name);
+    const digest = digests.get(name);
+    if (digest === 'blocked') return 'unavailable';
+    if (!draft) return digest === null ? undefined : 'terminalOnly';
+    if (!validTerminalText(name, draft.source)) return 'unavailable';
+    if (digest === null) return 'projectOnly';
+    if (digest === undefined) {
+      if (listed.has(name)) return 'untracked';
+      return truncated ? 'unavailable' : 'projectOnly';
+    }
+    const local = fingerprint(editorText(draft.source));
+    if (local === digest) return;
+    if (sync.baseline.get(name) === digest) return 'outgoing';
+    if (sync.baseline.get(name) === local) return 'incoming';
+    return 'diverged';
+  }
+  for (const name of paths) {
+    try {
+      const kind = classify(name);
+      if (kind) differences.push({ name, kind });
+    } catch { differences.push({ name, kind: 'unavailable' }); }
+  }
+  return { differences, truncated };
 }

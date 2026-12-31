@@ -1,6 +1,8 @@
 import { languageNames } from './codeLanguages';
 import type { CodeLanguage } from '../model/codeFiles';
 const en = {
+  history: 'Stop history', chooseStop: 'Recorded stop', older: 'Older', newer: 'Newer', clearHistory: 'Clear history',
+  historyHint: 'Read-only view of the last 30 visible stops. Locals and watches use the top frame. Starting a new run clears the history.',
   cursorRunning: 'Running to cursor', cursorReached: 'Reached cursor.', cursorInterrupted: 'Stopped before reaching the cursor.',
   cursorRejected: 'Could not set an exact breakpoint. Choose an executable line in an unchanged launch file and check the 128-point limit.',
   pending: 'Breakpoint changes have not been applied yet.',
@@ -22,6 +24,8 @@ const en = {
   starting: 'Starting…', running: 'Running', stopped: 'Paused', closed: 'Finished', failed: 'Session unavailable or expired. Check the local bridge and image.',
 };
 const hu: typeof en = {
+  history: 'Megállási előzmények', chooseStop: 'Korábbi megállás', older: 'Régebbi', newer: 'Újabb', clearHistory: 'Előzmények törlése',
+  historyHint: 'Az utolsó 30 látható megállás csak olvasható. A változók és a figyelt kifejezések a legfelső híváshoz tartoznak. Új futáskor az előzmények törlődnek.',
   cursorRunning: 'Futtatás a kurzorig', cursorReached: 'A program elérte a kurzor sorát.', cursorInterrupted: 'A program a kurzor sorának elérése előtt megállt.',
   cursorRejected: 'A kijelölt sorra nem állítható pontos töréspont. Válassz végrehajtható sort egy változatlan indítási fájlban, és ellenőrizd a 128 pontos korlátot.',
   pending: 'A töréspontok módosításai még nem érvényesek.',
@@ -43,6 +47,8 @@ const hu: typeof en = {
   starting: 'Indítás…', running: 'Fut', stopped: 'Szünetel', closed: 'Befejeződött', failed: 'A munkamenet nem érhető el vagy lejárt. Ellenőrizd a helyi hidat és a konténerképet.',
 };
 const de: typeof en = {
+  history: 'Halteverlauf', chooseStop: 'Aufgezeichneter Halt', older: 'Älter', newer: 'Neuer', clearHistory: 'Verlauf löschen',
+  historyHint: 'Schreibgeschützte Ansicht der letzten 30 sichtbaren Halte. Lokale Variablen und Ausdrücke beziehen sich auf den obersten Frame. Ein neuer Lauf löscht den Verlauf.',
   cursorRunning: 'Ausführung bis zum Cursor', cursorReached: 'Cursor erreicht.', cursorInterrupted: 'Vor Erreichen des Cursors angehalten.',
   cursorRejected: 'Kein exakter Haltepunkt möglich. Ausführbare Zeile in einer unveränderten Startdatei wählen und das Limit von 128 Haltepunkten prüfen.',
   pending: 'Änderungen an Haltepunkten sind noch nicht übernommen.',

@@ -64,6 +64,16 @@ compare again. Digest rechecks and atomic replacement do not constitute an
 atomic compare-and-swap against an arbitrary program concurrently writing the
 guest file; stop writers first. There is no background upload, deletion or filesystem mount.
 
+**Watch file changes** is optional for each shell. Rebuild the local image,
+restart the updated bridge and pair again to expose the checkbox. Older
+bridges keep manual sync. While the panel and page are visible, the client
+checks roughly every five seconds, yielding to manual file operations. It
+requests a bounded listing and LF-normalized SHA-256 digests for paths with
+a common version (256 files, 256 KiB each, 4 MiB total per check). New files
+are listed by name. A missing or unreadable file never triggers an automatic
+transfer. Select a notification to read the current file for review. Checks
+leave the idle deadline and the raw digests used for writes unchanged.
+
 The bridge runs one fixed helper via Docker exec in the session's /work directory.
 It compares SHA-256 digests before replacing existing files and uses exclusive
 creation for missing paths. UTF-8 transfers are limited to 256 KiB per file.

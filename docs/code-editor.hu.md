@@ -777,6 +777,10 @@ A megállás helyét a szerkesztő a megnyitott, változatlan forrásban is kiem
 
 A **Figyelt kifejezések** mezőbe írd be, hogy `x, x + 2`. Egy helyi változót a mellette lévő **Figyelés** gombbal is felvehetsz. Az **Átlépés** után az `x` mellett 40 → 42, az `x + 2` mellett 42 → 44 jelenik meg. A Stúdió az előző megálláskor ugyanazon a hívási útvonalon látott értékhez hasonlít. A **Nem érhető el** felirat azt jelenti, hogy a kijelölt híváshoz nincs megfelelő adat.
 
+Nyisd le a **Megállási előzmények** részt. A **Régebbi** és az **Újabb** gombbal vagy a fájlnév és a sorszám alapján válthatsz az utolsó 30 látható, forrásfájlhoz köthető megállás között. A fenti példában a **Folytatás** után is visszanézheted az `x` 40-es és 42-es értékét. A hívási verem mellett a legfelső hívás elérhető helyi változóit látod. A figyelt kifejezéseket utólag is módosíthatod. A Stúdió a rögzített adatokból számol, a program futása és a kijelölt programsor változatlan marad.
+
+A feltételek miatt automatikusan átugrott megállások és a kibontott objektumok nem kerülnek a listába. Az előzmények csak a memóriában maradnak. Az **Előzmények törlése** gombbal ürítheted a listát. Új hibakeresés, a kapcsolat bontása vagy a szerkesztő bezárása is törli.
+
 Legfeljebb 12 kifejezést adhatsz meg vesszővel elválasztva. A Stúdió a már beolvasott helyi értékekből számol. Számokon használhatod a `+`, `-`, `*`, `/` és `%` műveletet, valamint zárójeleket. A tizedesjel pont. A figyelés nem hív meg függvényeket és nem olvas objektumtulajdonságokat.
 
 Nyitott hibakereső panel és aktív munkamenet mellett a kódszerkesztőben az **F5** folytatja, a **Shift+F5** leállítja a futást. Az **F10** átlép az utasításon, az **F11** belép a függvénybe, a **Shift+F11** kilép belőle. SQL-ben az utóbbi kettő nem használható. Ha a böngésző lefoglal egy billentyűt, használd a panel gombjait. A terminálban a billentyűk továbbra is a terminált vezérlik.
@@ -873,6 +877,14 @@ A **Terminál elrejtése** mellett a folyamatok tovább futnak. A **Terminál le
 2. Válassz fájlt, majd kattints a **Fájlok összehasonlítása** gombra. A **Küldés a terminálba** az aktuális piszkozatot másolja a futó munkamenetbe.
 3. A **Szerkesztői piszkozat frissítése** átveszi a terminálbeli példányt. A módosítás visszavonható, a piszkozatot külön mentsd. Új, nem üres fájlt a piszkozatok mentése után közvetlenül hozzáadhatsz a projekthez a kiadványból elrejtett forrásként.
 4. Átvitel előtt állítsd le a fájlba író programot. Ha mindkét példány megváltozott, a teljes fájl felülírását külön meg kell erősítened. Ha az előnézet időközben elavult, hasonlítsd össze újra a két fájlt.
+
+#### Fájlváltozások figyelése
+
+A **Projektfájlok szinkronizálása** alatt kapcsold be a **Fájlváltozások figyelése** lehetőséget. A funkcióhoz építsd újra a helyi Docker-képet, indítsd újra a frissített hidat, majd párosítsd újra a Stúdiót. Régebbi hídon továbbra is használhatod a kézi összehasonlítást.
+
+A látható terminál nagyjából öt másodpercenként frissíti a fájlneveket és a korábban megosztott fájlok ellenőrzőösszegeit. A jelzés megmutatja, ha a terminálban, a szerkesztőben vagy mindkét helyen változott a fájl. Új fájl esetén csak a név kerül át. A névre kattintva a Stúdió újra beolvassa a fájlt, így az aktuális példányokat hasonlíthatod össze. Minden átvitelhez külön döntés kell.
+
+A figyelés szünetel, ha elrejted a terminált, másik böngészőlapra váltasz vagy kézi fájlműveletet indítasz. Új terminálban alapértelmezés szerint ki van kapcsolva.
 
 #### Több fájl ellenőrzése és átvétele
 

@@ -1194,11 +1194,11 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   const hash = (s: string) => createHash('sha256').update(s).digest('hex');
   const imageId = 'sha256:' + 'b'.repeat(64), session = 'd'.repeat(64);
   const copies = new Map<string, string>([['result.py', 'print(42)']]);
-  let starts = 0;
+  let starts = 0, polls = 0;
   await page.route('http://127.0.0.1:39761/v1', async route => {
     const job = route.request().postDataJSON();
     const reply = (data: object) => route.fulfill({ json: { ...data, imageId }, headers: { 'Access-Control-Allow-Origin': '*' } });
-    if (job.action === 'probe') return reply({ version: 1, interactiveTerminal: true, terminalFiles: true, servers: [], compilers: [] });
+    if (job.action === 'probe') return reply({ version: 1, interactiveTerminal: true, terminalFiles: true, terminalWatch: true, servers: [], compilers: [] });
     expect(job.action).toBe('pty');
     if (job.operation === 'open') {
       starts++;
@@ -1210,6 +1210,13 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
     if (job.operation === 'sync') return reply({ session, sequence: job.sequence, status: 'running', data: '' });
     expect(job.operation).toBe('files');
     const ok = (fields: object) => reply({ session, reply: { status: 'ok', ...fields } });
+    if (job.op === 'versions') {
+      polls++;
+      expect(job.source).toBeUndefined();
+      expect(job.files).toBeUndefined();
+      return ok({ names: [...copies.keys()], truncated: false, versions: job.names.map((name: string) =>
+        copies.has(name) ? hash(copies.get(name)!.replace(/\r\n?/g, '\n')) : null) });
+    }
     if (job.op === 'list') return ok({ names: [...copies.keys()], truncated: false });
     const text = copies.get(job.name)!;
     if (job.op === 'read') return ok({ digest: hash(text), data: Buffer.from(text).toString('base64') });
@@ -1318,6 +1325,23 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   await expect(dialog.getByRole('region', { name: 'Transfer results' })).toContainText('main.sql · Sent');
   expect(copies.get('main.sql')).toBe('SELECT 45; -- draft');
   expect(copies.get('result.py')).toBe('print(48)');
+  expect(polls).toBe(0);
+  const watch = dialog.locator('.terminal-watch');
+  const enabled = watch.getByLabel('Watch file changes');
+  await enabled.check();
+  await expect(watch.getByRole('button')).toHaveText(['result.py', 'other.txt']);
+  await expect(watch).toContainText('Listed only in terminal');
+  await expect(watch).toContainText('Changed in terminal');
+  copies.set('main.sql', 'SELECT 49;');
+  const changed = watch.getByRole('button', { name: 'main.sql' });
+  await expect(changed).toBeVisible({ timeout: 12000 });
+  await expect(editor).toContainText('SELECT 45; -- draft');
+  expect(polls).toBeGreaterThanOrEqual(2);
+  copies.set('main.sql', 'SELECT 50;');
+  await changed.click();
+  await expect(dialog.locator('.terminal-sync > .terminal-versions pre')).toHaveText(['SELECT 45; -- draft', 'SELECT 50;']);
+  await enabled.uncheck();
+  await expect(watch.getByRole('button')).toHaveCount(0);
   expect(starts).toBe(1);
   await button('Stop terminal').click();
 });
@@ -1387,9 +1411,22 @@ test('interactive debugger sends F9 breakpoints for a compiled mode and steps wi
   await expect(liveLine).toHaveText('return x;');
   await expect(panel.locator('.debug-watches del')).toHaveText(['40', '42']);
   await expect(panel.locator('.debug-watches strong')).toHaveText(['42', '44']);
+  const history = panel.locator('.debug-history');
+  await history.getByText('Stop history (2)').click();
+  await expect(history.locator('del')).toHaveText(['40', '40', '42']);
+  await button('Older').click();
+  await expect(history.getByLabel('Recorded stop')).toHaveValue('1');
+  await expect(history.locator('.debug-record')).toContainText('main.cpp:3');
+  await expect(history.locator('.debug-record')).toContainText('x + 2 = 42');
+  await expect(liveLine).toHaveText('return x;');
+  await expect(panel.locator('.code-dap-inspect code')).toHaveText('42');
   await buffer.press('F5');
   await expect(panel).toContainText('finished');
   await expect(liveLine).toHaveCount(0);
+  await button('Newer').click();
+  await expect(history.locator('.debug-record')).toContainText('main.cpp:4');
+  await button('Clear history').click();
+  await expect(history).toHaveCount(0);
   expect(commands).toEqual(['next', 'continue']);
 });
 
@@ -1459,6 +1496,7 @@ test('interactive debugger filters repeated hits and logs snapshots without send
   await button('Apply breakpoints').click();
   await expect(pending).toHaveCount(0);
   await expect(panel.locator('.debug-logs')).toHaveText('main.cpp:3 · Value 40\nmain.cpp:3 · Value 41\nmain.cpp:3 · Value 42');
+  await expect(panel.locator('.debug-history summary')).toHaveText('Stop history (1)');
   expect(commands).toEqual(['continue', 'continue', 'breakpoints']);
   await panel.getByLabel('Watch expressions').press('Shift+F5');
   await expect(button('Start C++')).toBeVisible();
