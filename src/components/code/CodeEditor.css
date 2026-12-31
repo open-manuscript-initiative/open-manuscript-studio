@@ -848,3 +848,8 @@
 .omi-code-editor .debug-watches label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .omi-code-editor .debug-watches input { min-width: 0; flex: 1 1 12rem; font-family: monospace; }
 .omi-code-editor .debug-watches [data-changed=true] { border-inline-start: 3px solid #cf8400; padding-inline-start: .4rem; }
+.omi-code-editor .terminal-changes { max-height: 28vh; overflow: auto; padding: .5rem; border: 1px solid var(--code-border); }
+.omi-code-editor .terminal-changes .code-tools button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.omi-code-editor .debug-rules { margin: .4rem 0; }
+.omi-code-editor .debug-rules summary { font-weight: 600; cursor: pointer; }
+.omi-code-editor .debug-logs { max-height: 10rem; overflow: auto; }

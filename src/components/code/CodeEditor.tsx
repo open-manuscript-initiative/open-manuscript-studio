@@ -1448,7 +1448,7 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
               side={side} debug={debug} bookmarks={bookmarks} save={() => void editSide(true)} busy={busy} automatic={automatic} change={changeSide} open={split}
               promote={() => switchTab(secondary.unit.id)} />}
           </div>
-          {python.visible && <DebuggerPanel session={python} lang={lang} tools={external} files={actionFiles} markers={debug[0]}
+          {python.visible && <DebuggerPanel session={python} lang={lang} tools={external} files={actionFiles} debug={debug}
             disabled={busy || !current || !!invalidPath} configure={() => chooseTool('tools')}
             go={(file, from) => {
               if (file.id && file.id !== markId) jump(file.id, { from, to: from });
@@ -1460,7 +1460,7 @@ function EditorBuffer({ python, terminal, latex, startLatex, pairing, pair, targ
           {terminal.visible && <TerminalPanel session={terminal} lang={lang} tools={external}
             projectSync={{
               files: !project && external?.files[0] ? [{ ...external.files[0], id: markId }] : actionFiles,
-              pull: (file, after) => writeTabs([{ id: file.id, before: file.source, after }]),
+              pullMany: writeTabs,
               project: !!workspace && !!sourceId && !latex,
               create: workspace && sourceId && !latex && !draft && !otherDrafts ? (name, text) => {
                 const next = workspace.addDependency(name, sourceId);

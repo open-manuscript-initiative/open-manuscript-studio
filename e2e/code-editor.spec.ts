@@ -1286,6 +1286,29 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   await expect(dialog.getByText(/Both copies changed/)).toHaveCount(0);
   await button('Send to terminal').click();
   await expect.poll(() => copies.get('main.sql')).toBe('SELECT 45; -- draft');
+  copies.set('main.sql', 'SELECT 46;');
+  copies.set('result.py', 'print(46)');
+  copies.set('other.txt', 'new output');
+  const review = async () => {
+    await button('Scan changes').click();
+    await expect(dialog.getByText('Changed in terminal', { exact: true })).toHaveCount(2);
+    await expect(dialog.getByText('Listed only in terminal', { exact: true })).toBeVisible();
+    for (const name of ['main.sql', 'result.py']) await dialog.getByLabel('Review draft ' + name).check();
+  };
+  await review();
+  copies.set('result.py', 'print(47)');
+  await button('Update selected drafts (2)').click();
+  await expect(dialog.getByText('File changed or unavailable. Compare again.')).toBeVisible();
+  await expect(editor).toContainText('SELECT 45; -- draft');
+  await review();
+  await button('Update selected drafts (2)').click();
+  await expect(editor).toContainText('SELECT 46;');
+  await button('Scan changes').click();
+  await expect(dialog.locator('.terminal-changes')).toContainText('Unchanged · 2');
+  await editor.click();
+  await page.keyboard.press('Control+z');
+  await expect(editor).toContainText('SELECT 45; -- draft');
+  expect(copies.get('main.sql')).toBe('SELECT 46;');
   expect(starts).toBe(1);
   await button('Stop terminal').click();
 });
@@ -1359,4 +1382,72 @@ test('interactive debugger sends F9 breakpoints for a compiled mode and steps wi
   await expect(panel).toContainText('finished');
   await expect(liveLine).toHaveCount(0);
   expect(commands).toEqual(['next', 'continue']);
+});
+
+test('interactive debugger filters repeated hits and logs snapshots without sending expressions to the guest', async ({ page }) => {
+  const imageId = 'sha256:' + 'b'.repeat(64), session = 'd'.repeat(64);
+  const file = 'main.cpp', line = 3;
+  const commands: string[] = [];
+  let stop = 0, seq = 0;
+  await page.route('http://127.0.0.1:39761/v1', async route => {
+    const job = route.request().postDataJSON();
+    const reply = (data: object) => route.fulfill({ json: { ...data, imageId }, headers: { 'Access-Control-Allow-Origin': '*' } });
+    if (job.action === 'probe') return reply({ version: 1, interactiveLanguages: ['cpp'], servers: [], compilers: ['cpp'] });
+    if (job.operation === 'close') return reply({ status: 'closed' });
+    expect(job.action).toBe('dap');
+    expect(JSON.stringify(job)).not.toContain('x >= 42');
+    expect(JSON.stringify(job)).not.toContain('Value {x}');
+    if (job.operation === 'open') expect(job.points).toEqual([{ file, line }]);
+    else {
+      expect(job.session).toBe(session);
+      expect(job.stop).toBe(stop);
+      expect(job.sequence).toBe(seq);
+      commands.push(job.op);
+      if (job.op === 'breakpoints') expect(job.points).toEqual([{ file, line }]);
+      else expect(job.op).toBe('continue');
+    }
+    if (job.op !== 'breakpoints') stop++;
+    return reply({ session, sequence: seq++, state: {
+      stop, output: '', truncated: false, breakpoints: [{ file, line, actual: line, verified: true }],
+      status: 'stopped', reason: 'breakpoint', selected: 0, reference: 1,
+      frames: [{ file, line, name: 'main' }], scopes: [{ name: 'Locals', ref: 1 }],
+      variables: [{ name: 'x', type: 'number', value: String(39 + stop), ref: 0 }],
+    } });
+  });
+  await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Code editor' });
+  await dialog.getByLabel('File name').fill(file);
+  await dialog.locator('.cm-content').click();
+  await page.keyboard.insertText('int main() {\nfor(int x=40;x<=42;x++) {\nint y=x+1;\n}\n}');
+  const toggle = dialog.getByRole('button', { name: 'Interactive C++ debugger' });
+  await toggle.click();
+  const panel = dialog.locator('.code-dap');
+  const button = (name: string) => panel.getByRole('button', { name, exact: true });
+  await button('Local tools').click();
+  await dialog.getByLabel('Pairing key').fill('a'.repeat(64));
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+  await toggle.click();
+  await panel.getByText('Conditional breakpoints and logpoints', { exact: true }).click();
+  await button('Add breakpoint').click();
+  await panel.getByLabel('Line number').fill('3');
+  await panel.getByLabel('Condition (optional)').fill('x()');
+  await expect(button('Start C++')).toBeDisabled();
+  await panel.getByLabel('Condition (optional)').fill('x >= 42');
+  await button('Add breakpoint').click();
+  await panel.getByLabel('Line number').last().fill('3');
+  await panel.getByLabel('Log message').last().fill('Value {x}');
+  await button('Start C++').click();
+  await expect(panel.locator('.code-dap-inspect code')).toHaveText('42');
+  await expect(panel.locator('.debug-logs')).toHaveText('main.cpp:3 · Value 40\nmain.cpp:3 · Value 41\nmain.cpp:3 · Value 42');
+  expect(commands).toEqual(['continue', 'continue']);
+  await panel.getByLabel('Condition (optional)').first().fill('x >= 43');
+  const pending = panel.getByText('Breakpoint changes have not been applied yet.');
+  await expect(pending).toBeVisible();
+  await button('Apply breakpoints').click();
+  await expect(pending).toHaveCount(0);
+  await expect(panel.locator('.debug-logs')).toHaveText('main.cpp:3 · Value 40\nmain.cpp:3 · Value 41\nmain.cpp:3 · Value 42');
+  expect(commands).toEqual(['continue', 'continue', 'breakpoints']);
+  await panel.getByLabel('Watch expressions').press('Shift+F5');
+  await expect(button('Start C++')).toBeVisible();
 });

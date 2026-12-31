@@ -1,3 +1,4 @@
+import { BreakpointRows } from './BreakpointRows';
 import { computation } from '../../../i18n/computation';
 import { EditorView } from '@codemirror/view';
 import { highlightStop } from './debugGutter';
@@ -27,7 +28,6 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
   const [markers, setMarkers] = debug;
   const { rows, watch } = markers;
   const lines = markers.lines.get(id) ?? '';
-  const update = (rows: typeof markers.rows) => setMarkers(prev => ({ ...prev, rows }));
   const limits = useMemo(() => lineLimits(files), [files]);
   const [position, move] = useState(0);
   const [frames, load] = useState<{ line: number; values: string }[]>([]);
@@ -123,25 +123,7 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
     {supported && <fieldset className="code-debug-options" disabled={running && !frame}>
       <label><input type="checkbox" disabled={running} checked={!!markers.exceptions}
         onChange={event => setMarkers({ ...markers, exceptions: event.target.checked })} />{calc.exception}</label>
-      {rows.map((row, i) => {
-        const target = candidates.find(file => file.id === row.id);
-        if (!target) return null;
-        const change = (patch: Partial<typeof row>) => update(rows.map((item, j) => i === j ? { ...item, ...patch } : item));
-        return <div key={i}>
-          <select aria-label={copy.stopFile} value={target.name} onChange={event => change({ id: candidates[event.target.selectedIndex]!.id })}>
-            {candidates.map(file => <option key={file.id}>{file.name}</option>)}
-          </select>
-          <input aria-label={copy.stopLine} type="number" min={1} max={limits.get(target.name)} value={row.line || ''}
-            onChange={event => change({ line: Number(event.target.value) })} />
-          <input aria-label={calc.log} placeholder={calc.log} maxLength={192} value={row.log ?? ''}
-            onChange={event => change({ log: event.target.value })} />
-          <input aria-label={copy.condition} placeholder="x >= 2" maxLength={192} value={row.condition}
-            onChange={event => change({ condition: event.target.value })} />
-          <button type="button" aria-label={copy.removeStop} onClick={() => update(rows.filter(item => item !== row))}>×</button>
-        </div>;
-      })}
-      <button type="button" disabled={rows.length >= 16}
-        onClick={() => update([...rows, { id, line: 1, condition: '' }])}>{copy.addStop}</button>
+      <BreakpointRows lang={lang} debug={debug} id={id} candidates={candidates} limits={limits} />
       <label>{copy.watches}<input value={watch} placeholder="x, y" maxLength={512} onChange={event => {
         const value = event.target.value;
         setMarkers(prev => ({ ...prev, watch: value }));

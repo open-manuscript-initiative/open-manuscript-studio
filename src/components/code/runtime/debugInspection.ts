@@ -10,7 +10,7 @@ const identifier = /^[$_\p{ID_Start}][$\p{ID_Continue}]{0,47}$/u;
 
 // The protocol delivers display strings. Only explicitly numeric scalar
 // snapshots participate in arithmetic. Never send expressions to the guest.
-function snapshot(state: Paused): Point {
+export function snapshot(state: Paused): Point {
   return { stack: state.frames, locals: state.variables.map(({ name, value, type, ref }) => {
     if (!ref && ['int', 'float', 'number'].includes(type) && numberText.test(value)) {
       const n = Number(value);
@@ -30,10 +30,10 @@ export function showingLocals(state: Paused) {
 export function inspectionHistory() {
   let stop = 0;
   let previous = new Map<string, Point>(), current = new Map<string, Point>();
-  return (state: PythonState): Inspection | undefined => {
+  return (state: PythonState, skipped = 0): Inspection | undefined => {
     if (state.status !== 'stopped') return;
     if (state.stop !== stop) {
-      previous = stop + 1 === state.stop ? current : new Map();
+      previous = stop + skipped + 1 === state.stop ? current : new Map();
       current = new Map();
       stop = state.stop;
     }
