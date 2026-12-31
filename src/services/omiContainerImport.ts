@@ -1,5 +1,6 @@
 import { collectReferencedManuscriptAssetIds, sha256Hex, stripAuthoringAssetPayloads } from '../model/assets';
 import { isValidLinearRevisionHistory } from '../model/versioning';
+import { readSignatures } from './signatureStorage';
 import { assertNoInvalidRevisionStateDigests } from '../model/revisionIntegrity';
 import { OMI_MANUSCRIPT_SCHEMA_URI } from '../model/omiFormatConstants';
 import {
@@ -14,7 +15,7 @@ import {
   type OmiContainerDiagnostic,
   type OmiContainerManifest,
 } from './omiContainer';
-import { parsePortableOmiSnapshot, readLegacySnapshotEnvelope, validatePendingProofingState } from './omiPortableFormat';
+import { assertNoPortableCredentials, parsePortableOmiSnapshot, readLegacySnapshotEnvelope, validatePendingProofingState } from './omiPortableFormat';
 import { inspectSvgImage } from './svgImageEditing';
 import type { OmiAsset } from '../types/assets';
 import type {
@@ -167,6 +168,7 @@ export async function inspectOmiContainer(
     versioningModelVersion: OmiManuscript['versioningModelVersion'];
     headRevisionId: OmiManuscript['headRevisionId'];
     revisionHistory: OmiManuscript['revisionHistory'];
+    publicationSignatures?: unknown;
   }>(entries, 'manuscript/history.json', diagnostics);
 
   validateManifest(manifest, entries, diagnostics);
@@ -187,6 +189,14 @@ export async function inspectOmiContainer(
       headRevisionId: historyEnvelope.headRevisionId,
       revisionHistory: historyEnvelope.revisionHistory,
     };
+    if (historyEnvelope.publicationSignatures !== undefined) {
+      try {
+        assertNoPortableCredentials(historyEnvelope.publicationSignatures);
+        manuscript.publicationSignatures = readSignatures(historyEnvelope.publicationSignatures, manuscript.id);
+      } catch {
+        diagnostics.push(errorDiagnostic('invalid-signature-envelope', 'Invalid publication signature collection.'));
+      }
+    }
     summary.manuscriptId = manuscript.id;
     summary.title = manuscript.title;
     summary.headRevisionId = manuscript.headRevisionId;
@@ -708,6 +718,7 @@ function validatePackagedProfile(
 function stripEnvelope(manuscript: OmiManuscript): OmiManuscriptState {
   const {
     omi: _omi,
+    publicationSignatures: _signatures,
     versioningModelVersion: _versioningModelVersion,
     headRevisionId: _headRevisionId,
     revisionHistory: _revisionHistory,

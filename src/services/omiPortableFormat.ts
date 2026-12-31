@@ -1,3 +1,4 @@
+import { readSignatures } from './signatureStorage';
 import { validWordCells, validCellPath } from '../model/wordCellContent';
 import { isFootnoteNumber } from '../model/footnoteNumbering';
 import { normalizeWordPictureLayout } from '../model/wordPictureLayout';
@@ -132,6 +133,7 @@ function checkedPortableManuscript(
 ): PortableOmiManuscript {
   const {
     omi: _omi,
+    publicationSignatures,
     versioningModelVersion,
     headRevisionId,
     revisionHistory,
@@ -140,6 +142,7 @@ function checkedPortableManuscript(
   const portable = {
     ...toPortableOmiState(state),
     omi: envelope,
+    ...(publicationSignatures && { publicationSignatures: readSignatures(publicationSignatures, manuscript.id) }),
     versioningModelVersion,
     headRevisionId,
     revisionHistory: portableRevisionHistory(manuscript, revisionHistory),
@@ -232,10 +235,10 @@ export function parsePortableOmiManuscript(value: unknown): OmiManuscript {
     );
   }
 
-  const {
-    publicationSignatures: _publicationSignatures,
-    ...manuscript
-  } = record;
+  const manuscript = { ...record };
+  if (record.publicationSignatures !== undefined) {
+    manuscript.publicationSignatures = readSignatures(record.publicationSignatures, record.id);
+  }
   return restoreHistoricalRevisionActors(
     stripPortableTombstoneIds(manuscript),
   ) as OmiManuscript;

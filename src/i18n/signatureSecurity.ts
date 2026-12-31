@@ -1,0 +1,40 @@
+const en = {
+  notice: 'Manuscript signatures', dismiss: 'Dismiss',
+  password: 'Local ML-DSA-65 key password (at least 14 characters)',
+  hint: 'Use a unique passphrase. The encrypted key stays in this browser. Clearing site data or losing the password requires a new key.',
+  select: 'Signing key', rotate: 'Replace key', revoke: 'Revoke key', retired: 'Retired',
+  confirm: 'Revoke this key permanently? Its signatures will be marked revoked.',
+  replace: 'Register a new pair and retire the selected key for future signatures?',
+  checking: 'Checking signature…', trusted: 'Verified · trusted issuer', unknown: 'Signature valid · issuer not confirmed',
+  invalid: 'Invalid signature or revision', unsupported: 'Verification unavailable', revoked: 'Key revoked',
+  missing: 'No independent timestamp', stamped: 'RFC 3161 token · not yet checked', check: 'Verify timestamp with Studio',
+  timeError: 'Timestamp could not be verified.', timeOk: 'Verified timestamp', refresh: 'Recheck signatures',
+  save: 'Save the manuscript to retain the signature in the file.', legacy: 'Classic', hybrid: 'Hybrid', unavailable: 'Save pending edits before signing.',
+};
+const hu: typeof en = {
+  notice: 'Kézirat aláírásai', dismiss: 'Bezárás',
+  password: 'A helyi ML-DSA-65 kulcs jelszava (legalább 14 karakter)',
+  hint: 'Használj egyedi jelmondatot. A titkosított kulcs ebben a böngészőben marad. A helyi adatok törlése vagy a jelszó elvesztése után új kulcs kell.',
+  select: 'Aláírókulcs', rotate: 'Kulcs cseréje', revoke: 'Kulcs visszavonása', retired: 'Lezárt',
+  confirm: 'Végleg visszavonod a kulcsot? A hozzá tartozó aláírások visszavont jelzést kapnak.',
+  replace: 'Új kulcspárt regisztrálsz és lezárod a kijelölt kulcsot a további aláírások előtt?',
+  checking: 'Aláírás ellenőrzése…', trusted: 'Ellenőrizve · megbízható kibocsátó', unknown: 'Érvényes aláírás · a kibocsátó bizalma nem igazolt',
+  invalid: 'Érvénytelen aláírás vagy revízió', unsupported: 'Az ellenőrzés nem érhető el', revoked: 'Visszavont kulcs',
+  missing: 'Nincs független időbélyeg', stamped: 'RFC 3161 időbélyeg · még nincs ellenőrizve', check: 'Időbélyeg ellenőrzése a Stúdió szerverén',
+  timeError: 'Az időbélyeg nem igazolható.', timeOk: 'Igazolt időbélyeg', refresh: 'Aláírások újraellenőrzése',
+  save: 'Az aláírás fájlba írásához mentsd a kéziratot.', legacy: 'Klasszikus', hybrid: 'Hibrid', unavailable: 'Aláírás előtt mentsd a függő változtatásokat.',
+};
+const de: typeof en = {
+  notice: 'Manuskriptsignaturen', dismiss: 'Schließen',
+  password: 'Passwort für den lokalen ML-DSA-65-Schlüssel (mindestens 14 Zeichen)',
+  hint: 'Eigenständiges Passwort verwenden. Der verschlüsselte Schlüssel bleibt im Browser. Nach Datenlöschung oder Passwortverlust ist ein neuer Schlüssel erforderlich.',
+  select: 'Signaturschlüssel', rotate: 'Schlüssel wechseln', revoke: 'Schlüssel widerrufen', retired: 'Stillgelegt',
+  confirm: 'Schlüssel endgültig widerrufen? Seine Signaturen werden als widerrufen markiert.',
+  replace: 'Neues Schlüsselpaar registrieren und den bisherigen Schlüssel stilllegen?',
+  checking: 'Signatur wird geprüft…', trusted: 'Geprüft · vertrauenswürdiger Aussteller', unknown: 'Signatur gültig · Vertrauen nicht bestätigt',
+  invalid: 'Signatur oder Revision ungültig', unsupported: 'Prüfung nicht verfügbar', revoked: 'Schlüssel widerrufen',
+  missing: 'Kein unabhängiger Zeitstempel', stamped: 'RFC 3161 · noch nicht geprüft', check: 'Zeitstempel über Studio prüfen',
+  timeError: 'Zeitstempel nicht bestätigt.', timeOk: 'Zeitstempel bestätigt', refresh: 'Signaturen erneut prüfen',
+  save: 'Manuskript speichern, um die Signatur in der Datei zu sichern.', legacy: 'Klassisch', hybrid: 'Hybrid', unavailable: 'Änderungen vor der Signatur speichern.',
+};
+export const signatureSecurity = (locale: string) => locale === 'hu' ? hu : locale === 'de' ? de : en;

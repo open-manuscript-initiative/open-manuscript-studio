@@ -1,3 +1,5 @@
+import { canonicalJson, sha256Base64Url, verifyPortablePublicationSignature } from './publicationSignatureVerification';
+import { savePublicationSignature } from './signatureStorage';
 import { getStudioApiBaseUrl } from './studioServer';
 import { createManuscriptStateDigest } from '../model/stateDigest';
 import { getExternalIdentifierValue } from '../model/identity';
@@ -5,7 +7,8 @@ import type { OmiManuscript } from '../types/omi';
 
 export interface OmiCredentialIssuerAttestation {
   model: 'OMI-SIGNING-CREDENTIAL-ATTESTATION';
-  version: '0.1.0';
+  version: '0.1.0' | '0.2.0';
+  pqSignature?: string;
   protected: string;
   payload: string;
   signature: string;
@@ -13,6 +16,7 @@ export interface OmiCredentialIssuerAttestation {
     issuer: string;
     keyId: string;
     algorithm: 'Ed25519';
+    pqPublicKey?: string;
     publicKeySpki: string;
     fingerprint: string;
   };
@@ -20,11 +24,13 @@ export interface OmiCredentialIssuerAttestation {
 
 export interface OmiPublicationSignature {
   model: 'OMI-PUBLICATION-SIGNATURE';
-  version: '0.1.0' | '0.2.0';
+  version: '0.1.0' | '0.2.0' | '0.3.0';
+  timestamp?: { format: 'RFC3161'; response: string };
   signatureId: string;
   payload: {
     model: 'OMI-PUBLICATION-SIGNATURE';
-    version: '0.1.0' | '0.2.0';
+    version: '0.1.0' | '0.2.0' | '0.3.0';
+    timestampRequired?: boolean;
     manuscriptId: string;
     revisionId: string;
     stateDigest: {
@@ -45,6 +51,8 @@ export interface OmiPublicationSignature {
       credentialId: string;
       algorithm: 'ES256';
       issuerAttestationKeyId: string;
+      issuerFingerprint?: string;
+      pqPublicKey?: string;
     };
     signedAt: string;
   };
@@ -56,6 +64,7 @@ export interface OmiPublicationSignature {
   };
   evidence: {
     format: 'webauthn-assertion';
+    pqSignature?: string;
     origin: string;
     rpId: string;
     nonce: string;
@@ -73,6 +82,7 @@ export interface OmiPublicationSignature {
 }
 
 export interface AuthorSignatureStatus {
+  timestampRequired: boolean;
   identity: {
     provider: 'ORCID';
     issuer: string;
@@ -83,18 +93,24 @@ export interface AuthorSignatureStatus {
   credentials: Array<{
     credentialId: string;
     algorithm: string;
+    retired: boolean;
+    hybrid: boolean;
     issuerAttestation?: OmiCredentialIssuerAttestation;
   }>;
 }
 
-const SIGNATURE_STORAGE_PREFIX = 'omi.publication-signatures.v1:';
+export { getPublicationSignatures, importPublicationSignatures, savePublicationSignature } from './signatureStorage';
 const NATIVE_SESSION_KEY = 'omi_native_session_token';
 
 export async function getAuthorSignatureStatus(): Promise<AuthorSignatureStatus> {
   return requestJson<AuthorSignatureStatus>('/api/signatures/status');
 }
 
-export async function registerAuthorSigningCredential(label?: string): Promise<void> {
+export async function revokeSigningCredential(credentialId: string) {
+  return requestJson('/api/signatures/credentials/revoke', { method: 'POST', body: JSON.stringify({ credentialId }) });
+}
+
+export async function registerAuthorSigningCredential(password: string, replaces?: string) {
   ensureWebAuthn();
   const start = await requestJson<{
     challenge: string;
@@ -134,6 +150,8 @@ export async function registerAuthorSigningCredential(label?: string): Promise<v
     throw new Error('This browser cannot expose the registered WebAuthn public key.');
   }
 
+  const { registerPqKey } = await import('./authorPqKey');
+  const proof = await registerPqKey(credential.id, password, start.challenge, toBase64Url(publicKey));
   await requestJson('/api/signatures/credentials', {
     method: 'POST',
     body: JSON.stringify({
@@ -141,14 +159,19 @@ export async function registerAuthorSigningCredential(label?: string): Promise<v
       credentialId: credential.id,
       publicKeySpki: toBase64Url(publicKey),
       clientDataJSON: toBase64Url(response.clientDataJSON),
-      label,
+      attestationObject: toBase64Url(response.attestationObject),
+      ...proof, replaces,
+      label: 'Open Manuscript Studio hybrid key',
     }),
   });
+  return credential.id;
 }
 
 export async function signCurrentManuscriptRevision(
   manuscript: OmiManuscript,
   status: AuthorSignatureStatus,
+  credentialId: string,
+  password: string,
 ): Promise<OmiPublicationSignature> {
   ensureWebAuthn();
   const head = manuscript.revisionHistory.revisions.find(
@@ -164,7 +187,7 @@ export async function signCurrentManuscriptRevision(
     throw new Error('The authenticated ORCID iD is not attached to an author of this manuscript.');
   }
 
-  const signingCredential = status.credentials[0];
+  const signingCredential = status.credentials.find(c => c.credentialId === credentialId && c.hybrid && !c.retired);
   if (!signingCredential) {
     throw new Error('Register a signing credential before signing.');
   }
@@ -187,7 +210,7 @@ export async function signCurrentManuscriptRevision(
   const start = await requestJson<{
     challenge: string;
     rpId: string;
-    payload: unknown;
+    payload: OmiPublicationSignature['payload'];
     nonce: string;
     credentialIds: string[];
   }>('/api/signatures/sign/challenge', {
@@ -200,6 +223,18 @@ export async function signCurrentManuscriptRevision(
     }),
   });
 
+  const p = start.payload;
+  const signedInput = canonicalJson(p) + '\n' + start.nonce;
+  if (p.version !== '0.3.0' || p.model !== 'OMI-PUBLICATION-SIGNATURE' ||
+      start.credentialIds.length !== 1 || start.credentialIds[0] !== credentialId ||
+      p.manuscriptId !== manuscript.id || p.revisionId !== head.id ||
+      p.stateDigest.value !== localDigest.value || p.signer.agentId !== author.id ||
+      p.signer.subject !== status.identity.subject || p.signer.issuer !== status.identity.issuer ||
+      p.timestampRequired !== status.timestampRequired || p.credential?.credentialId !== credentialId ||
+      !p.credential.pqPublicKey || await sha256Base64Url(new TextEncoder().encode(signedInput)) !== start.challenge)
+    throw Error('Signing challenge does not match this revision and identity.');
+  const { signWithPqKey } = await import('./authorPqKey');
+  const pqSignature = await signWithPqKey(credentialId, password, p.credential.pqPublicKey, 'OMI-AUTHOR-1\n' + signedInput);
   const assertion = await navigator.credentials.get({
     publicKey: {
       challenge: fromBase64Url(start.challenge),
@@ -227,47 +262,18 @@ export async function signCurrentManuscriptRevision(
         clientDataJSON: toBase64Url(response.clientDataJSON),
         authenticatorData: toBase64Url(response.authenticatorData),
         signature: toBase64Url(response.signature),
+        pqSignature,
       }),
     },
   );
-  savePublicationSignature(result.signature);
+  if (result.signature.evidence.challenge !== start.challenge ||
+      !(await verifyPortablePublicationSignature(manuscript, result.signature)).valid)
+    throw Error('Returned signature could not be verified.');
+  // The working manuscript owns the evidence. A full/disabled legacy
+  // cache must not discard a successfully committed signature.
+  try { savePublicationSignature(result.signature); }
+  catch { /* The caller attaches the verified signature to the document. */ }
   return result.signature;
-}
-
-export function getPublicationSignatures(manuscriptId: string): OmiPublicationSignature[] {
-  try {
-    const raw = localStorage.getItem(`${SIGNATURE_STORAGE_PREFIX}${manuscriptId}`);
-    return raw ? (JSON.parse(raw) as OmiPublicationSignature[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function savePublicationSignature(signature: OmiPublicationSignature): void {
-  const manuscriptId = signature.payload.manuscriptId;
-  const signatures = getPublicationSignatures(manuscriptId).filter(
-    (candidate) => candidate.signatureId !== signature.signatureId,
-  );
-  signatures.push(signature);
-  localStorage.setItem(`${SIGNATURE_STORAGE_PREFIX}${manuscriptId}`, JSON.stringify(signatures));
-}
-
-export function importPublicationSignatures(
-  manuscriptId: string,
-  signatures: OmiPublicationSignature[] | undefined,
-): void {
-  if (!Array.isArray(signatures) || signatures.length === 0) return;
-  const current = getPublicationSignatures(manuscriptId);
-  const byId = new Map(current.map((signature) => [signature.signatureId, signature]));
-  for (const signature of signatures) {
-    if (signature?.payload?.manuscriptId === manuscriptId && signature.signatureId) {
-      byId.set(signature.signatureId, signature);
-    }
-  }
-  localStorage.setItem(
-    `${SIGNATURE_STORAGE_PREFIX}${manuscriptId}`,
-    JSON.stringify([...byId.values()]),
-  );
 }
 
 function ensureWebAuthn(): void {
@@ -276,7 +282,7 @@ function ensureWebAuthn(): void {
   }
 }
 
-async function requestJson<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+export async function requestJson<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
   const native = isNativeRuntime();
   const token = native ? globalThis.localStorage?.getItem(NATIVE_SESSION_KEY) : null;
   const headers = new Headers(init.headers ?? {});

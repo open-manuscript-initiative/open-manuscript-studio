@@ -27,13 +27,30 @@ export async function verifyPortablePublicationSignature(
   try {
     if (
       signature.model !== 'OMI-PUBLICATION-SIGNATURE' ||
-      signature.version !== '0.2.0' ||
-      signature.payload.version !== '0.2.0' ||
+      !['0.2.0', '0.3.0'].includes(signature.version) ||
+      signature.payload.version !== signature.version ||
       !signature.payload.credential ||
       !signature.credential.issuerAttestation
     ) {
-      return invalid('unsupported', 'invalid', 'missing', 'invalid', 'This signature does not contain portable OMI 0.2 verification evidence.');
+      return invalid('unsupported', 'invalid', 'missing', 'invalid', 'This signature does not contain supported OMI verification evidence.');
     }
+
+    const { payload, evidence, credential, identityBinding, timestamp } = signature;
+    const hybrid = signature.version === '0.3.0';
+    if (payload.model !== signature.model || payload.manuscriptId !== manuscript.id ||
+        payload.credential?.credentialId !== credential.credentialId || payload.credential?.algorithm !== 'ES256' ||
+        credential.algorithm !== 'ES256' || evidence.format !== 'webauthn-assertion' ||
+        payload.stateDigest.algorithm !== 'sha256' || payload.stateDigest.scope !== 'revision.snapshot.state' ||
+        payload.stateDigest.canonicalization !== 'omi-manuscript-state-json-v1' ||
+        identityBinding.provider !== 'ORCID' || payload.signer.identityProvider !== 'ORCID' ||
+        identityBinding.issuer !== payload.signer.issuer || identityBinding.subject !== payload.signer.subject ||
+        !/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(normalizeOrcid(payload.signer.orcid)) ||
+        normalizeOrcid(payload.signer.subject) !== normalizeOrcid(payload.signer.orcid) ||
+        (hybrid && (typeof payload.timestampRequired !== 'boolean' || payload.timestampRequired !== !!timestamp)) ||
+        (timestamp && (timestamp.format !== 'RFC3161' || typeof timestamp.response !== 'string' ||
+          !/^[a-zA-Z0-9_-]{1,65536}$/.test(timestamp.response))) ||
+        (!hybrid && (timestamp || evidence.pqSignature || payload.credential.pqPublicKey)))
+      return invalid('invalid', 'invalid', 'mismatch', 'invalid', 'Signature envelope mismatch.');
 
     const revision = manuscript.revisionHistory.revisions.find(
       (candidate) => candidate.id === signature.payload.revisionId,
@@ -47,7 +64,7 @@ export async function verifyPortablePublicationSignature(
       return invalid('invalid', 'invalid', 'mismatch', 'invalid', 'The signed revision content has been altered.');
     }
 
-    if (!signerMatchesCommittedAuthor(revision.snapshot.state, signature)) {
+    if (revision.snapshot.state.id !== manuscript.id || !signerMatchesCommittedAuthor(revision.snapshot.state, signature)) {
       return invalid('invalid', 'invalid', revisionStatus(manuscript, revision.id), 'invalid', 'The signed ORCID identity is not bound to an author in the signed revision.');
     }
 
@@ -64,6 +81,10 @@ export async function verifyPortablePublicationSignature(
     if (!webAuthn.valid) {
       return invalid(webAuthn.crypto, 'verified', revisionStatus(manuscript, revision.id), attestationResult.trust, webAuthn.message, attestationResult.fingerprint);
     }
+
+    if (hybrid && !(await verifyPq(payload.credential.pqPublicKey, evidence.pqSignature,
+      new TextEncoder().encode('OMI-AUTHOR-1\n' + canonicalJson(payload) + '\n' + evidence.nonce))))
+      return invalid('invalid', 'invalid', revisionStatus(manuscript, revision.id), 'invalid', 'Invalid author ML-DSA-65 signature.');
 
     const revisionState = revisionStatus(manuscript, revision.id);
     return {
@@ -102,6 +123,7 @@ async function verifyCredentialAttestation(
   try {
     const header = JSON.parse(decodeBase64UrlText(attestation.protected)) as {
       alg?: string;
+      pqAlg?: string;
       typ?: string;
       kid?: string;
     };
@@ -109,17 +131,24 @@ async function verifyCredentialAttestation(
       model?: string;
       version?: string;
       issuer?: string;
-      credential?: { credentialId?: string; algorithm?: string; publicKeySpki?: string };
+      credential?: { credentialId?: string; algorithm?: string; publicKeySpki?: string; pqPublicKey?: string };
       identity?: { provider?: string; issuer?: string; subject?: string };
     };
 
+    const hybrid = signature.version === '0.3.0';
     if (
       attestation.model !== 'OMI-SIGNING-CREDENTIAL-ATTESTATION' ||
-      attestation.version !== '0.1.0' ||
+      attestation.version !== (hybrid ? '0.2.0' : '0.1.0') ||
+      header.typ !== 'omi-signing-credential-attestation+jws' ||
+      attestation.issuerKey.algorithm !== 'Ed25519' ||
+      (hybrid && (header.pqAlg !== 'ML-DSA-65' || !attestation.issuerKey.pqPublicKey ||
+        !payload.credential?.pqPublicKey || payload.credential.pqPublicKey !== signature.payload.credential?.pqPublicKey ||
+        signature.payload.credential.issuerFingerprint !== attestation.issuerKey.fingerprint)) ||
+      (!hybrid && (attestation.pqSignature || header.pqAlg || attestation.issuerKey.pqPublicKey)) ||
       header.alg !== 'EdDSA' ||
       header.kid !== attestation.issuerKey.keyId ||
       payload.model !== 'OMI-SIGNING-CREDENTIAL-ATTESTATION' ||
-      payload.version !== '0.1.0' ||
+      payload.version !== attestation.version ||
       payload.issuer !== attestation.issuerKey.issuer ||
       payload.credential?.credentialId !== signature.credential.credentialId ||
       payload.credential?.algorithm !== 'ES256' ||
@@ -133,13 +162,14 @@ async function verifyCredentialAttestation(
     }
 
     const publicKeyBytes = decodeBase64Url(attestation.issuerKey.publicKeySpki);
-    const fingerprint = await sha256Hex(publicKeyBytes);
+    const fingerprint = await sha256Hex(hybrid ? new TextEncoder().encode(
+      'OMI-ISSUER-1\n' + attestation.issuerKey.publicKeySpki + '\n' + attestation.issuerKey.pqPublicKey) : publicKeyBytes);
     if (fingerprint.toLowerCase() !== attestation.issuerKey.fingerprint.toLowerCase()) {
       return { valid: false, crypto: 'invalid', trust: 'invalid', message: 'The issuer public-key fingerprint is invalid.' };
     }
 
     const issuerOrigin = new URL(attestation.issuerKey.issuer).origin;
-    if (issuerOrigin !== signature.evidence.origin || new URL(issuerOrigin).hostname !== signature.evidence.rpId) {
+    if (issuerOrigin !== attestation.issuerKey.issuer || issuerOrigin !== signature.evidence.origin || new URL(issuerOrigin).hostname !== signature.evidence.rpId) {
       return { valid: false, crypto: 'invalid', trust: 'invalid', message: 'The issuer, WebAuthn origin and relying-party identifier do not match.' };
     }
 
@@ -157,7 +187,7 @@ async function verifyCredentialAttestation(
       copyArrayBuffer(decodeBase64Url(attestation.signature)),
       copyArrayBuffer(signingInput),
     );
-    if (!valid) {
+    if (!valid || (hybrid && !await verifyPq(attestation.issuerKey.pqPublicKey, attestation.pqSignature, signingInput))) {
       return { valid: false, crypto: 'invalid', trust: 'invalid', fingerprint, message: 'The installation issuer attestation signature is invalid.' };
     }
 
@@ -195,9 +225,10 @@ async function verifyWebAuthnEvidence(signature: OmiPublicationSignature): Promi
       type?: string;
       challenge?: string;
       origin?: string;
+      crossOrigin?: boolean;
     };
     if (
-      clientData.type !== 'webauthn.get' ||
+      clientData.type !== 'webauthn.get' || (clientData.crossOrigin !== undefined && clientData.crossOrigin !== false) ||
       clientData.challenge !== signature.evidence.challenge ||
       clientData.origin !== signature.evidence.origin
     ) {
@@ -291,7 +322,7 @@ function invalid(
   return { valid: false, cryptographic, identity, revision, issuerTrust, message, issuerFingerprint };
 }
 
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (value === null) return 'null';
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   switch (typeof value) {
@@ -326,7 +357,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function sha256Base64Url(bytes: Uint8Array): Promise<string> {
+export async function sha256Base64Url(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', copyArrayBuffer(bytes)));
   let binary = '';
   for (const byte of digest) binary += String.fromCharCode(byte);
@@ -393,4 +424,35 @@ function copyArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy.buffer;
+}
+
+async function verifyPq(key: string | undefined, signature: string | undefined, message: Uint8Array) {
+  if (typeof key !== 'string' || typeof signature !== 'string' || key.length !== 2603 || signature.length !== 4412) return false;
+  const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js');
+  return ml_dsa65.verify(decodeBase64Url(signature), message, decodeBase64Url(key));
+}
+
+export interface SignatureDirectory {
+  issuer: string;
+  keys: { keyId: string; fingerprint: string; state: 'active' | 'retired' | 'revoked' }[];
+  revokedCredentials: string[];
+}
+
+export async function inspectPublicationSignature(manuscript: OmiManuscript, signature: OmiPublicationSignature,
+  directory?: SignatureDirectory) {
+  const key = signature.credential?.issuerAttestation?.issuerKey;
+  const record = directory && directory.issuer === key?.issuer
+    ? directory.keys.find(k => k.keyId === key.keyId && k.fingerprint === key.fingerprint) : undefined;
+  const trusted = directory && record && (record.state === 'active' || record.state === 'retired')
+    ? { [directory.issuer]: [record.fingerprint] } : {};
+  const check = await verifyPortablePublicationSignature(manuscript, signature, trusted);
+  if (!check.valid) return check.cryptographic === 'unsupported' ? 'unsupported' : 'invalid';
+  if (record && directory && (record.state === 'revoked' ||
+      directory.revokedCredentials.includes(await sha256Hex(new TextEncoder().encode(signature.credential.credentialId)))))
+    return 'revoked';
+  return check.issuerTrust === 'trusted' ? 'trusted' : 'unknown';
+}
+
+export async function timestampDigest({ payload, evidence, credential }: OmiPublicationSignature) {
+  return sha256Hex(new TextEncoder().encode(canonicalJson({ payload, evidence, issuerAttestation: credential.issuerAttestation })));
 }

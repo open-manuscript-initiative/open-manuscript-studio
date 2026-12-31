@@ -757,6 +757,8 @@ export interface OmiFileFormatEnvelope {
 }
 
 export interface OmiManuscript extends OmiManuscriptState {
+  /** Detached revision evidence. Excluded from the immutable state and its digest. */
+  publicationSignatures?: unknown[];
   /**
    * The imported portable envelope is retained so an edit/save cycle does not
    * discard producer metadata, declared profiles, or future envelope members.

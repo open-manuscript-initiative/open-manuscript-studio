@@ -1,3 +1,4 @@
+import { SignatureMonitor } from './components/SignatureMonitor';
 import { PublicPrivacyPage } from './components/PrivacyNotice';
 import { createStudioDocumentSessions } from './app/documentSessions';
 import { clearDocumentClosedState } from './app/documentCloseState';
@@ -797,8 +798,9 @@ function StudioApplication() {
   if (mobileStudio) {
     return (
       <>
+        <SignatureMonitor />
         <ProofreadingController />
-      <NoteHoverPreview key={activeDesktopTabId + ':' + activeManuscriptId} />
+        <NoteHoverPreview key={activeDesktopTabId + ':' + activeManuscriptId} />
         <MobileLayout
           activeTabId={activeDesktopTabId}
           menuOpen={menuOpen}
@@ -844,8 +846,9 @@ function StudioApplication() {
       activeTabId={activeDesktopTabId}
       menuOpen={menuOpen}
     >
+      <SignatureMonitor />
       <ProofreadingController />
-        <NoteHoverPreview key={activeDesktopTabId + ':' + activeManuscriptId} />
+      <NoteHoverPreview key={activeDesktopTabId + ':' + activeManuscriptId} />
       <DesktopDocumentTabs
         tabs={desktopTabs}
         activeTabId={activeDesktopTabId}
