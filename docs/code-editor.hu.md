@@ -785,6 +785,26 @@ Nyitott hibakereső panel és aktív munkamenet mellett a kódszerkesztőben az 
 - A JavaScript, TypeScript, JSX, TSX, C, C++, C#, Java, Go, Rust, PHP, Ruby, Bash, PowerShell, R, Julia és Lua ideiglenes forrásába a Stúdió a szintaxis alapján megállási pontokat illeszt. Soronként az első támogatott utasításnál állhat meg. A **Szünet** a következő ilyen pontnál hat. A szabványos bemenetet a hibakereső használja.
 - A hívási verem a megfigyelt hívásokból épül fel, a változók közül az egyszerű értékek egy része látható. Makrók, generált kód, párhuzamos futás és összetett nyelvi szerkezetek esetén a nézet hiányos lehet, vagy a módosított program nem fordul le. A mérési eredményeket a szokásos futtatással állítsd elő.
 
+#### Feltételes töréspontok és naplózási pontok
+
+A **Hibakeresés** panelen nyisd le a **Feltételes töréspontok és naplózási pontok** részt. A **Töréspont hozzáadása** gombbal válaszd ki az indításkor átadott forrásfájlt és a sorszámot. Ezt a példát JavaScript-fájllal próbálhatod ki.
+
+```js
+let x = 40;
+while (x < 43) {
+  console.log(x);
+  x += 1;
+}
+```
+
+1. A 3. sorhoz adj meg egy `x >= 42` feltételt. A naplóüzenetet hagyd üresen.
+2. Ugyanehhez a sorhoz adj hozzá még egy bejegyzést, ezúttal üres feltétellel és `Érték {x}` naplóüzenettel. Az F9-cel megadott hagyományos töréspontot vedd le erről a sorról, mert az minden találatnál megállítja a futást.
+3. Indítsd el a hibakeresést. A naplóban megjelenik a 40, a 41 és a 42. A szerkesztő a 42-es értéknél áll meg. Ha közben átírod a szabályt, kattints a **Jelölt töréspontok alkalmazása** gombra. A módosítás a következő találattól érvényes.
+
+A feltételben helyi nevet hasonlíthatsz össze számmal, idézőjeles szöveggel, logikai értékkel vagy `null` értékkel. Az egyenlőség jele `==`, az eltérésé `!=`. Számoknál a `<`, `<=`, `>` és `>=` jel is használható. A naplóüzenetbe kapcsos zárójelek között helyi változót vagy egyszerű számtani kifejezést írhatsz. A Stúdió a már beolvasott adatokból számol. A feltételek és az üzenetsablonok a szerkesztőben maradnak.
+
+A kézi léptetés elsőbbséget élvez. Ha a szükséges érték hiányzik vagy nem értelmezhető megbízhatóan, a futás megáll. A Stúdió 100 egymást követő automatikus folytatás után szintén megáll. A **Folytatás** gombbal továbbléphetsz. A napló az utolsó 100 üzenetet őrzi meg.
+
 ### Interaktív Python-hibakereső
 
 A **Hibakeresés** gombbal ugyanazt a Python-folyamatot vezérelheted fájlváltás és a panel elrejtése után is. A terminál és a hibakereső külön konténert kap. Az egyikben létrehozott fájlokat a másik nem látja.
@@ -844,6 +864,14 @@ A **Terminál elrejtése** mellett a folyamatok tovább futnak. A **Terminál le
 3. A **Szerkesztői piszkozat frissítése** átveszi a terminálbeli példányt. A módosítás visszavonható, a piszkozatot külön mentsd. Új, nem üres fájlt a piszkozatok mentése után közvetlenül hozzáadhatsz a projekthez a kiadványból elrejtett forrásként.
 4. Átvitel előtt állítsd le a fájlba író programot. Ha mindkét példány megváltozott, a teljes fájl felülírását külön meg kell erősítened. Ha az előnézet időközben elavult, hasonlítsd össze újra a két fájlt.
 
+#### Több fájl ellenőrzése és átvétele
+
+A **Változások keresése** gomb összeveti a projektet a terminál fájllistájával, és beolvassa a mindkét oldalon szereplő fájlokat. A listában láthatod az eltérések irányát és az azonos fájlok számát. A fájlnévre kattintva külön ellenőrizheted az aktuális változatokat. Ha egy név csak az egyik listán szerepel, abból még nem következik, hogy a fájlt törölték. A terminál listája legfeljebb 256 fájlt mutat.
+
+Ha például a terminálban két forrásfájlt is módosítottál, állítsd le a fájlokat író programot. A keresés után jelöld ki mindkét fájlt, nézd át az előnézeteket, majd válaszd a **Kijelölt piszkozatok frissítése** gombot. Csak az utolsó közös változattal egyező helyi piszkozatokat veheted át együtt. A csoportos előnézet legfeljebb 4 MiB beérkező szöveget tárol.
+
+A Stúdió a frissítés előtt ismét ellenőrzi a kijelölt fájlokat. Ha bármelyik ellenőrzés sikertelen, az összes helyi piszkozat érintetlen marad. Ilyenkor futtasd újra a keresést. A sikeres módosításokat fájlonként visszavonhatod. A piszkozatokat külön mentsd el.
+
 #### Párhuzamos módosítások egyesítése
 
 Ha a terminálban és a szerkesztőben is dolgoztál ugyanazon a fájlon, a **Módosítások egyesítése** részen együtt láthatod az egymástól független javításokat. A számításhoz a Stúdió a futó terminálban megismert utolsó közös változatokat őrzi meg, legfeljebb 256 fájlt és összesen 4 MiB szöveget. Ha a közös változat hiányzik, csak a teljes fájlt viheted át. Nagy összehasonlításnál a teljes fájl egyetlen ütközésként jelenhet meg.
@@ -852,7 +880,7 @@ Ha a terminálban és a szerkesztőben is dolgoztál ugyanazon a fájlon, a **M�
 2. Ha minden ütközést feloldottál, ellenőrizd az előnézetet. Az **Egyesített piszkozat alkalmazása** újra ellenőrzi mindkét példányt, majd frissíti a szerkesztőt. A módosítást visszavonhatod.
 3. A projekt megőrzéséhez mentsd a piszkozatot. A futó terminálban akkor változik meg a fájl, ha újra összehasonlítod a példányokat és a **Küldés a terminálba** gombra kattintasz.
 
-Az átvitel fájlonként, külön kérésre történik. Automatikus törlés nincs. Legfeljebb 256 KiB méretű UTF-8 szöveg vihető át. Rejtett útvonal, hivatkozás és privát LaTeX-helyreállító csomag nem vihető át.
+A terminálba küldés fájlonként, külön kérésre történik. Automatikus törlés nincs. Legfeljebb 256 KiB méretű UTF-8 szöveg vihető át. Rejtett útvonal, hivatkozás és privát LaTeX-helyreállító csomag nem vihető át.
 
 A kézirathoz kapcsolt eredmények készítéséhez továbbra is a kódszerkesztő futtatási parancsát használd. A terminál helyi, hálózat nélküli Linux-konténerben fut. Az SSH-alagúton keresztül az egyszeri parancsfuttatás marad elérhető.
 

@@ -1,4 +1,9 @@
 const en = {
+  changes: 'File changes', scan: 'Scan changes', cancel: 'Cancel scan', identical: 'Unchanged',
+  incoming: 'Changed in terminal', outgoing: 'Changed in editor', diverged: 'Review both versions',
+  projectOnly: 'Listed only in project', terminalOnly: 'Listed only in terminal', unavailable: 'Not compared',
+  select: 'Review draft', pullMany: 'Update selected drafts',
+  batchHint: 'Select terminal changes to preview them. Only drafts matching the shared version can be updated together.',
   title: 'Sync project files', refresh: 'Refresh list', compare: 'Compare files', file: 'File to compare',
   project: 'Project', terminal: 'Terminal', missing: 'Missing', push: 'Send to terminal', pull: 'Update editor draft',
   create: 'Add hidden project source', same: 'Files match.', conflict: 'Both copies changed. Review before replacing a version.',
@@ -8,10 +13,15 @@ const en = {
   merged: 'Draft merged. Compare again and send to update the terminal.', empty: 'Empty',
   confirm: 'Replace the other version with this copy?', stale: 'File changed or unavailable. Compare again.',
   saved: 'Transfer complete.', partial: 'Only part of the folder is listed.',
-  hint: 'Stop programs writing the file before comparing or transferring it. Compare one UTF-8 file at a time. Save editor drafts to keep them. Files are never deleted automatically.',
+  hint: 'Stop programs writing the file before comparing or transferring it. Save editor drafts to keep them. Files are never deleted automatically.',
   collision: 'A project file already uses this name.', clean: 'Save project drafts before adding a new file.',
 };
 const hu: typeof en = {
+  changes: 'Fájleltérések', scan: 'Változások keresése', cancel: 'Keresés megszakítása', identical: 'Azonos',
+  incoming: 'A terminálban módosult', outgoing: 'A szerkesztőben módosult', diverged: 'Mindkét változatot ellenőrizd',
+  projectOnly: 'Csak a projekt listáján', terminalOnly: 'Csak a terminál listáján', unavailable: 'Összehasonlítás kimaradt',
+  select: 'Piszkozat ellenőrzése', pullMany: 'Kijelölt piszkozatok frissítése',
+  batchHint: 'Jelöld ki a terminálban módosult fájlokat az előnézethez. Együtt csak a közös változattal egyező piszkozatokat frissítheted.',
   title: 'Projektfájlok szinkronizálása', refresh: 'Lista frissítése', compare: 'Fájlok összehasonlítása', file: 'Összehasonlítandó fájl',
   project: 'Projekt', terminal: 'Terminál', missing: 'Hiányzik', push: 'Küldés a terminálba', pull: 'Szerkesztői piszkozat frissítése',
   create: 'Hozzáadás a projekthez rejtett forrásként', same: 'A fájlok azonosak.', conflict: 'Mindkét példány megváltozott. Felülírás előtt ellenőrizd az eltéréseket.',
@@ -21,10 +31,15 @@ const hu: typeof en = {
   merged: 'A piszkozat elkészült. A terminál frissítéséhez hasonlítsd össze újra, majd küldd át.', empty: 'Üres',
   confirm: 'Felülírod a másik változatot ezzel a példánnyal?', stale: 'A fájl módosult vagy nem érhető el. Hasonlítsd össze újra.',
   saved: 'Az átvitel sikerült.', partial: 'A lista a mappa egy részét mutatja.',
-  hint: 'Az összehasonlítás vagy átvitel előtt állítsd le a fájlba író programokat. Egyszerre egy UTF-8 fájlt hasonlíthatsz össze. A piszkozatot külön mentsd el. A rendszer nem töröl automatikusan fájlokat.',
+  hint: 'Az összehasonlítás vagy átvitel előtt állítsd le a fájlba író programokat. A piszkozatot külön mentsd el. A rendszer nem töröl automatikusan fájlokat.',
   collision: 'A projektben már van ilyen nevű fájl.', clean: 'Új fájl hozzáadása előtt mentsd el a projekt piszkozatait.',
 };
 const de: typeof en = {
+  changes: 'Dateiänderungen', scan: 'Änderungen suchen', cancel: 'Suche abbrechen', identical: 'Identisch',
+  incoming: 'Im Terminal geändert', outgoing: 'Im Editor geändert', diverged: 'Beide Versionen prüfen',
+  projectOnly: 'Nur im Projekt aufgeführt', terminalOnly: 'Nur im Terminal aufgeführt', unavailable: 'Nicht verglichen',
+  select: 'Entwurf prüfen', pullMany: 'Ausgewählte Entwürfe aktualisieren',
+  batchHint: 'Terminaländerungen für die Vorschau auswählen. Nur Entwürfe mit dem gemeinsamen Stand können zusammen aktualisiert werden.',
   title: 'Projektdateien synchronisieren', refresh: 'Liste aktualisieren', compare: 'Dateien vergleichen', file: 'Datei zum Vergleich',
   project: 'Projekt', terminal: 'Terminal', missing: 'Fehlt', push: 'An Terminal senden', pull: 'Editorentwurf aktualisieren',
   create: 'Als verborgene Projektquelle hinzufügen', same: 'Dateien sind identisch.', conflict: 'Beide Kopien wurden geändert. Unterschiede vor dem Ersetzen prüfen.',
@@ -34,7 +49,7 @@ const de: typeof en = {
   merged: 'Entwurf zusammengeführt. Zum Aktualisieren des Terminals erneut vergleichen und senden.', empty: 'Leer',
   confirm: 'Die andere Version mit dieser Kopie überschreiben?', stale: 'Datei geändert oder nicht verfügbar. Erneut vergleichen.',
   saved: 'Übertragung abgeschlossen.', partial: 'Nur ein Teil des Ordners wird angezeigt.',
-  hint: 'Vor dem Vergleich oder der Übertragung Programme anhalten, die in die Datei schreiben. Eine UTF-8-Datei pro Vergleich. Entwürfe separat speichern. Dateien werden nie automatisch gelöscht.',
+  hint: 'Vor dem Vergleich oder der Übertragung Programme anhalten, die in die Datei schreiben. Entwürfe separat speichern. Dateien werden nie automatisch gelöscht.',
   collision: 'Der Dateiname ist im Projekt bereits vergeben.', clean: 'Vor dem Hinzufügen einer Datei die Projektentwürfe speichern.',
 };
 export const syncCopy = (lang: string) => lang === 'hu' ? hu : lang === 'de' ? de : en;

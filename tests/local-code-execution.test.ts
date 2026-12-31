@@ -1550,3 +1550,130 @@ test('interactive watches reject executable expressions and debugger keys respec
     assert.equal(debugShortcut('F11', shift, false), shift ? 'stepOut' : 'stepIn');
   }
 });
+
+test('terminal change review separates one-sided entries and conflicts without reading new files', async () => {
+  const { terminalFiles, fingerprint } = await import('../src/components/code/runtime/terminalFiles.ts');
+  const { scanChanges } = await import('../src/components/code/runtime/terminalChanges.ts');
+  const files = ['in', 'out', 'same', 'conflict', 'missing', 'private'].map(id => ({
+    id, name: id + '.py', source: 'original\n',
+  }));
+  const reads: string[] = [];
+  const remote = new Map([['in.py', 'incoming'], ['out.py', 'original\r\n'], ['same.py', 'original\r\n'],
+    ['conflict.py', 'guest'], ['private.py', '% OMI-ARCHIVE/1'], ['new.py', 'new']]);
+  let truncated = false;
+  const sync = terminalFiles(async job => {
+    const { op, name } = job as { op: string; name: string };
+    if (op === 'list') return { status: 'ok', names: [...remote.keys()], truncated };
+    assert.equal(op, 'read');
+    reads.push(name);
+    const text = remote.get(name)!;
+    return { status: 'ok', digest: fingerprint(text), data: Buffer.from(text).toString('base64') };
+  }, files);
+  files[1]!.source = files[3]!.source = 'draft';
+  const review = await scanChanges(sync, files, () => {});
+  assert.equal(review.same, 1);
+  assert.deepEqual(review.changes.map(c => [c.name, c.kind]), [
+    ['in.py', 'incoming'], ['out.py', 'outgoing'], ['conflict.py', 'diverged'], ['private.py', 'unavailable'],
+    ['new.py', 'terminalOnly'], ['missing.py', 'projectOnly'],
+  ]);
+  assert.deepEqual(reads, ['in.py', 'out.py', 'same.py', 'conflict.py', 'private.py']);
+  assert.equal(sync.baseline.get('in.py'), fingerprint('original\n'));
+  truncated = true;
+  assert.equal((await scanChanges(sync, files, () => {})).changes.at(-1)?.kind, 'unavailable');
+  reads.length = 0;
+  await assert.rejects(scanChanges(sync, files, () => { throw Error('Cancelled'); }), /Cancelled/);
+  assert.equal(reads.length, 0);
+});
+
+test('batch draft pulls reject stale versions, ambiguous paths and closed projects before any write', async () => {
+  const { terminalFiles, fingerprint } = await import('../src/components/code/runtime/terminalFiles.ts');
+  const { scanChanges, pullIncoming } = await import('../src/components/code/runtime/terminalChanges.ts');
+  const files = ['a.py', 'b.py'].map(name => ({ id: name, name, source: 'old' }));
+  const copies = new Map([['a.py', 'a\r\n'], ['b.py', '']]);
+  const sync = terminalFiles(async job => {
+    const { op, name } = job as { op: string; name: string };
+    if (op === 'list') return { status: 'ok', names: [...copies.keys()], truncated: false };
+    const source = copies.get(name)!;
+    return { status: 'ok', digest: fingerprint(source), data: Buffer.from(source).toString('base64') };
+  }, files);
+  const review = await scanChanges(sync, files, () => {});
+  const rows = review.changes.filter(change => change.kind === 'incoming');
+  assert.equal(rows.length, 2);
+  const writes: unknown[] = [];
+  const target = () => ({ files, pullMany(edits: unknown[]) { writes.push(edits); return true; } });
+  copies.set('b.py', 'changed');
+  await assert.rejects(pullIncoming(sync, rows, target), /Stale terminal/);
+  copies.set('b.py', '');
+  for (const other of [[files[0]!, { ...files[1]!, source: 'edited' }], [...files, files[1]!], [files[0]!]]) {
+    await assert.rejects(pullIncoming(sync, rows, () => ({ ...target(), files: other })));
+  }
+  await assert.rejects(pullIncoming(sync, [...rows, rows[1]!], target));
+  await assert.rejects(pullIncoming(sync, rows, () => { throw Error('Closed'); }));
+  await assert.rejects(pullIncoming(sync, rows, () => ({ files, pullMany: () => false })));
+  assert.equal(sync.baseline.get('a.py'), fingerprint('old'));
+  assert.deepEqual(writes, []);
+  await pullIncoming(sync, rows, target);
+  assert.deepEqual(writes, [[{ id: 'a.py', before: 'old', after: 'a\n' }, { id: 'b.py', before: 'old', after: '' }]]);
+  assert.equal(sync.baseline.get('a.py'), fingerprint('a\n'));
+  assert.equal(sync.baseline.get('b.py'), fingerprint(''));
+});
+
+test('interactive rule plans bind file IDs, deduplicate locations and keep expressions local', async () => {
+  const { planBreakpoints, evaluateRules } = await import('../src/components/code/runtime/debugRules.ts');
+  const { newSession } = await import('../src/components/code/checks/breakpoints.ts');
+  const files = [{ id: 'a', name: 'lib.py' }, { id: 'b', name: 'main.py' }];
+  const limits = new Map(files.map(f => [f.name, 5]));
+  const row = { id: 'a', line: 2, condition: 'x >= 42' };
+  const markers = { ...newSession(), rows: [row, { ...row, condition: '', log: 'n={x + 1}' },
+    { ...row, id: 'other', condition: 'invalid()' }] };
+  const plan = planBreakpoints(files, limits, markers)!;
+  assert.deepEqual(plan.points, [{ file: 'lib.py', line: 2 }]);
+  for (const patch of [{ line: 9 }, { condition: 'doSomething()' }, { log: '{run()}' }, { log: '{a.b}' }])
+    assert.equal(planBreakpoints(files, limits, { ...markers, rows: [{ ...row, ...patch }] }), undefined);
+  const state = {
+    status: 'stopped' as const, reason: 'breakpoint', stop: 1, output: '', truncated: false,
+    selected: 0, frames: [{ file: 'lib.py', line: 3, name: 'f' }], scopes: [{ ref: 1, name: 'Locals' }],
+    reference: 1, variables: [{ name: 'x', type: 'int', value: '40', ref: 0 }],
+    breakpoints: [{ file: 'lib.py', line: 2, actual: 3, verified: true }],
+  };
+  const hit = evaluateRules(plan, state);
+  assert.equal(hit.resume, true);
+  assert.deepEqual(hit.logs, ['lib.py:3 · n=41']);
+  const actual = (value: string, type = 'int') => ({ ...state, variables: [{ ...state.variables[0]!, value, type }] });
+  assert.equal(evaluateRules(plan, actual('42')).resume, false);
+  for (const changed of [{ reason: 'pause' }, { reason: 'step' }, { selected: 1 }, { breakpoints: [] },
+    { frames: [{ file: 'main.py', line: 3, name: 'f' }] }, { reference: 8 }, { variables: [] }])
+    assert.equal(evaluateRules(plan, { ...state, ...changed }).resume, false);
+  assert.equal(evaluateRules(plan, actual('large', 'str')).unknown, true);
+  const ordinary = planBreakpoints(files, limits, { ...markers, lines: new Map([['a', '2']]) })!;
+  assert.equal(evaluateRules(ordinary, state).resume, false);
+  for (const [condition, type, value] of [['x == False', 'bool', 'True'], ['x == "hello"', 'str', "'world'"]]) {
+    const typed = planBreakpoints(files, limits, { ...markers, rows: [{ ...row, condition }] })!;
+    assert.equal(evaluateRules(typed, actual(value, type)).resume, true);
+  }
+});
+
+test('logpoints preserve explicit steps, cap automatic resumes and compare only visible stops', async () => {
+  const { ruleSession } = await import('../src/components/code/runtime/debugRules.ts');
+  const { inspectionHistory, watchedValue } = await import('../src/components/code/runtime/debugInspection.ts');
+  const decide = ruleSession(), inspect = inspectionHistory();
+  const loc = { file: 'main.cpp', line: 3 };
+  const plan = { points: [loc], rules: [{ ...loc, log: 'log {x}' }] };
+  const frame = (stop: number) => ({
+    status: 'stopped' as const, reason: 'breakpoint', stop, output: '', truncated: false,
+    selected: 0, frames: [{ ...loc, name: 'main' }], scopes: [{ ref: 1, name: 'Locals' }],
+    reference: 1, variables: [{ name: 'x', type: 'number', value: String(stop), ref: 0 }],
+    breakpoints: [{ ...loc, actual: 3, verified: true }],
+  });
+  assert.equal(decide(plan, frame(1), false).resume, false);
+  inspect(frame(1));
+  assert.equal(decide(plan, frame(1), true).logs.length, 1);
+  for (let stop = 2; stop <= 101; stop++) assert.equal(decide(plan, frame(stop), true).resume, true);
+  const boundary = decide(plan, frame(102), true);
+  assert.equal(boundary.resume, false);
+  assert.equal(boundary.notice, 'resumeLimit');
+  assert.equal(boundary.logs.length, 100);
+  assert.equal(boundary.hidden, 100);
+  assert.equal(watchedValue('x', inspect(frame(102), boundary.hidden)).previous, '1');
+  assert.equal(decide(plan, frame(103), true).resume, true);
+});
