@@ -128,7 +128,7 @@ export function TracePanel({ files, reports, lang, busy, jump, debug, view }: {
         const value = event.target.value;
         setMarkers(prev => ({ ...prev, watch: value }));
       }} /></label>
-      <small>{copy.watchHint} {calc.logHint}</small>
+      <small>{copy.watchHint} {copy.everyHint} {calc.logHint}</small>
       {!config && <p role="alert">{copy.badStop}</p>}
     </fieldset>}
     {supported && !running && <button type="button" disabled={!config || busy || !source.trim()} onClick={start}>{copy.live}</button>}

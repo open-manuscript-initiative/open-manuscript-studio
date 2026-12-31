@@ -1,6 +1,6 @@
 import type { SourceChange } from '../../model/projectSearch';
 import { TerminalChanges } from './TerminalChanges';
-import { findDraft, pullIncoming, scanChanges, type Draft as File } from './runtime/terminalChanges';
+import { findDraft, pullIncoming, pushOutgoing, scanChanges, type Draft as File, type SendResult } from './runtime/terminalChanges';
 import { TerminalMerge } from './TerminalMerge';
 import { projectFileName, languageForFile } from '../../model/codeFiles';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -20,6 +20,7 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
   const t = syncCopy(props.lang);
   const [list, setList] = useState<{ names: string[]; truncated: boolean }>();
   const [review, setReview] = useState<Awaited<ReturnType<typeof scanChanges>>>();
+  const [delivery, setDelivery] = useState<SendResult[]>();
   const [progress, setProgress] = useState('');
   const cancel = useRef(false);
   const [name, choose] = useState(files[0]!.name);
@@ -69,6 +70,7 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
   async function perform(action: () => Promise<void>) {
     if (busy || disabled) return;
     wait(true);
+    setDelivery(undefined);
     report('');
     try { await action(); }
     catch { show(undefined); setReview(undefined); report(t.stale); }
@@ -122,12 +124,31 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
     </div>
     {list?.truncated && <p>{t.partial}</p>}
     {message && <p role="status">{message}</p>}
+    {delivery && <section aria-label={t.delivery}>
+      <strong role="status">{delivery.every(row => row.status === 'sent') ? t.saved : t.interrupted}</strong>
+      <ul>{delivery.map(row => <li key={row.name}><bdi>{row.name}</bdi> · {t[row.status]}</li>)}</ul>
+    </section>}
     {review && <TerminalChanges review={review} lang={props.lang} disabled={disabled || busy}
       compare={path => void perform(() => compare(path))} apply={rows => void perform(async () => {
         await pullIncoming(sync, rows, target);
         show(undefined);
         setReview(undefined);
         report(t.saved);
+      })} send={rows => void perform(async () => {
+        show(undefined);
+        setReview(undefined);
+        cancel.current = false;
+        setProgress(t.checking);
+        try {
+          const results = await pushOutgoing(sync, rows, () => {
+            if (cancel.current) throw Error('Cancelled');
+            return target();
+          }, index => setProgress(t.sending + ' ' + (index + 1) + ' / ' + rows.length));
+          setDelivery(results);
+        } catch (error) {
+          if (!cancel.current) throw error;
+          report(t.cancelled);
+        } finally { setProgress(''); }
       })} />}
     {equal && <p>{t.same}</p>}
     {preview && !equal && <>

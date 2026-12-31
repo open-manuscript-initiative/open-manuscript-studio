@@ -1677,3 +1677,147 @@ test('logpoints preserve explicit steps, cap automatic resumes and compare only 
   assert.equal(watchedValue('x', inspect(frame(102), boundary.hidden)).previous, '1');
   assert.equal(decide(plan, frame(103), true).resume, true);
 });
+
+test('outgoing batch checks every draft and raw guest digest before writing and reports interrupted transfers', async () => {
+  const { terminalFiles, fingerprint } = await import('../src/components/code/runtime/terminalFiles.ts');
+  const { scanChanges, pushOutgoing } = await import('../src/components/code/runtime/terminalChanges.ts');
+  async function prepare() {
+    const files = ['a.py', 'b.py', 'c.py'].map(name => ({ name, id: name, source: 'old\n' }));
+    const copies = new Map(files.map(f => [f.name, 'old\r\n']));
+    const writes: string[] = [];
+    let loseAck = '';
+    const sync = terminalFiles(async job => {
+      const { op, name, source, expected } = job as Record<string, string>;
+      if (op === 'list') return { status: 'ok', names: [...copies.keys()], truncated: false };
+      const raw = copies.get(name)!;
+      if (op === 'read') return { status: 'ok', data: Buffer.from(raw).toString('base64'), digest: fingerprint(raw) };
+      assert.equal(op, 'write');
+      writes.push(name);
+      if (expected !== fingerprint(raw)) return { status: 'conflict' };
+      copies.set(name, source);
+      if (name === loseAck) throw Error('Disconnected');
+      return { status: 'ok', digest: fingerprint(source) };
+    }, files);
+    const drafts = files.map(f => ({ ...f, source: 'new ' + f.name }));
+    const target = () => ({ files: drafts, pullMany: () => assert.fail('Unexpected editor write') });
+    const review = await scanChanges(sync, drafts, () => {});
+    const rows = review.changes.filter(c => c.kind === 'outgoing');
+    assert.equal(rows.length, 3);
+    return { writes, copies, drafts, sync, rows, target, lose: (name: string) => { loseAck = name; },
+      send: (progress = (_i: number) => {}) => pushOutgoing(sync, rows, target, progress) };
+  }
+  const clean = await prepare();
+  assert.deepEqual((await clean.send()).map(r => r.status), ['sent', 'sent', 'sent']);
+  assert.deepEqual(clean.writes, ['a.py', 'b.py', 'c.py']);
+  assert.equal(clean.sync.baseline.get('b.py'), fingerprint('new b.py'));
+  const stale = await prepare();
+  stale.copies.set('c.py', 'old\n');
+  await assert.rejects(stale.send(), /Stale terminal/);
+  stale.copies.set('c.py', 'old\r\n');
+  stale.drafts[2] = { ...stale.drafts[2]!, source: 'edited during review' };
+  await assert.rejects(stale.send(), /Stale draft/);
+  await assert.rejects(pushOutgoing(stale.sync, [...stale.rows, stale.rows[0]!], stale.target, () => {}));
+  assert.deepEqual(stale.writes, []);
+
+  const changed = await prepare();
+  const result = await changed.send(i => { if (i === 1) changed.copies.set('b.py', 'interleaved'); });
+  assert.deepEqual(result.map(r => r.status), ['sent', 'unconfirmed', 'unsent']);
+  assert.equal(changed.copies.get('b.py'), 'interleaved');
+  assert.equal(changed.copies.get('c.py'), 'old\r\n');
+  const lost = await prepare();
+  lost.lose('b.py');
+  assert.deepEqual((await lost.send()).map(r => r.status), ['sent', 'unconfirmed', 'unsent']);
+  assert.deepEqual(lost.writes, ['a.py', 'b.py']);
+  assert.equal(lost.sync.baseline.get('b.py'), fingerprint('old\n'));
+  const cancelled = await prepare();
+  assert.deepEqual((await cancelled.send(i => { if (i === 1) throw Error('Cancelled'); })).map(r => r.status),
+    ['sent', 'unsent', 'unsent']);
+  assert.deepEqual(cancelled.writes, ['a.py']);
+});
+
+test('breakpoint intervals count visits once per file and line before applying conditions and logpoints', async () => {
+  const { hitCounter } = await import('../src/components/code/runtime/debugFrames.ts');
+  const { ruleSession, planBreakpoints } = await import('../src/components/code/runtime/debugRules.ts');
+  const files = [{ id: 'a', name: 'a.py' }, { id: 'b', name: 'b.py' }];
+  const limits = new Map(files.map(f => [f.name, 4]));
+  const row = { id: 'a', line: 2, condition: 'x == 3', every: 3 };
+  const make = (every: number) => planBreakpoints(files, limits, { lines: new Map(), watch: '', rows: [
+    { ...row, every }, { ...row, every: 2, log: 'n={x}', condition: '' },
+  ] });
+  for (const n of [0, -1, 1.5, 1000001, NaN]) assert.equal(make(n), undefined);
+  const plan = make(3)!;
+  assert.deepEqual(plan.points, [{ file: 'a.py', line: 2 }]);
+  const visits = hitCounter();
+  assert.equal(visits(plan.rules).length, 0);
+  assert.equal(visits(plan.rules.map(rule => ({ ...rule, file: 'b.py' }))).length, 0);
+  assert.deepEqual(visits(plan.rules), [plan.rules[1]]);
+  assert.deepEqual(visits(plan.rules), [plan.rules[0]]);
+
+  const filter = ruleSession();
+  const state = (stop: number) => ({
+    status: 'stopped' as const, reason: 'breakpoint', stop, output: '', truncated: false,
+    selected: 0, frames: [{ file: 'a.py', line: 3, name: 'f' }], scopes: [{ ref: 1, name: 'Locals' }],
+    reference: 1, variables: [{ name: 'x', type: 'int', value: String(stop), ref: 0 }],
+    breakpoints: [{ file: 'a.py', line: 2, actual: 3, verified: true }],
+  });
+  assert.equal(filter(plan, state(1), true).resume, true);
+  assert.equal(filter(plan, state(2), true).resume, true);
+  assert.deepEqual(filter(plan, state(2), true).logs, ['a.py:3 · n=2']);
+  assert.equal(filter(plan, state(3), true).resume, false);
+  assert.equal(filter(plan, state(6), true).resume, true);
+  const ordinary = { ...plan, rules: [...plan.rules, { file: 'a.py', line: 2 }] };
+  assert.equal(filter(ordinary, state(7), true).resume, false);
+});
+
+test('cursor requests fail closed on relocation or capacity, retain earlier breakpoints and restore on user pause', async () => {
+  const { cursorSession } = await import('../src/components/code/runtime/debugCursor.ts');
+  const original = { file: 'main.py', line: 2 }, target = { file: 'lib.py', line: 8 };
+  const verified = (p: typeof target) => ({ ...p, actual: p.line, verified: true });
+  const initial = {
+    status: 'stopped' as const, stop: 3, reason: 'breakpoint', output: 'old', truncated: false, selected: 0,
+    reference: 0, scopes: [], variables: [], frames: [{ ...original, name: 'main' }], breakpoints: [verified(original)],
+  };
+  for (const mode of ['relocated', 'unverified', 'lost', 'pause', 'hit', 'other', 'closed']) {
+    const actions: string[] = [];
+    const cursor = cursorSession(async (command, stop) => {
+      if (command.op === 'breakpoints') {
+        actions.push('set ' + command.points.length);
+        const breakpoints = command.points.map(verified);
+        if (breakpoints.length === 2) {
+          if (mode === 'relocated') breakpoints[1]!.actual++;
+          if (mode === 'unverified') breakpoints[1]!.verified = false;
+          if (mode === 'lost') breakpoints[0]!.verified = false;
+        }
+        return { ...initial, output: 'ack', stop, breakpoints };
+      }
+      assert.equal(command.op, 'continue');
+      actions.push('run');
+      return { ...initial, status: 'running', output: 'out' };
+    });
+    const launch = await cursor.begin(initial, [original], target);
+    if (['relocated', 'unverified', 'lost'].includes(mode)) {
+      assert.equal(launch.rejected, true);
+      assert.equal(cursor.target, undefined);
+      assert.deepEqual(actions, ['set 2', 'set 1']);
+      continue;
+    }
+    assert.equal(launch.rejected, false);
+    assert.equal(launch.state.output, 'ackout');
+    assert.equal(cursor.target, target);
+    const stopped = { ...initial, output: 'next', stop: 4, reason: mode === 'pause' ? 'pause' : 'breakpoint',
+      frames: [{ ...(mode === 'hit' ? target : original), name: 'f' }] };
+    assert.equal(cursor.reached(stopped), mode === 'hit');
+    const restored = await cursor.finish(mode === 'closed' ? { ...stopped, status: 'closed' } : stopped);
+    assert.equal(cursor.target, undefined);
+    assert.deepEqual(actions, mode === 'closed' ? ['set 2', 'run'] : ['set 2', 'run', 'set 1']);
+    assert.equal(restored.stop, 4);
+    assert.deepEqual(restored.breakpoints, initial.breakpoints);
+  }
+  const maxed = cursorSession(async () => assert.fail('No room for another stop'));
+  const full = Array.from({ length: 128 }, (_, i) => ({ file: 'main.py', line: i + 1 }));
+  assert.equal((await maxed.begin(initial, full, target)).rejected, true);
+  const reused = cursorSession(async command => { assert.equal(command.op, 'continue'); return initial; });
+  assert.equal((await reused.begin(initial, [original], original)).rejected, false);
+  assert.equal(reused.reached(initial), true);
+  await reused.finish(initial);
+});

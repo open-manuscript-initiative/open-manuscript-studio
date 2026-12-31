@@ -1,6 +1,8 @@
 import { languageNames } from './codeLanguages';
 import type { CodeLanguage } from '../model/codeFiles';
 const en = {
+  cursorRunning: 'Running to cursor', cursorReached: 'Reached cursor.', cursorInterrupted: 'Stopped before reaching the cursor.',
+  cursorRejected: 'Could not set an exact breakpoint. Choose an executable line in an unchanged launch file and check the 128-point limit.',
   pending: 'Breakpoint changes have not been applied yet.',
   rules: 'Conditional breakpoints and logpoints',
   rulesHint: 'Compare a local value, e.g. x >= 2. A message such as x = {x} logs without pausing. F9 stops always take priority. Apply changes during a run.',
@@ -20,6 +22,8 @@ const en = {
   starting: 'Starting…', running: 'Running', stopped: 'Paused', closed: 'Finished', failed: 'Session unavailable or expired. Check the local bridge and image.',
 };
 const hu: typeof en = {
+  cursorRunning: 'Futtatás a kurzorig', cursorReached: 'A program elérte a kurzor sorát.', cursorInterrupted: 'A program a kurzor sorának elérése előtt megállt.',
+  cursorRejected: 'A kijelölt sorra nem állítható pontos töréspont. Válassz végrehajtható sort egy változatlan indítási fájlban, és ellenőrizd a 128 pontos korlátot.',
   pending: 'A töréspontok módosításai még nem érvényesek.',
   rules: 'Feltételes töréspontok és naplózási pontok',
   rulesHint: 'Hasonlíts össze egy helyi értéket, például x >= 2. Az x = {x} üzenet megállás nélkül naplóz. Az F9-cel megadott töréspont elsőbbséget élvez. Futás közben alkalmazd a módosításokat.',
@@ -39,6 +43,8 @@ const hu: typeof en = {
   starting: 'Indítás…', running: 'Fut', stopped: 'Szünetel', closed: 'Befejeződött', failed: 'A munkamenet nem érhető el vagy lejárt. Ellenőrizd a helyi hidat és a konténerképet.',
 };
 const de: typeof en = {
+  cursorRunning: 'Ausführung bis zum Cursor', cursorReached: 'Cursor erreicht.', cursorInterrupted: 'Vor Erreichen des Cursors angehalten.',
+  cursorRejected: 'Kein exakter Haltepunkt möglich. Ausführbare Zeile in einer unveränderten Startdatei wählen und das Limit von 128 Haltepunkten prüfen.',
   pending: 'Änderungen an Haltepunkten sind noch nicht übernommen.',
   rules: 'Bedingte Haltepunkte und Protokollpunkte',
   rulesHint: 'Lokalen Wert vergleichen, z. B. x >= 2. Eine Meldung wie x = {x} protokolliert ohne Halt. F9-Haltepunkte haben Vorrang. Änderungen während des Laufs übernehmen.',
