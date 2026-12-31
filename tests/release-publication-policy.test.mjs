@@ -311,8 +311,11 @@ test('native container builds and Plesk deployment are independent after the sam
   assert.equal(build.match(/needs: \[[^\n]+\]/)?.[0], deploy.match(/needs: \[[^\n]+\]/)?.[0]);
   assert.match(build, /ubuntu-24\.04-arm/);
   assert.match(build, /arch: \[amd64, arm64\]/);
-  assert.match(build, /--cache-from/);
-  assert.match(build, /--cache-to/);
+  assert.ok(build.includes('--cache-from "type=registry,ref=$image:buildcache-$ARCH"'));
+  assert.ok(build.includes('--cache-to "type=registry,ref=$image:buildcache-$ARCH,mode=max,ignore-error=true"'));
+  assert.equal(build.match(/ignore-error/g)?.length, 1);
+  assert.match(build, /^ +--push \.$/m);
+  assert.doesNotMatch(build, /continue-on-error: *true|\|\| *true/);
   assert.match(publish, /needs: \[container-build\]/);
   assert.match(publish, /imagetools inspect --raw/);
   assert.match(deploy, /Deploy over SSH/);

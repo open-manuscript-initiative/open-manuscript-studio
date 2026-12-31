@@ -27,7 +27,7 @@ web="ERROR: failed to build: failed to solve: $ecr/nginx:stable-alpine: failed t
 api="ERROR: failed to solve: failed to resolve source metadata for $ecr/node:24-bookworm-slim: toomanyrequests: Data limit exceeded"
 native=(buildx --platform linux/arm64 --file deployment/Dockerfile.web --tag web:sha-abc-arm64
         --label 'example=one two' --cache-from type=registry,ref=web:cache
-        --cache-to type=registry,ref=web:cache,mode=max --push .)
+        --cache-to type=registry,ref=web:cache,mode=max,ignore-error=true --push .)
 portable=(build --file deployment/Dockerfile.api --tag api:ci .)
 
 check_build() {
@@ -59,6 +59,10 @@ check_build 0 2 "ERROR: failed to solve: $pull" 17 0 "$ecr" "${native[@]}"
 check_build 31 2 "$web" 17 31 "$ecr" "${native[@]}"
 check_build 0 1 '' 0 99 "$ecr" "${native[@]}"
 check_build 17 1 "$web" 17 0 "$hub" "${native[@]}"
+
+# Only BuildKit knows whether a registry error belongs to the optional cache.
+# A nonzero result from the image exporter must still fail the job.
+check_build 23 1 "ERROR: failed to build: failed to solve: failed to push ghcr.io/example/web: error writing manifest blob: blob unknown to registry" 23 0 "$ecr" "${native[@]}"
 
 for failure in \
   "ERROR: failed to solve: $ecr/nginx:stable-alpine: 403 Forbidden" \
