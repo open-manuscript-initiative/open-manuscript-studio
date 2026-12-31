@@ -279,6 +279,8 @@ export function AuthorSignaturePanel() {
                     <TimestampCheck key={signature.signatureId + signature.evidence.challenge + signature.timestamp?.response + review.generation} signature={signature} />}
                   {signature.version === '0.3.0' && verdict && ['trusted', 'unknown', 'revoked'].includes(verdict) &&
                     <SignaturePreservation signature={signature} options={options} onUpdate={applyEvidence}
+                      canCancel={verdict === 'revoked' && status?.identity.issuer === signature.payload.signer.issuer &&
+                        status?.identity.subject === signature.payload.signer.subject}
                       owner={verdict === 'trusted' && status?.identity.issuer === signature.payload.signer.issuer &&
                         status?.identity.subject === signature.payload.signer.subject} />}
                 </div>

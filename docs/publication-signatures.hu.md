@@ -51,7 +51,7 @@ services:
       - ./tsa-ca.pem:/etc/omi/tsa-ca.pem:ro
 ```
 
-A HTTPS-cím megadása kötelezővé teszi az időbélyeget. Az `OMI_TSA_REQUIRED=true` hiányzó cím esetén is megakadályozza az időbélyeg nélküli aláírást. A szerver a kanonikus `{payload, evidence, issuerAttestation}` SHA-256 lenyomatára kér időbélyeget. Az OpenSSL ellenőrzi a tanúsítványláncot, az időbélyegzési rendeltetést, az aláírást, a lenyomatot és kiadáskor a kérés egyszeri azonosítóját. Hiba esetén nem ment aláírást. A korábbi időbélyegek ellenőrzéséhez a kapcsolódó hitelesítőket meg kell őrizni. A szolgáltatás nem végez automatikus archív megújítást vagy online tanúsítvány-visszavonási ellenőrzést.
+A HTTPS-cím megadása kötelezővé teszi az időbélyeget. Az `OMI_TSA_REQUIRED=true` hiányzó cím esetén is megakadályozza az időbélyeg nélküli aláírást. A szerver a kanonikus `{payload, evidence, issuerAttestation}` SHA-256 lenyomatára kér időbélyeget. Az OpenSSL ellenőrzi a tanúsítványláncot, az időbélyegzési rendeltetést, az aláírást, a lenyomatot és kiadáskor a kérés egyszeri azonosítóját. Hiba esetén nem ment aláírást. A korábbi időbélyegek ellenőrzéséhez a kapcsolódó hitelesítőket meg kell őrizni. Az időbélyeg ellenőrzése nem tartalmaz online tanúsítvány-visszavonási vizsgálatot.
 
 ## Archív időbélyegek megújítása
 
@@ -61,7 +61,7 @@ A `20261231225000_signature_preservation` migráció az alkalmazás adatbázisá
 2. Ha van frissebb szerverpéldány, válassza az **Újabb bizonyítékok lekérése** műveletet. A kliens csak a meglevő lánc folytatását fogadja el. Párhuzamos frissítésnél az elavult írás leáll.
 3. Beállított időbélyegzővel kérjen új archív időbélyeget, majd mentse a kéziratot. Az eredeti időbélyeg hiányában az első archív időbélyeg az attól kezdődő megőrzést igazolja. A korábbi aláírási időt nem igazolja visszamenőleg.
 4. Az **Archív lánc ellenőrzése** a helyi Stúdió szerverének küldi a lenyomatokat és a lánc időbélyegeit. Nincs szükség a kiállító adatbázisára. Az ellenőrzést a legújabb időbélyeggel kezdi, a korábbi tanúsítványláncokat a már ellenőrzött következő időbélyeg időpontjára vizsgálja. A hitelesítői tanúsítványtárat továbbra is az üzemeltető biztosítja.
-5. A következő megújítást még a legutóbbi időbélyeg tanúsítványának lejárata előtt végezze el. Őrizze meg a korábbi, ellenőrzött fájlokat és a hitelesítőket. Az ütemezés kézi. A Stúdió legfeljebb 24 megújítást és 512 KiB méretű láncot kezel aláírásonként.
+5. A következő megújítást még a legutóbbi időbélyeg tanúsítványának lejárata előtt végezze el. Őrizze meg a korábbi, ellenőrzött fájlokat és a hitelesítőket. Alapértelmezés szerint a megújítást a szerző indítja. Az alábbi beállítással aláírásonként automatikus megújítás kérhető. A Stúdió legfeljebb 24 megújítást és 512 KiB méretű láncot kezel aláírásonként.
 
 Az `OMI-ARCHIVE-1` a Stúdió saját hordozható formátuma. A SHA-256 lenyomat bemenete az alábbi hét UTF-8 mező egy-egy LF karakterrel elválasztva, záró LF nélkül.
 
@@ -74,6 +74,50 @@ Az `OMI-ARCHIVE-1` a Stúdió saját hordozható formátuma. A SHA-256 lenyomat 
 7. A csatolt CAdES bináris állomány SHA-256 lenyomata, csatolás előtt üres mező
 
 A lenyomatok kisbetűs hexadecimális szövegek. A lánc az aláírás `archive` mezőjében található. Az utolsó elemek eltávolítása csak egy frissebb példánnyal összevetve ismerhető fel. A formátum nem RFC 4998 szerinti ASN.1 EvidenceRecord. A szolgáltatás nem tárol teljes történeti OCSP-, CRL- vagy bizalmi listaállapotot.
+
+## Automatikus megújítás
+
+A `20261231233500_archive_renewal_schedule` migráció ütemezési mezőket ad a szerver bizonyítéktáblájához. Minden régi és új aláírás kézi módban indul. A megújításra adott engedély csak a kiállító szerveren érvényes, a fájllal nem vihető át.
+
+### Beállítás az üzemeltetőnek
+
+1. Ellenőrizze a szolgáltató díjazását, a HTTPS-címet és a hitelesítői tanúsítványtárat. Futtasson sikeres kézi próbát tesztkörnyezetben.
+2. Alkalmazza a migrációt. Az API összes példányán ugyanazt a konfigurációt használja. Az `OMI_TSA_URL` és az `OMI_TSA_CA_FILE` mellett az `OMI_ARCHIVE_AUTO_RENEW=true` beállítás és az API újraindítása engedélyezi a háttérfeldolgozást. Külön cron-feladat nem szükséges.
+3. Az első ellenőrzés az indulás után 15 másodperccel történik. Egy szerverpéldány legfeljebb tíz esedékes aláírást dolgoz fel körönként, egymás után. A következő kör az előző befejezésétől számítva öt perc múlva indul. A szerver leállása alatt esedékessé vált tételek újraindítás után sorra kerülnek.
+4. Az `OMI_ARCHIVE_AUTO_RENEW=false` beállítás és az összes API-példány újraindítása szünetelteti a feldolgozást. Ezzel az előzőleg adott szerzői engedélyek megmaradnak. Újbóli bekapcsoláskor a korábban engedélyezett, esedékes tételek feldolgozása folytatódik.
+
+### Használat a szerzőnek
+
+Az **Archiválás és külső aláírás** panelen válassza az **Automatikus megújítás bekapcsolása** gombot, majd erősítse meg a kérést. Az engedély csak a kiválasztott aláíráshoz tartozik. A szerver a böngésző bezárása után is működik. Új szerzői aláírás nem készül, a szerző jelmondata és magánkulcsa nem szükséges. Az időbélyegző minden kérésért díjat számíthat fel.
+
+A legutóbbi igazolt időbélyegtől számított 365. nap és az azt kiállító tanúsítvány lejárata előtti 30. nap közül a korábbi időpont az esedékesség. Időbélyeg nélküli aláírás vagy újonnan csatolt, még le nem fedett CAdES esetén a következő körben kérhető az első megújítás. A kézi megújítás is újraszámítja az ütemezést. A lejárati dátum az időbélyeg aláírójának tanúsítványára vonatkozik. A köztes és gyökértanúsítványokat az üzemeltetőnek külön kell figyelnie.
+
+Az **Újabb bizonyítékok lekérése** után ellenőrizze az archív láncot és mentse a kéziratot. Az automatikus frissítés a szerver bizonyítéktárát érinti. A már letöltött vagy másnak átadott fájlok változatlanok maradnak.
+
+Az **Automatikus megújítás leállítása** korábbi fájlpéldányból is használható. A már elküldött kérésnek lehet díja. A leállítás után beérkező válasz nem írhatja át a láncot.
+
+### Hibák és felügyelet
+
+A feldolgozó a mentett aláírásból számítja a lenyomatot. Újból ellenőrzi a fiók aktív állapotát, az ORCID-kapcsolatot, a szerzői és kibocsátói kulcs visszavonását. A munka foglalása 15 perc után lejár. Párhuzamos feldolgozáskor a régi foglalás eredménye nem írhatja felül az újabbat. Ha a szolgáltató már megkapta a kérést, de a szerver mentés előtt leállt, az ismétlés újabb díjjal járhat.
+
+| Állapot | Teendő |
+|---|---|
+| `retry` | Sikertelen időbélyegzés után a rendszer 1, 6, majd 24 óra várakozással próbálkozik újra. |
+| `short` | Az új időbélyeg tanúsítványa is 30 napon belül lejár. Ellenőrizze a szolgáltatót, majd kérjen kézi megújítást az új tanúsítvánnyal. |
+| `expiry` | Az időbélyegző tanúsítványának lejárata nem állapítható meg. Ellenőrizze a szolgáltató válaszát és az OpenSSL-telepítést. |
+| `authorization` | Ellenőrizze a fiókot, az ORCID-kapcsolatot és a kulcsok állapotát. A visszavont kulcsokkal készült aláírásokat a rendszer nem újítja meg. |
+| `capacity` | A lánc elérte a megújítási korlátot. Őrizze meg a teljes bizonyítékot. |
+| `failed` | A próbálkozások elfogytak vagy a bizonyíték ellenőrzése sikertelen volt. Vizsgálja meg a láncot és a szolgáltatást. |
+
+A `retry` kivételével ezek az állapotok szüneteltetik az újabb automatikus kéréseket. A hiba megszüntetése után a szerző kézzel megújíthatja a láncot vagy újra engedélyezheti az ütemezést. A szerver összesített darabszámokat naplóz. Az üzemeltető személyes adatok nélkül is áttekintheti az ütemezést az alkalmazás adatbázisában.
+
+```sql
+SELECT coalesce(renew_issue, 'scheduled') AS status, count(*) AS signatures,
+       min(renew_next_at) AS next_request, min(renew_expires_at) AS first_expiry
+FROM publication_signature_evidence
+WHERE auto_renew
+GROUP BY renew_issue;
+```
 
 ## Külső minősített aláírás
 
