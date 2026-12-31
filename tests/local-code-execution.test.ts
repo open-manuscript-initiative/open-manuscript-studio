@@ -1426,3 +1426,49 @@ test('Python debugger checks local capability, launch-only files, state identity
   }
   assert.equal(closes, opens);
 });
+
+test('interactive debugging covers every runtime and requires an exact local capability', async () => {
+  const { debugModes, debugFile } = await import('../scripts/code-tools/debug-modes.mjs');
+  const { runnable } = await import('../src/components/code/runtime/protocol.ts');
+  const { compiledLanguages } = await import('../src/components/code/runtime/toolchain.ts');
+  const { supportsDebugger } = await import('../src/components/code/runtime/pythonDebugger.ts');
+  const { languages } = await import('../src/model/codeFiles.ts');
+  assert.deepEqual(new Set(debugModes), new Set([...runnable, ...compiledLanguages]));
+  for (const language of debugModes) {
+    const name = 'main.' + languages[language][0];
+    const files = [{ language, name, source: 'x' }];
+    const pairing = { interactivePython: true, interactiveLanguages: debugModes };
+    assert.ok(supportsDebugger({ pairing, files }));
+    assert.ok(!supportsDebugger({ pairing: { ...pairing, remote: true }, files }));
+    assert.ok(!supportsDebugger({ pairing: {}, files }));
+    assert.ok(!debugFile(language, 'main.txt', true));
+  }
+  assert.ok(debugFile('tsx', 'lib/math.ts'));
+  assert.ok(!debugFile('tsx', 'lib/math.ts', true));
+});
+
+test('terminal transfer validates both versions, private recovery wrappers and byte limits', async () => {
+  const { terminalFiles, fingerprint } = await import('../src/components/code/runtime/terminalFiles.ts');
+  const name = 'lib/α.py', source = 'print("árvíz")';
+  const calls = [];
+  let reply = { status: 'ok', digest: fingerprint(source), data: Buffer.from(source).toString('base64') };
+  const sync = terminalFiles(async job => { calls.push(job); return reply; }, [{ name, source: 'old' }]);
+  assert.deepEqual(await sync.read(name), { source, digest: reply.digest });
+  assert.equal(sync.baseline.get(name), fingerprint('old'));
+  await sync.write(name, source, fingerprint('old'));
+  assert.deepEqual(calls, [{ op: 'read', name }, { op: 'write', name, expected: fingerprint('old'), source }]);
+  assert.equal(sync.baseline.get(name), reply.digest);
+  await assert.rejects(sync.read('../outside'));
+  await assert.rejects(sync.write(name, 'á'.repeat(131073), null));
+  await assert.rejects(sync.write(name, '% OMI-ARCHIVE/1', null));
+  assert.equal(calls.length, 2);
+  for (const text of ['% OMI-ARCHIVE/1', 'foo\0', '% OMI-PACKAGE']) {
+    reply = { status: 'ok', digest: fingerprint(text), data: Buffer.from(text).toString('base64') };
+    await assert.rejects(sync.read(name));
+  }
+  reply = { status: 'ok', digest: fingerprint('wrong'), data: 'eA==' };
+  await assert.rejects(sync.read(name));
+  reply = { status: 'conflict' };
+  await assert.rejects(sync.write(name, 'changed', null));
+  assert.equal(sync.baseline.get(name), fingerprint(source));
+});

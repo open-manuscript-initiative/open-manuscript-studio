@@ -1,3 +1,5 @@
+import { languageNames } from './codeLanguages';
+import type { CodeLanguage } from '../model/codeFiles';
 const en = {
   locals: 'Locals', globals: 'Globals', entry: 'Entry', breakpoint: 'Breakpoint', step: 'Step', unavailable: 'Connect an updated local bridge and image to start.',
   title: 'Interactive Python debugger', short: 'Debug', start: 'Start Python', stop: 'Stop', hide: 'Hide',
@@ -28,4 +30,16 @@ const de: typeof en = {
   stack: 'Aufrufliste', variables: 'Variablen', output: 'Ausgabe', truncated: 'Teilergebnis', outside: 'Keine ausgewählte Quelldatei im Stapel.',
   starting: 'Startet…', running: 'Läuft', stopped: 'Angehalten', closed: 'Beendet', failed: 'Sitzung nicht verfügbar oder abgelaufen. Lokale Brücke und Image prüfen.',
 };
-export const debuggerCopy = (lang: string) => lang === 'hu' ? hu : lang === 'de' ? de : en;
+export function debuggerCopy(lang: string, language: CodeLanguage = 'python') {
+  const copy = lang === 'hu' ? hu : lang === 'de' ? de : en;
+  if (language === 'python') return copy;
+  const name = languageNames[language];
+  const hint = language === 'sql'
+    ? lang === 'hu' ? 'SQLite-utasításonként léphetsz. Az előző eredmény utolsó sorát láthatod.'
+      : lang === 'de' ? 'SQLite-Anweisungen einzeln ausführen. Die letzte Ergebniszeile wird angezeigt.'
+      : 'Step through SQLite statements and inspect the last result row.'
+    : lang === 'hu' ? 'A megállás utasításhatáron történik. A verem és az egyszerű változók nézete részleges. A hibakereső használja a szabványos bemenetet.'
+      : lang === 'de' ? 'Stopps an Anweisungen. Stapel und einfache Variablen sind unvollständig. Der Debugger belegt die Standardeingabe.'
+      : 'Stops at statement boundaries. Stack and scalar variables are partial. The debugger uses standard input.';
+  return { ...copy, title: copy.title.replace('Python', name), start: copy.start.replace('Python', name), hint: copy.hint + ' ' + hint };
+}

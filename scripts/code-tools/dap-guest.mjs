@@ -1,3 +1,4 @@
+import { sourceSession } from './source-debug.mjs';
 // Fixed Docker entry point. The first line is the only project transfer.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -26,7 +27,7 @@ try {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, source, { flag: 'wx' });
       }
-      session = pythonSession(job.files, root);
+      session = job.language ? sourceSession(job, root) : pythonSession(job.files, root);
       result = await session.start(job.points);
     } else result = await session.command(job);
     process.stdout.write(JSON.stringify(result) + '\n');

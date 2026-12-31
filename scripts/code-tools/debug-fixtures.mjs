@@ -1,0 +1,21 @@
+// Each fixture changes a live value between two distinct stops.
+export const fixtures = {
+  javascript: ['main.js', 'let x = 40;\nx += 2;\nconsole.log(x);'],
+  typescript: ['main.ts', 'let x: number = 40;\nx += 2;\nconsole.log(x);'],
+  jsx: ['main.jsx', 'let x = 40;\nx += 2;\nconsole.log(<b>{x}</b>.props.children);'],
+  tsx: ['main.tsx', 'let x: number = 40;\nx += 2;\nconsole.log(<b>{x}</b>.props.children);'],
+  ruby: ['main.rb', 'x = 40\nx += 2\nputs x'],
+  r: ['main.R', 'x <- 40\nx <- x + 2\nprint(x)'],
+  julia: ['main.jl', 'x = 40\nx += 2\nprintln(x)'],
+  shell: ['main.sh', 'x=40\nx=$((x + 2))\necho "$x"'],
+  powershell: ['main.ps1', '$x = 40\n$x += 2\nWrite-Output $x'],
+  lua: ['main.lua', 'local x = 40\nx = x + 2\nprint(x)'],
+  php: ['main.php', '<?php\n$x = 40;\n$x += 2;\necho $x;', 3],
+  c: ['main.c', '#include <stdio.h>\nint main(void) {\n int x = 40;\n x += 2;\n printf("%d", x);\n}', 4],
+  cpp: ['main.cpp', '#include <iostream>\nint main() {\n int x = 40;\n x += 2;\n std::cout << x;\n}', 4],
+  go: ['main.go', 'package main\nimport "fmt"\nfunc main(){\n x := 40\n x += 2\n fmt.Println(x)\n}', 5],
+  rust: ['main.rs', 'fn main(){\n let mut x = 40;\n x += 2;\n println!("{}", x);\n}', 3],
+  csharp: ['Program.cs', 'int x = 40;\nx += 2;\nSystem.Console.WriteLine(x);'],
+  java: ['Main.java', 'class Main { public static void main(String[] args) {\n int x = 40;\n x += 2;\n System.out.println(x);\n}}', 3],
+  sql: ['main.sql', 'SELECT 40 AS x;\nSELECT 42 AS x;\nSELECT 42 AS result;'],
+};

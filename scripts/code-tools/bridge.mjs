@@ -1,3 +1,4 @@
+import { debugModes } from './debug-modes.mjs';
 import { debuggers } from './dap-broker.mjs';
 import { terminals } from './terminal.mjs';
 import { privateLatexSource } from './privateArchive.mjs';
@@ -106,6 +107,8 @@ export function localRunner(resolve = resolveImage, launch = spawn) {
     if (job.action === 'pty') return { ...await shell.request(job, imageId, signal), imageId };
     const result = await container(body, signal, launch, imageId);
     if (job.action === 'probe' && result.terminalAdapter === 1) result.interactiveTerminal = true;
+    if (job.action === 'probe' && result.fileAdapter === 1) result.terminalFiles = true;
+    if (job.action === 'probe' && result.sourceDebugAdapter === 1) result.interactiveLanguages = debugModes.filter(id => id !== 'python');
     if (job.action === 'probe' && result.pythonAdapter === 1) result.interactivePython = true;
     return result;
   };
@@ -163,6 +166,10 @@ export function broker(origin, key, execute = localRunner(), transport = 'local'
       if (job.action === 'probe' && transport === 'ssh-tunnel') {
         const remote = { ...result, transport };
         delete remote.interactiveTerminal;
+        delete remote.terminalFiles;
+        delete remote.fileAdapter;
+        delete remote.sourceDebugAdapter;
+        delete remote.interactiveLanguages;
         delete remote.interactivePython;
         delete remote.pythonAdapter;
         res.end(JSON.stringify(remote));

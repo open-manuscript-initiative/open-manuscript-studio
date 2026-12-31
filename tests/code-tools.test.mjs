@@ -466,6 +466,13 @@ test('interactive terminal runs a real controlling PTY with fixed test inputs', 
   const run = localRunner(async () => imageId, (program, args, options) => {
     assert.equal(program, 'docker');
     if (args.includes('rm')) return new EventEmitter();
+    if (args.includes('exec')) {
+      assert.deepEqual(args.slice(-4), ['python3', '-I', '-B', '/opt/omi/terminal-files.py']);
+      assert.match(args.at(-5), /^omi-pty-[a-f0-9]{32}$/);
+      assert.ok(args.includes('--workdir=/work'));
+      return spawn('python3', ['-I', '-B', fileURLToPath(new URL('../scripts/code-tools/terminal-files.py', import.meta.url))],
+        { ...options, cwd });
+    }
     assert.deepEqual(args.slice(-6), ['--entrypoint', 'python3', imageId, '-I', '-u', '/opt/omi/terminal.py']);
     for (const flag of ['--network=none', '--user=10001:10001', '--read-only', '--cap-drop=ALL', '--pull=never'])
       assert.ok(args.includes(flag));

@@ -10,7 +10,7 @@ const ignored = /(?:comment|string|heredoc|^text$)/;
 const allowed = /^[\p{ID_Continue}$@.?!-]+$/u;
 
 export async function createParser(language) {
-  if (!Object.hasOwn(extensions, language)) throw Error('Unsupported grammar');
+  if (!Object.hasOwn(extensions, language) && !['c', 'cpp', 'rust', 'go', 'javascript', 'typescript', 'tsx', 'bash'].includes(language)) throw Error('Unsupported grammar');
   await Parser.init();
   const parser = new Parser();
   const wasm = import.meta.resolve('@lumis-sh/wasm-' + language + '/tree-sitter-' + language + '.wasm');

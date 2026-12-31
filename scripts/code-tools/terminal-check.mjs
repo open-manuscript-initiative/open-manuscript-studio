@@ -29,12 +29,40 @@ export async function checkTerminal(run, imageId) {
   try {
     await send('', /omi:.*[$#] /);
     await send('stty size; cd lib; export ANSWER=42; echo $$ > shell.pid; cp value copy\r', /24 86\r\n.*omi:.*lib[$#] /s);
+    const transfer = async (op, fields = {}) => {
+      const data = await request({ session, operation: 'files', op, ...fields });
+      assert.equal(data.session, session);
+      return data.reply;
+    };
+    const name = 'lib/copy';
+    const first = await transfer('read', { name });
+    assert.equal(Buffer.from(first.data, 'base64').toString(), 'árvíz');
+    assert.ok((await transfer('list')).names.includes(name));
+    const update = { name, expected: first.digest, source: 'editor' };
+    assert.equal((await transfer('write', update)).status, 'ok');
+    assert.equal((await transfer('write', update)).status, 'conflict');
+    await send('echo "live-$ANSWER-$(cat copy)"; cp value copy; ln -s value sym; mkfifo fifo; printf "\\0" > bin; echo "% OMI-ARCHIVE/1" > hidden; echo done-$(cat copy)\r', /live-42-editor.*done-árvíz/s);
+    for (const file of ['sym', 'fifo', 'bin', 'hidden']) {
+      assert.equal((await transfer('read', { name: 'lib/' + file })).status, 'blocked');
+      assert.equal((await transfer('write', { name: 'lib/' + file, source: 'x', expected: null })).status, 'blocked');
+    }
+    const add = { name: 'other/empty', source: '', expected: null };
+    assert.equal((await transfer('read', add)).digest, null);
+    assert.equal((await transfer('write', add)).status, 'ok');
+    assert.equal((await transfer('write', add)).status, 'conflict');
+    assert.match((await transfer('read', add)).digest, /^[0-9a-f]{64}$/);
+    for (const name of ['../outside', '/etc/passwd', '.env', 'a.omi.tex'])
+      await assert.rejects(transfer('read', { name }));
+    await assert.rejects(transfer('write', { ...update, source: '% OMI-ARCHIVE/1' }));
+    await assert.rejects(transfer('write', { ...update, expected: undefined }));
+    await assert.rejects(transfer('delete', { name }));
     size.cols = 101;
     size.rows = 31;
     await send('test "$$" = "$(cat shell.pid)" && echo "$ANSWER-$(cat copy)"; stty size\r', /42-árvíz\r\n31 101/);
     await send('read -p "Name? " who; echo "Hello $who"\r', /Name\? $/);
     await send('Ada\r', /Hello Ada/);
-    await send('sleep 30\r', /sleep 30\r\n/);
+    // Wait for the foreground job itself, not just the PTY echo of the command.
+    await send("bash -c 'echo ready-$$; exec sleep 30'\r", /ready-\d+\r\n/);
     await send('\x03', /omi:.*lib[$#] /);
     await send('echo "after-$ANSWER"\r', /after-42/);
     await send('\x04', null);

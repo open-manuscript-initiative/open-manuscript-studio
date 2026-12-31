@@ -1,9 +1,10 @@
+import { debugFile } from '../../../scripts/code-tools/debug-modes.mjs';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { debuggerCopy } from '../../i18n/pythonDebugger';
 import { parseLines, type Breakpoints } from './checks/breakpoints';
 import type { ProjectFile } from './checks/project';
 import { sources, type Pairing, type Toolchain } from './runtime/toolchain';
-import { openPython, type Breakpoint, type DebugCommand, type PythonState } from './runtime/pythonDebugger';
+import { openDebugger, supportsDebugger, type Breakpoint, type DebugCommand, type PythonState } from './runtime/pythonDebugger';
 
 type Source = ProjectFile & { id: string };
 type Run = { controller: AbortController; files: Source[]; send?: (command: DebugCommand) => void };
@@ -41,7 +42,7 @@ export function useDebugger(pairing: Pairing | undefined, owner: string | null) 
     let timer: ReturnType<typeof setTimeout> | undefined;
     signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
     try {
-      const session = await openPython(tools, points, signal);
+      const session = await openDebugger(tools, points, signal);
       let state = session.state, output = '', waiting = false, queued: DebugCommand | undefined;
       function update(next: PythonState, silent = false) {
         if (signal.aborted) return;
@@ -91,21 +92,21 @@ export function DebuggerPanel({ session, lang, tools, files, markers, disabled, 
   session: ReturnType<typeof useDebugger>; lang: string; tools?: Toolchain; files: Source[]; markers: Breakpoints;
   disabled: boolean; configure: () => void; go: (file: Source, offset: number) => void;
 }) {
-  const t = debuggerCopy(lang);
   const { run, display } = session;
+  const language = run?.files[0]?.language ?? files[0]!.language;
+  const t = debuggerCopy(lang, language);
   const state = display?.state;
   const paused = state?.status === 'stopped' ? state : undefined;
   const selected = run?.files ?? tools?.files.map((f, i) => ({ ...f, id: i ? files.find(s => s === f)?.id ?? '' : files[0]!.id })) ?? [];
   const changed = !!run && selected.some(f => !files.some(s => s.id === f.id && s.source === f.source && (!f.id || s.name === f.name)));
-  const points = selected.filter(f => /\.py$/i.test(f.name)).flatMap(f =>
+  const points = selected.filter(f => debugFile(language, f.name)).flatMap(f =>
     [...parseLines(markers.lines.get(f.id))].map(line => ({ file: f.name, line })));
   const invalid = points.length > 128 || points.some(p => p.line > selected.find(f => f.name === p.file)!.source.split('\n').length);
   const frame = paused?.frames[paused.selected];
   const snippet = frame && selected.find(f => f.name === frame.file)?.source.split('\n')[frame.line - 1];
   const reason = paused?.reason;
   const cause = reason === 'breakpoint' || reason === 'entry' || reason === 'step' || reason === 'pause' ? t[reason] : reason;
-  const canStart = !run && tools && tools.pairing.interactivePython && selected[0]?.language === 'python' &&
-    /\.py$/i.test(selected[0].name) && !!sources(selected);
+  const canStart = !run && supportsDebugger(tools) && !!sources(selected);
   return <section className="code-dap" aria-label={t.title}>
     <div className="code-tools">
       <strong>{t.title}</strong>
@@ -114,14 +115,14 @@ export function DebuggerPanel({ session, lang, tools, files, markers, disabled, 
       {!run && <button type="button" disabled={disabled || invalid || !canStart}
         onClick={() => tools && void session.start(tools, selected, points)}>{t.start}</button>}
       {run && <>
-        {paused && (['continue', 'next', 'stepIn', 'stepOut'] as const).map(op =>
+        {paused && (['continue', 'next', 'stepIn', 'stepOut'] as const).filter(op => language !== 'sql' || op === 'continue' || op === 'next').map(op =>
           <button key={op} type="button" disabled={display?.busy} onClick={() => run.send?.({ op })}>{t[op]}</button>)}
         {state?.status === 'running' && <button type="button" disabled={display?.busy} onClick={() => run.send?.({ op: 'pause' })}>{t.pause}</button>}
         <button type="button" onClick={session.stop}>{t.stop}</button>
       </>}
       <button type="button" onClick={() => session.show(false)}>{t.hide}</button>
     </div>
-    {!run && <p>{tools?.pairing.interactivePython ? t.hint : t.unavailable}</p>}
+    {!run && <p>{supportsDebugger(tools) ? t.hint : t.unavailable}</p>}
     {frame && <pre className="code-dap-location"><b>{frame.file}:{frame.line}</b>  {snippet?.slice(0, 512)}</pre>}
     <div><b>{t.files}</b> {selected.map(f => f.name).join(' · ')}</div>
     <div><b>{t.points}</b> {points.map(p => p.file + ':' + p.line).join(', ') || '—'}

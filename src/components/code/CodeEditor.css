@@ -832,3 +832,9 @@
   margin-top: .5rem;
 }
 .omi-code-editor .code-dap pre { white-space: pre-wrap; }
+
+.omi-code-editor .terminal-sync { flex: none; padding: .3rem .65rem; }
+.omi-code-editor .terminal-sync summary { cursor: pointer; font-weight: 600; }
+.omi-code-editor .terminal-sync select { max-width: 100%; }
+.omi-code-editor .terminal-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.omi-code-editor .terminal-versions pre { margin: .25rem 0; max-height: 10rem; overflow: auto; background: #101923; color: #e5edf5; padding: .5rem; }

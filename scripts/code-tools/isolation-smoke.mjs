@@ -196,3 +196,12 @@ test('interactive DAP probe, sandbox and explicit stop remove the paused contain
   for (let i = 0; i < 70 && await listed(); i++) await delay(100);
   assert.equal(await listed(), '');
 });
+
+for (const language of (await import('./debug-modes.mjs')).debugModes.filter(id => id !== 'python')) {
+  test('live source breakpoint, variable, step and resume: ' + language, async t => {
+    const { checkSourceDebugger } = await import('./debug-check.mjs');
+    const run = localRunner(async () => imageId);
+    t.after(run.close);
+    await checkSourceDebugger(run, imageId, language);
+  });
+}
