@@ -1472,3 +1472,81 @@ test('terminal transfer validates both versions, private recovery wrappers and b
   await assert.rejects(sync.write(name, 'changed', null));
   assert.equal(sync.baseline.get(name), fingerprint(source));
 });
+
+test('terminal merge proposals preserve independent edits and require every overlapping choice', async () => {
+  const { terminalFiles, validTerminalText } = await import('../src/components/code/runtime/terminalFiles.ts');
+  const { assembled } = await import('../src/integrations/github/threeWay.ts');
+  const name = 'src/a.py', source = 'one\nmiddle\nend\n';
+  const sync = terminalFiles(async () => assert.fail('preview must not contact the guest'), [{ name, source }]);
+  const ours = 'ours\nmiddle\nend\n', theirs = 'one\r\nmiddle\r\ntheirs\r\n';
+  assert.equal(sync.compare(name, source, theirs).conflict, false);
+  assert.equal(sync.compare(name, source, source.replaceAll('\n', '\r\n')).equal, true);
+  const review = sync.compare(name, ours, theirs);
+  assert.ok(review.conflict && review.plan);
+  assert.equal(assembled(review.plan, new Map()), 'ours\nmiddle\ntheirs\n');
+  const plan = sync.compare(name, 'a\nmiddle\nb\n', 'c\nmiddle\nd\n').plan!;
+  const conflicts = plan.parts.filter(p => typeof p !== 'string');
+  assert.equal(conflicts.length, 2);
+  assert.equal(conflicts[0]!.ancestor, 'one\n');
+  const choices = new Map([[conflicts[0]!, 'combined']]);
+  assert.equal(assembled(plan, choices), undefined);
+  choices.set(conflicts[1]!, '');
+  assert.equal(assembled(plan, choices), 'combined\nmiddle\n');
+  for (const invalid of ['\0', '% OMI-ARCHIVE/1', 'é'.repeat(maxSource / 2 + 1)]) {
+    assert.equal(validTerminalText(name, invalid), false);
+    assert.equal(sync.compare(name, invalid, theirs).plan, undefined);
+  }
+  assert.equal(sync.compare(name, undefined, theirs).plan, undefined);
+  assert.equal(sync.compare(name, ours, undefined).plan, undefined);
+  assert.equal(sync.compare('unknown.py', ours, theirs).plan, undefined);
+  sync.remember(name, theirs);
+  assert.equal(sync.compare(name, ours, theirs).conflict, false);
+  for (let i = 0; i < 256; i++) sync.remember('file' + i + '.py', 'pass');
+  assert.equal(sync.baseline.size, 256);
+  const evicted = sync.compare(name, ours, theirs);
+  assert.ok(evicted.conflict && !evicted.plan);
+});
+
+test('interactive watches compare consecutive stops without mixing locals, callers or child variables', async () => {
+  const { inspectionHistory, watchedValue } = await import('../src/components/code/runtime/debugInspection.ts');
+  const inspect = inspectionHistory();
+  const pause = (stop: number, value: string, type = 'number') => ({
+    status: 'stopped' as const, stop, reason: 'step', selected: 0, output: '', truncated: false, breakpoints: [],
+    frames: [{ file: 'sum.py', name: 'sum', line: stop }, { file: 'main.py', name: 'main', line: 5 }],
+    scopes: [{ ref: 1, name: 'Locals' }], reference: 1, variables: [{ name: 'x', ref: 0, value, type }],
+  });
+  const first = pause(1, '40');
+  assert.equal(watchedValue('x + 2', inspect(first)).current, '42');
+  const child = inspect({ ...pause(1, '99'), reference: 22 });
+  assert.equal(watchedValue('x', child).current, '40');
+  assert.equal(watchedValue('x', child).previous, undefined);
+  const second = inspect(pause(2, '42', 'int'));
+  assert.deepEqual(watchedValue('x + 2', second), { previous: '42', current: '44', changed: true });
+  assert.equal(watchedValue('x', inspect({ ...pause(2, '11'), selected: 1 })).previous, undefined);
+  assert.equal(watchedValue('x', inspect(pause(2, '42', 'int'))).previous, '40');
+  assert.equal(watchedValue('y', second).current, undefined);
+  assert.equal(watchedValue('x / 0', second).current, undefined);
+  assert.equal(watchedValue('x + 1', inspect(pause(3, '42', 'str'))).current, undefined);
+  assert.equal(watchedValue('x * 2', inspect(pause(4, '9007199254740993', 'int'))).current, undefined);
+  assert.equal(watchedValue('x', inspect(pause(6, '7'))).previous, undefined);
+  const local = { ...pause(7, '8', 'float'), scopes: [{ ref: 1, name: 'Local variables', local: true }] };
+  assert.equal(watchedValue('x', inspect(local)).previous, '7');
+  assert.equal(watchedValue('x', inspectionHistory()(first)).previous, undefined);
+});
+
+test('interactive watches reject executable expressions and debugger keys respect SQL capabilities', async () => {
+  const { watchList, toggleWatch, debugShortcut } = await import('../src/components/code/runtime/debugInspection.ts');
+  assert.deepEqual(watchList('α, $x, α, (α - 0.5) * 2'), ['α', '$x', '(α - 0.5) * 2']);
+  for (const input of ['x()', 'obj.x', 'arr[0]', 'x = 0', 'y +', 'x'.repeat(513),
+    Array.from({ length: 13 }, (_, i) => 'x' + i).join(',')]) assert.equal(watchList(input), undefined);
+  assert.equal(toggleWatch(['x', 'y'], 'x'), 'y');
+  assert.equal(toggleWatch([], 'x'), 'x');
+  assert.equal(toggleWatch(['x'], 'x()'), undefined);
+  assert.equal(debugShortcut('F5', false, true), 'continue');
+  assert.equal(debugShortcut('F5', true, true), 'stop');
+  assert.equal(debugShortcut('F10', false, true), 'next');
+  for (const shift of [true, false]) {
+    assert.equal(debugShortcut('F11', shift, true), undefined);
+    assert.equal(debugShortcut('F11', shift, false), shift ? 'stepOut' : 'stepIn');
+  }
+});

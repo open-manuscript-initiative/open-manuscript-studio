@@ -1,7 +1,8 @@
+import { TerminalMerge } from './TerminalMerge';
 import { projectFileName, languageForFile } from '../../model/codeFiles';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { syncCopy } from '../../i18n/terminalSync';
-import { fingerprint, type FileSync } from './runtime/terminalFiles';
+import { editorText, validTerminalText, type FileSync } from './runtime/terminalFiles';
 
 type File = { id: string; name: string; source: string };
 export type SyncProps = {
@@ -10,7 +11,7 @@ export type SyncProps = {
   create?: (name: string, source: string) => boolean;
   project: boolean;
 };
-type Preview = Awaited<ReturnType<FileSync['read']>> & { file?: File };
+type Preview = Awaited<ReturnType<FileSync['read']>> & ReturnType<FileSync['compare']> & { file?: File; revision: number };
 
 export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; disabled: boolean }) {
   const { files, sync, disabled } = props;
@@ -18,6 +19,7 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
   const [list, setList] = useState<{ names: string[]; truncated: boolean }>();
   const [name, choose] = useState(files[0]!.name);
   const [preview, show] = useState<Preview>();
+  const revision = useRef(0);
   const [busy, wait] = useState(false);
   const [message, report] = useState('');
   const current = useRef<typeof props | null>(null);
@@ -39,14 +41,11 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
     catch { show(undefined); report(t.stale); }
     finally { wait(false); }
   }
-  const base = sync.baseline.get(name);
   const local = preview?.file;
   const remote = preview?.source;
   const targetName = projectFileName(name, languageForFile(name));
   const collision = !local && files.some(f => f.name.normalize() === targetName.normalize());
-  const localHash = local && fingerprint(local.source);
-  const equal = !!preview && localHash === (preview.digest ?? undefined);
-  const conflict = preview && !equal && base !== localHash && base !== (preview.digest ?? undefined);
+  const { equal, conflict, plan } = preview ?? {};
   function checked() {
     const latest = current.current;
     if (!latest || latest.disabled || latest.sync !== sync) throw Error('Closed');
@@ -54,21 +53,24 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
     if (file?.id !== local?.id || file?.source !== local?.source) throw Error('Stale draft');
     return latest;
   }
-  async function transfer(push: boolean) {
-    if (!preview || (conflict && !window.confirm(t.confirm))) return;
+  async function transfer(push: boolean, merged?: string) {
+    if (!preview || (merged === undefined && conflict && !window.confirm(t.confirm))) return;
     checked();
+    let message = t.saved;
     if (push && local) await sync.write(name, local.source, preview.digest);
     else if (!push && remote !== undefined) {
       // Recheck both ends after the user has reviewed the preview.
       const copy = await sync.read(name);
       const latest = checked();
-      const text = remote.replace(/\r\n?/g, '\n');
-      if (copy.digest !== preview.digest || (!local && latest.files.some(f => f.name.normalize() === targetName.normalize())) ||
-          !(local ? latest.pull(local, text) : latest.create?.(targetName, text))) throw Error('Stale file');
-      if (local || targetName === name) sync.baseline.set(name, fingerprint(text));
+      const text = merged ?? editorText(remote);
+      if (copy.digest !== preview.digest || !validTerminalText(name, text) || (!local && latest.files.some(f => f.name.normalize() === targetName.normalize())) ||
+          !(local ? text === local.source || latest.pull(local, text) : latest.create?.(targetName, text))) throw Error('Stale file');
+      // The terminal keeps its reviewed version until the user pushes the merged draft.
+      if (local || targetName === name) sync.remember(name, remote);
+      if (text !== editorText(remote)) message = t.merged;
     } else throw Error('Missing file');
     show(undefined);
-    report(t.saved);
+    report(message);
   }
   return <details className="terminal-sync">
     <summary>{t.title}</summary>
@@ -81,11 +83,13 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
         choose(event.target.value); show(undefined); report('');
       }}>{[...names].map(path => <option key={path}>{path}</option>)}</select>
       <button type="button" disabled={busy || disabled} onClick={() => void perform(async () => {
+        show(undefined);
         const file = find(files);
         const snapshot = await sync.read(name);
         if (!file && snapshot.source === undefined) throw Error('Missing file');
-        show({ ...snapshot, file });
-        if (file && snapshot.digest === fingerprint(file.source)) sync.baseline.set(name, snapshot.digest);
+        const comparison = sync.compare(name, file?.source, snapshot.source);
+        show({ ...snapshot, file, ...comparison, revision: ++revision.current });
+        if (file && comparison.equal) sync.remember(name, file.source);
       })}>{t.compare}</button>
     </div>
     {list?.truncated && <p>{t.partial}</p>}
@@ -93,6 +97,8 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
     {equal && <p>{t.same}</p>}
     {preview && !equal && <>
       {conflict && <p role="alert">{t.conflict}</p>}
+      {plan && <TerminalMerge key={preview.revision} plan={plan} lang={props.lang} disabled={disabled || busy}
+        apply={text => void perform(() => transfer(false, text))} />}
       <div className="terminal-versions">
         <div>{t.project}<pre dir="ltr">{local?.source ?? t.missing}</pre></div>
         <div>{t.terminal}<pre dir="ltr">{remote ?? t.missing}</pre></div>
