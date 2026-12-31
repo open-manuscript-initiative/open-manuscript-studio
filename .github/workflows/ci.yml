@@ -1084,6 +1084,14 @@ jobs:
           sudo env APT_CONFIG="$omi_browser_apt_config" "$(command -v node)" node_modules/playwright/cli.js install-deps chromium
           # Browser files stay in the regular runner user's cache.
           npx --no-install playwright install chromium
+      - name: Check signature preservation with a local TSA, PostgreSQL and Chromium
+        env:
+          OMI_TEST_SIGNATURE_DATABASE_URL: ${{ env.OMI_TEST_POSTGRES_URL }}
+          NODE_ENV: test
+        run: |
+          npm run i18n:po:compile
+          npm --prefix server run test:signatures
+          node --experimental-test-module-mocks --test tests/hybrid-signatures.integration.mjs
       - name: Exercise two authenticated Studio browsers across collaboration restart and revocation
         env:
           DATABASE_URL: postgresql://omi_test:synthetic_test_only@127.0.0.1:5432/omi_uws_test

@@ -1,3 +1,4 @@
+import { evidenceRoutes } from './signatureEvidenceRoutes.js';
 import { rateLimit } from 'express-rate-limit';
 import { verifyPq, verifyRegistration } from '../signatures/hybrid.js';
 import { issueTimestamp, timestampRequired, verifyTimestamp, TimestampUnavailableError } from '../signatures/timestamp.js';
@@ -36,6 +37,7 @@ export const authorSignatureRouter = Router();
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const ORIGIN = new URL(env.FRONTEND_ORIGIN).origin;
 const RP_ID = new URL(env.FRONTEND_ORIGIN).hostname;
+authorSignatureRouter.use('/signatures/evidence', evidenceRoutes(authenticatedOrcidIdentity));
 
 const registrationSchema = z.object({
   challenge: z.string().min(16).max(512),

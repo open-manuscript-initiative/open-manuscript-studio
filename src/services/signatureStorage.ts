@@ -15,7 +15,15 @@ export function readSignatures(value: unknown, id: string): OmiPublicationSignat
     const p = item?.payload;
     const size = new TextEncoder().encode(JSON.stringify(item)).length;
     bytes += size;
-    if (size > 131072 || bytes > 4194304 || item?.model !== 'OMI-PUBLICATION-SIGNATURE' ||
+    const { archive, qualifiedCades, ...proof } = item ?? {};
+    if (archive !== undefined && (!Array.isArray(archive) || !archive.length || archive.length > 24 ||
+        JSON.stringify(archive).length > 524288 || archive.some(entry =>
+          typeof entry?.response !== 'string' || !/^[A-Za-z0-9_-]{1,65536}$/.test(entry.response) ||
+          Object.keys(entry).some(k => k !== 'response' && k !== 'cadesDigest') ||
+          (entry.cadesDigest !== undefined && (typeof entry.cadesDigest !== 'string' || !/^[a-f0-9]{64}$/.test(entry.cadesDigest)))))) return fail();
+    if (qualifiedCades !== undefined && (typeof qualifiedCades !== 'string' || !/^[A-Za-z0-9_-]{16,131072}$/.test(qualifiedCades))) return fail();
+    if ((archive || qualifiedCades) && item.version !== '0.3.0') return fail();
+    if (new TextEncoder().encode(JSON.stringify(proof)).length > 131072 || bytes > 4194304 || item?.model !== 'OMI-PUBLICATION-SIGNATURE' ||
         p?.manuscriptId !== id || ![item.signatureId, p?.revisionId, p?.signer?.displayName, p?.signer?.orcid,
           p?.signedAt].every(s => typeof s === 'string' && s.length > 0 && s.length <= 512) ||
         ids.has(item.signatureId)) return fail();

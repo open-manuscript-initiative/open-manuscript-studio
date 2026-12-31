@@ -28,3 +28,66 @@ test('RFC 3161 requires a trusted TSA, matching digest and fresh nonce', async t
   tsa.changeAuthority();
   await assert.rejects(verifyTimestamp(digest, token.response));
 });
+
+test('renewal verifies backwards and binds every predecessor, receipt and detached signature', async t => {
+  const { hash, inspectArchive, renewArchive } = await import('../server/src/signatures/archive.ts');
+  localTsa(t);
+  const digest = 'bc'.repeat(32);
+  const base = { digest, revisionDigest: 'a1'.repeat(32), original: (await issueTimestamp(digest)).response };
+  const first = await renewArchive(base, []);
+  assert.ok(first.report.originalTime);
+  assert.equal(first.report.coversCades, false);
+  const cms = hash('test envelope');
+  const second = await renewArchive(base, first.chain, cms);
+  assert.equal(second.report.times.length, 2);
+  assert.equal(second.report.coversCades, true);
+  await assert.rejects(inspectArchive(base, first.chain.concat(first.chain)));
+  await assert.rejects(inspectArchive({ ...base, revisionDigest: hash('other') }, second.chain, cms));
+  await assert.rejects(inspectArchive(base, second.chain, hash('wrong')));
+  await assert.rejects(inspectArchive(base, second.chain.slice(1), cms));
+  await assert.rejects(inspectArchive(base, second.chain.toReversed(), cms));
+  await assert.rejects(renewArchive(base, second.chain));
+  await assert.rejects(inspectArchive(base, Array(25).fill(first.chain[0])));
+  const noOriginal = { digest, revisionDigest: base.revisionDigest };
+  assert.equal((await renewArchive(noOriginal, [])).report.originalTime, undefined);
+});
+
+test('detached CAdES must bind the exact receipt and pass explicit QES qualification in DSS', async t => {
+  const { signingDocument, validateQualified, evidenceOptions } = await import('../server/src/signatures/qualified.ts');
+  const { testSigner, dssReport } = await import('./cades-fixture.mjs');
+  const env = process.env;
+  process.env = { ...env, OMI_QES_DSS_URL: 'http://localhost/test', OMI_QES_PORTAL_URL: 'https://u:p@portal.invalid' };
+  t.after(() => { process.env = env; });
+  const sign = testSigner(t);
+  const base = { digest: '23'.repeat(32), revisionDigest: 'ba'.repeat(32) };
+  const content = signingDocument(base);
+  const cms = sign(content);
+  assert.equal(evidenceOptions().validation, false);
+  assert.equal(evidenceOptions().portal, undefined);
+  await assert.rejects(validateQualified(base, cms));
+  process.env.OMI_QES_DSS_URL = 'https://validation.example.test/services/rest/validation/validateSignature';
+  let level = 'QESIG', indication = 'TOTAL_PASSED', requests = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests++;
+    assert.equal(url.href, process.env.OMI_QES_DSS_URL);
+    assert.equal(init.redirect, 'error');
+    const { signedDocument, originalDocuments } = JSON.parse(init.body);
+    assert.equal(Buffer.from(signedDocument.bytes, 'base64').toString('base64url'), cms);
+    assert.deepEqual(Buffer.from(originalDocuments[0].bytes, 'base64'), content);
+    return dssReport(level, indication);
+  });
+  await assert.rejects(validateQualified({ ...base, digest: '52'.repeat(32) }, cms));
+  await assert.rejects(validateQualified(base, sign(content, true)));
+  await assert.rejects(validateQualified(base, cms.slice(10)));
+  assert.equal(requests, 0);
+  const verified = await validateQualified(base, cms);
+  assert.equal(verified.signedBy, 'Fixture signer');
+  assert.equal(verified.qualification, 'QESig');
+  assert.match(verified.certificate, /^[A-F0-9:]{95}$/);
+  level = 'QESEAL';
+  await assert.rejects(validateQualified(base, cms));
+  level = 'QESIG';
+  indication = 'INDETERMINATE';
+  await assert.rejects(validateQualified(base, cms));
+  assert.equal(requests, 3);
+});

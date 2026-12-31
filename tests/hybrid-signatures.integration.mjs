@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
+import { dssReport, testSigner } from './cades-fixture.mjs';
 import { localTsa } from './rfc3161-fixture.mjs';
 import { chromium } from 'playwright';
 import pg from '../server/node_modules/pg/lib/index.js';
@@ -29,7 +30,7 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   await sql.query('CREATE TABLE users(id UUID PRIMARY KEY)');
   await sql.query('INSERT INTO users VALUES ($1)', [userId]);
   for (const migration of ['20260816230500_add_author_signatures', '20260822174500_complete_portable_author_signatures',
-    '20261231210000_hybrid_publication_signatures']) {
+    '20261231210000_hybrid_publication_signatures', '20261231225000_signature_preservation']) {
     await sql.query(await readFile(new URL('../server/prisma/migrations/' + migration + '/migration.sql', import.meta.url), 'utf8'));
   }
   db.searchParams.set('options', '-c search_path=' + schema);
@@ -55,7 +56,7 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   const { manageIssuer } = await import(dist('signatures/publicationSignatureCrypto'));
   const { prisma } = await import(dist('lib/prisma'));
   t.after(() => prisma.$disconnect());
-  const app = express().use(express.json()).use('/api', authorSignatureRouter);
+  const app = express().use(express.json({ limit: '1mb' })).use('/api', authorSignatureRouter);
   const api = app.listen(0, '127.0.0.1');
   await once(api, 'listening');
   t.after(() => api.close());
@@ -93,7 +94,7 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
     const sign = async () => service.signCurrentManuscriptRevision(manuscript, await service.getAuthorSignatureStatus(), id, password);
     const signature = await sign();
     const inspect = async (s = signature, m = manuscript) => inspectPublicationSignature(m, s, await service.requestJson('/api/signatures/trust'));
-    globalThis.fixture = { inspect, sign, service, id, password };
+    globalThis.fixture = { inspect, sign, service, id, password, manuscript };
     const { serializeOmiJson } = await import('/src/services/exportOmi.ts');
     const { parseOmiJson } = await import('/src/services/omiPortableFormat.ts');
     const { buildOmiContainer } = await import('/src/services/omiContainer.ts');
@@ -122,7 +123,8 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   assert.equal(first.leaked, false);
   process.env.OMI_TSA_REQUIRED = 'true';
   await assert.rejects(page.evaluate(() => globalThis.fixture.sign()), /trusted RFC 3161 timestamp/);
-  localTsa(t);
+  localTsa(t, dssReport);
+  process.env.OMI_QES_DSS_URL = 'https://validator.example.test/';
   await manageIssuer({ action: 'rotate', keyId: first.issuer });
   await assert.rejects(manageIssuer({ action: 'rotate', keyId: first.issuer }));
   assert.deepEqual(await page.evaluate(async () => {
@@ -137,12 +139,65 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
     await f.service.registerAuthorSigningCredential(f.password, f.id);
     return [await f.inspect(), await f.inspect(f.second), valid, await f.inspect(removed), await f.sign().then(() => true, () => false)];
   }), ['trusted', 'trusted', true, 'invalid', false]);
+  const receipt = await page.evaluate(async () => {
+    const f = globalThis.fixture;
+    f.preserve = await import('/src/services/signaturePreservation.ts');
+    return f.preserve.signingReceipt(f.second);
+  });
+  const sign = testSigner(t);
+  const cades = sign(receipt);
+  assert.deepEqual(await page.evaluate(async encoded => {
+    const f = globalThis.fixture;
+    const { updateEvidence, verifyArchive, verifyQualified } = f.preserve;
+    const { decodeBase64Url } = await import('/src/services/publicationSignatureVerification.ts');
+    const blob = new Blob([decodeBase64Url(encoded)]);
+    const attached = await updateEvidence(f.second, 'attach', blob);
+    const archived = await updateEvidence(attached, 'renew');
+    const renewed = await updateEvidence(archived, 'renew');
+    const stale = await updateEvidence(archived, 'renew').then(() => true, () => false);
+    const recovered = await updateEvidence(f.second, 'load');
+    const changed = structuredClone(f.second);
+    changed.payload.manuscriptId = 'different';
+    const mismatch = await updateEvidence(changed, 'load').then(() => true, () => false);
+    const { serializeOmiJson } = await import('/src/services/exportOmi.ts');
+    const { parseOmiJson } = await import('/src/services/omiPortableFormat.ts');
+    const { buildOmiContainer } = await import('/src/services/omiContainer.ts');
+    const { inspectOmiContainer } = await import('/src/services/omiContainerImport.ts');
+    const signed = { ...f.manuscript, publicationSignatures: [renewed] };
+    const copy = parseOmiJson(serializeOmiJson(signed));
+    const native = await inspectOmiContainer((await buildOmiContainer(signed)).bytes);
+    const imported = native.manuscript.publicationSignatures[0];
+    const report = await verifyArchive(imported);
+    f.renewed = renewed;
+    return [
+      (await verifyQualified(copy.publicationSignatures[0])).qualification,
+      report.times.length, report.coversCades, await f.inspect(imported, native.manuscript),
+      (await verifyArchive(recovered)).times.length, stale, mismatch,
+    ];
+  }, cades), ['QESig', 2, true, 'trusted', 2, false, false]);
+  await page.evaluate(async () => {
+    const { showEvidence } = await import('/tests/signature-preservation-harness.tsx');
+    await showEvidence(globalThis.fixture.renewed);
+  });
+  page.setDefaultTimeout(10000);
+  await page.locator('summary').click();
+  await page.getByText('Különálló aláírás csatolva', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Archív lánc ellenőrzése' }).click();
+  await page.getByText('Az archív időbélyeg a külső aláírást is lefedi.').waitFor();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Minősítés ellenőrzése a DSS-sel' }).click();
+  await page.getByText('A DSS minősített aláírást igazolt', { exact: false }).waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), page.getByRole('button', { name: 'Aláírandó igazolás letöltése' }).click(),
+  ]);
+  assert.equal(await readFile(await download.path(), 'utf8'), receipt);
   await manageIssuer({ action: 'revoke', keyId: first.issuer });
   assert.deepEqual(await page.evaluate(async () => {
     const f = globalThis.fixture;
     const before = [await f.inspect(), await f.inspect(f.second)];
     await f.service.revokeSigningCredential(f.id);
-    return [...before, await f.inspect(f.second)];
-  }), ['revoked', 'trusted', 'revoked']);
+    const blocked = await f.preserve.updateEvidence(f.renewed, 'renew').then(() => false, () => true);
+    return [...before, await f.inspect(f.second), blocked];
+  }), ['revoked', 'trusted', 'revoked', true]);
   assert.equal((await sql.query('SELECT count(*) FROM publication_signature_evidence')).rows[0].count, '2');
 });

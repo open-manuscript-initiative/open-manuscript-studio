@@ -1,3 +1,5 @@
+import { SignaturePreservation } from './SignaturePreservation';
+import { preservationOptions, type PreservationOptions } from '../services/signaturePreservation';
 import { refreshSignatures, TimestampCheck, useSignatureReview } from './SignatureMonitor';
 import { manuscriptSignatures, readSignatures } from '../services/signatureStorage';
 import { signatureSecurity } from '../i18n/signatureSecurity';
@@ -13,6 +15,7 @@ import {
   registerAuthorSigningCredential,
   signCurrentManuscriptRevision,
   type AuthorSignatureStatus,
+  type OmiPublicationSignature,
 } from '../services/authorSignatureApi';
 import { startOrcidIdentityLink } from '../services/orcidLinkApi';
 
@@ -30,6 +33,22 @@ export function AuthorSignaturePanel() {
   const ready = !!status && password.length >= 14;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [options, setOptions] = useState<PreservationOptions>();
+  useEffect(() => {
+    let current = true;
+    void preservationOptions().then(result => { if (current) setOptions(result); }).catch(() => undefined);
+    return () => { current = false; };
+  }, []);
+
+  function applyEvidence(previous: OmiPublicationSignature, next: OmiPublicationSignature) {
+    const current = useStudioStore.getState().manuscript;
+    // The operator may have switched tabs or reopened the file during issuance.
+    if (current.revisionHistory !== manuscript.revisionHistory || current.publicationSignatures !== manuscript.publicationSignatures)
+      throw Error('Document changed.');
+    const updated = signatures.map(s => s === previous ? next : s);
+    useStudioStore.setState({ manuscript: { ...current, publicationSignatures: readSignatures(updated, current.id) } });
+    setMessage(t.save);
+  }
 
   const copy = getCatalogSurface(locale, 'interface', 'authorSignaturePanelCopy') ?? (locale === 'hu'
     ? {
@@ -250,7 +269,7 @@ export function AuthorSignaturePanel() {
             return (
               <li className="publication-profile-issue publication-profile-issue--info" key={signature.signatureId}>
                 {verdict === 'trusted' ? <ShieldCheck size={15} aria-hidden="true" /> : <TriangleAlert size={15} aria-hidden="true" />}
-                <span>
+                <div style={{ minWidth: 0 }}>
                   <strong>{signature.payload.signer.displayName}</strong> · ORCID {signature.payload.signer.orcid} · {new Date(signature.payload.signedAt).toLocaleString(locale)} · {current ? copy.current : copy.historical}
                   <br /><strong role="status">{t[verdict ?? 'checking']}</strong> · {signature.version === '0.3.0' ? t.hybrid : t.legacy}
                   <br /><code>{signature.payload.revisionId}</code>
@@ -258,7 +277,11 @@ export function AuthorSignaturePanel() {
                     <small style={{ display: 'block', overflowWrap: 'anywhere' }}>{key.issuer} · {key.fingerprint}</small>}
                   {verdict && ['trusted', 'unknown', 'revoked'].includes(verdict) &&
                     <TimestampCheck key={signature.signatureId + signature.evidence.challenge + signature.timestamp?.response + review.generation} signature={signature} />}
-                </span>
+                  {signature.version === '0.3.0' && verdict && ['trusted', 'unknown', 'revoked'].includes(verdict) &&
+                    <SignaturePreservation signature={signature} options={options} onUpdate={applyEvidence}
+                      owner={verdict === 'trusted' && status?.identity.issuer === signature.payload.signer.issuer &&
+                        status?.identity.subject === signature.payload.signer.subject} />}
+                </div>
               </li>
             );
           })}
