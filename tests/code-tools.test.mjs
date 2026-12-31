@@ -561,6 +561,33 @@ test('interactive debugger runs the actual guest with a fixed multi-file fixture
   await checkDebugger(run, imageId);
 });
 
+test('DAP bounds Wasm compilation for Julia and PowerShell without accepting client flags', async t => {
+  const { fixtures } = await import('../scripts/code-tools/debug-fixtures.mjs');
+  const { debugModes } = await import('../scripts/code-tools/debug-modes.mjs');
+  const imageId = 'sha256:' + 'e'.repeat(64);
+  let command;
+  const run = localRunner(async () => imageId, (program, args) => {
+    assert.equal(program, 'docker');
+    const child = new EventEmitter();
+    if (args.includes('rm')) return child;
+    command = args.slice(args.indexOf('--entrypoint'));
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.kill = () => {};
+    child.stdin.once('data', () => child.stdout.write('{"status":"closed"}\n'));
+    return child;
+  });
+  t.after(run.close);
+  for (const language of debugModes) {
+    const [name, source] = language === 'python' ? ['main.py', 'pass'] : fixtures[language];
+    const job = { action: 'dap', operation: 'open', imageId, language, files: [{ name, source }],
+      points: [], nodeArgs: ['--inspect'], args: ['--trace-warnings'] };
+    await run(Buffer.from(JSON.stringify(job)), new AbortController().signal);
+    const flags = ['julia', 'powershell'].includes(language) ? ['--liftoff-only'] : [];
+    assert.deepEqual(command, ['--entrypoint', 'node', imageId, ...flags, '/opt/omi/dap-guest.mjs'], language);
+  }
+});
+
 test('DAP isolation and ordering reject unreviewed sources, raw commands, replay and guest overflow', async t => {
   const imageId = 'sha256:' + 'd'.repeat(64), children = [], removed = [];
   let respond = true;
