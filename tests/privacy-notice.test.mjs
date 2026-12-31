@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,5 +41,34 @@ test('invalid or oversized config errors never expose input or local paths', () 
       });
     }
     assert.throws(() => loadPrivacyNotice('relative/path.json'));
+  } finally { rmSync(directory, { recursive: true }); }
+});
+
+test('preflight rejects draft notes without echoing values or breaking existing servers', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'omi-review-'));
+  const path = join(directory, 'private-operator.json');
+  const cli = fileURLToPath(new URL('../server/dist/cli/checkPrivacyNotice.js', import.meta.url));
+  function run(notice) {
+    writeFileSync(path, JSON.stringify(notice).replaceAll('[ELL', '\\u005bELL'));
+    return spawnSync(process.execPath, [cli], {
+      cwd: directory, encoding: 'utf8', env: { ...process.env, OMI_PRIVACY_CONFIG_PATH: path },
+    });
+  }
+  try {
+    for (const note of ['[ELLENŐRIZENDŐ]', '[ DÖNTÉS SZÜKSÉGES ]', '[Egyeztetendő: details]',
+      '[JÓVÁHAGYANDÓ: …]'.normalize('NFD'), '[ÉLESÍTÉS ELŐTT: …]', '[TODO]']) {
+      const result = run({ ...fixture, processing: [...fixture.processing, {
+        ...fixture.processing[0], retention: 'Private detail ' + note,
+      }] });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /editorial marker/);
+      assert.doesNotMatch(result.stdout + result.stderr, /Private detail|omi-review-|privacy@example|private-operator/);
+      assert.equal(loadPrivacyNotice(path).configured, true);
+    }
+    assert.equal(run({ ...fixture, rights: '[Decision required]' }).status, 1);
+    assert.equal(run({ ...fixture, operatorReviewed: false }).status, 1);
+    const valid = run({ ...fixture, rights: 'See [Article 15] for more information.' });
+    assert.equal(valid.status, 0);
+    assert.deepEqual(JSON.parse(valid.stdout), { configured: true, legalCertification: false });
   } finally { rmSync(directory, { recursive: true }); }
 });

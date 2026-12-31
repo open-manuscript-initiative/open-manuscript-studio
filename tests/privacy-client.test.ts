@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { publicPrivacyLink, privacyContactLink } from '../src/services/privacyApi.ts';
+import { fullNoticeLink, publicPrivacyLink, privacyContactLink } from '../src/services/privacyApi.ts';
 
 test('external privacy links reject executable URLs and embedded credentials', () => {
   assert.equal(publicPrivacyLink('https://example.test/privacy'), 'https://example.test/privacy');
@@ -50,4 +50,14 @@ test('privacy clients use v1 and keep public notice requests credential-free acr
       else Reflect.deleteProperty(globalThis, key);
     }
   }
+});
+
+test('hide only a repeated full-notice route on the standalone page', () => {
+  const page = 'https://example.test/studio/?lang=en&privacy=1#privacy-rights';
+  const notice = 'https://example.test/studio/?privacy=1';
+  assert.equal(fullNoticeLink(notice, page), undefined);
+  assert.equal(fullNoticeLink(notice), notice);
+  assert.equal(fullNoticeLink('javascript:alert(1)', page), undefined);
+  for (const other of ['https://example.test/privacy', 'https://elsewhere.test/studio/?privacy=1',
+    'https://example.test/other/?privacy=1']) assert.equal(fullNoticeLink(other, page), other);
 });
