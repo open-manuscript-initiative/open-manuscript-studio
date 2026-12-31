@@ -1,5 +1,5 @@
 import type { OmiManuscript } from '../types/omi';
-import { inspectAssetPayload, putAssetPayload } from './assetRepository';
+import { inspectAssetPayload, restoreAssetPayloadIfUnchanged } from './assetRepository';
 import { collectContainerAssets, matchesAssetPayload } from './containerAssets';
 import { captureDocumentScope } from './documentScope';
 import { readInlineImageAsset } from './imageAssetPortability';
@@ -68,23 +68,26 @@ export async function restoreMissingAssetsFromVerifiedPackage(
   if (!plan.validForImport || !plan.manuscript || plan.manuscript.id !== manuscript.id) {
     throw new Error('The recovery package is invalid or belongs to another manuscript.');
   }
-  const missing = await inspectMissingManuscriptAssets(manuscript);
   const candidates = new Map(plan.assets.map((asset) => [asset.metadata.id, asset]));
-  const metadata = new Map((manuscript.assets ?? []).map((asset) => [asset.id, asset]));
-  const verified: Array<{ id: string; bytes: Uint8Array }> = [];
-  for (const item of missing) {
-    if (item.reason !== 'missing' && item.reason !== 'corrupt') continue;
-    const expected = metadata.get(item.id);
-    const candidate = candidates.get(item.id);
-    if (!expected || !candidate) continue;
-    if (expected.mediaType !== candidate.metadata.mediaType ||
-        !await matchesAssetPayload(expected, candidate.bytes)) continue;
-    verified.push({ id: item.id, bytes: candidate.bytes });
-  }
-  for (const asset of verified) {
+  const { assetMap, ids } = collectContainerAssets(manuscript);
+  let restored = 0;
+  for (const id of ids) {
     checkAccount();
-    await putAssetPayload(manuscript.id, asset.id, asset.bytes);
+    const expected = assetMap.get(id);
+    const candidate = candidates.get(id);
+    if (!expected || !candidate || expected.mediaType !== candidate.metadata.mediaType ||
+        !await matchesAssetPayload(expected, candidate.bytes)) continue;
+    let payload;
+    try {
+      payload = await inspectAssetPayload(manuscript.id, id);
+    } catch { continue; } // unreadable is not permission to overwrite
+    checkAccount();
+    const observed = payload?.bytes;
+    const available = observed ?? readInlineImageAsset(manuscript, expected);
+    if (available && await matchesAssetPayload(expected, available)) continue;
+    checkAccount();
+    if (await restoreAssetPayloadIfUnchanged(manuscript.id, id, observed, candidate.bytes)) restored++;
   }
   checkAccount();
-  return verified.length;
+  return restored;
 }

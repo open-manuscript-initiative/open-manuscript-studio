@@ -40,6 +40,51 @@ export async function putAssetPayload(
   return 'stored';
 }
 
+/** Restore only the exact repository value observed by the recovery check.
+ * Compare and write in the same IndexedDB transaction so another window's
+ * newer committed bytes cannot be replaced by an older recovery operation. */
+export async function restoreAssetPayloadIfUnchanged(
+  manuscriptId: string,
+  assetId: string,
+  observed: Uint8Array | undefined,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  if (!databaseName) throw new Error('NO_DOCUMENT_ACCOUNT');
+  const cache = memoryStore;
+  const key = assetKey(manuscriptId, assetId);
+  const expected = observed?.slice();
+  const snapshot = bytes.slice();
+  const same = (value: Uint8Array | undefined) => expected === undefined
+    ? value === undefined
+    : value !== undefined && expected.length === value.length && expected.every((byte, i) => byte === value[i]);
+  if (typeof indexedDB === 'undefined') {
+    if (!same(cache.get(key)?.bytes)) return false;
+    cache.set(key, { bytes: snapshot, storage: 'memory-only' });
+    return true;
+  }
+  let replaced = false;
+  await runTransaction('readwrite', store => {
+    const request = store.get(key);
+    request.onsuccess = () => {
+      if (cache !== memoryStore) { store.transaction.abort(); return; }
+      const current = normalizeStoredBytes(request.result);
+      // An unsupported record is unreadable, not absent.
+      if ((request.result !== undefined && current === undefined) || !same(current)) return;
+      try {
+        store.put(snapshot, key);
+        replaced = true;
+      } catch {
+        store.transaction.abort();
+      }
+    };
+    return request;
+  });
+  if (cache !== memoryStore) throw new Error('DOCUMENT_ACCOUNT_CHANGED');
+  if (replaced) cache.set(key, { bytes: snapshot, storage: 'stored' });
+  else cache.delete(key); // the cache may predate the other window's commit
+  return replaced;
+}
+
 export async function getAssetPayload(
   manuscriptId: string,
   assetId: string,

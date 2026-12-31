@@ -13,7 +13,7 @@ import { renderJatsArticle } from './exportJats';
 import { getAssetPayload } from './assetRepository';
 import { readInlineImageAsset } from './imageAssetPortability';
 import { fitsSerializedUtf8Limit } from './nativeSaveUtf8';
-import { assertNoPortableCredentials, toPortableOmiState } from './omiPortableFormat';
+import { assertNoPortableCredentials, toPortableOmiState, validatePendingProofingState } from './omiPortableFormat';
 import type { OmiAsset } from '../types/assets';
 import type { OmiManuscript } from '../types/omi';
 
@@ -78,6 +78,9 @@ export async function buildOmiContainer(
   // The container writes history separately from its current-state JSON. Inspect
   // the entire input before asset I/O so credentials cannot hide in prior snapshots/events.
   assertNoPortableCredentials(manuscript);
+  for (const revision of manuscript.revisionHistory.revisions) {
+    validatePendingProofingState(revision.snapshot.state);
+  }
   // Reject impossible declarations before reading/decoding potentially large
   // assets. Seven required metadata members reserve their entry-count slots;
   // their actual sizes and optional publication members are checked below.

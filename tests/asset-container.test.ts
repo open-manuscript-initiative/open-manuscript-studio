@@ -30,6 +30,7 @@ import {
   getAssetPayload,
   hasAssetPayload,
   putAssetPayload,
+  restoreAssetPayloadIfUnchanged,
 } from '../src/services/assetRepository.ts';
 import { buildPdfArtifactDocument } from '../src/services/exportPdf.ts';
 import {
@@ -741,4 +742,48 @@ test('targeted recovery skips different bytes with the same asset ID and refuses
   assert.deepEqual(await inspectMissingManuscriptAssets({ ...manuscript, assets: [] }), [
     { id: asset.id, fileName: asset.id, reason: 'metadata-missing' },
   ]);
+});
+
+
+test('conditional recovery preserves a changed or newly committed memory payload', async () => {
+  clearMemoryAssetCache();
+  const id = 'conditional-recovery', key = 'attachment';
+  const old = Uint8Array.of(1), restored = Uint8Array.of(2), concurrent = Uint8Array.of(3);
+  await putAssetPayload(id, key, concurrent);
+  assert.equal(await restoreAssetPayloadIfUnchanged(id, key, undefined, restored), false);
+  assert.equal(await restoreAssetPayloadIfUnchanged(id, key, old, restored), false);
+  assert.deepEqual(await getAssetPayload(id, key), concurrent);
+  assert.equal(await restoreAssetPayloadIfUnchanged(id, key, concurrent, restored), true);
+  assert.deepEqual(await getAssetPayload(id, key), restored);
+});
+
+test('container rejects malformed private pending comments in a checksummed retained snapshot', async () => {
+  const { createManuscriptStateDigest } = await import('../src/model/stateDigest.ts');
+  const { createStoreZip } = await import('../src/services/simpleZip.ts');
+  const initial = createVersionedTestManuscript();
+  const next = extractManuscriptState(initial);
+  next.title = 'New revision';
+  const manuscript = commitManuscriptRevision(initial, next, {
+    summary: 'Edit title',
+    events: [{ operation: 'manuscript.title.set', targetId: initial.id, path: '/title', previousValue: initial.title, nextValue: next.title }],
+  });
+  const clean = await buildOmiContainer(manuscript);
+  const entries = readStoreZipEntries(clean.bytes);
+  const decoder = new TextDecoder(), encoder = new TextEncoder();
+  const history = JSON.parse(decoder.decode(entries.get('manuscript/history.json')));
+  const revision = history.revisionHistory.revisions[0];
+  Object.assign(revision.snapshot.state, { proofing: { ...revision.snapshot.state.proofing, pendingComments: [{ id: 'private', visibility: 'public' }] } });
+  revision.stateDigest = createManuscriptStateDigest(revision.snapshot.state, revision.createdAt);
+  const malformed = structuredClone(manuscript);
+  malformed.revisionHistory = history.revisionHistory;
+  await assert.rejects(buildOmiContainer(malformed), /proofing\/pendingComments/);
+  const historyBytes = encoder.encode(JSON.stringify(history));
+  entries.set('manuscript/history.json', historyBytes);
+  const checksums = JSON.parse(decoder.decode(entries.get('META-INF/checksums.json')));
+  checksums.entries.find((item: { path: string }) => item.path === 'manuscript/history.json').value = await sha256Hex(historyBytes);
+  entries.set('META-INF/checksums.json', encoder.encode(JSON.stringify(checksums)));
+  const plan = await inspectOmiContainer(createStoreZip([...entries].map(([name, bytes]) => ({ name, bytes }))));
+  assert.equal(plan.summary.verifiedChecksums, plan.summary.declaredChecksums);
+  assert.equal(plan.validForImport, false);
+  assert.ok(plan.diagnostics.some(item => item.code === 'invalid-retained-proofing'));
 });

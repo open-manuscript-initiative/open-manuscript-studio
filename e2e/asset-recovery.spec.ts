@@ -150,3 +150,24 @@ test('asset storage snapshots its input, keeps failed deletes and isolates late 
   });
   expect(result).toEqual({ stored: [5, 6], failed: true, afterDelete: [5, 6], rejected: true, hidden: true });
 });
+
+
+test('verified recovery cannot overwrite newer committed IndexedDB bytes', async ({ page }) => {
+  await installMockStudioApi(page);
+  await signInToStudio(page);
+  const outcome = await page.evaluate(async () => {
+    const { putAssetPayload, getAssetPayload, restoreAssetPayloadIfUnchanged, clearMemoryAssetCache } =
+      await import('/src/services/assetRepository.ts');
+    const id = 'restore-race-test', key = 'attachment';
+    const old = Uint8Array.of(1), recovered = Uint8Array.of(2), newer = Uint8Array.of(3);
+    await putAssetPayload(id, key, newer);
+    const missing = await restoreAssetPayloadIfUnchanged(id, key, undefined, recovered);
+    const changed = await restoreAssetPayloadIfUnchanged(id, key, old, recovered);
+    clearMemoryAssetCache();
+    const retained = (await getAssetPayload(id, key))?.[0];
+    const replaced = await restoreAssetPayloadIfUnchanged(id, key, newer, recovered);
+    clearMemoryAssetCache();
+    return { missing, changed, retained, replaced, final: (await getAssetPayload(id, key))?.[0] };
+  });
+  expect(outcome).toEqual({ missing: false, changed: false, retained: 3, replaced: true, final: 2 });
+});

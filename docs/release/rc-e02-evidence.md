@@ -29,6 +29,8 @@ the requirement for manual sign-off.
 4. The workflow stops if the reviewed SHA differs from its checkout/dispatch SHA or if any required workflow, job, step or archive is missing, failed, skipped, cancelled, stale (over 14 days) or attached to a different commit. The latest matching attempt wins.
 5. On success, a content-neutral `omi-rc-e02-<sha>-<attempt>` artifact contains `evidence.json` and `evidence.md` with each run ID/attempt, immutable GitHub archive SHA-256 digest, byte count, and status. Review this **alongside**, not instead of, the `1.0 Readiness` artifact's own `SHA256SUMS.txt` and source manifest.
 
+The separate `Release manuscript regressions` workflow exercises stored and compressed DOCX and publication typing. Review its run for the candidate explicitly; it is supplementary evidence, not an eighth E02 workflow class, and its timing observations are not machine-independent performance thresholds. The strict main readiness and explicit exact-SHA Go/No-Go rules apply to every 1.0.x patch and prerelease.
+
 The E02 report is a **candidate evidence inventory**, even when all seven workflow classes pass. It does not modify tags, container images, installed client versions, PostgreSQL or any manuscript.
 
 ## Verify the contents before manual review

@@ -60,7 +60,9 @@ Select a path, click **Compare files**, review both versions and choose a direct
 file can be added directly as a source hidden from publication in a saved project.
 Stop any program writing the file before transferring. Concurrent edits since
 the last common snapshot require confirmation. If the preview goes stale,
-compare again. There is no background upload, deletion or filesystem mount.
+compare again. Digest rechecks and atomic replacement do not constitute an
+atomic compare-and-swap against an arbitrary program concurrently writing the
+guest file; stop writers first. There is no background upload, deletion or filesystem mount.
 
 The bridge runs one fixed helper via Docker exec in the session's /work directory.
 It compares SHA-256 digests before replacing existing files and uses exclusive

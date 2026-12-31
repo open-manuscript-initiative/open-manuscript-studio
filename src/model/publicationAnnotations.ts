@@ -17,7 +17,7 @@ export function isPublicPublicationNote(annotation: OmiAnnotation): boolean {
  * Unresolved anchors remain for the renderer's existing diagnostics.
  */
 export function publicPublicationManuscript(manuscript: OmiManuscript, options: { preserveHiddenText?: boolean; preserveWordCells?: boolean } = {}): OmiManuscript {
-  if (manuscript.proofing?.pendingComments?.length) {
+  if (manuscript.proofing?.pendingComments !== undefined) {
     const { pendingComments: _pending, ...proofing } = manuscript.proofing;
     manuscript = { ...manuscript, proofing };
   }
