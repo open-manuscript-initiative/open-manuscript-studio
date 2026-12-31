@@ -28,3 +28,14 @@ export function privacyContactLink(email: string, subject: string): string | und
   if (!/^[A-Za-z0-9.!$'*+/=_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$/.test(email)) return undefined;
   return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}`;
 }
+
+/** A standalone notice must not send readers back to this same SPA route. */
+export function fullNoticeLink(value: string, currentPage?: string): string | undefined {
+  const link = publicPrivacyLink(value);
+  if (!link || !currentPage) return link;
+  const current = new URL(currentPage);
+  const target = new URL(link);
+  if (target.origin === current.origin && target.pathname === current.pathname &&
+      target.searchParams.get('privacy') === '1' && current.searchParams.get('privacy') === '1') return undefined;
+  return link;
+}
