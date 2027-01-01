@@ -118,9 +118,10 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
     const { parseOmiJson } = await import('/src/services/omiPortableFormat.ts');
     const { buildOmiContainer } = await import('/src/services/omiContainer.ts');
     const { inspectOmiContainer } = await import('/src/services/omiContainerImport.ts');
-    const json = serializeOmiJson(manuscript);
-    const bytes = (await buildOmiContainer(manuscript)).bytes;
-    localStorage.removeItem('omi.publication-signatures.v1:' + manuscript.id);
+    if (localStorage.getItem('omi.publication-signatures.v1:' + manuscript.id) !== null) throw Error('New signature entered the legacy cache');
+    const working = { ...manuscript, publicationSignatures: [signature] };
+    const json = serializeOmiJson(working);
+    const bytes = (await buildOmiContainer(working)).bytes;
     const imported = await inspectOmiContainer(bytes);
     if (!imported.validForImport) throw Error(JSON.stringify(imported.diagnostics));
     const copy = parseOmiJson(json);
