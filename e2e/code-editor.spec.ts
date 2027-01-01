@@ -1193,7 +1193,10 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   const { createHash } = await import('node:crypto');
   const hash = (s: string) => createHash('sha256').update(s).digest('hex');
   const imageId = 'sha256:' + 'b'.repeat(64), session = 'd'.repeat(64);
-  const copies = new Map<string, string>([['result.py', 'print(42)']]);
+  const python = (value: number) => [
+    'print(' + value + ')', ...Array.from({ length: 20 }, (_, i) => '# shared ' + i), 'result = ' + value, '',
+  ].join('\n');
+  const copies = new Map<string, string>([['result.py', python(42)]]);
   let starts = 0, polls = 0;
   await page.route('http://127.0.0.1:39761/v1', async route => {
     const job = route.request().postDataJSON();
@@ -1294,7 +1297,7 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   await button('Send to terminal').click();
   await expect.poll(() => copies.get('main.sql')).toBe('SELECT 45; -- draft');
   copies.set('main.sql', 'SELECT 46;');
-  copies.set('result.py', 'print(46)');
+  copies.set('result.py', python(46));
   copies.set('other.txt', 'new output');
   const review = async () => {
     await button('Scan changes').click();
@@ -1303,11 +1306,41 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
     for (const name of ['main.sql', 'result.py']) await dialog.getByLabel('Review draft ' + name).check();
   };
   await review();
-  copies.set('result.py', 'print(47)');
+  const diff = dialog.getByRole('group', { name: 'result.py', exact: true });
+  await expect(diff.locator('.terminal-diff-bar b')).toHaveText(['Project −2', 'Terminal +2']);
+  await expect(diff.locator('[aria-current] code')).toHaveText(['print(42)', 'print(46)']);
+  const fold = diff.getByRole('button', { name: /Unchanged lines/ });
+  await expect(fold).toContainText('14');
+  await expect(diff.getByText('# shared 10', { exact: true })).toHaveCount(0);
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(diff.getByText('# shared 10', { exact: true })).toHaveCount(2);
+  await diff.getByRole('button', { name: 'Next change' }).click();
+  await expect(diff.getByRole('status')).toHaveText('2 / 2');
+  await expect(diff.locator('[aria-current] code')).toHaveText(['result = 42', 'result = 46']);
+  await expect(diff.locator('[aria-current]')).toBeInViewport();
+  await page.keyboard.press('Shift+F7');
+  await expect(diff.getByRole('status')).toHaveText('1 / 2');
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await diff.getByRole('button', { name: 'Previous change' }).click();
+  await expect(diff.getByRole('status')).toHaveText('2 / 2');
+  await page.keyboard.press('F7');
+  await expect(diff.getByRole('status')).toHaveText('1 / 2');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => diff.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect.poll(() => diff.locator('[aria-current] code').evaluateAll(([oldLine, newLine]) =>
+    oldLine.getBoundingClientRect().bottom <= newLine.getBoundingClientRect().top)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(copies.get('result.py')).toBe(python(46));
+  // A raw digest change must invalidate the entire batch, even when the diff looks identical.
+  copies.set('result.py', python(46).replace(/\n/g, '\r\n'));
   await button('Update selected drafts (2)').click();
   await expect(dialog.getByText('File changed or unavailable. Compare again.')).toBeVisible();
   await expect(editor).toContainText('SELECT 45; -- draft');
+  await expect(diff).toHaveCount(0);
   await review();
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
   await button('Update selected drafts (2)').click();
   await expect(editor).toContainText('SELECT 46;');
   await button('Scan changes').click();
@@ -1320,7 +1353,9 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   await button('Scan changes').click();
   await dialog.getByLabel('Review for sending main.sql').check();
   await expect(dialog.getByLabel('Review draft result.py')).toBeDisabled();
-  await expect(dialog.locator('.terminal-changes .terminal-versions pre')).toHaveText(['SELECT 45; -- draft', 'SELECT 46;']);
+  const sendDiff = dialog.getByRole('group', { name: 'main.sql', exact: true });
+  await expect(sendDiff.locator('.terminal-diff-bar b')).toHaveText(['Terminal −1', 'Project +1']);
+  await expect(sendDiff.locator('[aria-current] code')).toContainText(['SELECT 46;', 'SELECT 45; -- draft']);
   await button('Send selected to terminal (1)').click();
   await expect(dialog.getByRole('region', { name: 'Transfer results' })).toContainText('main.sql · Sent');
   expect(copies.get('main.sql')).toBe('SELECT 45; -- draft');
@@ -1342,6 +1377,14 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   await expect(dialog.locator('.terminal-sync > .terminal-versions pre')).toHaveText(['SELECT 45; -- draft', 'SELECT 50;']);
   await enabled.uncheck();
   await expect(watch.getByRole('button')).toHaveCount(0);
+  const large = '<b>literal</b>\n'.repeat(1100);
+  copies.set('result.py', large);
+  await button('Scan changes').click();
+  await dialog.getByLabel('Review draft result.py').check();
+  await expect(dialog.getByText(/Too many lines to compare/)).toBeVisible();
+  const full = dialog.locator('.terminal-changes .terminal-versions pre');
+  expect(await full.allTextContents()).toEqual([python(46), large]);
+  await expect(full.locator('b')).toHaveCount(0);
   expect(starts).toBe(1);
   await button('Stop terminal').click();
 });

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { syncCopy } from '../../i18n/terminalSync';
+import { TerminalDiff } from './TerminalDiff';
 import type { Incoming, Outgoing, scanChanges } from './runtime/terminalChanges';
 
 export function TerminalChanges({ review, lang, disabled, compare, apply, send }: {
@@ -27,10 +28,7 @@ export function TerminalChanges({ review, lang, disabled, compare, apply, send }
         <button type="button" disabled={disabled} dir="ltr" onClick={() => compare(row.name)}>{row.name}</button>
         <span>{t[row.kind]}</span>
       </div>
-      {'draft' in row && picked.has(row.name) && <div className="terminal-versions">
-        <div>{t.project}<pre dir="ltr">{row.draft.source || <em>{t.empty}</em>}</pre></div>
-        <div>{t.terminal}<pre dir="ltr">{row.text || <em>{t.empty}</em>}</pre></div>
-      </div>}
+      {'draft' in row && picked.has(row.name) && <TerminalDiff row={row} lang={lang} />}
     </div>)}
     {incoming.length > 0 && <div className="code-tools">
       <button type="button" disabled={disabled} onClick={() => apply(incoming)}>{t.pullMany} ({incoming.length})</button>

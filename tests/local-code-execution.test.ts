@@ -1585,6 +1585,53 @@ test('terminal change review separates one-sided entries and conflicts without r
   assert.equal(reads.length, 0);
 });
 
+test('terminal diff keeps independent line numbers and three lines beside each fold', async () => {
+  const { terminalDiff } = await import('../src/components/code/terminalLineDiff.ts');
+  const shared = Array.from({ length: 10 }, (_, n) => 'row ' + n + '\n').join('');
+  const before = shared + 'delete\n' + shared + 'old\n' + shared;
+  const after = shared + shared + 'new\nmore\n' + shared;
+  const diff = terminalDiff(before, after)!;
+  assert.deepEqual([diff.changes, diff.removed, diff.added], [2, 2, 2]);
+  assert.deepEqual(diff.parts.filter(p => p.kind === 'change'), [
+    { kind: 'change', index: 0, left: 10, right: 10, leftCount: 1, rightCount: 0 },
+    { kind: 'change', index: 1, left: 21, right: 20, leftCount: 1, rightCount: 2 },
+  ]);
+  assert.deepEqual(diff.parts.filter(p => p.kind === 'fold').map(p => p.leftCount), [7, 4, 7]);
+  for (const part of diff.parts.filter(p => p.kind !== 'change')) {
+    assert.deepEqual(diff.left.slice(part.left, part.left + part.leftCount),
+      diff.right.slice(part.right, part.right + part.rightCount));
+  }
+  assert.equal(diff.parts.map(p => diff.left.slice(p.left, p.left + p.leftCount).join('')).join(''), before);
+  assert.equal(diff.parts.map(p => diff.right.slice(p.right, p.right + p.rightCount).join('')).join(''), after);
+});
+
+test('terminal diff distinguishes empty files, whitespace and final newlines without counting CRLF as edits', async () => {
+  const { terminalDiff } = await import('../src/components/code/terminalLineDiff.ts');
+  const counts = (a: string, b: string) => {
+    const diff = terminalDiff(a, b)!;
+    return [diff.changes, diff.removed, diff.added];
+  };
+  assert.deepEqual(counts('', ''), [0, 0, 0]);
+  assert.deepEqual(counts('', '\n'), [1, 0, 1]);
+  assert.deepEqual(counts('x\n', ''), [1, 1, 0]);
+  assert.deepEqual(counts('x\n', 'x'), [1, 1, 1]);
+  assert.deepEqual(counts('x\r\n\t\r', 'x\n\t\n'), [0, 0, 0]);
+  assert.deepEqual(counts('x\ny\n', 'x\n \ny\n'), [1, 0, 1]);
+  assert.deepEqual(counts('constructor', '__proto__'), [1, 1, 1]);
+  assert.deepEqual(counts('a\nb\nc\n', 'x\nb\nz\n'), [2, 2, 2]);
+});
+
+test('terminal diff bounds repetitive comparisons and rendered changes while folding large shared regions', async () => {
+  const { terminalDiff } = await import('../src/components/code/terminalLineDiff.ts');
+  const large = 'x\n'.repeat(50000);
+  const sparse = terminalDiff(large + 'a\n' + large, large + 'b\n' + large)!;
+  assert.deepEqual(sparse.parts.map(p => p.kind), ['fold', 'context', 'change', 'context', 'fold']);
+  assert.equal(sparse.parts[2].left, 50000);
+  assert.equal(terminalDiff(large, 'b\n'.repeat(50000)), undefined);
+  assert.equal(terminalDiff('', 'x\n'.repeat(1001)), undefined);
+  assert.equal(terminalDiff('a\nx\n'.repeat(151), 'b\nx\n'.repeat(151)), undefined);
+});
+
 test('batch draft pulls reject stale versions, ambiguous paths and closed projects before any write', async () => {
   const { terminalFiles, fingerprint } = await import('../src/components/code/runtime/terminalFiles.ts');
   const { scanChanges, pullIncoming } = await import('../src/components/code/runtime/terminalChanges.ts');

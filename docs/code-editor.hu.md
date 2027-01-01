@@ -892,6 +892,10 @@ A **Változások keresése** gomb összeveti a projektet a terminál fájllistá
 
 Ha például a terminálban két forrásfájlt is módosítottál, állítsd le a fájlokat író programot. A keresés után jelöld ki mindkét fájlt, nézd át az előnézeteket, majd válaszd a **Kijelölt piszkozatok frissítése** gombot. Csak az utolsó közös változattal egyező helyi piszkozatokat veheted át együtt. A csoportos előnézet legfeljebb 4 MiB beérkező szöveget tárol.
 
+A kijelölt fájloknál balra a lecserélendő, jobbra az átvitel utáni változatot látod. Átvételkor a projekt, küldéskor a terminál van balra. A piros **−** jelzi a törölt, a zöld **+** a hozzáadott sorokat. Keskeny nézetben a módosított sorok egymás alatt jelennek meg. A sorszámok mindkét változatban az eredeti helyet mutatják.
+
+Az előnézetben a **↓** és **↑** gombbal vagy az **F7** és **Shift+F7** billentyűvel léphetsz a fájl változásai között. A **Sorok megjelenítése** és a **Sorok elrejtése** gombbal nyithatod ki és csukhatod össze a változatlan részeket. A hosszú szakaszokat százasával nézheted át. Ha az összehasonlítás túl nagy, a Stúdió jelzi ezt, és mindkét teljes szöveget megmutatja. Az átvitel mindig a teljes kijelölt fájlokra vonatkozik.
+
 A Stúdió a frissítés előtt ismét ellenőrzi a kijelölt fájlokat. Ha bármelyik ellenőrzés sikertelen, az összes helyi piszkozat érintetlen marad. Ilyenkor futtasd újra a keresést. A sikeres módosításokat fájlonként visszavonhatod. A piszkozatokat külön mentsd el.
 
 #### Több fájl küldése a terminálba

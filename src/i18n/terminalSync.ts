@@ -1,4 +1,7 @@
 const en = {
+  previousChange: 'Previous change', nextChange: 'Next change', unchangedLines: 'Unchanged lines',
+  expand: 'Show lines', collapse: 'Hide lines', moreLines: 'Show more lines', noNewline: 'No final newline',
+  fullDiff: 'Too many lines to compare in detail. Both complete versions are shown.',
   watch: 'Watch file changes', noChanges: 'No differences detected.', untracked: 'Compare manually',
   watchHint: 'Checks shared file versions and lists new paths every 5 seconds while the terminal is visible. Transfers stay manual.',
   watchFailed: 'File check unavailable. Retrying…',
@@ -24,6 +27,9 @@ const en = {
   collision: 'A project file already uses this name.', clean: 'Save project drafts before adding a new file.',
 };
 const hu: typeof en = {
+  previousChange: 'Előző változás', nextChange: 'Következő változás', unchangedLines: 'Változatlan sorok',
+  expand: 'Sorok megjelenítése', collapse: 'Sorok elrejtése', moreLines: 'További sorok', noNewline: 'Hiányzó záró sortörés',
+  fullDiff: 'Túl sok sor van a részletes összehasonlításhoz. Mindkét teljes változat látható.',
   watch: 'Fájlváltozások figyelése', noChanges: 'Nincs észlelt eltérés.', untracked: 'Kézi összehasonlítás szükséges',
   watchHint: 'Amíg a terminál látható, 5 másodpercenként ellenőrzi a közös fájlok változatait és az új fájlneveket. Az átvitel kézi marad.',
   watchFailed: 'Az ellenőrzés nem sikerült. Újrapróbálkozás…',
@@ -49,6 +55,9 @@ const hu: typeof en = {
   collision: 'A projektben már van ilyen nevű fájl.', clean: 'Új fájl hozzáadása előtt mentsd el a projekt piszkozatait.',
 };
 const de: typeof en = {
+  previousChange: 'Vorige Änderung', nextChange: 'Nächste Änderung', unchangedLines: 'Unveränderte Zeilen',
+  expand: 'Zeilen einblenden', collapse: 'Zeilen ausblenden', moreLines: 'Weitere Zeilen', noNewline: 'Kein abschließender Zeilenumbruch',
+  fullDiff: 'Zu viele Zeilen für einen detaillierten Vergleich. Beide Versionen werden vollständig angezeigt.',
   watch: 'Dateiänderungen beobachten', noChanges: 'Keine Unterschiede erkannt.', untracked: 'Manuell vergleichen',
   watchHint: 'Prüft bei sichtbarem Terminal alle 5 Sekunden gemeinsame Dateistände und neue Pfade. Die Übertragung bleibt manuell.',
   watchFailed: 'Prüfung nicht verfügbar. Neuer Versuch…',
