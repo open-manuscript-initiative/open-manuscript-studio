@@ -1,7 +1,10 @@
 import { SignaturePreservation } from './SignaturePreservation';
 import { preservationOptions, type PreservationOptions } from '../services/signaturePreservation';
 import { refreshSignatures, TimestampCheck, useSignatureReview } from './SignatureMonitor';
-import { manuscriptSignatures, readSignatures } from '../services/signatureStorage';
+import { manuscriptSignatures, readSignatures, recoverLegacySignatures } from '../services/signatureStorage';
+import { captureDocumentScope } from '../services/documentScope';
+import { calculateManuscriptStateDigestValue } from '../model/stateDigest';
+import type { SignatureDirectory } from '../services/publicationSignatureVerification';
 import { signatureSecurity } from '../i18n/signatureSecurity';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { BadgeCheck, CheckCircle2, Fingerprint, KeyRound, ShieldCheck, TriangleAlert } from 'lucide-react';
@@ -11,6 +14,7 @@ import { useStudioStore } from '../app/useStudioStore';
 import { useTranslation } from '../i18n';
 import {
   getAuthorSignatureStatus,
+  requestJson,
   revokeSigningCredential,
   registerAuthorSigningCredential,
   signCurrentManuscriptRevision,
@@ -40,7 +44,9 @@ export function AuthorSignaturePanel() {
     return () => { current = false; };
   }, []);
 
+  const checkPanelScope = captureDocumentScope();
   function assertCurrent() {
+    checkPanelScope();
     const { hasOpenDocument, manuscript: current } = useStudioStore.getState();
     if (!hasOpenDocument || current.id !== manuscript.id || current.revisionHistory !== manuscript.revisionHistory ||
         current.publicationSignatures !== manuscript.publicationSignatures)
@@ -184,14 +190,40 @@ export function AuthorSignaturePanel() {
     }
   }
 
+  async function recover() {
+    if (!status || !window.confirm(t.recoverConfirm)) return;
+    const checkAccount = captureDocumentScope();
+    setBusy(true);
+    setMessage('');
+    try {
+      const identity = (await getAuthorSignatureStatus()).identity;
+      const directory = await requestJson<SignatureDirectory>('/api/v1/signatures/trust', { cache: 'no-store' });
+      checkAccount();
+      assertCurrent();
+      const recovered = await recoverLegacySignatures(manuscript, identity, directory);
+      checkAccount();
+      const current = assertCurrent();
+      if (!recovered.length) { setMessage(t.recoverNone); return; }
+      useStudioStore.setState({ manuscript: { ...current,
+        publicationSignatures: readSignatures([...manuscriptSignatures(current), ...recovered], current.id) } });
+      setMessage(t.save);
+    } catch { setMessage(t.recoverFailed); }
+    finally { setBusy(false); }
+  }
+
   async function sign(): Promise<void> {
     if (!status || !selected || pending) return;
+    const checkAccount = captureDocumentScope();
     setBusy(true);
     setMessage('');
     try {
       const signature = await signCurrentManuscriptRevision(manuscript, status, selected.credentialId, password);
-      const current = useStudioStore.getState().manuscript;
-      if (current.id !== manuscript.id || !current.revisionHistory.revisions.some(r => r.id === signature.payload.revisionId)) return;
+      checkAccount();
+      const { hasOpenDocument, manuscript: current } = useStudioStore.getState();
+      const revision = current.revisionHistory.revisions.find(r => r.id === signature.payload.revisionId);
+      if (!hasOpenDocument || current.id !== manuscript.id || !revision ||
+          calculateManuscriptStateDigestValue(revision.snapshot.state) !== signature.payload.stateDigest.value)
+        throw Error('Document changed.');
       const merged = new Map([...manuscriptSignatures(current), signature].map(s => [s.signatureId, s]));
       useStudioStore.setState({ manuscript: { ...current, publicationSignatures: readSignatures([...merged.values()], current.id) } });
       setMessage(copy.signed + ' ' + t.save);
@@ -264,6 +296,7 @@ export function AuthorSignaturePanel() {
       <div className="publication-profile-section-heading">
         <div><h5>{copy.signatures}</h5><p>{currentSignatures.length} / {signatures.length} · {copy.current}</p></div>
       </div>
+      {status && <button type="button" disabled={busy} onClick={() => void recover()}>{t.recover}</button>}
       {signatures.length > 0 && <button type="button" onClick={refreshSignatures}>{t.refresh}</button>}
       {signatures.length === 0 ? <p className="publication-profile-no-issues">{copy.none}</p> : (
         <ul className="publication-profile-issue-list">

@@ -34,7 +34,7 @@ export function SignatureMonitor() {
     const controller = new AbortController();
     useSignatureReview.setState({ history, evidence, results: new Map() });
     async function run() {
-      const directory = await requestJson<SignatureDirectory>('/api/signatures/trust', {
+      const directory = await requestJson<SignatureDirectory>('/api/v1/signatures/trust', {
         cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
       }).catch(() => undefined);
       const results = new Map<string, Verdict>();
@@ -74,7 +74,7 @@ export function TimestampCheck({ signature }: { signature: OmiPublicationSignatu
   async function check() {
     wait(true);
     try {
-      const data = await requestJson<{ valid: boolean; time: string }>('/api/signatures/timestamp/verify', {
+      const data = await requestJson<{ valid: boolean; time: string }>('/api/v1/signatures/timestamp/verify', {
         method: 'POST', body: JSON.stringify({ response: signature.timestamp?.response, digest: await timestampDigest(signature) }),
       });
       show(data.valid ? t.timeOk + ' · ' + new Date(data.time).toISOString() : t.timeError);

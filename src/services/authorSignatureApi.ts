@@ -1,5 +1,4 @@
 import { canonicalJson, sha256Base64Url, verifyPortablePublicationSignature } from './publicationSignatureVerification';
-import { savePublicationSignature } from './signatureStorage';
 import { getStudioApiBaseUrl } from './studioServer';
 import { createManuscriptStateDigest } from '../model/stateDigest';
 import { getExternalIdentifierValue } from '../model/identity';
@@ -103,15 +102,14 @@ export interface AuthorSignatureStatus {
   }>;
 }
 
-export { getPublicationSignatures, importPublicationSignatures, savePublicationSignature } from './signatureStorage';
 const NATIVE_SESSION_KEY = 'omi_native_session_token';
 
 export async function getAuthorSignatureStatus(): Promise<AuthorSignatureStatus> {
-  return requestJson<AuthorSignatureStatus>('/api/signatures/status');
+  return requestJson<AuthorSignatureStatus>('/api/v1/signatures/status');
 }
 
 export async function revokeSigningCredential(credentialId: string) {
-  return requestJson('/api/signatures/credentials/revoke', { method: 'POST', body: JSON.stringify({ credentialId }) });
+  return requestJson('/api/v1/signatures/credentials/revoke', { method: 'POST', body: JSON.stringify({ credentialId }) });
 }
 
 export async function registerAuthorSigningCredential(password: string, replaces?: string) {
@@ -121,7 +119,7 @@ export async function registerAuthorSigningCredential(password: string, replaces
     rpId: string;
     userId: string;
     userName: string;
-  }>('/api/signatures/credentials/challenge', { method: 'POST' });
+  }>('/api/v1/signatures/credentials/challenge', { method: 'POST' });
 
   const credential = await navigator.credentials.create({
     publicKey: {
@@ -156,7 +154,7 @@ export async function registerAuthorSigningCredential(password: string, replaces
 
   const { registerPqKey } = await import('./authorPqKey');
   const proof = await registerPqKey(credential.id, password, start.challenge, toBase64Url(publicKey));
-  await requestJson('/api/signatures/credentials', {
+  await requestJson('/api/v1/signatures/credentials', {
     method: 'POST',
     body: JSON.stringify({
       challenge: start.challenge,
@@ -197,7 +195,7 @@ export async function signCurrentManuscriptRevision(
   }
 
   const localDigest = createManuscriptStateDigest(head.snapshot.state, head.createdAt);
-  const committed = await requestJson<{ stateDigest: string }>('/api/signatures/revisions/commit', {
+  const committed = await requestJson<{ stateDigest: string }>('/api/v1/signatures/revisions/commit', {
     method: 'POST',
     body: JSON.stringify({
       manuscriptId: manuscript.id,
@@ -217,7 +215,7 @@ export async function signCurrentManuscriptRevision(
     payload: OmiPublicationSignature['payload'];
     nonce: string;
     credentialIds: string[];
-  }>('/api/signatures/sign/challenge', {
+  }>('/api/v1/signatures/sign/challenge', {
     method: 'POST',
     body: JSON.stringify({
       manuscriptId: manuscript.id,
@@ -257,7 +255,7 @@ export async function signCurrentManuscriptRevision(
   }
   const response = assertion.response as AuthenticatorAssertionResponse;
   const result = await requestJson<{ signature: OmiPublicationSignature }>(
-    '/api/signatures/sign',
+    '/api/v1/signatures/sign',
     {
       method: 'POST',
       body: JSON.stringify({
@@ -273,10 +271,6 @@ export async function signCurrentManuscriptRevision(
   if (result.signature.evidence.challenge !== start.challenge ||
       !(await verifyPortablePublicationSignature(manuscript, result.signature)).valid)
     throw Error('Returned signature could not be verified.');
-  // The working manuscript owns the evidence. A full/disabled legacy
-  // cache must not discard a successfully committed signature.
-  try { savePublicationSignature(result.signature); }
-  catch { /* The caller attaches the verified signature to the document. */ }
   return result.signature;
 }
 

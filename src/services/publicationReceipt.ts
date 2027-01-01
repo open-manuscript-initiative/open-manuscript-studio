@@ -45,7 +45,7 @@ export async function verifiedReceipt(author: Signature, receipt: PublicationRec
   if (body.model !== 'OMI-PUBLICATION-RECEIPT' || body.version !== '1.0' ||
       body.issuer !== author.evidence.origin || typeof body.payload?.publication?.title !== 'string' ||
       canonicalJson(body.payload.reference) !== canonicalJson(await publicationReference(author))) throw Error('Wrong publication.');
-  const directory = trusted ?? await requestJson<SignatureDirectory>('/api/signatures/trust', { cache: 'no-store' });
+  const directory = trusted ?? await requestJson<SignatureDirectory>('/api/v1/signatures/trust', { cache: 'no-store' });
   const fingerprint = await sha256Hex(utf8.encode('OMI-ISSUER-1\n' + body.publicKeySpki + '\n' + body.pqPublicKey));
   const key = directory.keys.find(k => k.keyId === body.keyId && k.fingerprint === fingerprint);
   if (directory.issuer !== body.issuer || !key || !['active', 'retired'].includes(key.state)) throw Error('Unknown issuer.');

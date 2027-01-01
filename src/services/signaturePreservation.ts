@@ -4,7 +4,7 @@ import { signingReceipt, verifiedReceipt, type PublicationReceipt } from './publ
 export { signingReceipt };
 import { readSignatures } from './signatureStorage';
 
-const endpoint = '/api/signatures/evidence';
+const endpoint = '/api/v1/signatures/evidence';
 const encoder = new TextEncoder();
 type Signature = OmiPublicationSignature;
 export type PreservationOptions = { personal?: boolean; renewal: boolean; automatic: boolean; validation: boolean; portal?: string };

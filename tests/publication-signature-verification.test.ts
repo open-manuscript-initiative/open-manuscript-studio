@@ -15,7 +15,7 @@ import { buildOmiContainer } from '../src/services/omiContainer.ts';
 import { inspectOmiContainer } from '../src/services/omiContainerImport.ts';
 import { parseOmiJson } from '../src/services/omiPortableFormat.ts';
 import { serializeOmiJson } from '../src/services/exportOmi.ts';
-import { readSignatures, savePublicationSignature } from '../src/services/signatureStorage.ts';
+import { readSignatures, recoverLegacySignatures } from '../src/services/signatureStorage.ts';
 import {
   ArchiveCadesMismatch, ArchiveFileError, exportArchiveUpdate, previewArchiveUpdate, updateEvidence,
 } from '../src/services/signaturePreservation.ts';
@@ -263,9 +263,25 @@ test('legacy evidence survives both portable formats and a second save on anothe
     summary: 'Test manuscript', timestamp: draft.createdAt, completeness: 'complete',
   }) };
   const { signature, fingerprint } = createPortableSignature(manuscript);
-  savePublicationSignature(signature);
-  const json = serializeOmiJson(manuscript);
-  const pack = await buildOmiContainer(manuscript);
+  values.set('omi.publication-signatures.v1:' + manuscript.id, JSON.stringify([signature]));
+  // A legacy cache is never silently attached to a reopened file.
+  assert.deepEqual(parseOmiJson(serializeOmiJson(manuscript)).publicationSignatures, []);
+  const unsignedPack = await inspectOmiContainer((await buildOmiContainer(manuscript)).bytes);
+  assert.equal(unsignedPack.manuscript!.publicationSignatures, undefined);
+  const identity = { provider: 'ORCID' as const, ...signature.payload.signer };
+  const directory = { issuer: ISSUER, keys: [{ keyId: signature.credential.issuerAttestation!.issuerKey.keyId,
+    fingerprint, state: 'active' as const }], revokedCredentials: [] };
+  assert.deepEqual(await recoverLegacySignatures(manuscript, { ...identity, subject: 'another-account' }, directory), []);
+  assert.deepEqual(await recoverLegacySignatures(manuscript, identity, { ...directory, keys: [] }), []);
+  const altered = structuredClone(manuscript);
+  altered.revisionHistory.revisions[0]!.snapshot.state.title = 'Altered';
+  assert.deepEqual(await recoverLegacySignatures(altered, identity, directory), []);
+  const recovered = await recoverLegacySignatures(manuscript, identity, directory);
+  assert.deepEqual(recovered, [signature]);
+  assert.equal(values.size, 1);
+  const restored = { ...manuscript, publicationSignatures: recovered };
+  const json = serializeOmiJson(restored);
+  const pack = await buildOmiContainer(restored);
   values.clear();
   const result = await inspectOmiContainer(pack.bytes);
   assert.equal(result.validForImport, true, JSON.stringify(result.diagnostics));
@@ -353,7 +369,7 @@ test('archive file binds the original proof and only extends the local prefix', 
   assert.deepEqual(preview.next, latest);
   assert.equal(preview.previous, current);
   assert.equal(current.archive?.length, 1);
-  assert.deepEqual(requests, Array(2).fill('/api/signatures/evidence/archive/verify'));
+  assert.deepEqual(requests, Array(2).fill('/api/v1/signatures/evidence/archive/verify'));
 });
 
 test('a timestamp update cannot import or replace a detached signature', async t => {

@@ -66,10 +66,15 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   const app = express().set('trust proxy', 'loopback').use((request, _response, next) => {
     request.headers['x-forwarded-for'] = clientAddress;
     next();
-  }).use(express.json({ limit: '1mb' })).use('/api', authorSignatureRouter);
+  }).use(express.json({ limit: '1mb' })).use(['/api/v1', '/api'], authorSignatureRouter);
   const api = app.listen(0, '127.0.0.1');
   await once(api, 'listening');
   t.after(() => api.close());
+  const apiBase = 'http://127.0.0.1:' + api.address().port;
+  for (const prefix of ['/api/v1', '/api']) {
+    const response = await fetch(apiBase + prefix + '/signatures/evidence/options');
+    assert.equal(response.status, 200);
+  }
   // Simulate a classical key issued by the previous API during rollout.
   await sql.query(`INSERT INTO signature_issuer_keys
     (id, issuer, key_id, public_key_spki, encrypted_private_key) VALUES ($1, $2, 'previous-api', 'fixture', 'fixture')`,
@@ -84,7 +89,7 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
     isUserVerified: true, automaticPresenceSimulation: true,
   } });
   await page.route(origin + '/fixture', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
-  await page.route(origin + '/api/signatures/**', async route => {
+  await page.route(origin + '/api/v1/signatures/**', async route => {
     const response = await route.fetch({
       url: 'http://127.0.0.1:' + api.address().port + new URL(route.request().url()).pathname,
       headers: { ...route.request().headers(), authorization: 'Bearer fixture' },
@@ -107,15 +112,16 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
     const id = await service.registerAuthorSigningCredential(password);
     const sign = async () => service.signCurrentManuscriptRevision(manuscript, await service.getAuthorSignatureStatus(), id, password);
     const signature = await sign();
-    const inspect = async (s = signature, m = manuscript) => inspectPublicationSignature(m, s, await service.requestJson('/api/signatures/trust'));
+    const inspect = async (s = signature, m = manuscript) => inspectPublicationSignature(m, s, await service.requestJson('/api/v1/signatures/trust'));
     globalThis.fixture = { initial: signature, inspect, sign, service, id, password, manuscript };
     const { serializeOmiJson } = await import('/src/services/exportOmi.ts');
     const { parseOmiJson } = await import('/src/services/omiPortableFormat.ts');
     const { buildOmiContainer } = await import('/src/services/omiContainer.ts');
     const { inspectOmiContainer } = await import('/src/services/omiContainerImport.ts');
-    const json = serializeOmiJson(manuscript);
-    const bytes = (await buildOmiContainer(manuscript)).bytes;
-    localStorage.removeItem('omi.publication-signatures.v1:' + manuscript.id);
+    if (localStorage.getItem('omi.publication-signatures.v1:' + manuscript.id) !== null) throw Error('New signature entered the legacy cache');
+    const working = { ...manuscript, publicationSignatures: [signature] };
+    const json = serializeOmiJson(working);
+    const bytes = (await buildOmiContainer(working)).bytes;
     const imported = await inspectOmiContainer(bytes);
     if (!imported.validForImport) throw Error(JSON.stringify(imported.diagnostics));
     const copy = parseOmiJson(json);
@@ -147,7 +153,7 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
     const f = globalThis.fixture;
     f.second = await f.sign();
     const { timestampDigest } = await import('/src/services/publicationSignatureVerification.ts');
-    const { valid } = await f.service.requestJson('/api/signatures/timestamp/verify', {
+    const { valid } = await f.service.requestJson('/api/v1/signatures/timestamp/verify', {
       method: 'POST', body: JSON.stringify({ response: f.second.timestamp.response, digest: await timestampDigest(f.second) }),
     });
     const removed = structuredClone(f.second);
@@ -358,7 +364,7 @@ async function checkArchiveTransfer({ page, browser, api, origin }) {
   reader.setDefaultTimeout(10000);
   const operations = [];
   await reader.route(origin + '/fixture', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
-  await reader.route(origin + '/api/signatures/**', async route => {
+  await reader.route(origin + '/api/v1/signatures/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (route.request().method() === 'POST') operations.push(path);
     const response = await route.fetch({ url: 'http://127.0.0.1:' + api.address().port + path });
@@ -388,7 +394,7 @@ async function checkArchiveTransfer({ page, browser, api, origin }) {
   await apply.click();
   await reader.getByText('Az aláírás fájlba írásához', { exact: false }).waitFor();
   assert.deepEqual(await reader.evaluate(() => globalThis.current()), { ...older, publicationSignatures: [updated] });
-  assert.deepEqual(operations, Array(3).fill('/api/signatures/evidence/archive/verify'));
+  assert.deepEqual(operations, Array(3).fill('/api/v1/signatures/evidence/archive/verify'));
   assert.deepEqual(await reader.evaluate(async () => {
     const { serializeOmiJson } = await import('/src/services/exportOmi.ts');
     const { parseOmiJson } = await import('/src/services/omiPortableFormat.ts');
@@ -402,7 +408,7 @@ async function checkArchiveTransfer({ page, browser, api, origin }) {
     const native = await inspectOmiContainer((await buildOmiContainer(doc)).bytes);
     const saved = native.manuscript.publicationSignatures[0];
     return [json.publicationSignatures[0].archive.length, (await verifyArchive(saved)).times.length,
-      await inspectPublicationSignature(native.manuscript, saved, await requestJson('/api/signatures/trust'))];
+      await inspectPublicationSignature(native.manuscript, saved, await requestJson('/api/v1/signatures/trust'))];
   }), [4, 4, 'trusted']);
   await reader.close();
 }
