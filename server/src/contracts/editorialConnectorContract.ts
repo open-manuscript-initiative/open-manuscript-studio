@@ -2,7 +2,11 @@ import { z } from 'zod';
 export const workflowInspectionRequest = z
   .object({ submissionId: z.number().int().positive() })
   .strict();
-const localized = z.record(z.string().max(32), z.string().max(100000));
+// PKP serializes an empty PHP locale map as [] (e.g. missing subtitle).
+const localized = z.preprocess(
+  value => Array.isArray(value) && value.length === 0 ? {} : value,
+  z.record(z.string().max(32), z.string().max(100000)),
+);
 export const workflowInspectionResponse = z.object({
   snapshot: z.object({
     protocol: z.literal('omi-ojs-workflow/1'),

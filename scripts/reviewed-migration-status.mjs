@@ -8,6 +8,10 @@ import { join, resolve } from 'node:path';
 
 const root = process.argv[2] ? resolve(process.argv[2]) : '';
 const approvedStudio = new Set([
+  '20261231210000_hybrid_publication_signatures',
+  '20261231225000_signature_preservation',
+  '20261231233500_archive_renewal_schedule',
+  '20270101013000_publication_signature_lifecycle',
   '20261207100000_retain_publication_source_package',
   '20261206180000_collaborative_publication_baseline',
   '20261109060000_android_closed_test_signups',

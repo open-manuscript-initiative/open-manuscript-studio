@@ -28,6 +28,7 @@ export interface OmiPublicationSignature {
   // Detached evidence. Never trust a validation status imported from a file.
   archive?: { response: string; cadesDigest?: string }[];
   qualifiedCades?: string;
+  publicationReceipt?: import('./publicationReceipt').PublicationReceipt;
   timestamp?: { format: 'RFC3161'; response: string };
   signatureId: string;
   payload: {

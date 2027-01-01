@@ -75,10 +75,29 @@ export async function verifyTimestamp(digest: string, token: string, witnessedAt
   return (await inspectTimestamp(digest, token, witnessedAt)).time;
 }
 
-export async function issueTimestamp(digest: string) {
-  if (!timestampRequired()) return;
+// A personal TSA uses a file exchange. No caller-supplied URL or credentials
+// enter Studio. The server persists the challenge until the matching reply.
+export async function externalQuery(digest: string) {
+  return withTimestamp(digest, async dir => {
+    await openssl(dir, '-query', '-digest', digest, '-sha256', '-cert', '-out', 'request.tsq');
+    return (await readFile(join(dir, 'request.tsq'))).toString('base64url');
+  });
+}
+
+export async function checkExternalReply(digest: string, query: string, response: string) {
+  const bytes = Buffer.from(response, 'base64url');
+  if (bytes.toString('base64url') !== response) throw Error('Invalid timestamp encoding.');
+  await withTimestamp(digest, async (dir, ca) => {
+    await writeFile(join(dir, 'request.tsq'), Buffer.from(query, 'base64url'), { mode: 0o600 });
+    await verify(dir, ca, digest, bytes, true);
+  });
+}
+
+export async function issueTimestamp(digest: string, archive = false) {
+  const archiveUrl = archive && process.env.OMI_ARCHIVE_TSA_URL;
+  if (!archiveUrl && !timestampRequired()) return;
   try {
-    const url = new URL(process.env.OMI_TSA_URL ?? '');
+    const url = new URL(archiveUrl || process.env.OMI_TSA_URL || '');
     if (url.protocol !== 'https:' || url.username || url.password) throw Error('Invalid TSA URL.');
     return await withTimestamp(digest, async (dir, ca) => {
       await openssl(dir, '-query', '-digest', digest, '-sha256', '-cert', '-out', 'request.tsq');

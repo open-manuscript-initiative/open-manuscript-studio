@@ -105,6 +105,8 @@ Optional service environment variables are documented in `server/.env.example`. 
 
 Run `docker compose exec -T api node dist/cli/signatureAcceptance.js check` to check configured services without contacting providers. A `configuration-only` result can include disabled services. Append `tsa` or `qes` to require the corresponding configuration. For the separate, opt-in service tests see the [operator instructions in Hungarian](../docs/publication-signatures.hu.md#szolgáltatói-elfogadás).
 
+Keep `OMI_TSA_URL` empty and `OMI_TSA_REQUIRED=false` for free initial signing. The [publication lifecycle guide](../docs/publication-signatures.hu.md#publikációs-életciklus) covers personal TSA files, operator binding, optional PKP polling and separate institutional consent. Apply the database migration before deploying the API.
+
 ### EuroOffice: independent service
 
 EuroOffice is no longer embedded in OMI Studio. Deploy, administer and update Office separately. No `EUROOFFICE_URL` or `EUROOFFICE_JWT_SECRET` settings are required for Studio. DOCX import and export use the built-in Studio pipelines. See [ADR-032](../docs/architecture/adr-032-office-service-separation.md) and the [runbook](../docs/server/eurooffice-separation-runbook.md).

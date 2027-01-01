@@ -214,19 +214,7 @@ export async function createCredentialAttestation(input: {
   const protectedEncoded = base64Url(canonicalJson(protectedHeader));
   const payloadEncoded = base64Url(canonicalJson(payload));
   const signingInput = Buffer.from(`${protectedEncoded}.${payloadEncoded}`, 'ascii');
-  const privateKey = createPrivateKey({
-    key: Buffer.from(decryptPrivateKey(issuerKey.encrypted_private_key), 'base64url'),
-    format: 'der',
-    type: 'pkcs8',
-  });
-  const signature = signBytes(null, signingInput, privateKey).toString('base64url');
-
-  const seed = Buffer.from(decryptPrivateKey(issuerKey.encrypted_pq_seed), 'base64url');
-  const keys = ml_dsa65.keygen(seed);
-  let pqSignature: string;
-  try {
-    pqSignature = Buffer.from(ml_dsa65.sign(signingInput, keys.secretKey)).toString('base64url');
-  } finally { keys.secretKey.fill(0); seed.fill(0); }
+  const { signature, pqSignature } = signIssuerMessage(issuerKey, signingInput);
   return {
     pqSignature,
     model: CREDENTIAL_ATTESTATION_MODEL,
@@ -249,7 +237,8 @@ const origin = new URL(env.FRONTEND_ORIGIN).origin;
 
 async function getOrCreateIssuerKey(): Promise<IssuerKeyRow> {
   const [active] = await prisma.$queryRaw<IssuerKeyRow[]>`
-    SELECT * FROM signature_issuer_keys WHERE issuer = ${origin} AND active AND revoked_at IS NULL`;
+    SELECT * FROM signature_issuer_keys WHERE issuer = ${origin} AND active AND revoked_at IS NULL
+      AND pq_public_key IS NOT NULL AND encrypted_pq_seed IS NOT NULL`;
   return active ?? manageIssuer();
 }
 
@@ -266,6 +255,11 @@ export async function manageIssuer(change?: { action: 'rotate' | 'revoke'; keyId
         WHERE issuer = ${origin} AND key_id = ${change.keyId} AND revoked_at IS NULL AND (active OR ${revoked})`;
       if (count !== 1) throw Error('Unknown or already replaced issuer key.');
     }
+    // A previous API instance can provision a classical key after migration
+    // but before restart, or during a code-only rollback. Keep its public key.
+    await tx.$executeRaw`UPDATE signature_issuer_keys SET active = FALSE, retired_at = COALESCE(retired_at, CURRENT_TIMESTAMP)
+      WHERE issuer = ${origin} AND active AND algorithm = 'Ed25519'
+        AND pq_public_key IS NULL AND encrypted_pq_seed IS NULL`;
     const [existing] = await tx.$queryRaw<IssuerKeyRow[]>`
       SELECT * FROM signature_issuer_keys WHERE issuer = ${origin} AND active AND revoked_at IS NULL`;
     if (existing) return existing;
@@ -349,4 +343,30 @@ function sha256(value: string | Buffer): string {
 
 function base64Url(value: string): string {
   return Buffer.from(value, 'utf8').toString('base64url');
+}
+
+function signIssuerMessage(issuerKey: IssuerKeyRow, signingInput: Buffer) {
+  const privateKey = createPrivateKey({
+    key: Buffer.from(decryptPrivateKey(issuerKey.encrypted_private_key), 'base64url'),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const signature = signBytes(null, signingInput, privateKey).toString('base64url');
+
+  const seed = Buffer.from(decryptPrivateKey(issuerKey.encrypted_pq_seed), 'base64url');
+  const keys = ml_dsa65.keygen(seed);
+  let pqSignature: string;
+  try {
+    pqSignature = Buffer.from(ml_dsa65.sign(signingInput, keys.secretKey)).toString('base64url');
+  } finally { keys.secretKey.fill(0); seed.fill(0); }
+  return { signature, pqSignature };
+}
+
+// Distinct protocol domain. Never sign arbitrary bytes submitted by a client.
+export async function sealPublication(payload: object) {
+  const key = await getOrCreateIssuerKey();
+  const body = { model: 'OMI-PUBLICATION-RECEIPT', version: '1.0', issuer: key.issuer,
+    keyId: key.key_id, publicKeySpki: key.public_key_spki, pqPublicKey: key.pq_public_key, payload };
+  const input = Buffer.from('OMI-PUBLICATION-RECEIPT-1\n' + canonicalJson(body));
+  return { ...body, ...signIssuerMessage(key, input) };
 }

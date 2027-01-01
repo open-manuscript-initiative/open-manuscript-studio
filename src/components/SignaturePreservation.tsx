@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from '../i18n';
 import { preservationCopy } from '../i18n/signaturePreservation';
 import type { OmiPublicationSignature as Signature } from '../services/authorSignatureApi';
+import { exportPublicationReceipt, publicationReference } from '../services/publicationReceipt';
 import { saveExportBlob } from '../services/exportFileDelivery';
 import { decodeBase64Url } from '../services/publicationSignatureVerification';
 import {
   ArchiveCadesMismatch, ArchiveFileError, exportArchiveUpdate, previewArchiveUpdate,
-  signingReceipt, updateEvidence, verifyArchive, verifyQualified, renewalSchedule, type RenewalStatus,
+  personalQuery, signingReceipt, updateEvidence, verifyArchive, verifyQualified, renewalSchedule, type RenewalStatus,
   type PreservationOptions, type PreservationAction, type ArchiveReport, type Qualification,
 } from '../services/signaturePreservation';
 
@@ -57,7 +58,8 @@ export function SignaturePreservation({ signature, options, owner, canCancel, as
     finally { setBusy(false); }
   }
   function change(action: PreservationAction, file?: File) {
-    if (file && !window.confirm(t.consent)) return;
+    if (action === 'attach' && !window.confirm(t.consent)) return;
+    if (action === 'renew' && !window.confirm(t.manualConsent)) return;
     void run(async () => onUpdate(signature, await updateEvidence(signature, action, file)));
   }
 
@@ -74,10 +76,17 @@ export function SignaturePreservation({ signature, options, owner, canCancel, as
         })}>{t.check}</button>
       </>}
       {schedule && (owner || canCancel) && <>
+        {schedule.phase && <strong role="status">{t[schedule.phase === 'pending' ? 'awaiting' : schedule.phase]}</strong>}
+        {((schedule.phase === 'published' && !signature.publicationReceipt) ||
+          (schedule.phase === 'archived' && !signature.publicationReceipt?.payload?.archive)) && <small>{t.retrieve}</small>}
+        {owner && schedule.phase === 'signed' && <button type="button" disabled={busy} onClick={() => void run(async () =>
+          saveExportBlob(new Blob([JSON.stringify(await publicationReference(signature), null, 2)],
+            { type: 'application/json' }), name + '.reference.json', assertCurrent))}>{t.reference}</button>}
         {schedule.newer && <strong role="status">{t.newer}</strong>}
         {schedule.lastRenewedAt && <small>{t.last} · {date(schedule.lastRenewedAt)}</small>}
         {schedule.enabled && <>
           <strong>{t.automatic}</strong>
+          <small>{schedule.institutional ? t.institutional : t.untilPublished}</small>
           {!schedule.available && <small>{t.paused}</small>}
           {schedule.issue && <small role="alert">{t[schedule.issue]}</small>}
           {schedule.available && schedule.nextAt && <small>{t.next} · {date(schedule.nextAt)}</small>}
@@ -89,11 +98,32 @@ export function SignaturePreservation({ signature, options, owner, canCancel, as
           <button type="button" disabled={busy} onClick={() => {
             if (window.confirm(t.optIn)) void run(async () => setSchedule(await renewalSchedule(signature, 'enable')));
           }}>{t.enable}</button>}
-        {(schedule.enabled || schedule.available) &&
+        {owner && schedule.allowInstitutional && !schedule.enabled && !schedule.newer && count < 24 &&
+          <button type="button" disabled={busy} onClick={() => {
+            if (window.confirm(t.institutionalConsent)) void run(async () => setSchedule(await renewalSchedule(signature, 'institutional')));
+          }}>{t.institutional}</button>}
+        {(schedule.enabled || schedule.available || schedule.phase) &&
           <button type="button" disabled={busy} onClick={() => void run(async () =>
             setSchedule(await renewalSchedule(signature)))}>{t.refresh}</button>}
       </>}
-      {owner && options?.renewal && <button type="button" disabled={busy || count >= 24 || schedule?.newer}
+      {signature.publicationReceipt && <button type="button" disabled={busy} onClick={() => void run(async () =>
+        saveExportBlob(await exportPublicationReceipt(signature), name + '.publication.json', assertCurrent))}>{t.receipt}</button>}
+      {owner && options?.personal && count < 24 && <fieldset style={{ maxWidth: '100%', minWidth: 0 }}>
+        <legend>{t.personal}</legend>
+        <p><small>{t.personalHint}</small></p>
+        <button type="button" disabled={busy || schedule?.newer} onClick={() => void run(async () =>
+          saveExportBlob(await personalQuery(signature), name + '.tsq', assertCurrent))}>{t.query}</button>
+        <label style={{ display: 'block' }}>{t.reply}
+          <input type="file" accept=".tsr,application/timestamp-reply" disabled={busy || schedule?.newer}
+            style={{ display: 'block', maxWidth: '100%' }} onChange={event => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) change('external', file);
+            }} />
+        </label>
+      </fieldset>}
+      {owner && options?.renewal && schedule && (schedule.phase !== 'published' && schedule.phase !== 'archived' ||
+        schedule.institutional && schedule.available) && <button type="button" disabled={busy || count >= 24 || schedule?.newer}
         onClick={() => change('renew')}>{t.renew}</button>}
       {owner && <button type="button" disabled={busy} onClick={() => change('load')}>{t.load}</button>}
       <fieldset style={{ display: 'grid', minWidth: 0, maxWidth: '100%', gap: '0.5rem', boxSizing: 'border-box' }}>

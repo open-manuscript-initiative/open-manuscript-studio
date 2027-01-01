@@ -33,7 +33,7 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   await sql.query('INSERT INTO users VALUES ($1)', [userId]);
   for (const migration of ['20260816230500_add_author_signatures', '20260822174500_complete_portable_author_signatures',
     '20261231210000_hybrid_publication_signatures', '20261231225000_signature_preservation',
-    '20261231233500_archive_renewal_schedule']) {
+    '20261231233500_archive_renewal_schedule', '20270101013000_publication_signature_lifecycle']) {
     await sql.query(await readFile(new URL('../server/prisma/migrations/' + migration + '/migration.sql', import.meta.url), 'utf8'));
   }
   // Exercise the Prisma adapter's handling of non-UTC PostgreSQL sessions even on UTC runners.
@@ -50,7 +50,7 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   const origin = 'http://localhost:' + vite.httpServer.address().port;
   const dist = name => new URL('../server/dist/' + name + '.js', import.meta.url).href;
   mock.module(dist('config/env'), { namedExports: { env: {
-    FRONTEND_ORIGIN: origin, INTEGRATION_MASTER_KEY: randomBytes(32).toString('hex'),
+    DEPLOYMENT_MODE: 'institutional', FRONTEND_ORIGIN: origin, INTEGRATION_MASTER_KEY: randomBytes(32).toString('hex'),
   } } });
   mock.module(dist('services/authService'), { namedExports: { getUserIdForSession: async () => authenticatedUser } });
   mock.module(dist('lib/identityPrisma'), { namedExports: { identityPrisma: {
@@ -61,10 +61,19 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   const { manageIssuer } = await import(dist('signatures/publicationSignatureCrypto'));
   const { prisma } = await import(dist('lib/prisma'));
   t.after(() => prisma.$disconnect());
-  const app = express().use(express.json({ limit: '1mb' })).use('/api', authorSignatureRouter);
+  // Two independent test clients. Keep the production rate limits intact.
+  let clientAddress = '192.0.2.1';
+  const app = express().set('trust proxy', 'loopback').use((request, _response, next) => {
+    request.headers['x-forwarded-for'] = clientAddress;
+    next();
+  }).use(express.json({ limit: '1mb' })).use('/api', authorSignatureRouter);
   const api = app.listen(0, '127.0.0.1');
   await once(api, 'listening');
   t.after(() => api.close());
+  // Simulate a classical key issued by the previous API during rollout.
+  await sql.query(`INSERT INTO signature_issuer_keys
+    (id, issuer, key_id, public_key_spki, encrypted_private_key) VALUES ($1, $2, 'previous-api', 'fixture', 'fixture')`,
+  [randomUUID(), origin]);
   const browser = await chromium.launch({ executablePath: process.env.OMI_TEST_CHROMIUM });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -99,7 +108,7 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
     const sign = async () => service.signCurrentManuscriptRevision(manuscript, await service.getAuthorSignatureStatus(), id, password);
     const signature = await sign();
     const inspect = async (s = signature, m = manuscript) => inspectPublicationSignature(m, s, await service.requestJson('/api/signatures/trust'));
-    globalThis.fixture = { inspect, sign, service, id, password, manuscript };
+    globalThis.fixture = { initial: signature, inspect, sign, service, id, password, manuscript };
     const { serializeOmiJson } = await import('/src/services/exportOmi.ts');
     const { parseOmiJson } = await import('/src/services/omiPortableFormat.ts');
     const { buildOmiContainer } = await import('/src/services/omiContainer.ts');
@@ -130,6 +139,8 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   await assert.rejects(page.evaluate(() => globalThis.fixture.sign()), /trusted RFC 3161 timestamp/);
   const tsa = localTsa(t, dssReport);
   process.env.OMI_QES_DSS_URL = 'https://validator.example.test/';
+  assert.deepEqual((await sql.query(`SELECT active, retired_at IS NOT NULL AS retired FROM signature_issuer_keys
+    WHERE key_id = 'previous-api'`)).rows, [{ active: false, retired: true }]);
   await manageIssuer({ action: 'rotate', keyId: first.issuer });
   await assert.rejects(manageIssuer({ action: 'rotate', keyId: first.issuer }));
   assert.deepEqual(await page.evaluate(async () => {
@@ -282,6 +293,10 @@ test('WebAuthn + ML-DSA-65 signing, portability, rotation and revocation', async
   assert.equal((await renewDueArchives()).renewed, 0);
   await checkArchiveTransfer({ page, browser, api, origin });
   assert.equal(tsa.requests, beforeRotation + 1);
+  const { exercisePublicationLifecycle } = await import('./publication-lifecycle-fixture.mjs');
+  clientAddress = '192.0.2.2';
+  await exercisePublicationLifecycle({ dist, page, sql, tsa, schedule, renewDueArchives, userId });
+  clientAddress = '192.0.2.1';
   const requestsBeforeRevocation = tsa.requests;
   await sql.query('UPDATE publication_signature_evidence SET renew_next_at = now() WHERE auto_renew');
   accountActive = false;

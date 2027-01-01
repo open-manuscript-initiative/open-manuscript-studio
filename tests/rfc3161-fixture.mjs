@@ -64,6 +64,11 @@ ess_cert_id_alg=sha256
   });
   return {
     rotateSigner,
+    respond(bytes) {
+      put('personal.tsq', Buffer.from(bytes));
+      openssl('ts', '-reply', '-config', 'tsa.cnf', '-queryfile', 'personal.tsq', '-out', 'personal.tsr');
+      return [...readFileSync(join(cwd, 'personal.tsr'))];
+    },
     replay() { replay = true; },
     get requests() { return requests; },
     once(callback) { onRequest = callback; },

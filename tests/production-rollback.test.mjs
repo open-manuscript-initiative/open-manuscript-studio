@@ -611,7 +611,34 @@ test('subscription migration backup failure keeps runtime unchanged',{skip:!onLi
   assert.equal(readFileSync(join(f.repo,'server/dist/server.js'),'utf8'),'previous compiled API');
 });
 
+const signatureMigrations = [
+  '20261231210000_hybrid_publication_signatures',
+  '20261231225000_signature_preservation',
+  '20261231233500_archive_renewal_schedule',
+  '20270101013000_publication_signature_lifecycle',
+];
+
+test('the full signature upgrade from the pre-hybrid release requires both backups', { skip: !onLinux }, t => {
+  const f = fixture(t);
+  for (const name of signatureMigrations) {
+    const dir = 'server/prisma/migrations/' + name;
+    mkdirSync(join(f.repo, dir), { recursive: true });
+    writeFileSync(join(f.repo, dir, 'migration.sql'), readFileSync(new URL('../' + dir + '/migration.sql', import.meta.url)));
+  }
+  git(f.repo, 'add', '.');
+  git(f.repo, '-c', 'user.email=ci@example.invalid', '-c', 'user.name=CI', 'commit', '-qm', 'signature migrations');
+  fakePrismaStatus(f, { pendingNames: signatureMigrations });
+  const result = spawnSync('bash', [script, 'snapshot', f.snapshot], {
+    env: { ...fakePostgres(f), STUDIO_TARGET_SHA: git(f.repo, 'rev-parse', 'HEAD') }, encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Detected pending reviewed migration/);
+  for (const db of ['studio', 'identity']) assert.ok(existsSync(join(f.snapshot, 'database', db + '.dump')));
+  assert.ok(existsSync(join(f.snapshot, 'snapshot-complete')));
+});
+
 for (const publicationMigration of [
+  ...signatureMigrations,
   '20261206180000_collaborative_publication_baseline',
   '20261207100000_retain_publication_source_package',
 ]) {

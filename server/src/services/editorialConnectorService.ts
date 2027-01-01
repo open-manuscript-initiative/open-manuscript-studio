@@ -23,7 +23,7 @@ import {
 } from '../contracts/editorialConnectorContract.js';
 import { record } from '../integrations/publishing/directSubmission.js';
 
-async function connection(userId: string, connectionId: string) {
+async function connection(userId: string, connectionId: string, expectedBase?: string) {
   const saved = await findEditorialConnection(userId, connectionId);
   if (!saved)
     throw new RemoteError(
@@ -35,6 +35,7 @@ async function connection(userId: string, connectionId: string) {
   )
     .toString()
     .replace(/\/+$/, '');
+  if (expectedBase && baseUrl !== expectedBase) throw new RemoteError(409, 'Publishing installation changed.');
   const credential = await (
     saved.provider === 'ojs'
       ? resolvePersonalOjsCredential
@@ -85,8 +86,9 @@ export async function inspectEditorialWorkflow(
   userId: string,
   connectionId: string,
   submissionId: number,
+  expectedBase?: string,
 ) {
-  const client = await connection(userId, connectionId);
+  const client = await connection(userId, connectionId, expectedBase);
   if (client.provider !== 'ojs')
     throw new RemoteError(409, 'Use the OMP workflow inspection endpoint for an OMP connection.');
   const available = await capabilities(client);
@@ -188,8 +190,8 @@ export async function reconcileOmpVolumeMetadata(userId: string, connectionId: s
   catch { throw new RemoteError(502, 'OMP returned an incompatible metadata response. Inspect the native destination before retrying.'); }
 }
 
-export async function inspectOmpEditorialWorkflow(userId: string, connectionId: string, submissionId: number) {
-  const client = await connection(userId, connectionId);
+export async function inspectOmpEditorialWorkflow(userId: string, connectionId: string, submissionId: number, expectedBase?: string) {
+  const client = await connection(userId, connectionId, expectedBase);
   if (client.provider !== 'omp') throw new RemoteError(409, 'OMP workflow inspection requires an OMP connection.');
   const available = await capabilities(client);
   if (!available.features.workflowRead) throw new RemoteError(409, 'Update the OMP integration plugin to enable workflow inspection.');

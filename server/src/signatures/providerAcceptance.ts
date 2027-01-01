@@ -50,7 +50,8 @@ async function configuration(scope: Scope) {
   const automatic = env.OMI_ARCHIVE_AUTO_RENEW === 'true';
   const required = timestampRequired();
   const ca = env.OMI_TSA_CA_FILE;
-  const tsa = configuredUrl(env.OMI_TSA_URL);
+  const archiveOnly = !!env.OMI_ARCHIVE_TSA_URL;
+  const tsa = configuredUrl(env.OMI_ARCHIVE_TSA_URL || env.OMI_TSA_URL);
   const dss = configuredUrl(env.OMI_QES_DSS_URL);
   const portal = configuredUrl(env.OMI_QES_PORTAL_URL);
   let activeCas = 0;
@@ -62,11 +63,14 @@ async function configuration(scope: Scope) {
     commands = stdout.split(/\s+/);
   } catch { /* Missing commands are reported below only for the selected services. */ }
   if (scope !== 'qes') {
-    for (const key of ['OMI_TSA_REQUIRED', 'OMI_ARCHIVE_AUTO_RENEW']) {
+    for (const key of ['OMI_TSA_REQUIRED', 'OMI_ARCHIVE_AUTO_RENEW', 'OMI_INSTITUTIONAL_RENEWAL', 'OMI_PUBLICATION_CHECKS']) {
       if (env[key] !== undefined && !['true', 'false'].includes(env[key])) issues.push(key);
     }
-    if ((required || automatic || scope === 'tsa') && !tsa) issues.push('OMI_TSA_URL');
-    if (ca || required || automatic || scope === 'tsa') {
+    if (archiveOnly && (required || !tsa)) issues.push('OMI_ARCHIVE_TSA_URL');
+    if (!archiveOnly && (required || automatic || scope === 'tsa') && !tsa) issues.push('OMI_TSA_URL');
+    if (env.OMI_INSTITUTIONAL_RENEWAL === 'true' && (env.DEPLOYMENT_MODE !== 'institutional' || !automatic))
+      issues.push('OMI_INSTITUTIONAL_RENEWAL');
+    if (ca || archiveOnly || required || automatic || scope === 'tsa') {
       if (!commands.includes('ts') || !commands.includes('cms')) issues.push('openssl-ts-cms');
       if (ca) activeCas = await trustStore(ca).catch(() => 0);
       if (!activeCas) issues.push('OMI_TSA_CA_FILE');
@@ -79,7 +83,7 @@ async function configuration(scope: Scope) {
   }
   return {
     scope, issues,
-    ...(scope !== 'qes' && { timestamp: { required, automatic, activeCas, endpoint: !!tsa } }),
+    ...(scope !== 'qes' && { timestamp: { required, automatic, archiveOnly, activeCas, endpoint: !!tsa } }),
     ...(scope !== 'tsa' && { qualified: { portal: !!portal, validator: !!dss } }),
   };
 }
@@ -99,7 +103,7 @@ async function probeTsa() {
   const base = syntheticBase();
   let stage = 'original';
   try {
-    const original = await issueTimestamp(base.digest);
+    const original = await issueTimestamp(base.digest, true);
     if (!original) throw Error();
     stage = 'renewal';
     const { report } = await renewArchive({ ...base, original: original.response }, []);
