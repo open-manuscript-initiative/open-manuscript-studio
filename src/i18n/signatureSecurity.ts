@@ -1,4 +1,6 @@
 const en = {
+  recover: 'Recover earlier local signatures', recoverConfirm: 'Check the old local cache for signatures of your verified identity on this exact revision history?',
+  recoverNone: 'No matching trusted local signatures found. The old cache was retained.', recoverFailed: 'Recovery could not be completed. The old cache was retained.',
   notice: 'Manuscript signatures', dismiss: 'Dismiss',
   password: 'Local ML-DSA-65 key password (at least 14 characters)',
   hint: 'Use a unique passphrase. The encrypted key stays in this browser. Clearing site data or losing the password requires a new key.',
@@ -12,6 +14,8 @@ const en = {
   save: 'Save the manuscript to retain the signature in the file.', legacy: 'Classic', hybrid: 'Hybrid', unavailable: 'Save pending edits before signing.',
 };
 const hu: typeof en = {
+  recover: 'Korábbi helyi aláírások visszanyerése', recoverConfirm: 'Megkeresed a régi helyi tárhelyen a hitelesített identitásodhoz és a kézirat pontos revízióihoz tartozó aláírásokat?',
+  recoverNone: 'Nincs egyező, megbízható helyi aláírás. A régi tárhely megmaradt.', recoverFailed: 'A visszanyerés sikertelen. A régi tárhely megmaradt.',
   notice: 'Kézirat aláírásai', dismiss: 'Bezárás',
   password: 'A helyi ML-DSA-65 kulcs jelszava (legalább 14 karakter)',
   hint: 'Használj egyedi jelmondatot. A titkosított kulcs ebben a böngészőben marad. A helyi adatok törlése vagy a jelszó elvesztése után új kulcs kell.',
@@ -25,6 +29,8 @@ const hu: typeof en = {
   save: 'Az aláírás fájlba írásához mentsd a kéziratot.', legacy: 'Klasszikus', hybrid: 'Hibrid', unavailable: 'Aláírás előtt mentsd a függő változtatásokat.',
 };
 const de: typeof en = {
+  recover: 'Frühere lokale Signaturen wiederherstellen', recoverConfirm: 'Den alten lokalen Speicher nach Signaturen Ihrer verifizierten Identität zu genau diesem Revisionsverlauf durchsuchen?',
+  recoverNone: 'Keine passenden vertrauenswürdigen lokalen Signaturen gefunden. Der alte Speicher bleibt erhalten.', recoverFailed: 'Wiederherstellung fehlgeschlagen. Der alte Speicher bleibt erhalten.',
   notice: 'Manuskriptsignaturen', dismiss: 'Schließen',
   password: 'Passwort für den lokalen ML-DSA-65-Schlüssel (mindestens 14 Zeichen)',
   hint: 'Eigenständiges Passwort verwenden. Der verschlüsselte Schlüssel bleibt im Browser. Nach Datenlöschung oder Passwortverlust ist ein neuer Schlüssel erforderlich.',

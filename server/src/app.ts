@@ -178,7 +178,7 @@ app.use(['/api/v1', '/api'], privacyRouter); // Additive v1 and shared legacy fa
 app.use('/api/v1', studioFeedbackRouter);
 app.use('/api', accountDeletionRouter);
 app.use('/api', orcidLinkStartRouter);
-app.use('/api', authorSignatureRouter);
+app.use(['/api/v1', '/api'], authorSignatureRouter); // Canonical v1 and legacy routes share authorization and rate limits.
 app.use('/api', cloudOAuthRouter);
 app.use('/api', cloudRouter);
 app.get('/api/collaboration/status', (_request, response) => {
