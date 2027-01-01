@@ -151,6 +151,51 @@ Ezek helyőrzők. Mindkét cím önállóan beállítható. Csak előre beállí
 
 Az ellenőrző interfész a DSS REST `validateSignature` műveletének `signedDocument` és `originalDocuments` mezőit használja. A támogatott válasz a `simpleReport.signatureOrTimestampOrEvidenceRecord` tömbben tartalmazza az egyetlen aláírás `indication`, `signatureFormat`, `signedBy` és `signatureLevel.value` értékeit. A bevezetés előtt saját tesztkörnyezetben ellenőrizze a szolgáltató kimenetét és a DSS-példány válaszformátumát.
 
+## Szolgáltatói elfogadás
+
+Az alábbi parancsok a lefordított API könyvtárából futtathatók. A parancssori eszköz a folyamat környezeti változóit olvassa. A Stúdió adatbázisához nem csatlakozik, szerzői kulcsot nem hoz létre, és nem engedélyezi a megújítást. Elsőként elkülönített tesztkörnyezetet használjon. A működő API-n az `OMI_TSA_URL` puszta beállítása is kötelezővé teszi az időbélyegzést.
+
+### Helyi beállítások ellenőrzése
+
+```sh
+node dist/cli/signatureAcceptance.js check
+node dist/cli/signatureAcceptance.js check tsa
+node dist/cli/signatureAcceptance.js check qes
+```
+
+Ezek a parancsok nem indítanak külső kérést. Az első a beállított funkciókat vizsgálja. Kikapcsolt külső szolgáltatások mellett is sikerülhet. A második megköveteli a TSA-címet és a hitelesítőket, a harmadik a DSS-címet. A portál opcionális. A parancs ellenőrzi az érintett OpenSSL-műveletek elérhetőségét, a beállított címek formátumát és a kapcsolók értékeit. A legfeljebb 4 MiB méretű PEM-tárban legalább egy jelenleg érvényes CA-tanúsítvány szükséges, magánkulcs ne legyen benne. A konkrét szolgáltatói láncot csak az időbélyegpróba ellenőrzi.
+
+### 1. Időbélyeg és megújítás
+
+A szolgáltató díjazásának ellenőrzése után az alábbi kapcsolóval legfeljebb két, esetleg díjköteles kérést engedélyez. Az első véletlen próbalenyomatra kér időbélyeget, a második az első bizonyítékot is lefedő archív időbélyeget kér. Nincs automatikus ismétlés.
+
+```sh
+node dist/cli/signatureAcceptance.js tsa --allow-two-requests
+```
+
+Siker esetén a jelentésben mindkét igazolt időpont, a legújabb időbélyegző tanúsítványának lejárata és a számított következő megújítás szerepel. Az `original` vagy `renewal` jelöli, melyik lépés állt le. A `short` a túl közeli lejáratot, az `expiry` az ismeretlen lejáratot jelzi. Ilyenkor az automatikus ütemezés elfogadási próbája sikertelen, akkor is, ha az időbélyegek ellenőrizhetők.
+
+### 2. Különálló aláírás és minősítés
+
+Készítsen új, üres munkakönyvtárban egy mesterséges igazolást. A példában a `mktemp` az API könyvtárán kívül hozza létre a könyvtárat.
+
+```sh
+trial=$(mktemp -d)
+node dist/cli/signatureAcceptance.js receipt > "$trial/test.txt"
+```
+
+A kiválasztott szolgáltató jóváhagyott próbafiókjával írja alá a változatlan `test.txt` fájlt. Egyetlen aláíróval készült, különálló DER CAdES-aláírást mentsen a fájl mellé `test.p7s` néven. Ellenőrizze a szolgáltatói feltételeket és a DSS-példány adatkezelését. A következő kapcsoló engedélyezi a tesztigazolás és a tanúsítványt is tartalmazó aláírás elküldését a beállított DSS-nek.
+
+```sh
+node dist/cli/signatureAcceptance.js qes --allow-validation "$trial/test.txt" "$trial/test.p7s"
+```
+
+Az eszköz csak a próbához képzett lenyomatpárral rendelkező igazolást fogadja el. A `receipt`, `signature-file` vagy `binding` hibánál még nem történt küldés. A `validation` szakaszban a DSS elérhetőségét, a válasz formátumát, a bizalmi listát és a minősítést kell ellenőrizni. Csak a Stúdióban is elfogadott minősített eredmény ad sikeres próbát. A sikeres jelentésben az igazolás SHA-256 lenyomata és a minősítés szerepel. Az aláíró nevét és a tanúsítványt az eszköz nem naplózza.
+
+### Eredmények rögzítése
+
+A `receipt` pontos fájltartalmat ír ki. A többi parancs JSON-jelentést ad. A `configuration-only` helyi vizsgálatot, a `passed` a kiválasztott szolgáltatói próba sikerét jelenti. Mindkettő kilépési kódja 0. A `blocked` beállítási hibát, a `failed` sikertelen próbát jelent, kilépési kódjuk 1. A `usage` hibás parancsot jelez 2-es kóddal. Az elfogadáshoz őrizze meg a két külön `passed` jelentést az alkalmazás verziójával és a tesztkörnyezet azonosítójával együtt. Az eredmény az adott beállításra és időpontra érvényes. A jelentés önmagában nem minősített tanúsítvány vagy archiválási garancia.
+
 ## Regressziós próbák
 
 A kliens és a szerver függőségeinek telepítése és a Prisma-kliensek generálása után a projekt gyökeréből futtathatók. A böngészős próbához Playwright Chromium, OpenSSL és saját tesztadatbázis szükséges. Az `OMI_TEST_SIGNATURE_DATABASE_URL` kizárólag erre kijelölt PostgreSQL-adatbázisra mutasson. A teszt ideiglenes sémát hoz létre, és azt a végén eltávolítja. A helyi Chromium elérési útja az `OMI_TEST_CHROMIUM` változóval adható meg.

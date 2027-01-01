@@ -21,7 +21,7 @@
     "prisma:migrate:identity:deploy": "prisma migrate deploy --config prisma.identity.config.ts",
     "prisma:studio": "prisma studio",
     "prisma:studio:identity": "prisma studio --config prisma.identity.config.ts",
-    "test:signatures": "node --import tsx --test ../tests/signature-timestamp.test.mjs",
+    "test:signatures": "node --import tsx --test ../tests/signature-timestamp.test.mjs ../tests/signature-provider-acceptance.test.mjs",
     "test:signatures:integration": "tsc -p tsconfig.json && node --experimental-test-module-mocks --test ../tests/hybrid-signatures.integration.mjs",
     "test:jats-validation": "node --import tsx --test ../tests/jats-schema-validation.test.ts",
     "test:collaboration-availability": "node --import tsx --test src/config/collaborationAvailability.test.ts",

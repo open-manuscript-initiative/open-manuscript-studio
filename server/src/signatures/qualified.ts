@@ -12,7 +12,7 @@ import { hash, type ArchiveBase } from './archive.js';
 const run = promisify(execFile);
 export const cadesSchema = z.string().min(16).max(131072).regex(/^[A-Za-z0-9_-]+$/);
 
-function configuredUrl(value?: string) {
+export function configuredUrl(value?: string) {
   if (!value) return;
   try {
     const url = new URL(value);
@@ -65,13 +65,14 @@ const reportSchema = z.object({ simpleReport: z.object({
   })).length(1),
 }) });
 
-export async function validateQualified(base: ArchiveBase, encoded: string) {
+export async function validateQualified(base: ArchiveBase, encoded: string, beforeSubmission?: () => void) {
   const url = configuredUrl(process.env.OMI_QES_DSS_URL);
   if (!url) throw Error('DSS validator not configured.');
   const cms = Buffer.from(cadesSchema.parse(encoded), 'base64url');
   if (cms.toString('base64url') !== encoded) throw Error('Non-canonical CMS.');
   const content = signingDocument(base);
   const certificate = await verifyDetached(cms, content);
+  beforeSubmission?.();
   const response = await fetch(url, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
