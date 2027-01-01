@@ -18,10 +18,16 @@ export function nativeClient(baseUrl: string, apiKey?: string): RemoteRequest {
     ) {
       throw new Error('Invalid publishing operation.');
     }
+    // The installation validator only accepts paths. Append the one allowed
+    // typed parameter after checking the origin and canonical installation path.
+    const workflow = /^omi-integration\/workflow-status\?submissionId=([1-9]\d*)$/.exec(path);
+    if (path.includes('?') && (!workflow || method !== 'GET' || !Number.isSafeInteger(Number(workflow[1]))))
+      throw new Error('Invalid workflow inspection.');
     const url = await assertTrustedIntegrationUrl(
-      `${baseUrl}/api/v1/${path}`,
+      `${baseUrl}/api/v1/${workflow ? 'omi-integration/workflow-status' : path}`,
       baseUrl,
     );
+    if (workflow) url.searchParams.set('submissionId', workflow[1]!);
     const headers = new Headers({ Accept: 'application/json' });
     if (apiKey) headers.set('Authorization', `Bearer ${apiKey}`);
     const timeoutMs =

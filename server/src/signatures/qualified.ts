@@ -24,7 +24,9 @@ export function evidenceOptions() {
   return {
     portal: configuredUrl(process.env.OMI_QES_PORTAL_URL)?.href,
     validation: !!configuredUrl(process.env.OMI_QES_DSS_URL),
-    renewal: !!configuredUrl(process.env.OMI_TSA_URL) && !!process.env.OMI_TSA_CA_FILE,
+    personal: !!process.env.OMI_TSA_CA_FILE,
+    renewal: !(process.env.OMI_ARCHIVE_TSA_URL && (process.env.OMI_TSA_URL || process.env.OMI_TSA_REQUIRED === 'true')) &&
+      !!configuredUrl(process.env.OMI_ARCHIVE_TSA_URL || process.env.OMI_TSA_URL) && !!process.env.OMI_TSA_CA_FILE,
   };
 }
 

@@ -16,7 +16,7 @@ export const hash = (value: string | Buffer) => createHash('sha256').update(valu
 
 // A portable Studio renewal chain, not an ASN.1 EvidenceRecord. No server
 // clock or issuer-supplied "verified" flag participates in validation.
-function renewalDigest(base: ArchiveBase, chain: ArchiveChain, index: number, cadesDigest?: string) {
+export function renewalDigest(base: ArchiveBase, chain: ArchiveChain, index: number, cadesDigest?: string) {
   return hash(['OMI-ARCHIVE-1', base.revisionDigest, base.digest, base.original ?? '',
     String(index), index ? hash(chain[index - 1]!.response) : '', cadesDigest ?? ''].join('\n'));
 }
@@ -55,7 +55,7 @@ export async function renewArchive(base: ArchiveBase, chain: ArchiveChain, cades
   await inspectArchive(base, chain, cadesDigest);
   const imprint = renewalDigest(base, chain, chain.length, cadesDigest);
   await beforeIssue?.();
-  const stamp = await issueTimestamp(imprint);
+  const stamp = await issueTimestamp(imprint, true);
   if (!stamp) throw Error('Archive renewal requires a TSA.');
   const next = archiveSchema.parse([...chain, { response: stamp.response, ...(cadesDigest && { cadesDigest }) }]);
   const report = await inspectArchive(base, next, cadesDigest);

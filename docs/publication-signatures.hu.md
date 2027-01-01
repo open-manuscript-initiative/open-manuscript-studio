@@ -82,7 +82,7 @@ A `20261231233500_archive_renewal_schedule` migráció ütemezési mezőket ad a
 ### Beállítás az üzemeltetőnek
 
 1. Ellenőrizze a szolgáltató díjazását, a HTTPS-címet és a hitelesítői tanúsítványtárat. Futtasson sikeres kézi próbát tesztkörnyezetben.
-2. Alkalmazza a migrációt. Az API összes példányán ugyanazt a konfigurációt használja. Az `OMI_TSA_URL` és az `OMI_TSA_CA_FILE` mellett az `OMI_ARCHIVE_AUTO_RENEW=true` beállítás és az API újraindítása engedélyezi a háttérfeldolgozást. Külön cron-feladat nem szükséges.
+2. Alkalmazza a migrációt. Az API összes példányán ugyanazt a konfigurációt használja. Az `OMI_TSA_CA_FILE` és a választott végpont (`OMI_ARCHIVE_TSA_URL` vagy `OMI_TSA_URL`) mellett az `OMI_ARCHIVE_AUTO_RENEW=true` beállítás és az API újraindítása engedélyezi a háttérfeldolgozást. Külön cron-feladat nem szükséges.
 3. Az első ellenőrzés az indulás után 15 másodperccel történik. Egy szerverpéldány legfeljebb tíz esedékes aláírást dolgoz fel körönként, egymás után. A következő kör az előző befejezésétől számítva öt perc múlva indul. A szerver leállása alatt esedékessé vált tételek újraindítás után sorra kerülnek.
 4. Az `OMI_ARCHIVE_AUTO_RENEW=false` beállítás és az összes API-példány újraindítása szünetelteti a feldolgozást. Ezzel az előzőleg adott szerzői engedélyek megmaradnak. Újbóli bekapcsoláskor a korábban engedélyezett, esedékes tételek feldolgozása folytatódik.
 
@@ -205,3 +205,63 @@ node --test --experimental-strip-types --import ./tests/register-ts-extension-lo
 npm --prefix server run test:signatures
 npm --prefix server run test:signatures:integration
 ```
+
+## Publikációs életciklus
+
+A Stúdió alapbeállításával a szerző a megjelenésig és utána is szolgáltatói díj nélkül írhat alá. Ehhez az `OMI_TSA_REQUIRED=false` mellett az `OMI_TSA_URL` és az `OMI_ARCHIVE_TSA_URL` is üres, az `OMI_ARCHIVE_AUTO_RENEW`, az `OMI_INSTITUTIONAL_RENEWAL` és az `OMI_PUBLICATION_CHECKS` pedig `false`. A már beállított `OMI_TSA_URL` továbbra is minden új aláíráskor kötelező időbélyeget jelent. A megjelenés egy korábbi kérés díját nem törli. A beállításokat a szerver könyvtárában a `node dist/cli/signatureAcceptance.js check` paranccsal lehet külső kérés nélkül ellenőrizni.
+
+### Telepítés és visszaállítás
+
+A #1694-ről frissítve a hibrid aláírás, az archiválás, az ütemezés, majd a `20270101013000_publication_signature_lifecycle` migráció szükséges az új API-hoz. A telepítő a négy SQL-fájlt pontos Git-tartalomazonosító alapján ellenőrzi. Az átállás előtt szükséges a Studio és az Identity adatbázis ellenőrzött mentése és a korábbi futtatókörnyezet mentése. Külön őrizze meg a titkosítási kulcsot. Az első migráció lezárja a régi kibocsátói kulcsokat, a nyilvános részüket megtartja. A szerzőknek új hibrid kulcsot kell regisztrálniuk. Az alkalmazáskód visszaállítása az adatbázis-módosításokat és a kulcsok lezárását nem vonja vissza. Visszaállítás esetén az új aláírások használata előtt ellenőrizze a kiadói kulcsokat és a hibrid API verzióját.
+
+### Személyes időbélyeg és intézményi megőrzés
+
+* A saját szolgáltatóhoz az üzemeltetőnek a megbízható kiadói láncot az `OMI_TSA_CA_FILE` fájlban kell megadnia. A szerző az **Archiválás és külső aláírás** panelről letöltheti a `.tsq` fájlt. Ezt saját szerződése szerint, közvetlenül küldheti el a szolgáltatónak. A kérés lenyomatot és egyszer használatos azonosítót tartalmaz. A szolgáltató díjat kérhet. A Stúdióba csak a legutóbbi kéréshez tartozó, legfeljebb 48 KiB-os `.tsr` válasz kerül vissza. A Stúdió ellenőrzi a választ, és hozzáfűzi az archív lánchoz. A belépési adatok a szerzőnél maradnak. A saját különálló CAdES-aláíráshoz a fenti `.p7s` eljárás használható.
+* Csak megújításra az `OMI_ARCHIVE_TSA_URL` és az `OMI_TSA_CA_FILE` állítható be. Az első aláírás ekkor ingyenes marad. Ez az üzemmód kizárja a kötelező kezdeti időbélyegzést. A kézi kérés megerősítést, az automatikus megújítás külön üzemeltetői engedélyt és szerzői hozzájárulást igényel.
+* A megjelenés igazolásakor a normál automatikus megújítás leáll, és új kézi szerveres megújítás sem indítható. A már elküldött kérésnek lehet díja, de a késői válasz a lezárt láncot nem módosíthatja. A személyes fájlcsere tovább használható. Kapcsolat vagy állapotellenőrzés hiányában a Stúdió nem értesül a megjelenésről. Ilyenkor a szerző kézzel állíthatja le a megújítást.
+* Intézményi folytatáshoz működő időbélyegzés, `DEPLOYMENT_MODE=institutional`, `OMI_ARCHIVE_AUTO_RENEW=true` és `OMI_INSTITUTIONAL_RENEWAL=true` szükséges. A szerző a normál ütemezés leállítása után aláírásonként külön engedélyezheti és leállíthatja a díjköteles intézményi megújítást. Ez az engedély a megjelenés és az archívumi átvétel után is érvényes.
+
+### Összekapcsolás az OJS vagy az OMP rekordjával
+
+A szerző letölti az aláírás `.reference.json` hivatkozását a panelről. A megbízható kiadói üzemeltető ellenőrzi, hogy a végleges PDF vagy HTML valóban ehhez a revízióhoz és PKP-rekordhoz tartozik-e. A szerzősort, az ORCID-okat, a nyilvános címet, a DOI-t és az ARK-ot is a kiadó ellenőrzi. Ezeket a munkafolyamat-lekérdezés nem igazolja. A kiadó a teljes letöltött objektumot a `reference` mezőbe másolja, és elkészíti a következő szerkezetű, legfeljebb 64 KiB-os `manifest.json` fájlt. A helyőrzőket cserélje ki.
+
+```json
+{
+  "reference": {
+    "signatureId": "<UUID>", "manuscriptId": "<kézirat>", "revisionId": "<revízió>",
+    "revisionDigest": "<SHA-256>", "signingReceiptDigest": "<SHA-256>"
+  },
+  "operatorId": "<a mentett kapcsolat tulajdonosának UUID-je>",
+  "connectionId": "<kapcsolat UUID-je>", "provider": "ojs",
+  "baseUrl": "https://journal.example.org/index.php/e",
+  "submissionId": 31, "publicationId": 51, "locale": "hu",
+  "publicUrl": "https://journal.example.org/index.php/e/article/view/31",
+  "authors": [{"name": "Ada Test", "orcid": "0000-0002-1825-0097"}],
+  "doi": "10.1234/fixture", "ark": "ark:/12345/fixture",
+  "artifacts": {"pdf": "<a végleges PDF 64 kisbetűs hexadecimális SHA-256 karaktere>"}
+}
+```
+
+A `provider` értéke `ojs` vagy `omp`. Az azonosító nélküli opcionális mezőket hagyja el. Az aláíró ORCID-ja szerepeljen a szerzők között. A két HTTPS-cím eredete egyezzen, felhasználónév, jelszó, lekérdezés és töredék nélkül. A szerver könyvtárából a következő példa csak a PDF-et rendeli hozzá az aláíráshoz. A hiányzó fájlt kötőjel jelzi. Ha a HTML is rendelkezésre áll, vegye fel az `artifacts.html` lenyomatot, majd a kötőjel helyére írja a fájl útvonalát.
+
+```sh
+sha256sum final.pdf
+node dist/cli/publicationLifecycle.js bind manifest.json final.pdf -
+node dist/cli/publicationLifecycle.js check
+```
+
+A `bind` helyben újraszámítja a fájlok lenyomatát, és ellenőrzi az aláírás hivatkozását. A `check` legfeljebb tíz esedékes rekordot kérdez le a mentett személyes szerkesztői kapcsolattal, kizárólag olvasásra (`editor.workflow.read`). Nem tesz közzé kéziratot. Az automatikus ellenőrzéshez az `OMI_PUBLICATION_CHECKS=true` kapcsoló szükséges. A háttérfolyamat percenként keres esedékes tételeket, ugyanazt a rekordot legkorábban egy óra múlva vizsgálja újra. Téves hozzárendelés a megjelenés igazolásáig a `node dist/cli/publicationLifecycle.js unbind manifest.json` paranccsal vonható vissza.
+
+A lezáráshoz egyező rendszer, beküldés és publikáció, mindkét szinten megjelent állapot (3), a választott nyelvű cím és legfeljebb mai megjelenési dátum szükséges. A fájlátadás és az előjegyzés önmagában kevés. A lezárás a megfigyelt állapotot rögzíti, későbbi visszavonásokat nem követ.
+
+### Archívumi átvétel és hordozható igazolás
+
+Az archívum külön átvételi igazolását a kiadói üzemeltető ellenőrzi. Az `ack.json` példája egyetlen azonosított fájl átvételét rögzíti. A lenyomatnak egyeznie kell az egyik kiadott fájléval, az átvétel ideje a megjelenés és a jelen közé essen.
+
+```json
+{"service":"Példaarchívum","accession":"demo-17","acceptedAt":"2027-01-01T00:00:00Z","artifactDigest":"<SHA-256>"}
+```
+
+A `node dist/cli/publicationLifecycle.js archive SIGNATURE_UUID ack.json` parancs a helyi adatbázisba ír. Nem lép kapcsolatba a megőrzési szolgáltatóval. Az eredeti archívumi igazolást őrizze meg külön.
+
+A szerző az **Újabb bizonyítékok lekérése** után mentse újra az `.omi` fájlt. A korábbi példányok maguktól nem frissülnek. A **Publikációs igazolás ellenőrzése és mentése** a beállított Stúdió megbízhatósági listája alapján ellenőrzi a kibocsátó Ed25519- és ML-DSA-65-aláírását és a revízióhoz kötést. A `.publication.json` az eredeti szerzői bizonyítékot is tartalmazza. Megosztás előtt vegye figyelembe a személyes adatokat. A kiadói kapcsolat azonosítója és hitelesítő adatai nem részei az igazolásnak. Az igazolás önmagában nem minősített aláírás és nem vállal tartós megőrzési garanciát.

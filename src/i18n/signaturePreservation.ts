@@ -1,4 +1,12 @@
 const en = {
+  signed: 'Signed revision', awaiting: 'Waiting for OJS or OMP publication', published: 'Published · archive acknowledgment pending',
+  archived: 'Published · archive acknowledgment recorded', reference: 'Save revision reference for the publisher',
+  receipt: 'Verify and save publication proof', retrieve: 'Retrieve newer evidence to include the receipt in this copy.',
+  personal: 'Use your own timestamp provider', query: 'Save RFC 3161 request (.tsq)', reply: 'Load response (.tsr)',
+  personalHint: 'Send the request yourself to your provider. Only the latest request for this proof is accepted. Your provider may charge a fee.',
+  institutional: 'Institutional preservation after publication', institutionalConsent: 'Allow paid automatic renewals to continue after publication on this institution’s server?',
+  manualConsent: 'Request a timestamp now? The server’s provider may charge a fee.',
+  untilPublished: 'Standard automatic renewal stops when the linked publication is confirmed.',
   transfer: 'Transfer archive timestamps', sender: 'Confirm the sender separately. Applying the update only changes this copy.',
   share: 'Verify and save timestamp update', receive: 'Check a timestamp update file',
   transferHint: 'Share archive timestamps for this signature without sending the manuscript. Studio sends hashes and timestamps to its configured server for verification. A covered .p7s signature must already be present in the receiving copy.',
@@ -27,6 +35,14 @@ const en = {
   pending: 'Working…', qualification: 'Qualified signature confirmed by DSS', unverified: 'Not yet verified',
 };
 const hu: typeof en = {
+  signed: 'Aláírt kéziratváltozat', awaiting: 'Várakozás az OJS vagy OMP megjelenésre', published: 'Megjelent · archiválás még nincs visszaigazolva',
+  archived: 'Megjelent · archiválás visszaigazolva', reference: 'A kéziratváltozat azonosítóinak mentése a kiadónak',
+  receipt: 'Publikációs igazolás ellenőrzése és mentése', retrieve: 'Az igazolás csatolásához kérje le az újabb bizonyítékokat.',
+  personal: 'Saját időbélyegző szolgáltató', query: 'RFC 3161 kérés mentése (.tsq)', reply: 'Válasz betöltése (.tsr)',
+  personalHint: 'A kérést Ön küldi el a szolgáltatónak, aki díjat számíthat fel. Csak az utolsó kéréshez tartozó válasz fogadható el.',
+  institutional: 'Intézményi megőrzés a megjelenés után is', institutionalConsent: 'Engedélyezi a díjköteles automatikus megújítást a megjelenés után is az intézményi szerveren?',
+  manualConsent: 'Kér most időbélyeget? A szerver szolgáltatója díjat számíthat fel.',
+  untilPublished: 'A normál automatikus megújítás a kapcsolt publikáció megjelenésének igazolásakor leáll.',
   transfer: 'Archív időbélyegek átadása', sender: 'A küldő személyét külön ellenőrizze. A frissítés csak ezt a példányt módosítja.',
   share: 'Időbélyeg-frissítés ellenőrzése és mentése', receive: 'Időbélyeg-frissítés ellenőrzése fájlból',
   transferHint: 'Az archív időbélyegeket a kézirat nélkül is átadhatja. Ellenőrzéskor a Stúdió a lenyomatokat és az időbélyegeket küldi a beállított szervernek. Ha a lánc .p7s aláírást is lefed, annak már szerepelnie kell a fogadó példányban.',
@@ -55,6 +71,14 @@ const hu: typeof en = {
   pending: 'Feldolgozás…', qualification: 'A DSS minősített aláírást igazolt', unverified: 'Még nincs ellenőrizve',
 };
 const de: typeof en = {
+  signed: 'Signierte Fassung', awaiting: 'Veröffentlichung in OJS oder OMP ausstehend', published: 'Veröffentlicht · Archivbestätigung ausstehend',
+  archived: 'Veröffentlicht · Archivbestätigung erfasst', reference: 'Versionsreferenz für den Verlag speichern',
+  receipt: 'Publikationsnachweis prüfen und speichern', retrieve: 'Neuere Nachweise abrufen, um den Beleg in diese Kopie aufzunehmen.',
+  personal: 'Eigener Zeitstempeldienst', query: 'RFC-3161-Anfrage speichern (.tsq)', reply: 'Antwort laden (.tsr)',
+  personalHint: 'Senden Sie die Anfrage selbst an Ihren Anbieter. Nur die letzte Anfrage ist gültig. Es können Gebühren anfallen.',
+  institutional: 'Institutionelle Aufbewahrung nach Veröffentlichung', institutionalConsent: 'Kostenpflichtige automatische Erneuerungen nach der Veröffentlichung auf dem Server dieser Einrichtung zulassen?',
+  manualConsent: 'Zeitstempel anfordern? Der Dienst kann Gebühren berechnen.',
+  untilPublished: 'Die reguläre automatische Erneuerung endet mit der Bestätigung der verknüpften Veröffentlichung.',
   transfer: 'Archivzeitstempel übertragen', sender: 'Prüfen Sie den Absender separat. Die Aktualisierung ändert nur diese Kopie.',
   share: 'Zeitstempel prüfen und als Datei sichern', receive: 'Zeitstempel aus einer Datei prüfen',
   transferHint: 'Archivzeitstempel lassen sich ohne Manuskript weitergeben. Studio sendet Prüfsummen und Zeitstempel zur Prüfung an den konfigurierten Server. Eine abgedeckte .p7s-Signatur muss in der Zielkopie bereits vorliegen.',

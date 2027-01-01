@@ -1,13 +1,15 @@
 import { requestJson, toBase64Url, type OmiPublicationSignature } from './authorSignatureApi';
 import { canonicalJson, decodeBase64Url, sha256Hex, timestampDigest } from './publicationSignatureVerification';
+import { signingReceipt, verifiedReceipt, type PublicationReceipt } from './publicationReceipt';
+export { signingReceipt };
 import { readSignatures } from './signatureStorage';
 
 const endpoint = '/api/signatures/evidence';
 const encoder = new TextEncoder();
 type Signature = OmiPublicationSignature;
-export type PreservationOptions = { renewal: boolean; automatic: boolean; validation: boolean; portal?: string };
-type Evidence = { chain: NonNullable<Signature['archive']>; cades: string | null };
-export type PreservationAction = 'load' | 'renew' | 'attach';
+export type PreservationOptions = { personal?: boolean; renewal: boolean; automatic: boolean; validation: boolean; portal?: string };
+type Evidence = { chain: NonNullable<Signature['archive']>; cades: string | null; receipt?: PublicationReceipt | null };
+export type PreservationAction = 'load' | 'renew' | 'attach' | 'external';
 export type ArchiveReport = { times: string[]; signerExpiresAt?: string; originalTime?: string; coversCades: boolean };
 export type Qualification = { certificate: string; signedBy: string; qualification: 'QESig' };
 
@@ -28,19 +30,15 @@ async function baseOf(signature: Signature) {
   };
 }
 
-export async function signingReceipt(signature: Signature) {
-  const base = await baseOf(signature);
-  return ['Open Manuscript Studio / OMI-QES-1', 'Manuscript revision SHA-256 ' + base.revisionDigest,
-    'Author evidence SHA-256 ' + base.digest, 'Original timestamp SHA-256 ' +
-      (base.original ? await sha256Hex(decodeBase64Url(base.original)) : 'absent'), ''].join('\n');
-}
-
 function post<T>(path: string, input: unknown) {
   return requestJson<T>(endpoint + path, { method: 'POST', body: JSON.stringify(input) });
 }
 
-export type ScheduleAction = 'status' | 'enable' | 'disable';
+export type ScheduleAction = 'status' | 'enable' | 'disable' | 'institutional';
 export interface RenewalStatus {
+  phase?: 'signed' | 'pending' | 'published' | 'archived';
+  institutional?: boolean;
+  allowInstitutional?: boolean;
   available: boolean;
   enabled: boolean;
   newer: boolean;
@@ -77,18 +75,30 @@ function extendEvidence(signature: Signature, result: Evidence): Signature {
   return next;
 }
 
+export async function personalQuery(signature: Signature) {
+  const { query } = await post<{ query: string }>('/update', { ...await evidenceReference(signature), action: 'query' });
+  if (!/^[A-Za-z0-9_-]{1,2048}$/.test(query)) throw Error('Invalid timestamp request.');
+  return new Blob([new Uint8Array(decodeBase64Url(query))], { type: 'application/timestamp-query' });
+}
+
 export async function updateEvidence(signature: Signature, action: PreservationAction, file?: Blob) {
-  if (file && (file.size < 12 || file.size > 98304)) throw Error('Invalid detached signature size.');
+  if (file && (file.size < 12 || file.size > (action === 'external' ? 49152 : 98304))) throw Error('Invalid detached signature size.');
   const chain = signature.archive ?? [];
   const incoming = file && toBase64Url(await file.arrayBuffer());
   const result = await post<Evidence>('/update', {
     ...await evidenceReference(signature), action,
-    ...(incoming && { cades: incoming }),
+    ...(incoming && (action === 'external' ? { response: incoming } : { cades: incoming })),
   });
   const next = extendEvidence(signature, result);
   if ((action === 'attach' && result.cades !== incoming) ||
-      (action === 'renew' && result.chain.length !== chain.length + 1)) throw Error('Conflicting evidence.');
+      (action === 'external' && result.chain.at(-1)?.response !== incoming) ||
+      ((action === 'renew' || action === 'external') && result.chain.length !== chain.length + 1)) throw Error('Conflicting evidence.');
   if (action === 'load' && result.chain.length > chain.length) await verifyArchive(next);
+  if (result.receipt) {
+    const receipt = await verifiedReceipt(next, result.receipt);
+    if (signature.publicationReceipt?.payload?.archive && !receipt.payload.archive) throw Error('Archive acknowledgment missing.');
+    return { ...next, publicationReceipt: receipt };
+  }
   return next;
 }
 

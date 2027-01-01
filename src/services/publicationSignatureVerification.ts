@@ -426,7 +426,7 @@ function copyArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
-async function verifyPq(key: string | undefined, signature: string | undefined, message: Uint8Array) {
+export async function verifyPq(key: string | undefined, signature: string | undefined, message: Uint8Array) {
   if (typeof key !== 'string' || typeof signature !== 'string' || key.length !== 2603 || signature.length !== 4412) return false;
   const { ml_dsa65 } = await import('@noble/post-quantum/ml-dsa.js');
   return ml_dsa65.verify(decodeBase64Url(signature), message, decodeBase64Url(key));

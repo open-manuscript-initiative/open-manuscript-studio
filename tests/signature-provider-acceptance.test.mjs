@@ -119,3 +119,25 @@ test('only a synthetic receipt and its exact detached signature can reach the ex
   assert.equal((await run(1, ...args)).stage, 'validation');
   assert.equal(sent.length, 2);
 });
+
+test('archive-only TSA leaves initial signatures free and rejects ambiguous or unapproved settings', async t => {
+  isolate(t);
+  const tsa = localTsa(t);
+  const { issueTimestamp } = await import('../server/src/signatures/timestamp.ts');
+  process.env.OMI_ARCHIVE_TSA_URL = process.env.OMI_TSA_URL;
+  assert.deepEqual((await run(1, 'check')).issues, ['OMI_ARCHIVE_TSA_URL']);
+  delete process.env.OMI_TSA_URL;
+  const offline = await run(0, 'check', 'tsa');
+  assert.equal(offline.timestamp.required, false);
+  assert.equal(offline.timestamp.archiveOnly, true);
+  assert.equal(await issueTimestamp('ab'.repeat(32)), undefined);
+  assert.equal(tsa.requests, 0);
+  process.env.OMI_INSTITUTIONAL_RENEWAL = 'true';
+  assert.deepEqual((await run(1, 'check')).issues, ['OMI_INSTITUTIONAL_RENEWAL']);
+  assert.equal(tsa.requests, 0);
+  process.env.DEPLOYMENT_MODE = 'institutional';
+  process.env.OMI_ARCHIVE_AUTO_RENEW = 'true';
+  tsa.rotateSigner(730);
+  assert.equal((await run(0, 'tsa', '--allow-two-requests')).status, 'passed');
+  assert.equal(tsa.requests, 2);
+});

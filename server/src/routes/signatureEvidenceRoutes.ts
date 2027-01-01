@@ -8,15 +8,16 @@ import { cadesSchema, evidenceOptions, validateQualified } from '../signatures/q
 import { canonicalJson, type VerifiedSigningIdentity } from '../signatures/publicationSignatureCrypto.js';
 import {
   automaticRenewalAvailable, claimManual, changeEvidence, disableSchedule, EvidenceConflict, evidenceFields,
-  head, releaseClaim, scheduleStatus, storedBase, type StoredProof,
+  head, prepareExternal, releaseClaim, scheduleStatus, storedBase, type StoredProof,
 } from '../signatures/storedEvidence.js';
 
 type Identify = (cookie?: string, authorization?: string) => Promise<VerifiedSigningIdentity | null>;
 const rate = () => rateLimit({ windowMs: 60000, limit: 12, standardHeaders: 'draft-8', legacyHeaders: false });
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const reference = z.object({ signatureId: z.string().uuid(), base: baseSchema, head: digest }).strict();
-const updateSchema = reference.extend({ action: z.enum(['load', 'renew', 'attach']), cades: cadesSchema.optional() });
-const scheduleSchema = reference.extend({ action: z.enum(['status', 'enable', 'disable']) });
+const updateSchema = reference.extend({ action: z.enum(['load', 'renew', 'attach', 'query', 'external']),
+  cades: cadesSchema.optional(), response: z.string().regex(/^[A-Za-z0-9_-]{1,65536}$/).optional() });
+const scheduleSchema = reference.extend({ action: z.enum(['status', 'enable', 'disable', 'institutional']) });
 
 export function evidenceRoutes(identify: Identify) {
   const router = Router();
@@ -51,7 +52,8 @@ export function evidenceRoutes(identify: Identify) {
       if (!input.success) { response.sendStatus(400); return; }
       const { signatureId, action, base, head: expected } = input.data;
       const cades = 'cades' in input.data ? input.data.cades : undefined;
-      if (cades && action !== 'attach') { response.sendStatus(400); return; }
+      const token = 'response' in input.data ? input.data.response : undefined;
+      if (!!cades !== (action === 'attach') || !!token !== (action === 'external')) { response.sendStatus(400); return; }
       const [row] = await prisma.$queryRaw<StoredProof[]>`
         SELECT ${evidenceFields} FROM publication_signature_evidence e WHERE id = ${signatureId}::uuid AND user_id = ${identity.userId}::uuid`;
       if (!row || row.signed_payload.signer?.subject !== identity.subject || row.signed_payload.signer.issuer !== identity.issuer) {
@@ -63,13 +65,19 @@ export function evidenceRoutes(identify: Identify) {
         if (canonicalJson(base) !== canonicalJson(storedBase(row))) throw new EvidenceConflict();
         if (action === 'status') { response.json(scheduleStatus(row, expected)); return; }
         if (action === 'disable') { response.json(scheduleStatus(await disableSchedule(row), expected)); return; }
-        if (action === 'load') { response.json({ chain: row.archive_chain, cades: row.qualified_cades }); return; }
+        if (action === 'load') { response.json({ chain: row.archive_chain, cades: row.qualified_cades, receipt: row.publication_receipt }); return; }
         if (head(row.archive_chain, row.qualified_cades) !== expected) throw new EvidenceConflict();
         claimed = await claimManual(row);
-        const saved = await changeEvidence(claimed, action, cades);
+        if (action === 'query') {
+          const query = await prepareExternal(claimed);
+          claimed = undefined;
+          response.json({ query });
+          return;
+        }
+        const saved = await changeEvidence(claimed, action, cades ?? token);
         claimed = undefined;
-        response.json(action === 'enable' ? scheduleStatus(saved, expected) :
-          { chain: saved.archive_chain, cades: saved.qualified_cades });
+        response.json(action === 'enable' || action === 'institutional' ? scheduleStatus(saved, expected) :
+          { chain: saved.archive_chain, cades: saved.qualified_cades, receipt: saved.publication_receipt });
       } catch (error) {
         if (claimed) await releaseClaim(claimed);
         response.status(error instanceof EvidenceConflict ? 409 : 400).json({ valid: false });
