@@ -101,6 +101,10 @@ Ellenőrizd böngészőből és a saját munkafolyamatoddal:
 
 Az opcionális szolgáltatások környezeti változóit a `server/.env.example` dokumentálja. A hitelesítési adatok a szerver saját `deployment/.env` fájljába kerüljenek; ne commitold őket.
 
+### Szerzői aláírások
+
+Az API-konténerben a `docker compose exec -T api node dist/cli/signatureAcceptance.js check` parancs külső kérés nélkül ellenőrzi a beállított szolgáltatásokat. A `configuration-only` eredmény kikapcsolt szolgáltatások mellett is lehetséges. Az időbélyegzés és a minősített aláírás próbáit a [szolgáltatói elfogadás](../docs/publication-signatures.hu.md#szolgáltatói-elfogadás) ismerteti.
+
 ### EuroOffice: önálló szolgáltatás
 
 Az EuroOffice már nem része az OMI Stúdió felületének. Az Office-szolgáltatás telepítése, felhasználókezelése és frissítése külön történik. A Stúdióhoz nem kell `EUROOFFICE_URL` és `EUROOFFICE_JWT_SECRET` változó. A DOCX-importot és -exportot a Stúdió saját eszközei végzik. Részletek: [ADR-032](../docs/architecture/adr-032-office-service-separation.md) és az [üzemeltetési útmutató](../docs/server/eurooffice-separation-runbook.md).
