@@ -152,7 +152,8 @@ async function fetchOjsHandoff(token: string): Promise<AssignmentAwareLaunch | n
 
 export function App() {
   const [authView, setAuthView] = useState<AuthView>(() =>
-    new URLSearchParams(window.location.search).has('invite') ? 'register' : 'login',
+    window.location.search === '?register=1' || new URLSearchParams(window.location.search).has('invite')
+      ? 'register' : 'login',
   );
 
   if (new URLSearchParams(window.location.search).get('privacy') === '1') {
@@ -162,7 +163,12 @@ export function App() {
   const authScreen = authView === 'login' ? (
     <LoginPage onShowRegister={() => setAuthView('register')} />
   ) : (
-    <RegisterPage onShowLogin={() => setAuthView('login')} />
+    <RegisterPage onShowLogin={() => {
+      if (window.location.search === '?register=1') {
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+      }
+      setAuthView('login');
+    }} />
   );
 
   return (

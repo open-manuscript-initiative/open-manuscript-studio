@@ -1,0 +1,31 @@
+/* A two-page reading copy with footnotes on the page of each reference. */
+@page { size: 180mm 260mm; margin: 20mm 22mm 21mm; }
+@page:left, :right {
+  margin-left: 22mm;
+  margin-right: 22mm;
+  @top-left { content: "OMI STUDIO     /     SAMPLE MANUSCRIPT"; color: #7a1f2b; font: 8pt "Noto Sans", sans-serif; letter-spacing: 1pt; }
+  @top-right { content: "The Four Missing Fares"; color: #7a1f2b; font: italic 9pt "Noto Serif", serif; }
+  @bottom-center { content: counter(page); color: #7a1f2b; font: 9pt "Noto Sans", sans-serif; }
+}
+@page:first {
+  @top-left { content: "OMI STUDIO     /     SAMPLE MANUSCRIPT"; }
+  @top-right { content: none; }
+}
+body { color: #20242b; }
+.omi-scholarly-article .article-front h1 { font-size: 24pt; line-height: 30pt; color: #7a1f2b; margin-top: 8pt; }
+.omi-scholarly-article .article-front { padding-bottom: 10pt; margin-bottom: 16pt; }
+.omi-scholarly-article .article-front .author-name { font-weight: normal; font-style: italic; }
+.omi-scholarly-article .article-front h2 { font: bold 9pt "Noto Sans", sans-serif; color: #21525c; }
+.omi-scholarly-article .article-front .article-abstract p { text-align: left; line-height: 13pt; }
+.omi-scholarly-article .article-keywords { margin-top: 9pt; }
+.omi-scholarly-article .article-body .text-block p { line-height: 14pt; }
+.omi-scholarly-article .manuscript-section > h2, .omi-scholarly-article .manuscript-section > h3, .omi-scholarly-article .article-bibliography h2 {
+  color: #7a1f2b; font-size: 14pt; line-height: 18pt; margin: 10pt 0 6pt;
+}
+#sec-interpretation { break-before: page; padding-top: 6pt; }
+.scholarly-table th, .scholarly-table td { border: none; border-bottom: .5pt solid #cbc7c0; text-align: center; }
+.scholarly-table :is(th,td):first-child { text-align: left; }
+.scholarly-table thead th { background: #21525c; color: white; }
+.scholarly-table tbody tr:last-child { background: #faf7f0; font-weight: bold; }
+.omi-scholarly-article .article-bibliography ol { padding: 0; list-style: none; }
+.omi-scholarly-article .article-bibliography li { margin: 0 0 4pt; text-indent: 0; }

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
+import { buildStandaloneHtmlExport } from '../src/services/exportStandaloneHtml.ts';
 import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
 import { createNoteAnnotation } from '../src/model/notes.ts';
 import { searchNoteText } from '../src/model/noteSearch.ts';
@@ -508,4 +510,41 @@ test('unsupported nested note content still blocks release of otherwise valid XM
   const review = evaluateJatsPublicationRelease(pkg.render, dtd, validateJats4rProfile(pkg.xml));
   assert.equal(review.releasable, false);
   assert.ok(review.blockingDiagnosticCodes.includes('jats-note-rich-text-fallback'));
+});
+
+test('the public OMI study reopens and exports matching public HTML and valid JATS with media', async () => {
+  const base = new URL('../public/sample/the-four-missing-fares.omi', import.meta.url);
+  const source = await readFile(base);
+  const { manuscript, isContainer } = await readLocalManuscriptBytes(source);
+  assert.ok(isContainer);
+  assert.equal(manuscript.locale, 'en');
+  assert.equal(manuscript.annotations.length, 2);
+  assert.equal(manuscript.bibliographicRecords.length, 2);
+  const { html } = await buildStandaloneHtmlExport(manuscript);
+  const reader = await readFile(new URL('../sample.html', base), 'utf8');
+  assert.equal(await readFile(new URL('the-four-missing-fares.html', base), 'utf8'), html);
+  const [article] = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/) ?? [];
+  assert.ok(article && reader.includes(article));
+  assert.match(article, /<em>MS-491<\/em>/);
+  assert.match(article, /<img src="data:image\/svg\+xml;base64,/);
+  assert.doesNotMatch(reader, /<(?:script|iframe|form)\b/i);
+
+  const pkg = await buildJatsPackage(manuscript);
+  const dtd = await validateJats14ArticleAuthoring(pkg.xml);
+  assert.ok(pkg.validForExport && evaluateJatsPublicationRelease(
+    pkg.render, dtd, validateJats4rProfile(pkg.xml),
+  ).releasable, JSON.stringify(dtd.diagnostics));
+  assert.match(pkg.xml, /<table-wrap id="tbl-fares"><caption><title>Table 1<\/title>/);
+  assert.match(pkg.xml, /<ref id="ref-record-Ward"><element-citation/);
+  assert.match(pkg.xml, /<italic>MS-491<\/italic>/);
+  assert.match(pkg.xml, /<mml:mfrac>/);
+  assert.equal(await readFile(new URL('the-four-missing-fares.jats.xml', base), 'utf8'), pkg.xml);
+  const JSZip = createRequire(new URL('../server/package.json', import.meta.url))('jszip');
+  const omi = await JSZip.loadAsync(source, { checkCRC32: true });
+  assert.equal(await omi.file('publication/article.jats.xml').async('string'), pkg.xml);
+  const zip = await JSZip.loadAsync(await readFile(new URL('the-four-missing-fares.jats.zip', base)), { checkCRC32: true });
+  assert.equal(await zip.file('the-four-missing-fares.jats.xml').async('string'), pkg.xml);
+  const path = assetPath(manuscript.assets![0]);
+  assert.deepEqual(await zip.file(path).async('nodebuffer'), await omi.file(path).async('nodebuffer'));
+  assert.deepEqual(await zip.file(path).async('nodebuffer'), await readFile(new URL(path, base)));
 });
