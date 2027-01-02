@@ -1,3 +1,4 @@
+import { contributorNameParts } from '../model/contributorName';
 import { matchesLinkedHeading } from '../model/atomicTextBlocks';
 import { walkManuscriptStructure } from '../model/manuscriptTreeTraversal';
 import { readPlot } from '../model/functionPlot';
@@ -22,7 +23,7 @@ import {
 import { renderBibliography, renderCitationCluster } from '../model/cslRendering';
 import { getBibliographyRecords } from '../model/citations';
 import { getManuscriptFundingStatement } from '../model/semanticFields';
-import { createNoteBodyDocument, noteBodyPlainText } from '../model/noteRichText';
+import { createNoteBodyDocument, noteBodyPlainText, parseNoteBodyContent } from '../model/noteRichText';
 import { buildNoteLabelMap, getNoteKind } from '../model/notes';
 import { renderLatexMath } from '../model/equationRendering';
 import {
@@ -88,6 +89,7 @@ interface RenderState {
   recordMap: Map<string, OmiBibliographicRecord>;
   annotationMap: Map<string, OmiAnnotation>;
   noteLabels: Map<string, string>;
+  pendingNotes: Map<string, string>;
   assetMap: Map<string, OmiAsset>;
 }
 
@@ -155,18 +157,20 @@ export function renderJatsArticle(
     annotationMap: new Map(
       manuscript.annotations.map((annotation) => [annotation.id, annotation]),
     ),
+    pendingNotes: new Map(),
     noteLabels: collectNoteLabels(manuscript, profile.rules.notes.localNotePlacement === 'with-notes'),
     assetMap: new Map((manuscript.assets ?? []).map((asset) => [asset.id, asset])),
   };
 
+  prepareNoteDefinitions(state);
   const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<!DOCTYPE article SYSTEM "${OMI_JATS_DTD_URL}">`,
     `<article article-type="research-article" dtd-version="${OMI_JATS_VERSION}" xml:lang="${escapeAttribute(normalizeLanguage(manuscript.locale))}" xmlns:mml="http://www.w3.org/1998/Math/MathML" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:ali="http://www.niso.org/schemas/ali/1.0/">`,
     indent(renderProcessingMeta(state), 1),
     indent(renderFront(state), 1),
-    context.sections.length ? indent(renderBody(context.sections, state), 1) : '  <body/>',
-    renderBack(state) ? indent(renderBack(state), 1) : '',
+    indent(renderBody(context.sections, state), 1),
+    indent(renderBack(state), 1),
     '</article>',
     '',
   ]
@@ -413,18 +417,15 @@ function renderContributors(state: RenderState): string {
         const identifiers = contributor.orcid
           ? `<contrib-id contrib-id-type="orcid">${escapeXml(contributor.orcid)}</contrib-id>`
           : '';
-        const name =
-          contributor.familyName || contributor.givenName
-            ? `<name name-style="western">${
-                contributor.familyName
-                  ? `<surname>${escapeXml(contributor.familyName)}</surname>`
-                  : ''
-              }${
-                contributor.givenName
-                  ? `<given-names>${escapeXml(contributor.givenName)}</given-names>`
-                  : ''
-              }</name>`
-            : `<string-name>${escapeXml(contributor.displayName)}</string-name>`;
+        const parts = contributorNameParts(contributor);
+        const family = parts.find(part => part.kind === 'family')?.text;
+        const given = parts.find(part => part.kind === 'given')?.text;
+        const style = given && parts[0]?.kind === 'family' ? 'eastern' : 'western';
+        const name = family || given
+          ? `<name name-style="${style}">${family ? `<surname>${escapeXml(family)}</surname>` : ''}${
+              given ? `<given-names>${escapeXml(given)}</given-names>` : ''
+            }</name>`
+          : `<string-name>${escapeXml(contributor.displayName)}</string-name>`;
         const roles = contributor.roles
           .filter((role) => role !== 'author')
           .map((role) => `<role>${escapeXml(role)}</role>`)
@@ -464,7 +465,17 @@ function renderBody(
   sections: readonly OmiRenderedSection[],
   state: RenderState,
 ): string {
-  return `<body>\n${indent(sections.map((section) => renderSection(section, state)).join('\n'), 1)}\n</body>`;
+  const parts = sections.map(section => renderSection(section, state));
+  if (state.pendingNotes.size) {
+    // Keep unplaced public notes inspectable, but never invent a publishable
+    // anchor when an import or unsupported block lost the original marker.
+    for (const id of state.pendingNotes.keys()) {
+      state.diagnostics.push({ code: 'unplaced-jats-note', severity: 'error', targetId: id,
+        message: 'A note has no rendered anchor. Restore its marker before publication.' });
+    }
+    parts.push(`<sec sec-type="unplaced-notes"><p>${[...state.pendingNotes.values()].join('')}</p></sec>`);
+  }
+  return parts.length ? `<body>\n${indent(parts.join('\n'), 1)}\n</body>` : '<body/>';
 }
 
 function renderSection(section: OmiRenderedSection, state: RenderState): string {
@@ -783,7 +794,11 @@ function renderNoteMarker(node: JsonNode, state: RenderState): string {
   const label = unnumberedLocal
     ? '✧'
     : (state.noteLabels.get(annotation.id) || stringAttr(node.attrs, 'label') || '');
-  return `<xref ref-type="fn" rid="${xmlId('fn', annotation.id)}">${escapeXml(label)}</xref>`;
+  // Article Authoring allows fn at the point of reference, with p children.
+  // Emit the definition once and keep subsequent links to that same XML id.
+  const definition = state.pendingNotes.get(annotation.id) ?? '';
+  state.pendingNotes.delete(annotation.id);
+  return `<xref ref-type="fn" rid="${xmlId('fn', annotation.id)}">${escapeXml(label)}</xref>${definition}`;
 }
 
 function renderImage(block: OmiBlock, state: RenderState): string {
@@ -958,57 +973,51 @@ function renderMusicScore(block: OmiBlock, state: RenderState): string {
 
 function renderBack(state: RenderState): string {
   const references = renderReferenceList(state);
-  const notes = renderFootnoteGroup(state);
-  if (!references && !notes) return '';
-  return `<back>\n${indent([notes, references].filter(Boolean).join('\n'), 1)}\n</back>`;
+  return references ? `<back>\n${indent(references, 1)}\n</back>` : '';
 }
 
-function renderFootnoteGroup(state: RenderState): string {
-  const notes = state.manuscript.annotations.filter(
-    (annotation) => annotation.type === 'note',
-  );
-  if (!notes.length) return '';
-
-  const citationRules = state.context.profile.rules.citations;
+function prepareNoteDefinitions(state: RenderState): void {
+  const rules = state.context.profile.rules.citations;
   const previouslyCitedTargets = new Set<string>();
-  return `<fn-group>\n${indent(
-    notes
-      .map((annotation, index) => {
-        if (annotation.bodyContent?.trim()) {
-          state.diagnostics.push({
-            code: 'jats-note-rich-text-fallback',
-            severity: 'warning',
-            message: 'Rich note content is reduced to its plain-text compatibility projection in JATS.',
-            targetId: annotation.id,
-          });
-        }
-        if ((annotation.noteCitations ?? []).length > 0) {
-          state.diagnostics.push({
-            code: 'jats-note-citations-fallback',
-            severity: 'warning',
-            message: 'Semantic citations inside note bodies are not yet emitted as structured JATS citations.',
-            targetId: annotation.id,
-          });
-        }
-
-        const noteDocument = createNoteBodyDocument(
-          annotation,
-          state.manuscript.bibliographicRecords ?? [],
-          citationRules.noteFirstStyle ?? citationRules.style,
-          state.context.locale,
-          { subsequentStyle: citationRules.noteSubsequentStyle, previouslyCitedTargets: [...previouslyCitedTargets] },
-        );
-        for (const citation of annotation.noteCitations ?? []) previouslyCitedTargets.add(citation.target);
-        const noteBody = noteBodyPlainText(noteDocument) || annotation.body;
-        const unnumberedLocal = getNoteKind(annotation) === 'author-note' &&
-          state.context.profile.rules.notes.localNotePlacement !== 'with-notes';
-        const label = unnumberedLocal ? '' : (state.noteLabels.get(annotation.id) || String(index + 1));
-        const fnType = getNoteKind(annotation) === 'author-note' ? 'author' : 'other';
-        return `<fn id="${xmlId('fn', annotation.id)}" fn-type="${fnType}">${label ? `<label>${escapeXml(label)}</label>` : ''}<p>${escapeXml(noteBody)}</p></fn>`;
-      })
-      .join('\n'),
-    1,
-  )}\n</fn-group>`;
+  for (const note of state.manuscript.annotations) {
+    if (note.type !== 'note') continue;
+    const citations = note.noteCitations ?? [];
+    const rich = parseNoteBodyContent(note.bodyContent);
+    const paragraphs = rich?.content;
+    // Never pass unsupported nodes through the general inline renderer: a
+    // nested note, field, or citation needs its own semantic representation.
+    const supported = !citations.length && Array.isArray(paragraphs) && paragraphs.length > 0 &&
+      paragraphs.every(p => p.type === 'paragraph' && (p.content ?? []).every(node =>
+        node.type === 'text' || node.type === 'hardBreak' || node.type === 'omiTab'));
+    let body: string;
+    if (supported) {
+      body = paragraphs.map(p => `<p>${(p.content ?? []).map(node =>
+        node.type === 'omiTab' ? '&#9;' : renderInlineNode(node, state).replace(/\r?\n/g, '&#10;')).join('')}</p>`).join('');
+    } else if (!note.bodyContent?.trim() && !citations.length) {
+      body = `<p>${escapeXml(note.body ?? '').replace(/\r?\n/g, '&#10;')}</p>`;
+    } else {
+      if (note.bodyContent?.trim()) {
+        state.diagnostics.push({
+          code: 'jats-note-rich-text-fallback', severity: 'warning', targetId: note.id,
+          message: 'This note contains unsupported rich content. Only a text preview is available.',
+        });
+      }
+      if (citations.length) {
+        state.diagnostics.push({
+          code: 'jats-note-citations-fallback', severity: 'warning', targetId: note.id,
+          message: 'Semantic citations inside note bodies are not yet emitted as structured JATS citations.',
+        });
+      }
+      const doc = createNoteBodyDocument(note, state.manuscript.bibliographicRecords ?? [],
+        rules.noteFirstStyle ?? rules.style, state.context.locale,
+        { subsequentStyle: rules.noteSubsequentStyle, previouslyCitedTargets: [...previouslyCitedTargets] });
+      for (const citation of citations) previouslyCitedTargets.add(citation.target);
+      body = `<p>${escapeXml(noteBodyPlainText(doc) || note.body).replace(/\r?\n/g, '&#10;')}</p>`;
+    }
+    const kind = getNoteKind(note);
+    const type = kind === 'footnote' ? 'fn-type="other"' : `fn-type="custom" custom-type="${kind}"`;
+    state.pendingNotes.set(note.id, `<fn id="${xmlId('fn', note.id)}" ${type}>${body}</fn>`);
+  }
 }
 
 function renderReferenceList(state: RenderState): string {

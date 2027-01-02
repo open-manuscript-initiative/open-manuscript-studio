@@ -195,7 +195,7 @@ test('stable rich-text and block semantics map to explicit JATS elements', () =>
   assert.equal(release.releasable, true, jatsPublicationReleaseFailureMessage(release));
 });
 
-test('non-note review annotations never leak into JATS fn-group', () => {
+test('unplaced public notes remain in preview and block release without exposing review comments', () => {
   const manuscript = createTestManuscript();
   manuscript.annotations = [
     {
@@ -223,6 +223,8 @@ test('non-note review annotations never leak into JATS fn-group', () => {
   assert.doesNotMatch(result.xml, /Private review comment/);
   assert.match(result.xml, /<fn id="fn-note-one"/);
   assert.match(result.xml, /Public scholarly note/);
+  assert.ok(result.diagnostics.some(item => item.code === 'unplaced-jats-note' && item.severity === 'error'));
+  assert.equal(evaluateJatsPublicationRelease(result, VALID_SCHEMA).releasable, false);
 });
 
 test('known fidelity fallbacks block publication release even when DTD evidence is valid', () => {

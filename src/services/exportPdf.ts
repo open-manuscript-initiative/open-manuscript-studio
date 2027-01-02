@@ -83,7 +83,7 @@ export function buildPdfPrintDocument(
     const applied = getAppliedPublicationTemplate(manuscript);
     output = withPrintRunningHeader(output, manuscript, profile.publicationStyle,
       applied?.source === 'document-style' ? loadPublicationPublisherIdentity()
-        : templatePublisherIdentity(manuscript, profile, applied?.association ?? profile.publicationStyle.name));
+        : templatePublisherIdentity(manuscript, profile, applied?.association ?? ''));
   }
   return applyPdfInteractionMode(output, normalizedMode, normalizedContentMode);
 }

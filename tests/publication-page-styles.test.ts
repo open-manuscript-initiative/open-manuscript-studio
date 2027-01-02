@@ -126,7 +126,11 @@ test('page styles and section rules persist in OMI even without a previously app
     assert.deepEqual(template.profile.publicationStyle!.pageStyles, configured().pageStyles);
     const html = await renderStyleBasedHtml(restored, resolvePublicationProfile(restored), 'print');
     assert.match(html, /@page omi_section_0/);
-    assert.ok(html.includes(`© ${restored.updatedAt.slice(0, 4)} Egyháztörténeti Szemle`));
+    assert.doesNotMatch(html, /Egyháztörténeti Szemle|egyhaztortenetiszemle\.hu/);
+    const branded = await renderStyleBasedHtml(restored, resolvePublicationProfile(restored), 'print', {
+      style: loadPublicationStyle(restored), identity: clonePublicationPublisherTemplate(),
+    });
+    assert.ok(branded.includes(`© ${restored.updatedAt.slice(0, 4)} Egyháztörténeti Szemle`));
     const responsive = await renderStyleBasedHtml(restored, resolvePublicationProfile(restored), 'html');
     assert.doesNotMatch(responsive, /@page omi_section_0/);
   } finally { useStudioStore.setState(previous, true); }

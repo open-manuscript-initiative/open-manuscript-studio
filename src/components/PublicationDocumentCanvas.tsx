@@ -431,8 +431,10 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
       id: manuscriptId,
       agents: manuscriptAgents,
       contributions: manuscriptContributions,
+      documentStructure: manuscriptDocumentStructure,
+      sections: manuscriptSections,
     }),
-    [manuscriptAgents, manuscriptContributions, manuscriptId],
+    [manuscriptAgents, manuscriptContributions, manuscriptId, manuscriptDocumentStructure, manuscriptSections],
   );
   const noteNumbers = useMemo(() => {
     const cache = noteAnchorCacheRef.current;
@@ -1363,7 +1365,7 @@ export const PublicationDocumentCanvas = memo(function PublicationDocumentCanvas
   const runningHeaderValues = {
     'issue-doi': runningIssueDoi(manuscript),
     articleTitle: manuscript.title,
-    journalTitle: publisherIdentity.journalTitle || style.name,
+    journalTitle: publisherIdentity.journalTitle,
     volume: publisherIdentity.issue.volume, romanVolume: runningRomanVolume(publisherIdentity.issue.volume),
     issue: publisherIdentity.issue.number,
     year: publisherIdentity.issue.year || publicationFallbackYear(manuscript),

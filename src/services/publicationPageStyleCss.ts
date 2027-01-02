@@ -34,7 +34,7 @@ export function buildPublicationPageStylesCss(style: PublicationStyle, sections:
   const visit = (items: readonly OmiSection[]) => { for (const item of items) { if (seen.has(item.id)) continue; seen.add(item.id); all.push(item); visit(item.children ?? []); } };
   visit(sections);
   const sectionNames = new Map(style.pageStyles.sections.map((rule, index) => [rule.sectionId, `omi_section_${index}`]));
-  const baseValues = { ...studyFields?.fallback, 'issue-doi': issueDoi, articleTitle: title, 'short-article-title': studyFields?.fallback['short-article-title'] ?? short(title), journalTitle: identity.journalTitle || style.name,
+  const baseValues = { ...studyFields?.fallback, 'issue-doi': issueDoi, articleTitle: title, 'short-article-title': studyFields?.fallback['short-article-title'] ?? short(title), journalTitle: identity.journalTitle,
     volume: identity.issue.volume, romanVolume: runningRomanVolume(identity.issue.volume), issue: identity.issue.number, year: identity.issue.year || year };
   const header = (master: PublicationPageStyle, values: Record<string, string>, selector: string, dynamicSection = false) => {
     const h = master.runningHeaders;

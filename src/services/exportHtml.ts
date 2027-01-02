@@ -508,7 +508,7 @@ function renderSection(section: OmiRenderedSection, state: RenderState): string 
   const content = [
     `<h${headingLevel}${ariaLevel}>${number}${title}</h${headingLevel}>`,
     // Imported studies own their authors; never promote them to issue-level authors.
-    articleRoot ? renderContributors(state, section.id) : '',
+    articleRoot && state.manuscript.documentStructure?.kind !== 'study' ? renderContributors(state, section.id) : '',
     articleRoot && state.ojsIssue ? renderDoiLink(projectIssueStudyCitationMetadata(state.manuscript, section.id, state.context.locale)?.articleDoi) : '',
     body,
     children,

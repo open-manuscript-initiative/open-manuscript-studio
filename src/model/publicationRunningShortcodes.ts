@@ -52,7 +52,7 @@ export function createRunningStudyFields(state: OmiManuscriptState) {
   const structure = getDocumentStructureProfile(state);
   const rootBySection = new Map<string, string>();
   const values = new Map<string, RunningStudyValues>();
-  const authorNames = (id: string) => collectPublicationContributors({ id, agents: state.agents, contributions: state.contributions }).map(person => person.displayName).join(', ');
+  const authorNames = (id: string) => collectPublicationContributors(id === state.id ? state : { id, agents: state.agents, contributions: state.contributions }).map(person => person.displayName).join(', ');
   const make = (id: string, title: string, doi: string, authors: string): RunningStudyValues => ({ 'article-doi': doi, 'article-title': title, 'short-article-title': getRunningTitle(state, id) || short(title), 'article-authors': authors });
   if (structure.kind === 'volume' && structure.volumeKind === 'edited-volume') {
     for (const study of partitionManuscriptStudies(state.sections)) {

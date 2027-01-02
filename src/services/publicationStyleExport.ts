@@ -452,13 +452,33 @@ export function buildPublicationTextRoleCss(style: PublicationStyle, target: Pub
   }).join('\n');
 }
 
+// The starter layout is available to every document. Its example publisher
+// and legal statements are only appropriate when that identity was selected.
+function neutralPublisherIdentity(): PublicationPublisherIdentity {
+  const identity = clonePublicationPublisherTemplate();
+  identity.id = 'omi-neutral-publisher';
+  identity.journalTitle = identity.journalShortTitle = '';
+  identity.website = identity.notes = '';
+  identity.branding.logo.enabled = false;
+  identity.branding.logo.src = identity.branding.logo.alt = '';
+  identity.legal.copyright.enabled = false;
+  identity.legal.copyright.copyrightHolder = '';
+  identity.legal.license.enabled = false;
+  return identity;
+}
+
 export function loadPublicationPublisherIdentity(): PublicationPublisherIdentity {
   try {
     const saved = window.localStorage.getItem(PUBLICATION_PUBLISHER_STORAGE_KEY);
-    return saved ? (JSON.parse(saved) as PublicationPublisherIdentity) : clonePublicationPublisherTemplate();
+    if (saved) {
+      const identity = JSON.parse(saved) as PublicationPublisherIdentity;
+      if (identity?.issue && identity.branding?.logo && identity.legal?.copyright &&
+          identity.legal.license && identity.identifiers && identity.display) return identity;
+    }
   } catch {
-    return clonePublicationPublisherTemplate();
+    // Storage may be unavailable in the print worker or in private browsing.
   }
+  return neutralPublisherIdentity();
 }
 
 export function savePublicationStyle(style: PublicationStyle): void {
@@ -476,7 +496,7 @@ export function resetPublicationStyle(): PublicationStyle {
 
 export function resetPublicationPublisherIdentity(): PublicationPublisherIdentity {
   window.localStorage.removeItem(PUBLICATION_PUBLISHER_STORAGE_KEY);
-  return clonePublicationPublisherTemplate();
+  return neutralPublisherIdentity();
 }
 
 export function publicationAuthorFontOverrideCss(style: PublicationStyle, scope = ''): string {
@@ -959,7 +979,7 @@ export function withPrintRunningHeader(
     ...studyFields?.fallback,
     articleTitle: manuscript.title,
     'short-article-title': studyFields?.fallback['short-article-title'] ?? shortenText(manuscript.title, 72),
-    journalTitle: identity.journalTitle || style.name,
+    journalTitle: identity.journalTitle,
     volume: identity.issue.volume, romanVolume: runningRomanVolume(identity.issue.volume),
     issue: identity.issue.number,
     year: identity.issue.year || publicationFallbackYear(manuscript),
@@ -1210,7 +1230,7 @@ function withPublicationTextRoleLanguages(html: string, style: PublicationStyle,
 
 /** A portable template must not inherit another device's active journal brand. */
 export function templatePublisherIdentity(manuscript: OmiManuscript, profile: OmiPublicationProfile, association: string): PublicationPublisherIdentity {
-  const identity = clonePublicationPublisherTemplate();
+  const identity = neutralPublisherIdentity();
   identity.id = profile.id;
   identity.journalTitle = association;
   identity.journalShortTitle = association;
@@ -1222,10 +1242,6 @@ export function templatePublisherIdentity(manuscript: OmiManuscript, profile: Om
   identity.branding.logo.enabled = Boolean(profile.branding?.logoDataUrl);
   identity.branding.logo.src = profile.branding?.logoDataUrl ?? '';
   identity.branding.logo.alt = profile.branding?.logoAlt ?? association;
-  // Legal statements belong to the captured imprint/profile, not the old brand.
-  identity.legal.copyright.enabled = false;
-  identity.legal.copyright.copyrightHolder = '';
-  identity.legal.license.enabled = false;
   return identity;
 }
 
