@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
+import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
+import { createRunningStudyFields } from '../src/model/publicationRunningShortcodes.ts';
+import { buildSelectedPdfSource } from '../src/services/exportPdf.ts';
+import { renderHtmlArticle } from '../src/services/exportHtml.ts';
+import { renderJatsArticle } from '../src/services/exportJats.ts';
 import { publicationFontRequests, preparePublicationFonts } from '../src/services/publicationFontWarmup.ts';
-import { clonePublicationStyleTemplate } from '../src/services/publicationStyleExport.ts';
+import { clonePublicationStyleTemplate, renderStyleBasedHtml } from '../src/services/publicationStyleExport.ts';
 
 import { contributorNameParts } from '../src/model/contributorName.ts';
 import {
   buildPublicationRenderingContext,
   collectPublicationContributors,
 } from '../src/model/publicationRendering.ts';
-import { getPublicationProfile } from '../src/model/publicationProfile.ts';
+import { getPublicationProfile, resolvePublicationProfile } from '../src/model/publicationProfile.ts';
 import { createTestManuscript } from './testManuscriptFixture.ts';
 
 test('builds a format-independent rendering context without mutating the manuscript', () => {
@@ -213,4 +219,57 @@ test('font preparation cannot hold pagination indefinitely and cancelled work ne
   cancel();
   await new Promise<void>((resolve) => { setTimeout(resolve, 5); });
   assert.equal(called, false);
+});
+
+function standaloneStudy() {
+  return createBlankManuscript({ kind: 'study', title: 'The archive', author: {
+    displayName: 'Ada Example', givenName: 'Ada', familyName: 'Example',
+    email: 'private@example.test', preferredPublicName: 'A. Writer',
+  } });
+}
+
+test('standalone study bylines, running headers and exports agree on public attribution without a sample imprint', async () => {
+  const study = standaloneStudy();
+  const before = structuredClone(study);
+  const profile = resolvePublicationProfile(study);
+  assert.equal(study.contributions[0].targetId, study.sections[0].id);
+  assert.equal(createRunningStudyFields(study).fallback['article-authors'], 'A. Writer');
+  for (const artifact of [
+    renderHtmlArticle(study).html, renderJatsArticle(study).xml,
+    await renderStyleBasedHtml(study, profile, 'html'),
+    await buildSelectedPdfSource(study, profile, 'print', 'publication'),
+    await buildSelectedPdfSource(study, profile, 'interactive', 'publication'),
+  ]) {
+    assert.match(artifact, /A\. Writer/);
+    assert.doesNotMatch(artifact, /Egyháztörténeti Szemle|egyhaztortenetiszemle\.hu|private@example\.test|>Example<|>Ada</);
+  }
+  assert.deepEqual(study, before);
+});
+
+test('a study byline respects private assignments, explicit authors and volume boundaries', () => {
+  const study = standaloneStudy();
+  const root = study.contributions[0];
+  const direct = { ...root, targetId: study.id, id: 'direct', attributionName: 'Direct author' };
+  study.contributions.push(direct);
+  assert.deepEqual(collectPublicationContributors(study).map(a => a.displayName), ['Direct author']);
+  direct.visibility = 'private';
+  assert.deepEqual(collectPublicationContributors(study), []);
+  study.contributions.pop();
+  root.visibility = 'private';
+  assert.deepEqual(collectPublicationContributors(study), []);
+  root.visibility = 'public';
+  assert.deepEqual(collectPublicationContributors({ ...study, documentStructure: undefined }), []);
+  assert.deepEqual(collectPublicationContributors({ ...study, documentStructure: { ...study.documentStructure!, kind: 'volume' } }), []);
+  study.sections.push({ ...study.sections[0], id: 'another-study' });
+  assert.deepEqual(collectPublicationContributors(study), []);
+});
+
+test('JATS respects the chosen public name, including a single component and family-first order', () => {
+  const study = standaloneStudy();
+  study.contributions[0].attributionName = 'Example';
+  const single = renderJatsArticle(study).xml;
+  assert.match(single, /<surname>Example<\/surname>/);
+  assert.doesNotMatch(single, /<given-names>Ada<\/given-names>/);
+  study.contributions[0].attributionName = 'Example Ada';
+  assert.match(renderJatsArticle(study).xml, /<name name-style="eastern"><surname>Example<\/surname><given-names>Ada<\/given-names>/);
 });

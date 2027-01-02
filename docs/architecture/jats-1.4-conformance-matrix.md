@@ -39,8 +39,8 @@ A release must also pass the semantic-fidelity gate.
 | Unknown inline marks | Future/unknown inline semantics | Text preserved, mark omitted | Fallback | Blocks release when used |
 | Citations and bibliography | Semantic citation occurrences and records | `xref@ref-type=bibr`, `ref-list/element-citation` | Conditional | Required |
 | Internal cross-references | Sections, figures, tables, equations | Typed `xref@rid` | Stable | Required |
-| Plain-text scholarly notes | Note annotations | `xref@ref-type=fn`, `fn-group/fn` | Conditional | Required |
-| Rich note content and note citations | Rich note body | Plain-text note projection | Fallback | Blocks release when used |
+| Plain-text scholarly notes | Note annotations | `xref@ref-type=fn` and inline `fn/p` at the first marker | Conditional | Required |
+| Rich notes | Paragraphs and supported inline marks | Inline `fn` with one or more `p` children | Conditional | Unsupported structures and semantic note citations block release |
 | Figures | Image, caption, alt text | `fig/caption/graphic/alt-text` | Conditional | Blocks release for missing/data-URI media |
 | Tables | Structured cell matrix | `table-wrap` with XHTML table model | Stable | Required |
 | Equations | LaTeX or safe MathML | `disp-formula` with MathML 3 | Conditional | Blocks release on text/unsafe fallback |
@@ -68,6 +68,11 @@ resolved:
 - `chart-semantic-media`
 - `music-score-semantic-fallback`
 - `unsupported-rich-text-block`
+
+Repeated markers reference the same note definition. The marker carries the
+display label. Endnotes and author notes use `fn-type="custom"` with their
+original kind in `custom-type`. A public note without a rendered marker
+remains visible in the preview and blocks release with `unplaced-jats-note`.
 
 Ordinary publication-profile warnings, such as a recommended-but-missing ORCID,
 do not automatically become JATS conformance blockers. Profile requirements
@@ -97,7 +102,7 @@ from the exact released bytes and is part of the same export workflow.
 
 Only publication-facing semantic data is eligible for JATS. In particular,
 review comments, editorial annotations and other non-note annotations are not
-serialized into `fn-group`. Contributor identity output continues to use only
+serialized into `fn`. Contributor identity output continues to use only
 public contribution/name/identifier/affiliation assertions.
 
 ## CI and 1.0 release evidence

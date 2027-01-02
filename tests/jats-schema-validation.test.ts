@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import { createBlankManuscript } from '../src/document/createBlankManuscript.ts';
+import { createNoteAnnotation } from '../src/model/notes.ts';
+import { searchNoteText } from '../src/model/noteSearch.ts';
+import { useStudioStore } from '../src/app/useStudioStore.ts';
+import { stageUpdateNote } from '../src/app/noteActions.ts';
+import { buildOmiContainer } from '../src/services/omiContainer.ts';
+import { readLocalManuscriptBytes } from '../src/services/localManuscriptImport.ts';
+import { renderHtmlArticle } from '../src/services/exportHtml.ts';
+import { buildSelectedPdfSource } from '../src/services/exportPdf.ts';
+import { resolvePublicationProfile } from '../src/model/publicationProfile.ts';
 import { createComputedField, resolveComputedField } from '../src/model/computedFields.ts';
 import { assetPath, createAssetMetadata } from '../src/model/assets.ts';
 import { putAssetPayload } from '../src/services/assetRepository.ts';
@@ -420,4 +430,82 @@ test('remote JATS images remain external and do not require a ZIP', async () => 
   assert.equal(pkg.validForExport, true);
   assert.equal(pkg.mediaType, 'application/xml');
   assert.match(pkg.xml, /https:\/\/example\.org\/diagram\.png/);
+});
+
+function studyWithNote(kind: 'footnote' | 'endnote' | 'author-note' = 'footnote') {
+  const study = createBlankManuscript({ kind: 'study', title: 'The archive', author: {
+    displayName: 'Ada Example', givenName: 'Ada', familyName: 'Example', email: 'ada@example.test',
+  } });
+  const block = study.sections[0].blocks[0];
+  const note = createNoteAnnotation({ id: 'one', anchorId: 'ref', targetBlockId: block.id, body: 'MS-291', kind });
+  study.annotations.push(note);
+  const marker = { type: 'omiNote', attrs: { noteId: note.id, anchorId: note.anchorId, noteType: kind, label: '1' } };
+  block.content = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: 'See archive.' }, marker,
+  ] }] });
+  return { study, block, marker, note };
+}
+
+test('standalone notes validate with the pinned DTD, including multiple markers for one definition', async () => {
+  for (const kind of ['footnote', 'endnote', 'author-note'] as const) {
+    const { study, block, marker } = studyWithNote(kind);
+    const doc = JSON.parse(block.content);
+    doc.content[0].content.push({ type: 'text', text: ' Again.' }, marker);
+    block.content = JSON.stringify(doc);
+    const pkg = await buildJatsPackage(study);
+    assert.equal(pkg.validForExport, true);
+    assert.equal(pkg.xml.match(/<xref ref-type="fn" rid="fn-one">/g)?.length, 2);
+    assert.equal(pkg.xml.match(/<fn id="fn-one"/g)?.length, 1);
+    assert.doesNotMatch(pkg.xml, /<fn-group|<fn [^>]+><label>/);
+    if (kind !== 'footnote') assert.ok(pkg.xml.includes(`fn-type="custom" custom-type="${kind}"`));
+    const validation = await validateJats14ArticleAuthoring(pkg.xml);
+    assert.equal(validation.valid, true, JSON.stringify(validation.diagnostics));
+    const review = evaluateJatsPublicationRelease(pkg.render, validation, validateJats4rProfile(pkg.xml));
+    assert.equal(review.releasable, true, JSON.stringify(review.gates));
+  }
+});
+
+test('one rich note edit survives OMI reopen and reaches HTML, publication print and validated JATS', async () => {
+  const previous = useStudioStore.getState();
+  try {
+    const { study, note } = studyWithNote();
+    note.bodyContent = JSON.stringify({ type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'MS-291', marks: [{ type: 'italic' }] }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Folio 8 & 9', marks: [{ type: 'bold' }] }] },
+    ] });
+    note.body = 'MS-291\nFolio 8 & 9';
+    useStudioStore.getState().loadManuscript(study);
+    const { update } = searchNoteText(note, 'MS-291', {}, { occurrenceIndex: 0, replacement: 'MS-491' });
+    assert.ok(update);
+    assert.equal(stageUpdateNote(note.id, update), true);
+    useStudioStore.getState().checkpoint('manual');
+    const saved = await buildOmiContainer(useStudioStore.getState().manuscript);
+    assert.equal(saved.validForExport, true, JSON.stringify(saved.diagnostics));
+    const { manuscript } = await readLocalManuscriptBytes(saved.bytes);
+    assert.equal(manuscript.annotations[0].body, 'MS-491\nFolio 8 & 9');
+    const pkg = await buildJatsPackage(manuscript);
+    const print = await buildSelectedPdfSource(manuscript, resolvePublicationProfile(manuscript), 'print', 'publication');
+    for (const output of [renderHtmlArticle(manuscript).html, print, pkg.xml]) {
+      assert.match(output, /MS-491/);
+      assert.match(output, /Example/);
+      assert.doesNotMatch(output, /MS-291|Egyháztörténeti Szemle/);
+    }
+    assert.match(pkg.xml, /<p><italic>MS-491<\/italic><\/p><p><bold>Folio 8 &amp; 9<\/bold><\/p>/);
+    const dtd = await validateJats14ArticleAuthoring(pkg.xml);
+    assert.equal(dtd.valid, true, JSON.stringify(dtd.diagnostics));
+    assert.equal(evaluateJatsPublicationRelease(pkg.render, dtd, validateJats4rProfile(pkg.xml)).releasable, true);
+  } finally { useStudioStore.setState(previous, true); }
+});
+
+test('unsupported nested note content still blocks release of otherwise valid XML', async () => {
+  const { study, note } = studyWithNote();
+  note.bodyContent = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'omiNestedFootnote', content: [{ type: 'text', text: 'Nested' }] },
+  ] }] });
+  const pkg = await buildJatsPackage(study);
+  const dtd = await validateJats14ArticleAuthoring(pkg.xml);
+  assert.equal(dtd.valid, true, JSON.stringify(dtd.diagnostics));
+  const review = evaluateJatsPublicationRelease(pkg.render, dtd, validateJats4rProfile(pkg.xml));
+  assert.equal(review.releasable, false);
+  assert.ok(review.blockingDiagnosticCodes.includes('jats-note-rich-text-fallback'));
 });

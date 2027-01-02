@@ -50,7 +50,7 @@ export function publicationShortcodeValues(state: OmiManuscriptState, requestedL
   const structure = getDocumentStructureProfile(state);
   const studies = structure.kind === 'volume' && structure.volumeKind === 'edited-volume' ? partitionManuscriptStudies(state.sections) : [];
   const authorsFor = (id: string) => collectPublicationContributors({ id, agents: state.agents, contributions: state.contributions });
-  const contributors = studies.length ? studies.flatMap(study => authorsFor(study.rootSectionId)) : authorsFor(state.id);
+  const contributors = studies.length ? studies.flatMap(study => authorsFor(study.rootSectionId)) : collectPublicationContributors(state);
   const seenOrcids = new Set<string>();
   const authors = contributors.filter(person => {
     if (!person.orcid) return true;

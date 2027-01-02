@@ -123,14 +123,23 @@ export function buildPublicationRenderingContext(
  * because the containing agent is part of a public author contribution.
  */
 export function collectPublicationContributors(
-  manuscript: Pick<OmiManuscript, 'id' | 'agents' | 'contributions'>,
+  manuscript: Pick<OmiManuscript, 'id' | 'agents' | 'contributions' | 'documentStructure'>
+    & Partial<Pick<OmiManuscript, 'sections'>>,
 ): OmiRenderedContributor[] {
+  // A standalone study stores its byline on the study root. A manuscript-level
+  // author assignment (including a restricted one) always takes precedence.
+  let authorTargetId = manuscript.id;
+  if (manuscript.documentStructure?.kind === 'study' && manuscript.sections &&
+      !manuscript.contributions.some(item => item.targetId === manuscript.id && item.roles.includes('author'))) {
+    const roots = manuscript.sections.filter(section => !getParentSectionId(section));
+    if (roots.length === 1) authorTargetId = roots[0]!.id;
+  }
   const agentMap = new Map(manuscript.agents.map((agent) => [agent.id, agent]));
 
   return manuscript.contributions
     .filter(
       (contribution) =>
-        contribution.targetId === manuscript.id &&
+        contribution.targetId === authorTargetId &&
         contribution.roles.includes('author') &&
         contribution.visibility === 'public',
     )

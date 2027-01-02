@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { createNoteAnnotation } from '../src/model/notes.ts';
+import { searchNoteText } from '../src/model/noteSearch.ts';
+
 import {
   countMatchesInBlockContent,
   countMatchesInText,
@@ -93,4 +96,53 @@ test('empty query never changes content', () => {
     content,
     replacements: 0,
   });
+});
+
+test('note search edits the selected occurrence or all occurrences without changing citation data', () => {
+  const note = createNoteAnnotation({ id: 'one', anchorId: 'ref', targetBlockId: 'block', body: 'Stale' });
+  const marked = { type: 'text', text: 'MS-291', marks: [{ type: 'italic' }] };
+  const citation = { type: 'omiCitation', attrs: { citationId: 'MS-291', label: 'MS-291' } };
+  note.bodyContent = JSON.stringify({ type: 'doc', content: [
+    { type: 'paragraph', content: [marked, { type: 'text', text: ' ' }, citation] },
+    { type: 'paragraph', content: [marked] },
+  ] });
+  const before = structuredClone(note);
+  assert.equal(searchNoteText(note, 'MS-291', {}).count, 2);
+  assert.equal(searchNoteText(note, 'Stale', {}).count, 0);
+  const one = searchNoteText(note, 'ms-291', {}, { occurrenceIndex: 1, replacement: 'MS-491' });
+  assert.equal(one.update?.body, 'MS-291 MS-291\nMS-491');
+  const all = searchNoteText(note, 'MS-291', {}, { replacement: 'MS-491' });
+  assert.equal(all.update?.body, 'MS-491 MS-291\nMS-491');
+  const result = JSON.parse(all.update!.rich!.bodyContent);
+  assert.deepEqual(result.content[0].content[0], { ...marked, text: 'MS-491' });
+  assert.deepEqual(result.content[0].content[2], citation);
+  assert.equal(searchNoteText(note, 'MS-291', {}, { occurrenceIndex: 2, replacement: '' }).update, undefined);
+  assert.deepEqual(note, before);
+});
+
+test('note replacement crosses adjacent marks, removes empty text nodes and respects word boundaries', () => {
+  const note = createNoteAnnotation({ id: 'two', anchorId: 'ref', targetBlockId: 'block', body: 'régi régi' });
+  const bold = [{ type: 'bold' }];
+  note.bodyContent = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: 'ré', marks: bold }, { type: 'text', text: 'gi ' },
+    { type: 'text', text: 'régi', marks: bold },
+  ] }] });
+  assert.equal(searchNoteText(note, 'ré', { wholeWord: true }).count, 0);
+  const next = searchNoteText(note, 'régi', { wholeWord: true }, { replacement: 'új' }).update!;
+  assert.equal(next.body, 'új új');
+  assert.deepEqual(JSON.parse(next.rich!.bodyContent).content[0].content[0].marks, bold);
+  const removed = searchNoteText(note, 'régi', {}, { replacement: '' }).update!;
+  assert.equal(removed.body, '');
+  assert.deepEqual(JSON.parse(removed.rich!.bodyContent).content[0].content, [{ type: 'text', text: ' ' }]);
+});
+
+test('note search keeps legacy text editable and skips broken rich data and LaTeX citation commands', () => {
+  const note = createNoteAnnotation({ id: 'three', anchorId: 'ref', targetBlockId: 'block', body: 'legacy' });
+  assert.deepEqual(searchNoteText(note, 'legacy', {}, { replacement: 'edited' }).update, { body: 'edited' });
+  note.bodyContent = '{broken';
+  assert.deepEqual(searchNoteText(note, 'legacy', {}, { replacement: '' }), { count: 0 });
+  note.bodyContent = JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: '\\cite{legacy}', marks: [{ type: 'omiLatexCitation' }] },
+  ] }] });
+  assert.equal(searchNoteText(note, 'legacy', {}).count, 0);
 });

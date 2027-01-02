@@ -24,6 +24,7 @@ import {
   replaceMatchInText,
   type ManuscriptSearchOptions,
 } from '../model/manuscriptSearch';
+import { searchNoteText } from '../model/noteSearch';
 import { isNoteAnnotation } from '../model/notes';
 import type { OmiBlock } from '../types/omi';
 import './SearchReplaceOverlay.css';
@@ -253,7 +254,7 @@ function collectResults(manuscript: Manuscript, selectedSectionId: string | null
     for (const annotation of manuscript.annotations) {
       if (!isNoteAnnotation(annotation)) continue;
       if (scope === 'current-section' && (!annotation.targetBlockId || !allowedBlockIds.has(annotation.targetBlockId))) continue;
-      const count = countMatchesInBlockContent(annotation.body ?? '', query, options);
+      const { count } = searchNoteText(annotation, query, options);
       for (let index = 0; index < count; index += 1) results.push({ key: `note:${annotation.id}:${index}`, target: 'note', noteId: annotation.id, blockId: annotation.targetBlockId, occurrenceIndex: index });
     }
   }
@@ -302,7 +303,8 @@ function replaceResult(result: SearchResult, manuscript: Manuscript, query: stri
     if (block) { const next = replaceMatchInBlockContent(block.content, query, replacement, result.occurrenceIndex, options); if (next.replacements) mutators.updateBlock(block.id, next.content); }
   } else if (result.target === 'note' && result.noteId) {
     const note = manuscript.annotations.find((item) => item.id === result.noteId && isNoteAnnotation(item));
-    if (note) { const next = replaceMatchInBlockContent(note.body ?? '', query, replacement, result.occurrenceIndex, options); if (next.replacements) stageUpdateNote(note.id, { body: next.content }); }
+    const update = note && searchNoteText(note, query, options, { replacement, occurrenceIndex: result.occurrenceIndex }).update;
+    if (note && update) stageUpdateNote(note.id, update);
   }
 }
 
@@ -321,7 +323,11 @@ function replaceAllInScope(manuscript: Manuscript, selectedSectionId: string | n
     else if (result.target === 'abstract') mutators.setAbstract(replaceInText(manuscript.abstract ?? '', query, replacement, options).text);
     else if (result.target === 'section-title' && result.sectionId) { const section = manuscript.sections.find((item) => item.id === result.sectionId); if (section) stageSectionTitleChange(section.id, replaceInText(section.title, query, replacement, options).text); }
     else if (result.target === 'body' && result.blockId) { const block = findBlock(manuscript, result.blockId); if (block) { const next = replaceInBlockContent(block.content, query, replacement, options); if (next.replacements) mutators.updateBlock(block.id, next.content); } }
-    else if (result.target === 'note' && result.noteId) { const note = manuscript.annotations.find((item) => item.id === result.noteId && isNoteAnnotation(item)); if (note) { const next = replaceInBlockContent(note.body ?? '', query, replacement, options); if (next.replacements) stageUpdateNote(note.id, { body: next.content }); } }
+    else if (result.target === 'note' && result.noteId) {
+      const note = manuscript.annotations.find((item) => item.id === result.noteId && isNoteAnnotation(item));
+      const update = note && searchNoteText(note, query, options, { replacement }).update;
+      if (note && update) stageUpdateNote(note.id, update);
+    }
   }
 }
 
