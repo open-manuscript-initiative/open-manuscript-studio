@@ -165,6 +165,24 @@
   line-height: 1.42;
 }
 
+.auth-sample-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 2.75rem;
+  margin-top: .35rem;
+  color: #7a1f2b;
+  font-size: .94rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: start;
+  text-underline-offset: .2em;
+}
+
+.auth-sample-link svg { flex: none; }
+.auth-sample-link:hover { text-decoration-thickness: 2px; }
+.auth-sample-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
 .auth-login-email-form {
   gap: clamp(.72rem, 1.35vh, 1rem);
 }

@@ -1,3 +1,5 @@
+import { publicSampleLabel } from '../i18n/publicSample';
+import { isNativeStudio } from '../services/nativeManuscriptFile';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { PrivacyNotice } from '../components/PrivacyNotice';
 import { hasPlatformPasskey } from '../platform/passkeyCapability';
@@ -7,6 +9,7 @@ import {
   useState,
 } from 'react';
 import {
+  BookOpen,
   Building2,
   FilePenLine,
   Fingerprint,
@@ -301,6 +304,12 @@ export function LoginPage({ onShowRegister }: LoginPageProps) {
               {adminMode ? adminCopy.welcome : heroCopy.welcome}
             </h1>
             <p>{adminMode ? adminCopy.description : t('auth.login.description')}</p>
+            {!adminMode && !isNativeStudio() && (
+              <a className="auth-sample-link" href="./sample.html" referrerPolicy="no-referrer">
+                <BookOpen size={18} aria-hidden="true" />
+                {publicSampleLabel[locale]}
+              </a>
+            )}
           </header>
 
           {choices.length > 0 && (

@@ -19,3 +19,12 @@ src/modules/palaeography/medievalLatin.json text eol=lf
 src/modules/palaeography/bullingerLatin.json text eol=lf
 src/modules/palaeography/hanseGerman.json text eol=lf
 src/modules/palaeography/hungarianSynthetic.json text eol=lf
+
+# Compare the public reader and companion files to the OMI and JATS packages byte for byte.
+/public/sample.html text eol=lf
+/public/sample/*.html text eol=lf
+/public/sample/*.xml text eol=lf
+/public/sample/media/images/*.svg text eol=lf
+/public/sample/*.omi binary
+/public/sample/*.zip binary
+/public/sample/*.pdf binary

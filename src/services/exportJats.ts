@@ -917,9 +917,13 @@ function renderTable(block: OmiBlock, state: RenderState): string {
     head.length ? `<thead>${head.map((row,r) => renderRow(row, 'th',r)).join('')}</thead>` : ''
   }${body.length ? `<tbody>${body.map((row,r) => renderRow(row, 'td',r+headerRows)).join('')}</tbody>` : ''}</table>`;
 
-  return `<table-wrap id="${xmlId('tbl', block.id)}">${
-    label ? `<label>${escapeXml(label)}</label>` : ''
-  }${caption ? `<caption><p>${escapeXml(caption)}</p></caption>` : ''}${table}</table-wrap>`;
+  // Article Authoring allows a title inside caption, but no label on table-wrap.
+  const tableCaption = label || caption
+    ? `<caption>${label ? `<title>${escapeXml(label)}</title>` : ''}${
+        caption ? `<p>${escapeXml(caption)}</p>` : ''
+      }</caption>`
+    : '';
+  return `<table-wrap id="${xmlId('tbl', block.id)}">${tableCaption}${table}</table-wrap>`;
 }
 
 function renderEquation(block: OmiBlock, state: RenderState): string {
@@ -1033,9 +1037,9 @@ function renderReferenceList(state: RenderState): string {
     bibliographyRecords.map((record) => [record.id, record]),
   );
   const references = order
-    .map((recordId, index) => {
+    .map((recordId) => {
       const record = recordMap.get(recordId);
-      return record ? renderReference(record, index + 1) : '';
+      return record ? renderReference(record) : '';
     })
     .filter(Boolean)
     .join('\n');
@@ -1043,7 +1047,7 @@ function renderReferenceList(state: RenderState): string {
   return `<ref-list>\n${indent(`<title>References</title>\n${references}`, 1)}\n</ref-list>`;
 }
 
-function renderReference(record: OmiBibliographicRecord, number: number): string {
+function renderReference(record: OmiBibliographicRecord): string {
   const publicationType = jatsPublicationType(record.type);
   const contributors = renderReferenceContributors(record.contributors);
   const title = [record.title, record.subtitle].filter(Boolean).join(': ');
@@ -1094,7 +1098,7 @@ function renderReference(record: OmiBibliographicRecord, number: number): string
     .filter(Boolean)
     .join('');
 
-  return `<ref id="${xmlId('ref', record.id)}"><label>${number}</label><element-citation publication-type="${escapeAttribute(publicationType)}">${citation}</element-citation></ref>`;
+  return `<ref id="${xmlId('ref', record.id)}"><element-citation publication-type="${escapeAttribute(publicationType)}">${citation}</element-citation></ref>`;
 }
 
 function renderReferenceContributors(

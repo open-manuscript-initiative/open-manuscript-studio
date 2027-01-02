@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE article SYSTEM "https://jats.nlm.nih.gov/articleauthoring/1.4/JATS-articleauthoring1-4-mathml3.dtd">
+<article article-type="research-article" dtd-version="1.4" xml:lang="en" xmlns:mml="http://www.w3.org/1998/Math/MathML" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:ali="http://www.niso.org/schemas/ali/1.0/">
+  <processing-meta tagset-family="jats" base-tagset="authoring" mathml-version="3.0" table-model="xhtml">
+    <custom-meta-group>
+      <custom-meta><meta-name>omi-renderer</meta-name><meta-value>open-manuscript-studio-jats@0.1.0-alpha.3</meta-value></custom-meta>
+      <custom-meta><meta-name>omi-rendering-context</meta-name><meta-value>omi-publication-rendering-context-alpha-0.1</meta-value></custom-meta>
+      <custom-meta><meta-name>omi-manuscript-id</meta-name><meta-value>9d424528-3b9a-405a-b02a-b7ab4e85cae2</meta-value></custom-meta>
+      <custom-meta><meta-name>omi-manuscript-version</meta-name><meta-value>0.1.0-alpha.1</meta-value></custom-meta>
+      <custom-meta><meta-name>omi-head-revision</meta-name><meta-value>ce9270de-fc01-449c-a7c1-0824712e66e8</meta-value></custom-meta>
+      <custom-meta><meta-name>omi-publication-profile</meta-name><meta-value>omi-generic-scholarly@0.2.0</meta-value></custom-meta>
+    </custom-meta-group>
+  </processing-meta>
+  <front>
+    <article-meta>
+      <title-group>
+        <article-title>The Four Missing Fares</article-title>
+      </title-group>
+      <contrib-group content-type="authors">
+        <contrib contrib-type="author" id="contrib-2d0ed41e-7b06-43a5-914f-b8c8b4951b72"><name name-style="western"><surname>Ellis</surname><given-names>Mara</given-names></name></contrib>
+      </contrib-group>
+      <content-language>en</content-language>
+      <permissions/>
+      <abstract><p>On 14 May 1872, the Bellwater ferry carried 24 passengers but collected only 20 fares. Did the ferryman come up short? In this fictional case study, two pencilled notes in a second ledger change the answer.</p></abstract>
+      <kwd-group kwd-group-type="author-generated"><kwd>ferry records</kwd><kwd>source criticism</kwd><kwd>local history</kwd></kwd-group>
+    </article-meta>
+  </front>
+  <body>
+    <sec id="sec-b5054e3b-064e-4a2b-bcd3-3325b79b786c">
+      <title>Two ways to count a crossing</title>
+      <p id="block-ledger">At dusk, the ferryman tipped twenty pennies onto the clerk’s desk. The clerk had made twenty-four strokes in the daybook, one for each person who stepped aboard. At a penny a ride, the till looked fourpence short.<xref ref-type="fn" rid="fn-note-1">1</xref><fn id="fn-note-1" fn-type="other"><p>The daybook is filed as <italic>MS-491</italic>, folio 12. The archive, its records and the people in this example are fictional.</p></fn></p>
+      <p id="block-margin">The clerk counted boardings <xref ref-type="bibr" rid="ref-record-Ward">(Ward, 1872)</xref>. The ferryman counted coins <xref ref-type="bibr" rid="ref-record-Reed">(Reed, 1872)</xref>. Lining up their entries by departure time rules out a mistake on the morning run.</p>
+      <table-wrap id="tbl-fares"><caption><title>Table 1</title><p>Boardings and fares by departure, 14 May 1872.</p></caption><table><thead><tr><th>Trip</th><th>Aboard</th><th>Paid</th><th>Gap</th></tr></thead><tbody><tr><td>Morning</td><td>8</td><td>8</td><td>0</td></tr><tr><td>Noon</td><td>6</td><td>4</td><td>2</td></tr><tr><td>Dusk</td><td>10</td><td>8</td><td>2</td></tr><tr><td>Total</td><td>24</td><td>20</td><td>4</td></tr></tbody></table></table-wrap>
+      <p id="block-clues">Next to the noon entry, the ferryman wrote <italic>“Two on bridge duty.”</italic> Beside the dusk entry, he added <italic>“Two returning.”</italic> A rule inside the ledger cover gave bridge workers free passage in both directions.</p>
+      <sec id="sec-interpretation">
+        <title>Who rode for free?</title>
+        <fig id="fig-trips"><caption><title>Figure 1</title><p>Each circle is one ride. Filled circles show paid fares and open circles show free passage.</p></caption><alt-text>All eight morning rides were paid. Two of six noon rides and two of ten dusk rides were free.</alt-text><graphic xlink:href="media/images/bellwater-crossings.svg" mimetype="image" mime-subtype="svg+xml"/></fig>
+        <p id="block-share">The two notes account for all four missing fares. To find the share of rides made free of charge, divide the gap by the number of boardings.<xref ref-type="fn" rid="fn-note-2">2</xref><fn id="fn-note-2" fn-type="other"><p>Dividing four by twenty would give <italic>one free ride per five paid rides</italic>. That ratio answers a different question.</p></fn></p>
+        <disp-formula id="eq-fraction"><label>Equation (1)</label><mml:math display="block"><mml:semantics><mml:mrow><mml:mfrac><mml:mrow><mml:mn>24</mml:mn><mml:mo>−</mml:mo><mml:mn>20</mml:mn></mml:mrow><mml:mn>24</mml:mn></mml:mfrac><mml:mo>=</mml:mo><mml:mfrac><mml:mn>1</mml:mn><mml:mn>6</mml:mn></mml:mfrac><mml:mo>≈</mml:mo><mml:mn>16.7</mml:mn><mml:mi mathvariant="normal">%</mml:mi></mml:mrow><mml:annotation encoding="application/x-tex">\frac{24-20}{24}=\frac{1}{6}\approx 16.7\%</mml:annotation></mml:semantics></mml:math></disp-formula>
+        <p id="block-conclusion">One ride in six was free. Were there four workers? The word <italic>“returning”</italic> suggests that the same pair came back at dusk. Neither book gives their names. The clerk could close the day’s accounts to the penny and still leave us guessing how many people crossed the river.</p>
+      </sec>
+    </sec>
+  </body>
+  <back>
+    <ref-list>
+      <title>References</title>
+      <ref id="ref-record-Reed"><element-citation publication-type="other"><person-group person-group-type="author"><name><surname>Reed</surname><given-names>Thomas</given-names></name></person-group><source>Bellwater cash ledger, 14 May. MS-492, fol. 8</source><year>1872</year></element-citation></ref>
+      <ref id="ref-record-Ward"><element-citation publication-type="other"><person-group person-group-type="author"><name><surname>Ward</surname><given-names>Clara</given-names></name></person-group><source>Bellwater ferry daybook, 14 May. MS-491, fol. 12</source><year>1872</year></element-citation></ref>
+    </ref-list>
+  </back>
+</article>
