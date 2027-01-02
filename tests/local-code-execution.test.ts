@@ -1632,6 +1632,145 @@ test('terminal diff bounds repetitive comparisons and rendered changes while fol
   assert.equal(terminalDiff('a\nx\n'.repeat(151), 'b\nx\n'.repeat(151)), undefined);
 });
 
+async function mergeFixture(count = 2) {
+  const { terminalFiles, fingerprint } = await import('../src/components/code/runtime/terminalFiles.ts');
+  const { scanChanges, mergeDrafts, previewMerges } = await import('../src/components/code/runtime/terminalChanges.ts');
+  const base = 'head\nmiddle\ntail\n';
+  const files = Array.from({ length: count }, (_, i) => ({ id: String(i), name: i + '.py', source: base }));
+  const copies = new Map(files.map(({ name }) => [name, 'guest\nmiddle\ntail\n']));
+  copies.set('unknown.py', 'unrelated');
+  const sync = terminalFiles(async job => {
+    const { op, name } = job as { op: string; name: string };
+    if (op === 'list') return { status: 'ok', names: [...copies.keys()], truncated: false };
+    assert.equal(op, 'read');
+    const source = copies.get(name)!;
+    return { status: 'ok', digest: fingerprint(source), data: Buffer.from(source).toString('base64') };
+  }, files);
+  files.push({ id: 'unknown', name: 'unknown.py', source: 'local' });
+  for (const file of files) file.source = 'draft\nmiddle\ntail\n';
+  files[0]!.source = 'head\nmiddle\nlocal\n';
+  const scan = () => scanChanges(sync, files, () => {});
+  const { changes } = await scan();
+  assert.deepEqual(changes.at(-1), { name: 'unknown.py', kind: 'diverged' });
+  const selected = changes.filter(row => 'plan' in row).map(row => {
+    const answers: import('../src/integrations/github/threeWay.ts').Answers = new Map();
+    for (const part of row.plan.parts) if (typeof part !== 'string') answers.set(part, 'manual');
+    return { row, answers };
+  });
+  assert.equal(selected.length, count);
+  const writes: unknown[] = [];
+  const target = () => ({ files, pullMany(edits: unknown[]) { writes.push(edits); return true; } });
+  return { files, sync, copies, scan, selected, target, writes, mergeDrafts, previewMerges, fingerprint };
+}
+
+test('batch merges combine automatic and manual results in one editor update and keep the reviewed terminal as base', async () => {
+  const { files, sync, copies, scan, selected, target, writes, mergeDrafts, previewMerges, fingerprint } = await mergeFixture();
+  assert.equal(selected[0]!.answers.size, 0);
+  assert.equal(selected[1]!.answers.size, 1);
+  assert.equal(previewMerges(selected).ready, true);
+  const pending = mergeDrafts(sync, selected, target);
+  selected[1]!.answers.clear(); // never read mutable answers again after approval
+  await pending;
+  assert.deepEqual(writes, [[
+    { id: '0', before: files[0]!.source, after: 'guest\nmiddle\nlocal\n' },
+    { id: '1', before: files[1]!.source, after: 'manual\nmiddle\ntail\n' },
+  ]]);
+  for (const { row } of selected) assert.equal(sync.baseline.get(row.name), fingerprint(copies.get(row.name)!));
+  files[0]!.source = 'guest\nmiddle\nlocal\n';
+  files[1]!.source = 'manual\nmiddle\ntail\n';
+  assert.deepEqual((await scan()).changes.map(c => c.kind), ['outgoing', 'outgoing', 'diverged']);
+});
+
+test('batch merges reject incomplete, private, oversized and duplicate selections without advancing the base', async () => {
+  const { sync, selected, target, writes, mergeDrafts, previewMerges } = await mergeFixture();
+  const original = new Map(sync.baseline);
+  const { answers } = selected[1]!;
+  const part = [...answers.keys()][0]!;
+  await assert.rejects(mergeDrafts(sync, [], target));
+  await assert.rejects(mergeDrafts(sync, [...selected, selected[1]!], target), /Invalid selection/);
+  answers.clear();
+  await assert.rejects(mergeDrafts(sync, selected, target), /Incomplete/);
+  for (const text of ['% OMI-ARCHIVE/1', 'nul\0', 'é'.repeat(maxSource / 2)]) {
+    answers.set(part, text);
+    assert.equal(previewMerges(selected).ready, false);
+    await assert.rejects(mergeDrafts(sync, selected, target), /invalid merge/);
+  }
+  assert.deepEqual(sync.baseline, original);
+  assert.deepEqual(writes, []);
+});
+
+test('batch merge rejects aggregate output above 4 MiB even when each result fits', async () => {
+  const { sync, selected, target, writes, mergeDrafts, previewMerges } = await mergeFixture(18);
+  for (const { answers } of selected) for (const part of answers.keys()) answers.set(part, 'x'.repeat(maxSource - 20));
+  const review = previewMerges(selected);
+  assert.ok(review.previews.every(item => item.valid));
+  assert.equal(review.oversized, true);
+  await assert.rejects(mergeDrafts(sync, selected, target));
+  assert.deepEqual(writes, []);
+});
+
+test('batch merges recheck raw versions, draft identity, paths, workspace and common ancestor before committing', async () => {
+  const { sync, selected, files, copies, target, writes, mergeDrafts } = await mergeFixture();
+  const original = new Map(sync.baseline);
+  const file = files[1]!;
+  const remote = copies.get(file.name)!;
+  copies.set(file.name, remote.replaceAll('\n', '\r\n'));
+  await assert.rejects(mergeDrafts(sync, selected, target), /Stale terminal/);
+  copies.set(file.name, remote);
+  for (const other of [[...files, file], [files[0]!], [files[0]!, { ...file, id: 'replacement' }]]) {
+    await assert.rejects(mergeDrafts(sync, selected, () => ({ ...target(), files: other })));
+  }
+  const old = file.source;
+  const pending = mergeDrafts(sync, selected, target);
+  file.source = 'edited while checking';
+  await assert.rejects(pending, /Stale draft/);
+  file.source = old;
+  await assert.rejects(mergeDrafts(sync, selected, () => { throw Error('Closed'); }));
+  await assert.rejects(mergeDrafts(sync, selected, () => ({ files, pullMany: () => false })), /Stale workspace/);
+  assert.deepEqual(sync.baseline, original);
+  sync.remember(file.name, 'new base');
+  await assert.rejects(mergeDrafts(sync, selected, target), /Stale draft/);
+  assert.equal(sync.baseline.get('0.py'), original.get('0.py'));
+  assert.deepEqual(writes, []);
+});
+
+test('batch merge binds choices to each conflict and distinguishes blank output from a missing file', async () => {
+  const { files, sync, copies, scan, target, writes, mergeDrafts } = await mergeFixture();
+  const file = files[1]!;
+  file.source = 'draft\nmiddle\nlocal';
+  copies.set(file.name, 'guest\nmiddle\nremote');
+  const review = await scan();
+  const row = review.changes.find(change => change.name === file.name)!;
+  assert.ok('plan' in row);
+  const conflicts = row.plan.parts.filter(part => typeof part !== 'string');
+  assert.equal(conflicts.length, 2);
+  const answers = new Map([[conflicts[0]!, 'chosen']]);
+  await assert.rejects(mergeDrafts(sync, [{ row, answers }], target), /Incomplete/);
+  answers.set(conflicts[1]!, '');
+  await mergeDrafts(sync, [{ row, answers }], target);
+  assert.deepEqual(writes, [[{ id: file.id, before: file.source, after: 'chosen\nmiddle\n' }]]);
+  sync.remember(file.name, 'base');
+  file.source = 'local';
+  copies.set(file.name, 'guest');
+  const next = (await scan()).changes.find(change => change.name === file.name)!;
+  assert.ok('plan' in next);
+  await assert.rejects(mergeDrafts(sync, [{ row: next, answers }], target), /Incomplete/);
+  const conflict = next.plan.parts[0]!;
+  assert.ok(typeof conflict !== 'string');
+  await mergeDrafts(sync, [{ row: next, answers: new Map([[conflict, '']]) }], target);
+  assert.deepEqual(writes[1], [{ id: file.id, before: file.source, after: '' }]);
+  assert.equal(copies.get(file.name), 'guest');
+});
+
+test('keeping project lines acknowledges the guest without creating an empty undo step', async () => {
+  const { sync, selected, target, writes, mergeDrafts, fingerprint } = await mergeFixture();
+  const item = selected[1]!;
+  for (const part of item.answers.keys()) item.answers.set(part, part.ours);
+  await mergeDrafts(sync, [item], target);
+  assert.deepEqual(writes, []);
+  assert.equal(sync.baseline.get(item.row.name), fingerprint(item.row.text));
+});
+
 test('batch draft pulls reject stale versions, ambiguous paths and closed projects before any write', async () => {
   const { terminalFiles, fingerprint } = await import('../src/components/code/runtime/terminalFiles.ts');
   const { scanChanges, pullIncoming } = await import('../src/components/code/runtime/terminalChanges.ts');

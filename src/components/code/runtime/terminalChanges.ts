@@ -1,3 +1,4 @@
+import { assembled, type Answers, type MergeFile } from '../../../integrations/github/threeWay';
 import type { SourceChange } from '../../../model/projectSearch';
 import { fileLimit, projectLimit } from '../checks/project';
 import { editorText, fingerprint, validTerminalText, type FileSync, type Observed } from './terminalFiles';
@@ -6,7 +7,9 @@ export type Draft = { id: string; name: string; source: string };
 type Transfer<K> = { kind: K; name: string; draft: Draft; digest: string; text: string };
 export type Incoming = Transfer<'incoming'>;
 export type Outgoing = Transfer<'outgoing'>;
-export type Change = Incoming | Outgoing | { name: string; kind: 'diverged' | 'projectOnly' | 'terminalOnly' | 'unavailable' };
+export type Diverged = Transfer<'diverged'> & { plan: MergeFile };
+export type Resolution = { row: Diverged; answers: Answers };
+export type Change = Incoming | Outgoing | Diverged | { name: string; kind: 'diverged' | 'projectOnly' | 'terminalOnly' | 'unavailable' };
 type Target = { files: Draft[]; pullMany: (edits: SourceChange[]) => boolean };
 
 export function findDraft(files: Draft[], name: string) {
@@ -23,7 +26,7 @@ export async function scanChanges(sync: FileSync, files: Draft[], progress: (don
   if (files.length > fileLimit || new Set(list.names.map(name => name.normalize())).size !== list.names.length)
     throw Error('Ambiguous or oversized list');
   const changes: Change[] = [];
-  const size = { incoming: 0, outgoing: 0 };
+  const size = { incoming: 0, outgoing: 0, diverged: 0 };
   let same = 0, done = 0;
   const paths = new Set([...names, ...files.map(f => f.name)]);
   for (const name of paths) {
@@ -42,7 +45,22 @@ export async function scanChanges(sync: FileSync, files: Draft[], progress: (don
       if (text === local) { same++; continue; }
       const base = sync.baseline.get(name);
       const kind = base === fingerprint(local) ? 'incoming' : base === fingerprint(text) ? 'outgoing' : 'diverged';
-      if (kind === 'diverged') { changes.push({ name, kind }); continue; }
+      if (kind === 'diverged') {
+        // A missing/evicted common version is a manual comparison only.
+        const bytes = new TextEncoder().encode(text).length;
+        if (base === undefined || size.diverged + bytes > projectLimit) {
+          changes.push({ name, kind });
+          continue;
+        }
+        const { plan } = sync.compare(name, draft.source, text);
+        if (!plan || plan.ancestor === null || fingerprint(plan.ancestor) !== base) throw Error('Invalid ancestor');
+        size.diverged += bytes;
+        // Answers are keyed by the exact conflict objects in this review.
+        for (const part of plan.parts) if (typeof part !== 'string') Object.freeze(part);
+        Object.freeze(plan.parts);
+        changes.push(Object.freeze({ name, kind, draft: Object.freeze({ ...draft }), text, digest, plan: Object.freeze(plan) }));
+        continue;
+      }
       const bytes = new TextEncoder().encode(kind === 'incoming' ? text : draft.source).length;
       if (size[kind] + bytes > projectLimit) throw Error('Preview limit');
       size[kind] += bytes;
@@ -54,7 +72,7 @@ export async function scanChanges(sync: FileSync, files: Draft[], progress: (don
 }
 
 // Validate the full selection before either direction can change a file.
-async function preflight(sync: FileSync, selected: (Incoming | Outgoing)[], target: () => Target) {
+async function preflight(sync: FileSync, selected: (Incoming | Outgoing | Diverged)[], target: () => Target) {
   if (!selected.length || selected.length > fileLimit ||
       new Set(selected.map(row => row.name.normalize())).size !== selected.length ||
       new Set(selected.map(row => row.draft.id)).size !== selected.length) throw Error('Invalid selection');
@@ -66,21 +84,57 @@ async function preflight(sync: FileSync, selected: (Incoming | Outgoing)[], targ
   }
 }
 
-function checkDraft(sync: FileSync, { kind, draft, name, text }: Incoming | Outgoing, files: Draft[]) {
+function checkDraft(sync: FileSync, row: Incoming | Outgoing | Diverged, files: Draft[]) {
+  const { kind, draft, name, text } = row;
+  const base = kind === 'diverged' ? row.plan.ancestor : kind === 'incoming' ? editorText(draft.source) : text;
   const current = findDraft(files, name);
   if (!current || current.id !== draft.id || current.source !== draft.source ||
       !validTerminalText(name, current.source) ||
-      sync.baseline.get(name) !== fingerprint(kind === 'incoming' ? editorText(current.source) : text))
+      base === null || sync.baseline.get(name) !== fingerprint(base))
     throw Error('Stale draft');
 }
 
 export async function pullIncoming(sync: FileSync, selected: Incoming[], target: () => Target) {
-  await preflight(sync, selected, target);
+  return applyDrafts(sync, selected.map(row => ({ row, result: row.text })), target);
+}
+
+// Empty output is an edit, never a request to delete a file.
+export function mergePreview(plan: MergeFile, answers: Answers) {
+  const result = plan.parts.length ? assembled(plan, answers) : '';
+  if (typeof result === 'string' && validTerminalText(plan.path, result)) return { result, valid: true as const };
+  return { result, valid: false as const };
+}
+
+export function previewMerges(selected: Resolution[]) {
+  let bytes = 0;
+  const previews = selected.map(({ row, answers }) => {
+    const preview = mergePreview(row.plan, answers);
+    if (preview.valid) bytes += new TextEncoder().encode(preview.result).length;
+    return { row, answers, ...preview };
+  });
+  const oversized = bytes > projectLimit;
+  return { previews, oversized, ready: !!selected.length && !oversized && previews.every(item => item.valid) };
+}
+
+export async function mergeDrafts(sync: FileSync, selected: Resolution[], target: () => Target) {
+  // Capture the approved output before yielding to the broker. Never assemble
+  // edits from the visible diff, or apply a subset of a stale selection.
+  const { previews, ready } = previewMerges(selected);
+  if (!ready) throw Error('Incomplete or invalid merge');
+  return applyDrafts(sync, previews.map(({ row, result }) => ({ row, result: result! })), target);
+}
+
+async function applyDrafts(sync: FileSync, previews: { row: Incoming | Diverged; result: string }[], target: () => Target) {
+  const rows = previews.map(item => item.row);
+  await preflight(sync, rows, target);
   const latest = target();
-  for (const row of selected) checkDraft(sync, row, latest.files);
-  const edits = selected.map(({ draft, text }) => ({ id: draft.id, before: draft.source, after: text }));
-  if (!latest.pullMany(edits)) throw Error('Stale workspace');
-  for (const { name, text } of selected) sync.remember(name, text);
+  for (const row of rows) checkDraft(sync, row, latest.files);
+  const edits = previews.filter(({ row, result }) => result !== row.draft.source)
+    .map(({ row: { draft }, result }) => ({ id: draft.id, before: draft.source, after: result }));
+  if (edits.length && !latest.pullMany(edits)) throw Error('Stale workspace');
+  // Even a deliberate "keep project" choice acknowledges the terminal
+  // snapshot. Any remaining difference can now be sent in a separate review.
+  for (const { name, text } of rows) sync.remember(name, text);
 }
 
 export type SendResult = { name: string; status: 'sent' | 'unconfirmed' | 'unsent' };

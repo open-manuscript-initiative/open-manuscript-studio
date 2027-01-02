@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { installMockStudioApi, signInToStudio } from './support/mockStudioApi';
 
 test.beforeEach(async ({ page }) => {
@@ -1189,7 +1189,7 @@ test('interactive terminal keeps the same running session across hiding and swit
   await expect.poll(() => closes).toBe(2);
 });
 
-test('interactive terminal synchronizes reviewed versions and imports a new source without restarting Bash', async ({ page }) => {
+async function openTerminalSync(page: Page) {
   const { createHash } = await import('node:crypto');
   const hash = (s: string) => createHash('sha256').update(s).digest('hex');
   const imageId = 'sha256:' + 'b'.repeat(64), session = 'd'.repeat(64);
@@ -1252,6 +1252,11 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   await expect(dialog.getByText('Transfer complete.')).toBeVisible();
   await select.selectOption('main.sql');
   const editor = dialog.locator('.cm-content').first();
+  return { copies, python, dialog, button, editor, polls: () => polls, starts: () => starts };
+}
+
+test('interactive terminal synchronizes reviewed versions and imports a new source without restarting Bash', async ({ page }) => {
+  const { copies, python, dialog, button, editor, polls, starts } = await openTerminalSync(page);
   await editor.click();
   await page.keyboard.press('Control+a');
   await page.keyboard.insertText('SELECT 41;');
@@ -1360,7 +1365,7 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   await expect(dialog.getByRole('region', { name: 'Transfer results' })).toContainText('main.sql · Sent');
   expect(copies.get('main.sql')).toBe('SELECT 45; -- draft');
   expect(copies.get('result.py')).toBe('print(48)');
-  expect(polls).toBe(0);
+  expect(polls()).toBe(0);
   const watch = dialog.locator('.terminal-watch');
   const enabled = watch.getByLabel('Watch file changes');
   await enabled.check();
@@ -1371,7 +1376,7 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   const changed = watch.getByRole('button', { name: 'main.sql' });
   await expect(changed).toBeVisible({ timeout: 12000 });
   await expect(editor).toContainText('SELECT 45; -- draft');
-  expect(polls).toBeGreaterThanOrEqual(2);
+  expect(polls()).toBeGreaterThanOrEqual(2);
   copies.set('main.sql', 'SELECT 50;');
   await changed.click();
   await expect(dialog.locator('.terminal-sync > .terminal-versions pre')).toHaveText(['SELECT 45; -- draft', 'SELECT 50;']);
@@ -1385,7 +1390,74 @@ test('interactive terminal synchronizes reviewed versions and imports a new sour
   const full = dialog.locator('.terminal-changes .terminal-versions pre');
   expect(await full.allTextContents()).toEqual([python(46), large]);
   await expect(full.locator('b')).toHaveCount(0);
-  expect(starts).toBe(1);
+  expect(starts()).toBe(1);
+  await button('Stop terminal').click();
+});
+
+test('interactive terminal reviews and confirms a batch merge, then undoes each draft independently', async ({ page }) => {
+  const { copies, python, dialog, button, editor } = await openTerminalSync(page);
+  const replace = async (text: string) => {
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(text);
+  };
+  await replace('SELECT 41;');
+  await button('Project files').click();
+  await dialog.locator('.code-files nav').getByRole('button', { name: 'result.py' }).click();
+  await expect(dialog.getByLabel('File name')).toHaveValue('result.py');
+  await replace(python(42).replace('print(42)', 'print(43)'));
+  await dialog.getByText('Sync project files', { exact: true }).click();
+  copies.set('result.py', python(42).replace('result = 42', 'result = 44'));
+  copies.set('main.sql', 'SELECT 45;');
+  const originals = new Map(copies);
+  const review = async () => {
+    await button('Scan changes').click();
+    for (const name of ['main.sql', 'result.py']) await dialog.getByLabel('Review merge ' + name).check();
+  };
+  await review();
+  const apply = button('Apply selected merges (2)');
+  const sql = dialog.getByRole('region', { name: 'main.sql', exact: true });
+  const py = dialog.getByRole('region', { name: 'result.py', exact: true });
+  await expect(py.locator('.terminal-diff-bar b')).toHaveText(['Project −1', 'Merged draft preview +1']);
+  await expect(py.locator('[aria-current] code')).toHaveText(['result = 42', 'result = 44']);
+  await expect(apply).toBeDisabled();
+  await sql.getByRole('button', { name: 'Use project lines' }).click();
+  await expect(sql).toContainText('matches the project');
+  await expect(apply).toBeEnabled();
+  await sql.getByRole('button', { name: 'Reset choice' }).click();
+  await expect(apply).toBeDisabled();
+  await sql.getByLabel('Edit resolution').fill('SELECT 47;');
+  await expect(sql.locator('[aria-current] code')).toContainText(['SELECT 41;', 'SELECT 47;']);
+  page.once('dialog', d => d.dismiss());
+  await apply.click();
+  await expect(sql.getByLabel('Edit resolution')).toHaveValue('SELECT 47;');
+  await expect(editor).toContainText('result = 42');
+  copies.set('result.py', copies.get('result.py')!.replaceAll('\n', '\r\n'));
+  page.once('dialog', d => d.accept());
+  await apply.click();
+  await expect(dialog.getByText('File changed or unavailable. Compare again.')).toBeVisible();
+  await expect(editor).toContainText('result = 42');
+  copies.set('result.py', originals.get('result.py')!);
+  await review();
+  await expect(apply).toBeDisabled();
+  await sql.getByLabel('Edit resolution').fill('SELECT 47;');
+  page.once('dialog', d => d.accept());
+  await apply.click();
+  await expect(dialog.getByText(/Resolutions applied/)).toBeVisible();
+  await expect(editor).toContainText('print(43)');
+  await expect(editor).toContainText('result = 44');
+  await button('Scan changes').click();
+  await expect(dialog.getByText('Changed in editor', { exact: true })).toHaveCount(2);
+  await editor.click();
+  await page.keyboard.press('Control+z');
+  await expect(editor).toContainText('result = 42');
+  await expect(editor).toContainText('print(43)');
+  await dialog.locator('.code-tabs').getByRole('button', { name: 'main.sql', exact: true }).click();
+  await expect(editor).toContainText('SELECT 47;');
+  await editor.click();
+  await page.keyboard.press('Control+z');
+  await expect(editor).toContainText('SELECT 41;');
+  expect(copies).toEqual(originals);
   await button('Stop terminal').click();
 });
 
