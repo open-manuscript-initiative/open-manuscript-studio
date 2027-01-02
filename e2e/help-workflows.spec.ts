@@ -52,3 +52,20 @@ test('Hungarian Help searches accented section text, nested tips and topic title
   await expect(result.getByRole('heading', { name: /Teljes oldal átírása/ })).toBeVisible();
   await expect.poll(() => result.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
+
+test('Terminal help keeps version and undo guidance visible in a filtered merge result', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const help = await openHelp(page, 'hu');
+  const search = help.getByRole('searchbox');
+  const terminal = help.locator('details[open]').filter({ hasText: 'kötegelt konfliktusfeloldás' });
+  await search.fill('  KIJELÖLT   egyesitesek alkalmazasa  ');
+  await expect(terminal).toHaveCount(1);
+  await expect(terminal).toContainText(/1\.0\.1.*főágon \(main\)/);
+  await expect(terminal.getByRole('heading')).toHaveText('Háromutas egyesítés több fájlban');
+  await expect(terminal).toContainText('a teljes köteg kimarad');
+  await expect(terminal).toContainText('Ctrl+Z');
+  await expect.poll(() => terminal.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await search.fill('kotegelt konfliktusfeloldas');
+  await expect(terminal.getByRole('heading', { name: 'Projektfájlok szinkronizálása' })).toBeVisible();
+  await expect(terminal.getByRole('heading', { name: /soronkénti diffnézet/ })).toBeVisible();
+});

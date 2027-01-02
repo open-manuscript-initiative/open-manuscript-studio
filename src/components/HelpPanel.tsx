@@ -1,3 +1,4 @@
+import { filterHelpTopics, normalizeHelpSearch } from '../i18n/helpSearch';
 import { interpolateCatalogTranslation } from '../i18n/catalogTranslation';
 import { getCatalogSurface } from '../i18n/catalogSurface';
 import { CheckCircle2, CircleHelp, Lightbulb, MapPin, Route, Search } from 'lucide-react';
@@ -32,26 +33,7 @@ export function HelpPanel() {
 
   const normalizedQuery = normalizeHelpSearch(query);
   const helpDescription = copy.description.replace(HELP_VERSION_PATTERN, BUILD_INFO.version);
-  const filteredTopics = useMemo(() => {
-    if (!normalizedQuery) return topics;
-    return topics.flatMap((topic) => {
-      const detailed = topic.detailed;
-      const searchable = [
-        topic.title,
-        topic.body,
-        ...(topic.tips ?? []),
-        detailed?.location,
-        ...(detailed?.steps ?? []),
-        ...(detailed?.checks ?? []),
-      ].filter((value): value is string => Boolean(value)).join('\n');
-      if (normalizeHelpSearch(searchable).includes(normalizedQuery)) return [topic];
-
-      const sections = topic.sections?.filter((section) =>
-        normalizeHelpSearch([section.title, section.body, ...(section.tips ?? [])].join('\n')).includes(normalizedQuery),
-      );
-      return sections?.length ? [{ ...topic, sections }] : [];
-    });
-  }, [normalizedQuery, topics]);
+  const filteredTopics = useMemo(() => filterHelpTopics(topics, normalizedQuery), [normalizedQuery, topics]);
 
   return (
     <section className="studio-menu-view">
@@ -153,15 +135,6 @@ function getAndroidVersionCodeLabel(locale: string): string {
   if (locale === 'hu') return 'Android-verziókód';
   if (locale === 'de') return 'Android-Versionscode';
   return 'Android version code';
-}
-
-function normalizeHelpSearch(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLocaleLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function getHelpSearchCopy(locale: string) {

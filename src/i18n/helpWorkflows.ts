@@ -1,4 +1,5 @@
 import type { HelpTopic } from './help';
+import { getTerminalHelp } from './helpTerminal';
 import { getWorkflowSummary } from './helpWorkflowSummaries';
 
 const hu = {
@@ -56,7 +57,7 @@ const hu = {
       {
         title: 'Helyi eszközök, terminál és hibakeresés',
         body: 'Párosítsa a helyi Docker-szolgáltatást, és csak a szükséges fájlokat jelölje ki. A nyelvi kiszolgáló (LSP) további javaslatokat adhat. Pythonban állítson be töréspontot az F9-cel, majd válassza a Hibakeresés → Python indítása parancsot.',
-        tips: ['A Bash-terminál és a hibakereső a fájlok indításkor készült ideiglenes másolataival dolgozik. Szerkesztés után indítsa újra a munkamenetet. A panel elrejtése után is futhat a folyamat, ezért a munka végén állítsa le.'],
+        tips: ['A hibakereső külön másolatot használ. A módosított forrás kipróbálásához indítson új hibakeresést. A futó Bash-terminál fájlcseréjét a Terminál súgótémában találja. A panel elrejtése után is futhat a munkamenet, ezért a munka végén állítsa le.'],
       },
     ],
     tips: [
@@ -269,7 +270,7 @@ const en: WorkflowTopics = {
       {
         title: 'Local tools, terminal and debugging',
         body: 'Pair the local Docker bridge and select only the files needed. A language server (LSP) can provide additional suggestions. For Python, press F9 on a line to set a breakpoint, then start Python in the debugger.',
-        tips: ['The Bash terminal and debugger use temporary copies taken at startup. Restart the session after edits. Hiding a panel can leave a session running, so stop it when finished.'],
+        tips: ['The debugger uses a separate copy. Start a new debugging session to test edited source. See the Terminal help topic for exchanging files with a running Bash session. Hiding a panel can leave a session running, so stop it when finished.'],
       },
     ],
     tips: [
@@ -480,7 +481,7 @@ const de: WorkflowTopics = {
       {
         title: 'Lokale Werkzeuge, Terminal und Debugger',
         body: 'Koppeln Sie den lokalen Docker-Dienst und wählen Sie nur benötigte Dateien. Ein Sprachserver (LSP) kann weitere Vorschläge liefern. Setzen Sie mit F9 einen Haltepunkt und starten Sie Python im Debugger.',
-        tips: ['Bash-Terminal und Debugger arbeiten mit temporären Kopien vom Sitzungsbeginn. Starten Sie die Sitzung nach Änderungen neu. Beenden Sie sie nach der Arbeit ausdrücklich, da sie bei ausgeblendetem Panel weiterlaufen kann.'],
+        tips: ['Der Debugger verwendet eine eigene Kopie. Starten Sie zum Testen des geänderten Quelltexts den Debugger neu. Das Hilfethema Terminal erklärt den Dateiaustausch mit einer laufenden Bash-Sitzung. Beenden Sie die Sitzung nach der Arbeit ausdrücklich, da sie bei ausgeblendetem Panel weiterlaufen kann.'],
       },
     ],
     tips: [
@@ -637,8 +638,7 @@ const de: WorkflowTopics = {
 };
 
 export function getWorkflowHelp(locale: string): HelpTopic[] {
-  if (locale === 'hu') return Object.values(hu);
-  if (locale === 'de') return Object.values(de);
   const summary = getWorkflowSummary(locale);
-  return summary ? [summary] : Object.values(en);
+  const topics = summary ? [summary] : Object.values(locale === 'hu' ? hu : locale === 'de' ? de : en);
+  return [...topics, getTerminalHelp(locale)];
 }
