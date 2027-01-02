@@ -5,6 +5,8 @@ import { before, test } from 'node:test';
 import { loadPrimaryLocaleDictionariesForTest } from './test-primary-locale-dictionaries.ts';
 import { getDetailedHelpTopic } from '../src/i18n/helpDetailedAll.ts';
 import { getWorkflowHelp } from '../src/i18n/helpWorkflows.ts';
+import { filterHelpTopics, normalizeHelpSearch } from '../src/i18n/helpSearch.ts';
+import { syncCopy } from '../src/i18n/terminalSync.ts';
 import { getLocalizedHelpCopy } from '../src/i18n/helpResolver.ts';
 import { collaborationInvitationHelpTitle } from '../src/i18n/helpCollaboration.ts';
 
@@ -138,4 +140,84 @@ test('collaboration invitations do not inherit the numbered module instructions'
     assert.equal(getDetailedHelpTopic(locale, title), null);
   }
   assert.match(getDetailedHelpTopic('hu', '21. Modulok')?.location ?? '', /Modulok/);
+});
+
+test('terminal help is searchable in each catalog language and distinguishes the release from main', () => {
+  const queries: Record<typeof locales[number], string> = {
+    bg: 'разрешаване на конфликти', cs: 'řešení konfliktů', da: 'konfliktløsning',
+    de: 'Konfliktlösung', el: 'επίλυση συγκρούσεων', en: 'batch conflict resolution',
+    es: 'resolución de conflictos', et: 'konfliktide lahendamine', fi: 'ristiriitojen ratkaisu',
+    fr: 'résolution des conflits', ga: 'réiteach coinbhleachtaí', hr: 'rješavanje sukoba',
+    hu: 'KOTEGELT   KONFLIKTUSFELOLDAS', it: 'risoluzione dei conflitti', lt: 'konfliktų sprendimas',
+    lv: 'konfliktu risināšana', mt: 'riżoluzzjoni tal-kunflitti', nl: 'conflicten oplossen',
+    pl: 'rozwiązywanie konfliktów', pt: 'resolução de conflitos', ro: 'rezolvarea conflictelor',
+    sk: 'riešenie konfliktov', sl: 'odpravljanje sporov', sv: 'konfliktlösning', uk: 'конфліктів',
+  };
+  for (const locale of locales) {
+    const { topics } = getLocalizedHelpCopy(locale);
+    const matches = filterHelpTopics(topics, normalizeHelpSearch(queries[locale]));
+    const terminal = matches.filter(topic => topic.body.includes('Bash'));
+    assert.equal(terminal.length, 1, locale);
+    const [topic] = terminal;
+    assert.match(topic.body, /1\.0\.1.*\bmain\b/u, locale);
+    for (const query of ['Bash', '1.0.1', 'main', locale === 'de' ? 'Strg+Z' : 'Ctrl+Z']) {
+      assert.ok(filterHelpTopics(topics, normalizeHelpSearch(query)).includes(topic), locale + ' ' + query);
+    }
+  }
+});
+
+test('terminal actions find their own section without losing release and undo guidance', () => {
+  for (const locale of ['hu', 'en', 'de']) {
+    const { topics } = getLocalizedHelpCopy(locale);
+    const t = syncCopy(locale);
+    const groups = [
+      [t.title, t.refresh, t.compare, t.push, t.pull, t.watch, t.merge, t.accept],
+      [t.scan, t.previousChange, t.nextChange, t.pullMany, t.pushMany],
+      [t.diverged, t.selectMerge, t.projectLines, t.terminalLines, t.edit, t.reset, t.preview, t.acceptMany],
+    ];
+    for (const actions of groups) {
+      for (const action of actions) {
+        const results = filterHelpTopics(topics, normalizeHelpSearch(action));
+        const match = results.find(topic => topic.body.includes('Bash'));
+        const label = locale + ' ' + action;
+        assert.ok(match, label);
+        assert.match(match.body, /1\.0\.1.*\bmain\b/u, label);
+        assert.match(match.tips?.join(' ') ?? '', /(?:Ctrl|Strg)\+Z/u, label);
+        // A shorter label can also occur in a batch action (e.g. "An Terminal senden").
+        assert.ok(match.sections?.some(section =>
+          section.title.includes(actions[0]) || section.body.includes(actions[0])), label);
+      }
+    }
+    const original = topics.find(topic => topic.body.includes('Bash'));
+    assert.equal(original?.sections?.length, groups.length, locale);
+    assert.deepEqual(filterHelpTopics(topics, normalizeHelpSearch('   ')), topics);
+    assert.deepEqual(filterHelpTopics(topics, 'no-such-terminal-action-1704'), []);
+  }
+});
+
+test('local tools no longer tell users to restart the shell after every edit', () => {
+  const obsolete = [
+    'Szerkesztés után indítsa újra a munkamenetet.',
+    'Restart the session after edits.',
+    'Starten Sie die Sitzung nach Änderungen neu.',
+  ];
+  for (const locale of ['hu', 'en', 'de']) {
+    const { topics } = getLocalizedHelpCopy(locale);
+    for (const sentence of obsolete) {
+      assert.deepEqual(filterHelpTopics(topics, normalizeHelpSearch(sentence)), [], locale);
+    }
+  }
+});
+
+test('help search preserves detailed instructions and matches only relevant sections', () => {
+  const topic = {
+    title: 'Test', body: 'Introduction', detailed: { location: 'Dock', steps: ['Open tool'], checks: ['Check status'] },
+    sections: [{ title: 'One', body: 'First' }, { title: 'Two', body: 'Second', tips: ['Következő változás'] }],
+  };
+  for (const query of ['dock', 'open tool', 'check status']) {
+    assert.deepEqual(filterHelpTopics([topic], query), [topic]);
+  }
+  assert.deepEqual(filterHelpTopics([topic], normalizeHelpSearch('  KOVETKEZO   valtozas ')), [
+    { ...topic, sections: [topic.sections[1]] },
+  ]);
 });
