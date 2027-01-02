@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { syncCopy } from '../../i18n/terminalSync';
-import type { Incoming, Outgoing } from './runtime/terminalChanges';
+import type { Diverged, Incoming, Outgoing } from './runtime/terminalChanges';
 import { terminalDiff, type DiffPart } from './terminalLineDiff';
 
 type Copy = ReturnType<typeof syncCopy>;
@@ -37,15 +37,19 @@ function DiffSection({ part, diff, t, current }: { part: DiffPart; diff: Diff; t
   </div>;
 }
 
-export const TerminalDiff = memo(function TerminalDiff({ row, lang }: { row: Incoming | Outgoing; lang: string }) {
+export const TerminalDiff = memo(function TerminalDiff({ row, lang, merged }: {
+  row: Incoming | Outgoing | Diverged; lang: string; merged?: string;
+}) {
   const t = syncCopy(lang);
-  const incoming = row.kind === 'incoming';
-  const [before, after] = incoming ? [row.draft.source, row.text] : [row.text, row.draft.source];
-  const [left, right] = incoming ? [t.project, t.terminal] : [t.terminal, t.project];
+  const outgoing = row.kind === 'outgoing';
+  const [before, after] = outgoing ? [row.text, row.draft.source] : [row.draft.source, merged ?? row.text];
+  const [left, right] = outgoing ? [t.terminal, t.project] : [t.project, merged === undefined ? t.terminal : t.preview];
   const diff = useMemo(() => terminalDiff(before, after), [before, after]);
-  const [current, select] = useState(0);
+  const [position, select] = useState(0);
+  // A typed resolution can reduce the number of changes.
+  const current = diff && position < diff.changes ? position : 0;
   const view = useRef<HTMLDivElement>(null);
-  if (diff?.changes === 0) return <p>{t.same}</p>;
+  if (diff?.changes === 0) return <p>{merged === undefined ? t.same : t.keepDraft}</p>;
   if (!diff) return <>
     <p>{t.fullDiff}</p>
     <div className="terminal-versions" dir="ltr">

@@ -898,10 +898,20 @@ Az előnézetben a **↓** és **↑** gombbal vagy az **F7** és **Shift+F7** b
 
 A Stúdió a frissítés előtt ismét ellenőrzi a kijelölt fájlokat. Ha bármelyik ellenőrzés sikertelen, az összes helyi piszkozat érintetlen marad. Ilyenkor futtasd újra a keresést. A sikeres módosításokat fájlonként visszavonhatod. A piszkozatokat külön mentsd el.
 
+#### Több kétoldali eltérés egyesítése
+
+1. Állítsd le a fájlokat író programokat, majd kattints a **Változások keresése** gombra. A **Mindkét változatot ellenőrizd** jelzésű fájlok közül jelöld ki azokat, amelyeket együtt szeretnél egyesíteni. Az átvétel, a küldés és az egyesítés külön művelet.
+2. A Stúdió az utolsó közös változat alapján összeilleszti a független módosításokat. Ha ugyanazokat a sorokat mindkét oldalon átírtad, ütközésenként válaszd a **Projekt sorai** vagy a **Terminál sorai** gombot, vagy szerkeszd a feloldást. A **Választás törlése** újra megnyitja az adott ütközést.
+3. Ellenőrizd a soronkénti eltéréseket. Balra a jelenlegi piszkozat látható. Jobbra először a terminál példánya, majd az adott fájl összes ütközésének feloldása után az **Egyesített piszkozat előnézete** jelenik meg. A **Kész piszkozatok** számláló mutatja, hány fájl eredménye érvényes.
+4. Ha minden kijelölt fájl elkészült, kattints a **Kijelölt egyesítések alkalmazása** gombra, majd erősítsd meg a döntést. Ha elutasítod, a választásaid szerkeszthetők maradnak. Ha a piszkozat, a közös előzmény vagy a terminálfájl az ellenőrzéskor eltér a korábbitól, a teljes köteg kimarad. Ilyenkor indíts új keresést.
+5. A módosított piszkozatokban fájlonként visszavonhatod az egyesítést a **Ctrl+Z** billentyűvel. A terminálban minden fájl változatlan marad. Ha oda is át szeretnéd vinni az eredményt, indíts új keresést, és külön küldd át a szerkesztőben módosult fájlokat.
+
+A kijelölés megszüntetése törli az adott fájlhoz tartozó választásokat. Új kereséskor minden feloldást újra át kell nézned. Az egyesítéshez beolvasott terminálváltozatok és az elkészült piszkozatok külön-külön legfeljebb 4 MiB-ot tehetnek ki. Ha nincs közös előzmény, vagy egy fájl már nem fér az előnézetbe, a nevére kattintva egyenként ellenőrizheted.
+
 #### Több fájl küldése a terminálba
 
 1. Állítsd le a fájlokat író programokat a terminálban. Kattints a **Változások keresése** gombra.
-2. Jelöld ki **A szerkesztőben módosult** állapotú fájlokat, nézd át a két példányt, majd kattints a **Kijelöltek küldése a terminálba** gombra. Egyszerre egy irányba küldhetsz fájlokat. A kétoldali eltéréseket előbb egyenként egyesítsd.
+2. Jelöld ki **A szerkesztőben módosult** állapotú fájlokat, nézd át a két példányt, majd kattints a **Kijelöltek küldése a terminálba** gombra. Egyszerre egy irányba küldhetsz fájlokat. A kétoldali eltéréseket előbb egyesítsd, majd keresd meg újra a változásokat.
 3. A Stúdió az első írás előtt az összes kijelölt fájlt ellenőrzi. Ha valamelyik időközben változott, ismételd meg a keresést. A küldés közben minden írás előtt újra ellenőrzi a fájl változatát.
 
 A küldés fájlonként halad. Hiba vagy megszakítás után az **Elküldve** jelű fájlok módosításai megmaradnak. Ha egy írásról nincs visszaigazolás, a terminál már megkaphatta a változtatást. A **Küldés kimaradt** jelzésű fájlok küldése nem kezdődött meg. Új próbálkozás előtt mindig keresd meg újra a változásokat.

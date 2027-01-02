@@ -1,7 +1,7 @@
 import { TerminalWatch, useTerminalWatch } from './TerminalWatch';
 import type { SourceChange } from '../../model/projectSearch';
 import { TerminalChanges } from './TerminalChanges';
-import { findDraft, pullIncoming, pushOutgoing, scanChanges, type Draft as File, type SendResult } from './runtime/terminalChanges';
+import { findDraft, mergeDrafts, pullIncoming, pushOutgoing, scanChanges, type Draft as File, type SendResult } from './runtime/terminalChanges';
 import { TerminalMerge } from './TerminalMerge';
 import { projectFileName, languageForFile } from '../../model/codeFiles';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -141,6 +141,11 @@ export function TerminalSync(props: SyncProps & { lang: string; sync: FileSync; 
         show(undefined);
         setReview(undefined);
         report(t.saved);
+      })} merge={rows => void perform(async () => {
+        await mergeDrafts(sync, rows, target);
+        show(undefined);
+        setReview(undefined);
+        report(t.batchMerged);
       })} send={rows => void perform(async () => {
         show(undefined);
         setReview(undefined);
